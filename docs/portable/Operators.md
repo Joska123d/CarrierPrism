@@ -1,9 +1,11 @@
 # Профили для SIM России и Беларуси
 
-**CarrierSelector 8.4.0 Portable** · 15 декабря 2026 г. · [Страница выпуска](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.0) · [Интерактивная таблица для iPhone](https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.0/CarrierSelector-8.4.0-Guide.html) · [Проверенные варианты iPad](iPad.md)
+**CarrierSelector 8.4.0** · 15 декабря 2026 г. · [Страница выпуска](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.0) · [Интерактивная таблица для iPhone](https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.0/CarrierSelector-8.4.0-Guide.html) · [Проверенные варианты iPad](iPad.md)
 
 Основа подборки — [сводка yvl86](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834), сообщения о фактической работе связи и сравнение параметров оригинальных пакетов Apple. Ссылки на отзывы приведены рядом с выводами. Для чтения вложений на форуме может потребоваться вход.
 
+> <img src="notice.svg" alt="" width="18" height="18" align="absmiddle"> **Важно**
+>
 > Перед изменениями сделайте резервную копию устройства и сохраните свою Data. Рекомендации помогают выбрать вариант для проверки. Работа услуг на конкретной SIM и принятие пакета устройством не гарантированы. Запись этой версией на физический iPhone или iPad не проверена.
 
 ## Найти своего оператора

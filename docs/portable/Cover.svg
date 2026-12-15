@@ -1,21 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="244" viewBox="0 0 1140 244" role="img" aria-labelledby="label desc">
-<title id="label">CarrierSelector Portable</title>
-<desc id="desc">Профили операторов для iPhone и iPad. Windows 10 и 11 x64.</desc>
-<defs>
- <linearGradient id="navy" x1="0" x2="1" y1=".15" y2=".79"><stop stop-color="#0d1733"/><stop offset=".65" stop-color="#182b63"/><stop offset="1" stop-color="#294dc0"/></linearGradient>
- <radialGradient id="light"><stop stop-color="#4d7bff" stop-opacity=".68"/><stop offset="1" stop-color="#365df4" stop-opacity="0"/></radialGradient>
- <linearGradient id="screen" x1="0" y1="0" x2=".95" y2="1"><stop stop-color="#5378ea"/><stop offset="1" stop-color="#142864"/></linearGradient>
- <linearGradient id="line" x1="0" x2=".65" y1=".9" y2=".1"><stop stop-color="#6996ff"/><stop offset="1" stop-color="#d5e8ff"/></linearGradient>
- <clipPath id="frame"><rect width="1140" height="244" rx="26"/></clipPath>
-</defs>
-<g clip-path="url(#frame)">
- <rect width="1140" height="244" fill="url(#navy)"/>
- <ellipse cx="903" cy="142" rx="360" ry="265" fill="url(#light)"/>
- <g fill="none" stroke="#abd4ff" opacity=".19">
-  <circle cx="926" cy="132" r="115"/><circle cx="926" cy="132" r="147"/><circle cx="926" cy="132" r="189"/><circle cx="926" cy="132" r="243"/>
- </g>
- <path d="M651 161C760 165 873 73 989 93S1124 156 1202 143" stroke="#7ab9ff" opacity=".28" stroke-width="1.5" fill="none" stroke-dasharray="2 7"/>
- <g transform="translate(43,55) scale(.96)"><defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="266" viewBox="0 0 1180 266" role="img" aria-labelledby="label desc">
+<title id="label">CarrierSelector 8.4.0</title><desc id="desc">Профили операторов для iPhone и iPad. Windows 10 и 11 x64 без установки.</desc>
+<defs><linearGradient id="night" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#091229"/><stop offset="0.3333" stop-color="#101D45"/><stop offset="0.6667" stop-color="#193677"/><stop offset="1.0000" stop-color="#1C3496"/></linearGradient><linearGradient id="edge" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#97b6ff"/><stop offset="0.3333" stop-color="#729dff"/><stop offset="0.6667" stop-color="#3652b7"/><stop offset="1.0000" stop-color="#b8e3ff"/></linearGradient><linearGradient id="rim" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#d8ebff"/><stop offset="0.3333" stop-color="#7aa8ff"/><stop offset="0.6667" stop-color="#324cb1"/><stop offset="1.0000" stop-color="#c4faff"/></linearGradient><linearGradient id="mint" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#efffff"/><stop offset="0.5000" stop-color="#84ffeb"/><stop offset="1.0000" stop-color="#52d5fa"/></linearGradient><linearGradient id="panel" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#2D60D3"/><stop offset="0.5000" stop-color="#1D3FA5"/><stop offset="1.0000" stop-color="#0D1750"/></linearGradient><linearGradient id="glass" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#68e0ff"/><stop offset="0.3333" stop-color="#336fe7"/><stop offset="0.6667" stop-color="#31288d"/><stop offset="1.0000" stop-color="#141c58"/></linearGradient><linearGradient id="violet" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#e0e0ff"/><stop offset="0.5000" stop-color="#9281f5"/><stop offset="1.0000" stop-color="#4f40af"/></linearGradient><linearGradient id="chip" x1=".05" y1=".1" x2=".95" y2=".92"><stop offset="0.0000" stop-color="#f0fcff"/><stop offset="0.5000" stop-color="#b3dcff"/><stop offset="1.0000" stop-color="#6ea2f7"/></linearGradient><radialGradient id="blue"><stop stop-color="#3567ff" stop-opacity="0.82"/><stop offset="1" stop-color="#3567ff" stop-opacity="0"/></radialGradient><radialGradient id="azure"><stop stop-color="#4cd6fe" stop-opacity="0.64"/><stop offset="1" stop-color="#4cd6fe" stop-opacity="0"/></radialGradient><radialGradient id="indigo"><stop stop-color="#705afa" stop-opacity="0.78"/><stop offset="1" stop-color="#705afa" stop-opacity="0"/></radialGradient><radialGradient id="shade"><stop stop-color="#050d39" stop-opacity="0.73"/><stop offset="1" stop-color="#050d39" stop-opacity="0"/></radialGradient><clipPath id="frame"><rect x="1" y="1" width="1178" height="264" rx="30"/></clipPath></defs>
+<g clip-path="url(#frame)" font-family="Segoe UI,Arial,sans-serif"><rect width="1180" height="266" fill="url(#night)"/><ellipse cx="932.2" cy="133" rx="472" ry="252.7" fill="url(#blue)"/><ellipse cx="1180" cy="292.6" rx="342.2" ry="226.1" fill="url(#indigo)"/><ellipse cx="932.2" cy="-53.2" rx="330.40000000000003" ry="207.48000000000002" fill="url(#azure)" opacity=".58"/><g transform="translate(999 132) scale(0.95) rotate(-19)"><ellipse rx="145" ry="103" fill="none" stroke="#bce6ff" stroke-width="1.55" opacity="0.26"/><ellipse rx="179" ry="127" fill="none" stroke="#bce6ff" stroke-width="1.55" opacity="0.223"/><ellipse rx="219" ry="155" fill="none" stroke="#bce6ff" stroke-width="2" opacity="0.186"/><ellipse rx="279" ry="198" fill="none" stroke="#bce6ff" stroke-width="1.55" opacity="0.14900000000000002"/><ellipse rx="364" ry="258" fill="none" stroke="#bce6ff" stroke-width="1.55" opacity="0.11200000000000002"/><circle cx="-173" cy="-33" r="5" fill="#8afff4"/><circle cx="181" cy="-87.4" r="4.3" fill="#BDD9FF"/><circle cx="-240" cy="101" r="3" fill="#7da3ed"/></g><g transform="translate(1005 130) scale(0.72)"><g transform="rotate(12)"><ellipse cx="-6" cy="65" rx="158" ry="153" fill="url(#shade)"/><rect x="-68" y="-141" width="147" height="297" rx="35" fill="#25377b" stroke="#86a4f5" stroke-width="2"/><rect x="-73" y="-146" width="148" height="299" rx="36" fill="#09173f" stroke="url(#rim)" stroke-width="5"/><path d="M-78 -92v12M-78 -64v27M-78 -26V1M80 -42v49" stroke="#a9c5ff" stroke-width="3" stroke-linecap="round"/><clipPath id="screen"><rect x="-65" y="-138" width="132" height="283" rx="28"/></clipPath><g clip-path="url(#screen)"><rect x="-65" y="-138" width="132" height="283" fill="url(#glass)"/><ellipse cx="46" cy="-105" rx="138" ry="110" fill="url(#azure)" opacity=".47"/><path d="M-81 72C-17 73 11 -57 80 -83V154H-81Z" fill="#131b73" opacity=".58"/><path d="M-70 109Q8 102 29 14Q46 -46 79 -52" stroke="url(#mint)" stroke-width="2" fill="none" opacity=".74"/><path d="M-74 100C-12 97 -6 33 33 -21Q54 -52 94 -49" stroke="url(#edge)" stroke-width="15" opacity=".45" fill="none"/><path d="M-50 183L71 -2V163Z" fill="url(#blue)"/></g><rect x="-22" y="-131" width="46" height="10" rx="5" fill="#071233"/><circle cx="17" cy="-126" r="2" fill="#21335c"/><path d="M-23 136h47" stroke="white" opacity=".7" stroke-width="3.3" stroke-linecap="round"/></g><g transform="translate(-94 56) scale(1)"><g transform="rotate(-13)"><ellipse cx="14" cy="23" rx="106" ry="125" fill="url(#shade)"/><path id="sim" d="M-48 -60Q-48 -73 -34 -73H13Q20 -73 26 -67L60 -33V60Q60 76 43 76H-34Q-48 76 -48 60Z" fill="url(#panel)" stroke="#77aaff" stroke-width="3"/><path d="M-54 -66Q-54 -79 -40 -79H7Q14 -79 20 -73L54 -39V54Q54 70 37 70H-40Q-54 70 -54 54Z" fill="url(#mint)" stroke="#dfffff" stroke-width="3"/><path d="M-36 -50h31m-31 13h16" stroke="#1580aa" stroke-width="5" stroke-linecap="round"/><rect x="-35" y="-12" width="70" height="60" rx="14" fill="#112d77" stroke="#2e68a5" stroke-width="3"/><rect x="-15" y="-2" width="30" height="40" rx="7" stroke="url(#chip)" stroke-width="3" fill="none"/><path d="M-15 12h-20m0 14h20m30 0h20M15 12h20M0 -12v10m0 40v10" stroke="#badcff" stroke-width="3.2"/></g></g><g transform="translate(89 -56) scale(0.91)"><g transform="rotate(8)"><rect x="-47" y="-42" width="96" height="91" rx="25" fill="#253591" stroke="#768ffa" stroke-width="2.6"/><rect x="-47" y="-47" width="94" height="91" rx="25" fill="url(#panel)" stroke="url(#rim)" stroke-width="3.5"/><path d="M-28 -10Q0 -35 28 -10M-17 2Q0 -13 17 2M-6 14Q0 9 6 14" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round"/><circle cy="23" r="3.7" fill="#8affe9"/></g></g></g><g transform="translate(42 64) scale(1.08)"><g><defs>
  <linearGradient id="sky" x1="0" x2="0.74" y1="0.1" y2="1">
  <stop stop-color="#198BFF"/><stop offset="0.53" stop-color="#365FEF"/><stop offset="1" stop-color="#5342D9"/></linearGradient>
  <linearGradient id="signal" x1="0" x2="0.85" y1="1" y2="0"><stop stop-color="#41FFE1"/><stop offset="1" stop-color="#9FF7FF"/></linearGradient>
@@ -26,28 +12,6 @@
 <path d="M58 62V95M85 44V95" fill="none" stroke="white" stroke-width="15" stroke-linecap="round"/>
 <path d="M30 50C38 38 49 30 63 26" stroke="#BCF7FF" stroke-width="8" opacity=".95" stroke-linecap="round" fill="none"/>
 <path d="M34 14C14 17 10 32 10 49" stroke="white" stroke-opacity=".14" stroke-width="3" stroke-linecap="round" fill="none"/>
-</g>
- <g font-family="Segoe UI,Arial,sans-serif">
-  <text x="192" y="69" fill="#8deaea" font-size="16" font-weight="700" letter-spacing="3.3">PORTABLE · 8.4.0</text>
-  <text x="189" y="132" fill="#ffffff" font-size="64" font-weight="700" letter-spacing="-2">CarrierSelector</text>
-  <text x="192" y="177" fill="#e1ebff" font-size="24">Профили операторов для iPhone и iPad</text>
- </g>
- <g transform="rotate(7 956 141)">
-  <rect x="845" y="43" width="222" height="165" rx="19" fill="#122652" stroke="url(#line)" stroke-width="3"/>
-  <rect x="854" y="52" width="204" height="147" rx="12" fill="url(#screen)"/>
-  <rect x="885" y="80" width="143" height="90" rx="13" fill="#b9ddff" fill-opacity=".12" stroke="#d4e5ff" stroke-opacity=".42" stroke-width="1.6"/>
-  <path d="M908 106h5m5 0h6m-16 9h6m5 0h5m-16 9h5m5 0h6" stroke="#95f4eb" stroke-width="5" stroke-linecap="round"/>
-  <path d="M953 111h47m-47 13h29m-65 23h86" stroke="#d3e6ff" stroke-width="4" stroke-linecap="round" opacity=".8"/>
- </g>
- <g transform="rotate(-8 824 137)">
-  <rect x="775" y="44" width="96" height="180" rx="21" fill="#0c1a3e" stroke="url(#line)" stroke-width="3"/>
-  <rect x="782" y="51" width="82" height="166" rx="15" fill="url(#screen)"/>
-  <rect x="807" y="56" width="33" height="8" rx="4" fill="#0c1a3e"/>
-  <path d="M803 120Q823 103 843 120M810 129Q823 118 836 129M817 138Q823 133 829 138" stroke="white" fill="none" stroke-width="4.5" stroke-linecap="round"/>
-  <circle cx="823" cy="146" r="3" fill="#75fff0"/>
-  <path d="M809 210h28" stroke="#c3e2ff" stroke-width="2.8" stroke-linecap="round"/>
- </g>
- <circle cx="1087" cy="56" r="5" fill="#8affef"/>
- <circle cx="701" cy="40" r="3.4" fill="#779aff"/>
-</g>
+</g></g><text x="213" y="68" font-size="18" font-weight="700" fill="#89fff0" letter-spacing="3.2">БЕЗ УСТАНОВКИ · 8.4.0</text><text x="208" y="149" font-size="79" font-weight="700" fill="#fff" letter-spacing="-2.5">CarrierSelector</text><text x="213" y="203" font-size="30" font-weight="500" fill="#deebff" >Профили операторов для iPhone и iPad</text></g>
+<rect x="1.5" y="1.5" width="1177" height="263" rx="30" fill="none" stroke="#92bbff" stroke-opacity=".43" stroke-width="2.5"/>
 </svg>

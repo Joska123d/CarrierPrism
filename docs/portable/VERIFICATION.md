@@ -1,4 +1,4 @@
-# Проверка CarrierSelector 8.4.0 Portable
+# Проверка CarrierSelector 8.4.0
 
 15 декабря 2026 г. · [Выпуск 8.4.0](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.0) · [Инструкция для Windows](Windows.md)
 
