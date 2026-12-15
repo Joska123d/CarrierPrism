@@ -35,16 +35,17 @@ internal static class Startup
                 p.Theme=theme.GetString()!;
             p.Animations=Get("motion_enabled").ValueKind!=JsonValueKind.False;
             p.Compact=Get("compact_rows").ValueKind==JsonValueKind.True;
-            p.Conserve=Get("memory_saver").ValueKind!=JsonValueKind.False;
+            p.Conserve=Get("memory_saver").ValueKind==JsonValueKind.True;
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) {}
         return p;
     }
+    internal static RenderMode DrawingMode(Preferences p)=>p.Conserve?RenderMode.SoftwareOnly:RenderMode.Default;
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static int Open(bool filesOnly)
     {
         var p=InitialAppearance();
-        if(p.Conserve)RenderOptions.ProcessRenderMode=RenderMode.SoftwareOnly;
+        RenderOptions.ProcessRenderMode=DrawingMode(p);
         var adapter=new AdapterClient(filesOnly);
         try
         {
