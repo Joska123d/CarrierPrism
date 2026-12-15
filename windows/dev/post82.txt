@@ -1,13 +1,13 @@
-[size=3][b]CarrierSelector 8.3.0 Portable · профили операторов для iPhone и iPad[/b][/size]
-Windows 11 x64 · 15.12.2026 · независимая сборка
+[size=3][b]CarrierSelector 8.4.0 Portable · профили операторов для iPhone и iPad[/b][/size]
+Windows 10 и 11 x64 · 15.12.2026 · независимая сборка
 
 [b]yvl86[/b], спасибо за [url=https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834]CarrierSelector 7.0.0 и подборку по операторам[/url]. Сделал свою версию для Windows. В ней можно посмотреть текущий профиль каждой SIM, сравнить его с другим и заранее проверить, что изменится в файле. Для просмотра и скачивания устройство не нужно.
 
-[b][url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.3.0/CarrierSelector-8.3.0-Portable-Windows-x64.zip]Скачать Portable · {{MB}} МБ[/url][/b]   ·   [url=https://github.com/Joska123d/CarrierSelector/releases/tag/v8.3.0]Страница выпуска и SHA-256[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector/tree/v8.3.0/windows]Исходники[/url]
-[url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.3.0/CarrierSelector-8.3.0-Guide.html]Скачать сравнение для 13 операторов в HTML[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector]Форк на GitHub[/url]   ·   [url=https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.0]Оригинал 7.0.0[/url]
+[b][url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.0/CarrierSelector-8.4.0-Portable-Windows-x64.zip]Скачать Portable · {{MB}} МБ[/url][/b]   ·   [url=https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.0]Страница выпуска и SHA-256[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector/tree/v8.4.0/windows]Исходники[/url]
+[url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.0/CarrierSelector-8.4.0-Guide.html]Скачать сравнение для 13 операторов в HTML[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector]Форк на GitHub[/url]   ·   [url=https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.0]Оригинал 7.0.0[/url]
 
 [b]ZIP во вложении[/b]
-CarrierSelector-8.3.0-Portable-Windows-x64.zip
+CarrierSelector-8.4.0-Portable-Windows-x64.zip
 Распакуйте целиком. Внутри CarrierSelector.exe, Data и README.txt. Устанавливать .NET и Python не нужно.
 
 [b]Перед записью[/b] сохраните резервную копию устройства и папки Data. Проверял каталоги и подписи файлов Apple, интерфейс и логику на тестовых данных. Запись этой сборкой на физический iPhone или iPad не проверял. Есть риск остаться без связи.
@@ -16,8 +16,8 @@ CarrierSelector-8.3.0-Portable-Windows-x64.zip
 • [b]Гид по профилям · Ctrl + G[/b]. Россия и Беларусь, отзывы со ссылками, 30 параметров и фильтры по задачам. Совпадающие строки можно скрыть.
 • [b]Загрузки[/b]. Можно скачать один пакет, выбранные или все. Сразу видны сборки для каждой модели. Обновление идёт в фоне, выбранная сборка сохраняется.
 • [b]Выпуски ОС[/b]. Автопроверка при входе и смене модели. Новые каталоги поддерживаемого формата можно получать без обновления программы. Уже есть финальные iOS и iPadOS 27.3.
-• [b]iPad Wi-Fi + Cellular[/b]. Отдельные каталоги и фильтры по мобильным данным. Ограничения описал ниже.
-• [b]Интерфейс Windows[/b]. C# и WPF, светлая и тёмная темы, системный масштаб, поиск по региону, избранное и план для двух SIM.
+• [b]Экспериментальная поддержка iPad Wi-Fi + Cellular[/b]. Отдельные каталоги и фильтры для 34 аппаратных вариантов на iPadOS 18 и новее. Ограничения описал ниже.
+• [b]Windows 10 и 11 x64[/b]. Один портативный EXE для обеих систем. C# и WPF, светлая и тёмная темы, системный масштаб, поиск по региону, избранное и план для двух SIM.
 
 [b]Как читать сравнение[/b]
 Если связь устраивает, я бы оставил текущий профиль. Ниже привожу варианты под конкретные задачи для [b]iPhone[/b]. Цифры сверил по файлам iPhone 17 Pro на iOS 27.3 (24C69) и 27.2.1 (24B156). В девяти парах число отличий по 30 полям совпало. Большее число отличий не означает лучшую связь.
@@ -164,7 +164,7 @@ CarrierSelector-8.3.0-Portable-Windows-x64.zip
 Одна надпись Unknown с номером версии не подтверждает возврат к штатному профилю. Сверьте данные обеих SIM в «Настройки» → «Основные» → «Об этом устройстве». Не повторяйте запись вслепую.
 [/spoiler]
 [spoiler=Контрольные суммы SHA-256 · ZIP и EXE]
-[code]{{ZIP_HASH}}  CarrierSelector-8.3.0-Portable-Windows-x64.zip
+[code]{{ZIP_HASH}}  CarrierSelector-8.4.0-Portable-Windows-x64.zip
 {{EXE_HASH}}  CarrierSelector.exe[/code]
 [/spoiler]
 

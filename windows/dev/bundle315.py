@@ -46,7 +46,7 @@ def libraries(data,analysis):
     files={}
     for name,file,kind in [*data['binaries'],*data['datas']]:
         name=name.replace('\\','/')
-        # Windows 11 already has the universal CRT. Never copy a DLL from the host PATH.
+        # Windows 10 and Windows 11 already include the universal CRT. Never copy a DLL from the host PATH.
         if name.lower().startswith('api-ms-win-') or name.lower()=='ucrtbase.dll':continue
         if name.startswith('pymobiledevice3/') and name!='pymobiledevice3/resources/notifications.txt':continue
         if name.endswith(('/INSTALLER','/REQUESTED','/RECORD','/WHEEL','/py.typed')):continue
@@ -74,6 +74,9 @@ def pack(data):
     ZlibArchiveWriter(str(modules),rows,code)
     reader=ZlibArchiveReader(str(modules))
     assert set(reader.toc)=={r[0] for r in rows}
+    essential={'carrier_app','carrier_cdn.tablets','carrier_cdn.provider','carrier_cdn.ota_archive','profile_info'}
+    missing=essential-set(reader.toc)
+    if missing:raise RuntimeError('Refresh module inventory before packaging: '+', '.join(sorted(missing)))
     assert not {'gui_app','catalog_ui','tkinter','appearance','ui_checks'}&set(reader.toc)
     items={'struct.py':kit/'Lib/struct.py'}
     for p in (Path(PyInstaller.__file__).parent/'loader').glob('py*.py'):items[p.name]=p
