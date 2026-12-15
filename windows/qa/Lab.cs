@@ -212,6 +212,7 @@ internal sealed partial class ShellWindow
             await FirstReleaseTests(mode=="actualreleaseweb",Wait,Shot);
             return;
         }
+        if(mode=="actualdesktop"){await DesktopChecks(Pause,Shot,Theme,Resize);return;}
         if(mode=="pickerlayout"){await PickerLayoutTests(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="actions"){await ActionLayoutTests(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="versionpicker"){await PickerTests(fake,Pause,Shot,Theme,Resize);return;}
