@@ -13,7 +13,7 @@ internal sealed partial class ShellWindow
     HwndSource? windowSource;
     void EnableSnapLayouts()
     {
-        if(!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000))return;
+        if(!WindowsDesktop.Current.ModernFrame)return;
         if(PresentationSource.FromVisual(this) is not HwndSource src)return;
         windowSource=src;
         src.AddHook(ChromeHit);

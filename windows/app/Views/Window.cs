@@ -36,6 +36,7 @@ internal sealed partial class ShellWindow : Window
     readonly IAdapter bridge;
     Task<Initialization>? firstRun;
     readonly bool filesOnly;
+    readonly Border windowEdge=new();
     readonly Grid stage=new(), frame=Rows(48,-1), region=Cols(234,-1), main=Rows(0,-1,0), host=new();
     readonly Dictionary<Section,UIElement> pages=[];
     readonly Dictionary<Section,ActionButton> nav=[];
@@ -104,7 +105,9 @@ internal sealed partial class ShellWindow : Window
             CornerRadius=new CornerRadius(0), UseAeroCaptionButtons=false
         });
         stage.Paint(Panel.BackgroundProperty,"Rail");
-        Content=stage;
+        windowEdge.Child=stage;
+        windowEdge.Paint(Border.BorderBrushProperty,"Frame");
+        Content=windowEdge;
         stage.Put(frame);
         topbar=frame.Put(Cols(0,0,-1,0,0));
         topbar.Paint(Panel.BackgroundProperty,"Rail");
@@ -120,12 +123,15 @@ internal sealed partial class ShellWindow : Window
         WindowChrome.SetIsHitTestVisibleInChrome(sys,true);
         ActionButton Caption(string glyph,string label,Action action)
         {
-            var b=Btn(glyph,action,style:"Caption").NameAs(label);
+            var b=Btn("",action,style:"Caption").NameAs(label);
+            var shape=Glyph(glyph,16);
+            shape.Weight=1.6;
+            b.Content=shape;
             b.Height=38;b.Hint(label);sys.Put(b);return b;
         }
-        Caption("\uE921","Свернуть",()=>SystemCommands.MinimizeWindow(this));
-        windowMax=Caption("\uE922","Развернуть",ToggleWindow);
-        var close=Caption("\uE8BB","Закрыть",Close);
+        Caption("winMin","Свернуть",()=>SystemCommands.MinimizeWindow(this));
+        windowMax=Caption("winMax","Развернуть",ToggleWindow);
+        var close=Caption("winClose","Закрыть",Close);
         close.HotBrush=new SolidColorBrush(Color.FromRgb(196,43,56));
         close.MouseEnter+=(_,_)=>close.Ink("White");
         close.MouseLeave+=(_,_)=>close.ClearValue(Control.ForegroundProperty);
@@ -206,6 +212,7 @@ internal sealed partial class ShellWindow : Window
         watch.Tick+=async (_,_)=>await Detect();
         settingsSave.Tick+=async (_,_)=>await FlushSettings();
         StateChanged+=(_,_)=>WindowStateChanged();
+        DpiChanged+=(_,e)=>UpdateInsets(e.NewDpi);
         SizeChanged+=(_,_)=>LayoutShell();
         SourceInitialized+=(_,_)=>{SystemTheme();WindowStateChanged();EnableSnapLayouts();};
         Loaded+=async (_,_)=>{
@@ -222,11 +229,17 @@ internal sealed partial class ShellWindow : Window
         };
         PreviewKeyDown+=Keys;
     }
+    void UpdateInsets(DpiScale dpi)
+    {
+        bool max=WindowState==WindowState.Maximized;
+        windowEdge.BorderThickness=new Thickness(!max&&!WindowsDesktop.Current.ModernFrame?1:0);
+        stage.Margin=max?WindowsDesktop.Current.MaximizedInsets(dpi):new Thickness(0);
+    }
     void WindowStateChanged()
     {
         bool max=WindowState==WindowState.Maximized;
-        stage.Margin=max?new Thickness(8):new Thickness(0);
-        windowMax.Content=max?"\uE923":"\uE922";
+        UpdateInsets(VisualTreeHelper.GetDpi(this));
+        ((Vector)windowMax.Content).Symbol=max?"winBack":"winMax";
         windowMax.NameAs(max?"Восстановить":"Развернуть").Hint(max?"Восстановить":"Развернуть");
     }
     void ToggleWindow()
@@ -245,18 +258,23 @@ internal sealed partial class ShellWindow : Window
     }
     void SystemTheme()
     {
-        try
+        // The custom client area stays themed even when DWM decorations are unavailable.
+        var win=new WindowInteropHelper(this).Handle;
+        if(WindowsDesktop.Current.ModernFrame&&win!=0)
         {
-            var win=new WindowInteropHelper(this).Handle;
-            if(win==0)return;
-            int dark=Palette.Dark?1:0,corners=2;
-            DwmSetWindowAttribute(win,20,ref dark,sizeof(int));
-            DwmSetWindowAttribute(win,33,ref corners,sizeof(int));
-            var c=Palette.Color("Frame");
-            int border=c.R|(c.G<<8)|(c.B<<16);
-            DwmSetWindowAttribute(win,34,ref border,sizeof(int));
+            try
+            {
+                bool custom=WindowsDesktop.Current.UseDwmColors(SystemParameters.HighContrast);
+                int dark=custom&&Palette.Dark?1:0,corners=custom?2:0;
+                var c=Palette.Color("Frame");
+                int border=custom?c.R|(c.G<<8)|(c.B<<16):-1;
+                DwmSetWindowAttribute(win,20,ref dark,sizeof(int));
+                DwmSetWindowAttribute(win,33,ref corners,sizeof(int));
+                DwmSetWindowAttribute(win,34,ref border,sizeof(int));
+            }
+            catch(DllNotFoundException){}
+            catch(EntryPointNotFoundException){}
         }
-        catch(DllNotFoundException){}
         quickTheme.Content=Glyph(Palette.Dark?"sun":"moon",17);
         var themeLabel=Palette.Dark?"Включить светлую тему":"Включить тёмную тему";
         quickTheme.Hint(themeLabel).NameAs(themeLabel);

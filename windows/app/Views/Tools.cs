@@ -158,12 +158,14 @@ internal sealed partial class ShellWindow
         var stack=Stack();
         var header=Cols(0,-1,0);
         header.Put(Brand(66).Pad(0,0,19));
-        header.Put(Stack(Text("CarrierSelector",25,"Ink",true),Text("Windows x64   ·   Portable",14,"Muted",false,true).Pad(0,5)),1);
-        header.Put(Pill("8.3.0","AccentInk","Tint").Pad(11),2);
+        header.Put(Stack(Text("CarrierSelector",25,"Ink",true),Text("Windows 10 / 11 x64   ·   Portable",14,"Muted",false,true).Pad(0,5)),1);
+        header.Put(Pill("8.4.0","AccentInk","Tint").Pad(11),2);
         stack.Put(Card(header,24));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));
-        info.Put(Body("Интерфейс и управление операциями написаны на C# и WPF. Модуль работы с устройствами и пакетами основан на CarrierSelector 7.0.0. Это независимая сборка для Windows.",14,"Secondary").Pad(0,11));
+        info.Put(Body("Независимая сборка на основе CarrierSelector 7.0.0. Гид для 13 операторов, сравнение профилей и загрузка отдельных пакетов для iPhone.",14,"Secondary").Pad(0,11));
+        info.Put(Body("Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18. Каталоги и проверка совместимости разделены по устройствам. Запись и возврат на физических iPad не проверялись.",14,"Secondary").Pad(0,8));
+        info.Put(Body($"Оформление {WindowsDesktop.Current.FrameName}   ·   Сборка ОС {WindowsDesktop.Current.Build}   ·   Системный масштаб",13,"Muted").Pad(0,11));
         info.Put(Body("C# 15  ·  .NET 11.0.1  ·  Python 3.15.3  ·  pymobiledevice3 11.77.0").Pad(0,8));
         info.Put(Divider(18));
         info.Put(Text("Быстрые действия",16,"Ink",true));
@@ -177,6 +179,8 @@ internal sealed partial class ShellWindow
         stack.Put(Card(info,21).Pad(0,14));
         var actions=new WrapPanel();
         actions.Put(Btn("Проект на GitHub",()=>OpenProject("https://github.com/Joska123d/CarrierSelector"),"external").Pad(0,0,9,9));
+        actions.Put(Btn("Сравнение операторов",()=>OpenProject("https://github.com/Joska123d/CarrierSelector/blob/main/docs/portable/Operators.md"),"external").Pad(0,0,9,9));
+        actions.Put(Btn("Совместимость iPad",()=>OpenProject("https://github.com/Joska123d/CarrierSelector/blob/main/docs/portable/iPad.md"),"external").Pad(0,0,9,9));
         actions.Put(Btn("Исходный проект",OpenUpstream,"external").Pad(0,0,9,9));
         actions.Put(Btn("Лицензии",Licenses,"book").Pad(0,0,9,9));
         stack.Put(actions.Pad(0,14));

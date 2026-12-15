@@ -85,8 +85,8 @@ internal static class Palette
         Use("NavHeight",p.Compact?38d:43d);
         Use("PopupEffect",Animate?System.Windows.Controls.Primitives.PopupAnimation.Fade:System.Windows.Controls.Primitives.PopupAnimation.None);
         Use("MotionDuration",new Duration(TimeSpan.FromMilliseconds(Animate?125:0)));
-        if(!app.Contains("Typeface"))app["Typeface"]=new FontFamily("Segoe UI Variable Text, Segoe UI, Arial");
-        if(!app.Contains("DisplayFace"))app["DisplayFace"]=new FontFamily("Segoe UI Variable Display, Segoe UI, Arial");
+        if(!app.Contains("Typeface"))app["Typeface"]=new FontFamily(WindowsDesktop.Current.BodyFont);
+        if(!app.Contains("DisplayFace"))app["DisplayFace"]=new FontFamily(WindowsDesktop.Current.TitleFont);
     }
 }
 internal static class Motion
