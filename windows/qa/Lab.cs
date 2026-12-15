@@ -105,9 +105,15 @@ internal static class Lab
         Log("START "+mode);
         try
         {
-            if(mode!="perf"&&mode!="perfgpu")RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
+            Preferences? initial=null;
+            if(mode=="actualfirstlaunch")
+            {
+                initial=Startup.InitialAppearance();
+                RenderOptions.ProcessRenderMode=Startup.DrawingMode(initial);
+            }
+            else if(mode is not ("perf" or "perfgpu" or "motiongpu"))RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
             if(mode.StartsWith("perf"))Usage("base");
-            var app=Program.StartApp();
+            var app=Program.StartApp(initial);
             if(mode.StartsWith("perf"))Usage("WPF");
             var listener=new TextWriterTraceListener(Path.Combine(dir,"trace.log"));
             PresentationTraceSources.DataBindingSource.Switch.Level=SourceLevels.Warning;
@@ -204,7 +210,9 @@ internal sealed partial class ShellWindow
             }
             await MeasureFramePacing(Pause);return;
         }
+        if(mode=="actualfirstlaunch"){await FirstAppearance(Pause);return;}
         Theme("light");
+        if(mode is "motiongpu" or "motionsoft"){await TestTransitions(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="handbook"){await HandbookTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="releaseflow"){await ReleaseFlowTests(fake,Pause,Shot,Click);return;}
         if(mode is "actualreleaseweb" or "actualreleaseoffline")
@@ -378,7 +386,20 @@ internal sealed partial class ShellWindow
         if(mode=="snap")
         {
             await Pause();
-            Lab.Require(windowSource!=null,"hook attached");
+            if(!WindowsDesktop.Current.ModernFrame)
+            {
+                Lab.Require(windowSource==null&&windowMax.IsEnabled,"standard Windows 10 caption, no Windows 11 hook");
+                foreach(var expected in new[]{WindowState.Maximized,WindowState.Normal})
+                {
+                    Click(windowMax);
+                    await Pause(450);
+                    Lab.Require(WindowState==expected&&((Vector)windowMax.Content).Symbol==
+                        (expected==WindowState.Maximized?"winBack":"winMax"),"standard maximize and restore "+expected);
+                }
+                await Shot("standard-restored");
+                return;
+            }
+            Lab.Require(windowSource!=null,"Windows 11 hook attached");
             nint point()
             {
                 var coord=windowMax.PointToScreen(new Point(windowMax.ActualWidth/2,windowMax.ActualHeight/2));

@@ -56,6 +56,18 @@ class Disk(unittest.TestCase):
         self.f=self.d/'gui-settings.json'
         base=patch.object(op.core,'state_root',return_value=self.d)
         base.start();self.addCleanup(base.stop)
+    def test_default_motion_and_conserve_opt_in(self):
+        for raw in ({},{'memory_saver':None},{'memory_saver':'true'},{'memory_saver':1}):
+            self.assertFalse(op.options(raw)['conserve'])
+            self.assertTrue(op.options(raw)['animations'])
+        self.assertFalse(op.options(op.preferences()[0])['conserve'])
+        opts=dict(theme='system',favorites=[])
+        self.assertFalse(op.save_options(opts)['conserve'])
+        self.assertTrue(op.save_options(opts|dict(conserve=True))['conserve'])
+        self.assertTrue(op.save_options(opts)['conserve'])
+        self.assertTrue(op.options(op.preferences()[0])['conserve'])
+        self.assertFalse(op.save_options(opts|dict(conserve=False))['conserve'])
+        self.assertFalse(op.options(op.preferences()[0])['conserve'])
     def test_invalid_syntax_unknown_root_not_overwritten(self):
         for bad in (b'{',b'[1,2]',b'null',b'false',b'1',b'['*1800+b']'*1800,b'\xff',b'{'*2100000):
             self.f.write_bytes(bad)

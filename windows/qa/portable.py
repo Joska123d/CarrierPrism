@@ -104,7 +104,7 @@ def selftest(path,home,cwd,good=True):
         return
     assert check.returncode==0
     data=json.loads(check.stdout)
-    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.4.1'
+    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.4.2'
     assert data['python']=='3.15.3' and data['transport']=='11.77.0' and data['cryptography']=='51.0.1'
     return data
 
@@ -127,7 +127,9 @@ def child(path):
     with Client(base,False,exe) as app:
         initial=app.command('hello')
         assert initial['settings']['theme']=='system' and not initial['settings']['preview']
-        cfg=initial['settings']|dict(theme='dark',autoCheck=False,watchProduct='iPhone18,1',
+        assert initial['settings']['conserve'] is False and initial['settings']['animations'] is True
+        print('PASS defaults use automatic rendering and motion')
+        cfg=initial['settings']|dict(theme='dark',autoCheck=False,watchProduct='iPhone18,1',conserve=True,
            favorites=['MTN_cy','Tele2_ru'],preview=True)
         assert app.command('settings',**cfg)==cfg
         assert app.command('probe',fail=True)['success']==False
@@ -149,6 +151,12 @@ def child(path):
     assert sha(exe)==sha(moved)
     with Client(other,False,moved) as app:
         assert app.command('hello')['settings']==cfg
+        # A partial update from another client must not reset an explicit choice.
+        assert app.command('settings',**{k:v for k,v in cfg.items() if k!='conserve'})['conserve'] is True
+        assert app.command('settings',**(cfg|dict(conserve=False)))['conserve'] is False
+    with Client(other,False,moved) as app:
+        assert app.command('hello')['settings']==cfg|dict(conserve=False)
+    print('PASS both memory preferences persist across restarts')
     print('PASS copied preferences and favorites without registry settings')
     starts=[]
     for early in (False,True,False):

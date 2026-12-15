@@ -36,7 +36,7 @@ def main(tag,mode='screens'):
             env['LAB_PYTHON']=sys.executable
             env['LAB_DIR']=str(ROOT)
             env['LAB_PATH']=os.environ['PATH']
-        if mode in ('actualdesktop','actualclean','actualcleanweb','actualreleaseweb','actualreleaseoffline'):
+        if mode in ('actualdesktop','actualfirstlaunch','actualclean','actualcleanweb','actualreleaseweb','actualreleaseoffline'):
             assert not (folder/'home/Data').exists()
             if mode in ('actualcleanweb','actualreleaseweb'):env.pop('CARRIER_CDN_OFFLINE',None)
         elif mode=='actualtablet':
@@ -69,7 +69,13 @@ def main(tag,mode='screens'):
         lab=os.environ.get('CS_LAB','modern')
         assert re.fullmatch('[a-z0-9_]+',lab)
         cmd=[ROOT/'tmp'/lab/'CarrierSelector.exe','--lab',folder]
-    rc=run(cmd,folder,env)
+    if mode=='motiongpu' and os.environ.get('CS_QA_VISIBLE')=='1':
+        # An occluded desktop may advance directly to the final WPF keyframe.
+        # This is opt-in and limited to the lab window with the demo adapter.
+        assert env['CARRIER_CDN_OFFLINE']=='1' and env['USBMUXD_SOCKET_ADDRESS']=='127.0.0.1:0'
+        rc=subprocess.run(cmd,cwd=folder,env=env,creationflags=subprocess.CREATE_NO_WINDOW,timeout=100).returncode
+    else:
+        rc=run(cmd,folder,env)
     print('result',rc)
     if (folder/'lab.log').is_file():print((folder/'lab.log').read_text('utf-8')[-2700:])
     return rc
