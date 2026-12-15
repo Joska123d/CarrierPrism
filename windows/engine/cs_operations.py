@@ -49,7 +49,7 @@ def options(data):
     return dict(autoCheck=data.get('ios_auto') is not False,preview=data.get('ios_rc') is True,
                 watchProduct=data.get('ios_model','') if supported_product(data.get('ios_model')) else '',
                 theme=theme if theme in ('light','dark','system') else 'system',
-                compact=data.get('compact_rows') is True,conserve=data.get('memory_saver') is not False,animations=data.get('motion_enabled') is not False,
+                compact=data.get('compact_rows') is True,conserve=data.get('memory_saver') is True,animations=data.get('motion_enabled') is not False,
                 favorites=[x for x in saved if type(x) is str and 0<len(x)<=160 and x.isprintable()][:2000] if type(saved) is list else [])
 
 def save_options(args):
@@ -59,7 +59,7 @@ def save_options(args):
     require(theme in ('light','dark','system') and type(starred) is list and len(starred)<=2000 and
             all(isinstance(s,str) and 0<len(s)<=160 and s.isprintable() for s in starred),'Настройки не сохранены.')
     old.update(theme=theme,settings_schema=2,compact_rows=args.get('compact') is True,
-               motion_enabled=args.get('animations') is not False,memory_saver=args.get('conserve') is not False,
+               motion_enabled=args.get('animations') is not False,memory_saver=args.get('conserve',old.get('memory_saver')) is True,
                ios_auto=args.get('autoCheck') is not False,ios_rc=args.get('preview') is True,
                ios_model=args.get('watchProduct','') if supported_product(args.get('watchProduct')) else '',
                starred_profiles=sorted(set(starred)))
