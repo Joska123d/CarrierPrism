@@ -8,15 +8,15 @@ import win32gui,win32con,win32process,psutil,ctypes
 
 def unpack(source,folder):
     folder.mkdir(exist_ok=False,parents=True)
-    file=folder/'CarrierSelector.exe'
+    file=folder/'CarrierPrism.exe'
     if source.suffix.lower()=='.zip':
         with zipfile.ZipFile(source) as payload:
             assert not payload.testzip()
             entries=[key for key in payload.namelist() if not key.endswith('/')]
-            assert {k.split('/')[0] for k in entries}=={'CarrierSelector.exe','Data','README.txt'}
+            assert {k.split('/')[0] for k in entries}=={'CarrierPrism.exe','Data','README.txt'}
             assert len(entries)==163 and len(entries)==len(set(k.lower() for k in entries))
             for key in entries:
-                assert key in ('CarrierSelector.exe','README.txt') or key.startswith('Data/Profiles/')
+                assert key in ('CarrierPrism.exe','README.txt') or key.startswith('Data/Profiles/')
                 assert (folder/key).resolve().is_relative_to(folder) and ':' not in key and '\\' not in key
             payload.extractall(folder)
     else:
@@ -47,7 +47,7 @@ def window(folder,exe,home,wd,early):
         until=time.monotonic()+42
         while time.monotonic()<until:
             assert p.poll() is None,('exited',p.returncode)
-            hs=[h for h in windows(p.pid) if win32gui.GetWindowText(h)=='CarrierSelector'
+            hs=[h for h in windows(p.pid) if win32gui.GetWindowText(h)=='CarrierPrism'
                 and win32gui.GetClassName(h).startswith('HwndWrapper')]
             if hs:
                 h=hs[0]
@@ -69,7 +69,7 @@ def window(folder,exe,home,wd,early):
             modules=[Path(item.path) for member in group for item in member.memory_maps()
                      if Path(item.path).suffix.lower() in ('.pyd','.dll','.exe','.zip')]
             names={f.name.casefold() for f in modules}
-            essential={'python315.dll','carrierselector.dll','system.private.corelib.dll',
+            essential={'python315.dll','carrierprism.dll','system.private.corelib.dll',
                        'directwriteforwarder.dll','presentationframework.dll'}
             assert essential.issubset(names) and not {'python314.dll','_tkinter.pyd'}&names,essential-names
             for file in modules:
@@ -104,7 +104,7 @@ def selftest(path,home,cwd,good=True):
         return
     assert check.returncode==0
     data=json.loads(check.stdout)
-    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.4.2'
+    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.5.0'
     assert data['python']=='3.15.3' and data['transport']=='11.77.0' and data['cryptography']=='51.0.1'
     return data
 
@@ -115,11 +115,11 @@ def child(path):
     exe=unpack(Path(args['src']),base)
     work=path/'Другая текущая папка';work.mkdir()
     home=path/'Другой пользователь'
-    expected={'CarrierSelector.exe','Data'}|({'README.txt'} if (base/'README.txt').is_file() else set())
+    expected={'CarrierPrism.exe','Data'}|({'README.txt'} if (base/'README.txt').is_file() else set())
     data=selftest(exe,home,work)
     assert not list(work.iterdir())
     assert {p.name for p in base.iterdir()}==expected
-    assert not (home/'CarrierSelector').exists()
+    assert not any((home/name).exists() for name in ('CarrierSelector','CarrierPrism'))
     assert len([p for p in (base/'Data/Profiles').rglob('*') if p.is_file()])==161
     assert selftest(exe,home,work)==data
     print('standalone runtime, no local Python or .NET dependency')
@@ -162,7 +162,7 @@ def child(path):
     for early in (False,True,False):
         starts.append(window(path,moved,home,work,early))
         print('GUI',starts[-1])
-    assert not (home/'CarrierSelector').exists() and not list(work.iterdir())
+    assert not any((home/name).exists() for name in ('CarrierSelector','CarrierPrism')) and not list(work.iterdir())
     assert {p.name for p in other.iterdir()}==expected
     # NTFS junctions require no privilege changes. No files outside the fixture are used.
     rabbit=path/'outside';rabbit.mkdir()

@@ -18,13 +18,13 @@ def isolate(home,online=False):
 class Client:
     def __init__(self,home,online=False,exe=None):
         self.home=home.resolve()
-        self.exe=(exe or ROOT/'tmp/modern/CarrierSelector.exe').resolve()
+        self.exe=(exe or ROOT/'tmp/modern/CarrierPrism.exe').resolve()
         assert self.exe.is_relative_to(ROOT/'tmp') or self.exe.is_relative_to(ROOT/'artifacts')
-        if exe and not (self.exe.parent/'CarrierSelector.dll').exists():
+        if exe and not (self.exe.parent/'CarrierPrism.dll').exists():
             import shutil
             assert self.home.is_relative_to(ROOT/'tmp')
             self.home.mkdir(exist_ok=True,parents=True)
-            dest=self.home/'CarrierSelector.exe'
+            dest=self.home/self.exe.name
             if not dest.exists():shutil.copyfile(self.exe,dest)
             assert sha(self.exe)==sha(dest)
             self.exe=dest

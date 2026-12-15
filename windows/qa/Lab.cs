@@ -221,6 +221,46 @@ internal sealed partial class ShellWindow
             return;
         }
         if(mode=="actualdesktop"){await DesktopChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="actualcompat")
+        {
+            Lab.Require(Title=="CarrierPrism"&&models.Length==65&&filesOnly,"CarrierPrism, offline, 65 targets");
+            Lab.Require(PublicBounds([new IosChoice("RC","27.5","x","rc"),new IosChoice("Beta","28.2","test","beta"),
+                new IosChoice("Local","27.8","user","local"),new IosChoice("Bad","-","a","stable"),
+                new IosChoice("Missing build","27.3","","public"),new IosChoice("Old","17.0","k","release")])==(null,null),
+                "reject beta, RC, local, malformed, missing build and pre-18 records");
+            var unsorted=PublicBounds([new IosChoice("new","27.10","B","stable"),new IosChoice("old","27.2","A","public"),
+                new IosChoice("invalid","31.3 RC","C","release"),new IosChoice("local","19.1","X","local")]);
+            Lab.Require(unsorted.First?.Builds=="A"&&unsorted.Last?.Builds=="B","numeric ordering, local channel excluded");
+            Navigate(Section.About);await Pause(190);
+            await Shot("about");
+            var original=SelectedTarget;
+            var savedWatch=WatchModel;
+            var savedBuilds=pickedBuilds.ToArray();
+            Compatibility();await Pause(210);
+            var choice=Descendant<ComboBox>(sheet)!;
+            Lab.Require(choice!=null&&choice.Items.Count==65&&choice.IsEnabled,"picker populated");
+            foreach(var m in models)
+            {
+                choice!.SelectedItem=m;
+                var (first,last)=PublicBounds(releases[m.Product]);
+                Lab.Require(ReferenceEquals(choice.SelectedItem,m)&&first!=null&&last!=null,"stable range "+m.Product);
+                if(m.Product is "iPad17,2" or "iPad17,4")
+                    Lab.Require(first!.Version=="26.0.1"&&first.Builds.Contains("23A8464")&&first.Builds.Contains("23A8466"),"both iPad builds");
+                if(m.Product=="iPhone18,1")
+                {
+                    Lab.Require(first!.Version=="26.0"&&first.Builds=="23A341, 23A345"&&last!.Builds=="24C69","iPhone 17 Pro both 26.0 builds, latest excluding RC");
+                    await Shot("support-phone");
+                }
+            }
+            choice!.SelectedItem=models.First(m=>m.Product=="iPad7,12");
+            Theme("dark");Resize(970,700);
+            await Shot("support-ipad");
+            Resize(765,564);await Shot("support-small");
+            sheet.Dismiss();await Pause(245);
+            Lab.Require(!sheet.Active&&SelectedTarget==original&&WatchModel==savedWatch&&savedBuilds.SequenceEqual(pickedBuilds),
+                "inspect without changing the model, selected firmware or saved builds");
+            return;
+        }
         if(mode=="pickerlayout"){await PickerLayoutTests(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="actions"){await ActionLayoutTests(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="versionpicker"){await PickerTests(fake,Pause,Shot,Theme,Resize);return;}

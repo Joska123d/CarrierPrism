@@ -3,7 +3,7 @@ from client import *
 import uuid,shutil
 import win32service as svc,win32con as wc,win32process as process,win32event as evt
 def run(args,cwd,env,seconds=300):
-    name="CarrierSelector_Lab_"+uuid.uuid4().hex
+    name="CarrierPrism_Lab_"+uuid.uuid4().hex
     rights=wc.DESKTOP_READOBJECTS|wc.DESKTOP_WRITEOBJECTS|wc.DESKTOP_CREATEWINDOW|wc.DESKTOP_CREATEMENU|wc.DESKTOP_ENUMERATE
     desk=svc.CreateDesktop(name,0,rights,None)
     try:
@@ -36,7 +36,7 @@ def main(tag,mode='screens'):
             env['LAB_PYTHON']=sys.executable
             env['LAB_DIR']=str(ROOT)
             env['LAB_PATH']=os.environ['PATH']
-        if mode in ('actualdesktop','actualfirstlaunch','actualclean','actualcleanweb','actualreleaseweb','actualreleaseoffline'):
+        if mode in ('actualcompat','actualdesktop','actualfirstlaunch','actualclean','actualcleanweb','actualreleaseweb','actualreleaseoffline'):
             assert not (folder/'home/Data').exists()
             if mode in ('actualcleanweb','actualreleaseweb'):env.pop('CARRIER_CDN_OFFLINE',None)
         elif mode=='actualtablet':
@@ -68,7 +68,7 @@ def main(tag,mode='screens'):
             if mode in ('actualtransfer','actualqueue','actualstop'):env.pop('CARRIER_CDN_OFFLINE',None)
         lab=os.environ.get('CS_LAB','modern')
         assert re.fullmatch('[a-z0-9_]+',lab)
-        cmd=[ROOT/'tmp'/lab/'CarrierSelector.exe','--lab',folder]
+        cmd=[ROOT/'tmp'/lab/'CarrierPrism.exe','--lab',folder]
     if mode=='motiongpu' and os.environ.get('CS_QA_VISIBLE')=='1':
         # An occluded desktop may advance directly to the final WPF keyframe.
         # This is opt-in and limited to the lab window with the demo adapter.

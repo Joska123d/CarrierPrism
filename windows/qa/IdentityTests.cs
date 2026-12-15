@@ -52,7 +52,7 @@ internal sealed partial class ShellWindow
         Navigate(Section.Recovery);await wait(70);
         Lab.Require((recoverIcon.Child as Vector)?.Symbol=="phoneOK","connected heading");
         fake.found=false;await Detect();await wait(125);
-        Lab.Require((recoverIcon.Child as Vector)?.Symbol=="phoneCable"&&recoverHeading.Text=="Подключите iPhone","USB prompt");
+        Lab.Require((recoverIcon.Child as Vector)?.Symbol=="phoneCable"&&recoverHeading.Text=="Подключите iPhone или iPad","USB prompt for iPhone or iPad");
         await shot("narrow-restore",1.25);
         resize(1348,844);await wait(210);await shot("connect",1);
     }
