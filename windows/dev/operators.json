@@ -1,0 +1,80 @@
+{
+  "t2.png": {
+    "operator": "t2",
+    "source": "https://play.google.com/store/apps/details?id=ru.tele2.mytele2",
+    "asset": "https://play-lh.googleusercontent.com/SnirXi57V6x8cIUS5lo4FPxsy60si7D17mx1Bg_NAzF2b5XH20Y1JxKVlV-Vlvewsg5-UZXsM6WRoDYccdpyXrU=s0-br30",
+    "sha256": "1edeba41b503c34bb612999495ea69138b73d0beb9d1f88fed1894eb48ccb082"
+  },
+  "mega.png": {
+    "operator": "МегаФон",
+    "source": "https://moscow.megafon.ru/",
+    "asset": "https://moscow.megafon.ru/public/favicons/apple-touch-icon-180x180.png",
+    "sha256": "e632e419e5051193b321d0a2d935c3c69707664e792eb3ff9c346f698ac20cf5"
+  },
+  "mts.png": {
+    "operator": "МТС Россия",
+    "source": "https://moskva.mts.ru/",
+    "asset": "https://static.mts.ru/mts_rf/images/favicon-eco/apple-touch-icon.png",
+    "sha256": "ddf7a9e9c6f4c6240363c5ddcdc2094d0bb65dbf1707c0da3f40ba9de6e052ca"
+  },
+  "yota.png": {
+    "operator": "Yota",
+    "source": "https://www.yota.ru/",
+    "asset": "https://static.yota.ru/webapps/yota-wd-theme/images/icon/apple-touch-icon-180x180.png",
+    "sha256": "2dce0f2e45ea75dab642dac3b913d8d53fb9858d7ea4d2d42f39f406feed99b2"
+  },
+  "beeline.png": {
+    "operator": "билайн",
+    "source": "https://moskva.beeline.ru/",
+    "asset": "https://moskva.beeline.ru/apple-touch-icon.png",
+    "sha256": "b9be532818ebc052af8d3d49138a5d591544687337b180fb46e177ef519156b1"
+  },
+  "sber.png": {
+    "operator": "СберМобайл",
+    "source": "https://sbermobile.ru/",
+    "asset": "https://sbermobile.ru/favicons/apple-icon-180x180.png",
+    "sha256": "8c1f24ce262d7b3a6780989f6b937c50c7ebb2e50c8e93c2ae0747622ef3bbbb"
+  },
+  "rt.png": {
+    "operator": "Ростелеком",
+    "source": "https://msk.rt.ru/",
+    "asset": "https://msk.rt.ru/themes/rt_ru/icons/apple-touch-icon.png",
+    "sha256": "e5c492fd4664ce084ab7b2f334bda76a8e8cbcc5b3eda8136b315f64e6e24819"
+  },
+  "tm.png": {
+    "operator": "Т-Мобайл",
+    "source": "https://www.rustore.ru/catalog/app/ru.tinkoff.mvno",
+    "asset": "https://static.rustore.ru/apk/365503/content/ICON/d04ef414-dd77-46b3-9ecd-ba7887f4ff58.png",
+    "sha256": "72a67f03bef25f6ee71f32dd93f27ac74ad71ddbf143317ea68ca3ec958f7ada"
+  },
+  "vtb.png": {
+    "operator": "ВТБ Мобайл",
+    "source": "https://www.rustore.ru/catalog/app/ru.vtbmobile.app",
+    "asset": "https://static.rustore.ru/apk/2155711/content/ICON/57380828-74cc-44c5-a67c-4fed7c6be48a.png",
+    "sha256": "25e3a6113edb027411695853e27a0f3d5fe11ff26083fe57d2bde3e81d219db6"
+  },
+  "gpb.png": {
+    "operator": "Газпромбанк Мобайл",
+    "source": "https://www.rustore.ru/catalog/app/ru.gpbmobile.lk",
+    "asset": "https://static.rustore.ru/2025/12/17/4a/apk/2552255/content/ICON/10753731-0def-4322-a762-f176fea730f5.png",
+    "sha256": "5571bd3a7e90c964e02f5730982e945ea2f796aa30fa830f9d56d44a7f260ec7"
+  },
+  "mtsby.jpg": {
+    "operator": "МТС Беларусь",
+    "source": "https://apps.apple.com/by/app/id979883510",
+    "asset": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/79/d0/27/79d027be-eb97-bf61-7137-3f52f70a0263/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "sha256": "69587188832336d8f6ce02acffc6d8d348501cab3c8e4c6a24e26859ecf8aec0"
+  },
+  "a1.jpg": {
+    "operator": "A1 Беларусь",
+    "source": "https://apps.apple.com/by/app/id1475227960",
+    "asset": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/63/ce/94/63ce94a7-639d-00bb-80c8-39ab54bac784/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
+    "sha256": "75898f04e6cfafd2aefd18e2ca2bb38c079806650eb9777d7b1c3e4dd5a208a8"
+  },
+  "life.jpg": {
+    "operator": "Life Беларусь",
+    "source": "https://apps.apple.com/by/app/id1544245184",
+    "asset": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/c7/81/3e/c7813e06-1d7f-fb03-93d8-d5151f80a7df/AppIcon-0-0-1x_U007epad-0-11-0-sRGB-85-220.png/512x512bb.jpg",
+    "sha256": "67f7f0b60bd3791c379b1f1664f56278c4d23c5ac2470498293d9ac348cc436a"
+  }
+}

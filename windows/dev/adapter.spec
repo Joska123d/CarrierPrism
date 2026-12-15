@@ -1,0 +1,28 @@
+# CPython 3.15 x64. Generate the data and module inventory, no executable bootloader.
+import sys, os, json
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files,copy_metadata,collect_submodules
+root=Path(SPECPATH).parent.resolve()
+aux=[]
+for name in ('pymobiledevice3','cryptography','pyhpke','lzfse','libfsapfs-python'):
+    aux+=copy_metadata(name)
+# Keep service data files, exclude the standalone IPython CLI and unused editors.
+aux+=collect_data_files('pymobiledevice3',excludes=['**/*.py','**/*.pyi','**/__pycache__/**'])
+hidden=['pyfsapfs','lzfse','carrier_cdn.integration','carrier_cdn.ota','carrier_cdn.ota_archive',
+        'carrier_cdn.apple_feed','pymobiledevice3.lockdown','pymobiledevice3.usbmux',
+        'pymobiledevice3.services.installation_proxy','pymobiledevice3.services.os_trace',
+        'pymobiledevice3.services.diagnostics','pymobiledevice3.exceptions','pyhpke',
+        'tools.read_phone_carrier_state','tools.install_prepared_pair','carrier_app','cs_service',
+        'cs_packages','cs_verification','cs_releases','cs_status','cs_operations','gui_backend','gui_polish','device_art',
+        'cryptography.hazmat.primitives.asymmetric.ec','cryptography.hazmat.primitives.asymmetric.utils']
+sys.setrecursionlimit(5500)
+a=Analysis([str(root/'engine/adapter_start.py')],pathex=[str(root/'engine'),str(root/'engine/lib')],
+           binaries=[],datas=aux,hiddenimports=hidden,
+           hookspath=[],hooksconfig={},runtime_hooks=[],
+           excludes=['tkinter','_tkinter','IPython','jedi','pytest','notebook','idlelib','test','turtledemo',
+                     'pymobiledevice3.cli','pymobiledevice3.__main__','pymobiledevice3.tunneld','av'],
+           noarchive=False,optimize=0)
+from PyInstaller.config import CONF
+where=Path(CONF['workpath'])
+(where/'analysis.json').write_text(json.dumps({k:getattr(a,k)for k in ('pure','binaries','datas','scripts')},ensure_ascii=False,indent=1),'utf-8')
+print('Inventory',len(a.pure),len(a.binaries),len(a.datas))
