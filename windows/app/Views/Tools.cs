@@ -159,11 +159,11 @@ internal sealed partial class ShellWindow
         var header=Cols(0,-1,0);
         header.Put(Brand(66).Pad(0,0,19));
         header.Put(Stack(Text("CarrierSelector",25,"Ink",true),Text("Windows 10 / 11 x64   ·   Portable",14,"Muted",false,true).Pad(0,5)),1);
-        header.Put(Pill("8.4.0","AccentInk","Tint").Pad(11),2);
+        header.Put(Pill("8.4.1","AccentInk","Tint").Pad(11),2);
         stack.Put(Card(header,24));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));
-        info.Put(Body("Независимая сборка на основе CarrierSelector 7.0.0. Гид для 13 операторов, сравнение профилей и загрузка отдельных пакетов для iPhone.",14,"Secondary").Pad(0,11));
+        info.Put(Body("Независимая сборка с исправлением из CarrierSelector 7.0.1. Экспериментальная поддержка iPad с сотовой связью, гид для 13 операторов и выборочная загрузка пакетов.",14,"Secondary").Pad(0,11));
         info.Put(Body("Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18. Каталоги и проверка совместимости разделены по устройствам. Запись и возврат на физических iPad не проверялись.",14,"Secondary").Pad(0,8));
         info.Put(Body($"Оформление {WindowsDesktop.Current.FrameName}   ·   Сборка ОС {WindowsDesktop.Current.Build}   ·   Системный масштаб",13,"Muted").Pad(0,11));
         info.Put(Body("C# 15  ·  .NET 11.0.1  ·  Python 3.15.3  ·  pymobiledevice3 11.77.0").Pad(0,8));
