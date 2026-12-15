@@ -5,6 +5,8 @@ namespace CarrierSelector;
 
 public sealed record PhoneModel(string Product,string Hardware,string Name)
 {
+    [JsonIgnore] public bool Tablet=>Product.StartsWith("iPad",StringComparison.Ordinal);
+    [JsonIgnore] public string SystemName=>Tablet?"iPadOS":"iOS";
     // ProductType, not the position in the menu or the current UI language,
     // distinguishes these two restore targets. Keep the actual board intact.
     [JsonIgnore] public string Region=>Product switch
@@ -20,12 +22,14 @@ public sealed record PhoneModel(string Product,string Hardware,string Name)
         _=>""
     };
     [JsonIgnore] public string Label {get;set;}=Name;
-    [JsonIgnore] public string Help=>Numbers==""?Label:
+    [JsonIgnore] public string Help=>Tablet?Label+" · Wi-Fi + Cellular\n"+Product+" · "+Hardware+"\nТолько модели с сотовым модулем.":Numbers==""?Label:
         Label+"\n"+Numbers+"\nСверьте номер модели в «Настройки → Основные → Об этом устройстве».";
     public override string ToString()=>Label;
 }
 public sealed record Firmware(string Product, string Hardware, string Version, string Build)
 {
+    [JsonIgnore] public bool Tablet=>Product.StartsWith("iPad",StringComparison.Ordinal);
+    [JsonIgnore] public string SystemName=>Tablet?"iPadOS":"iOS";
     [JsonIgnore] public string FirmwareLabel => $"{Version} ({Build})";
     public bool Same(Firmware? other)=>other is not null && Product==other.Product && Version==other.Version
         && Build==other.Build && StringComparer.OrdinalIgnoreCase.Equals(Hardware,other.Hardware);
