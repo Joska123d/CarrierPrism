@@ -95,8 +95,8 @@ def _cdn_integration():
 
 
 PROFILE_PAGE = 15
-UPSTREAM_VERSION = "7.0.0"
-APP_VERSION = "8.4.0"
+UPSTREAM_VERSION = "7.0.1"
+APP_VERSION = "8.4.1"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -1779,10 +1779,16 @@ def load_baseline(state: dict[str, object]) -> dict[str, object] | None:
     except (OSError,ValueError,RecursionError) as exc:
         raise BuildError("файл исходной привязки повреждён или недоступен. "
                          "Сохранённые данные оставлены без изменений") from exc
+    # Only an absent receipt represents a clean start. A damaged or
+    # mismatched receipt must never be replaced with a donor by UPDATE.
     if data.get("selector_sha256") != selector_digest(state):
-        return None
+        raise BuildError("сохранённая исходная привязка относится к другой SIM. "
+                         "Сохранённые данные оставлены без изменений")
     original = data.get("original")
-    return original if valid_original_identity(original) else None
+    if not valid_original_identity(original):
+        raise BuildError("в сохранённой привязке нет корректного исходного профиля. "
+                         "Сохранённые данные оставлены без изменений")
+    return original
 
 
 def _identity(value: dict[str, object]) -> dict[str, object]:
@@ -4381,6 +4387,20 @@ def _observed_return(line: dict[str, object] | None, item: dict[str, object]) ->
         return False
     if _is_active(line, original, exact=True):
         return True
+    # A fresh baseline can have been raised to the built-in version of
+    # this iOS. The phone may already show the exact older recovery after
+    # RESET. Accept that identity only for the preflighted rollback, never
+    # an ordinary reset. The caller separately requires deletion evidence,
+    # an observed reboot, and a fresh check of the signed recovery.
+    target = item.get("rollback_target")
+    if (saved is not None and valid_original_identity(target) and valid_original_identity(line)
+            and all(line.get(k) and line[k] == item["state"].get(k) for k in ("mcc", "mnc"))
+            and _is_active(before, original, exact=True)
+            and target["bundle_identifier"] == original["bundle_identifier"]
+            and _version_key(target["bundle_version"]) > _version_key("0")
+            and _version_key(target["bundle_version"]) < _version_key(original["bundle_version"])
+            and _identity(line) == target):
+        return True
     # Rollback revalidates the signed recovery file twice. Seeing an update of
     # the original carrier counts only after an identifier switch, with this
     # exact saved reference and the same SIM, operator and device. An ordinary
@@ -4622,6 +4642,8 @@ async def execute_reset(items: list[dict[str, object]]) -> int:
             problems += 1
             print(f"  {label} · сейчас {now}. Не удалось подтвердить штатный профиль для этой SIM.")
             print("    Сверьте оператора в настройках iPhone. История сохранена, автоматической повторной отправки не будет.")
+        elif removed and item.get("rollback_target") and _identity(line) == item["rollback_target"]:
+            print(f"  {label} · удаление привязки подтверждено. На SIM уже видна версия для отката {now}.")
         elif removed and not item.get("expected"):
             print(f"  {label}: журнал iPhone сообщил об удалении привязки; "
                   f"по USB виден профиль исходного оператора {now}. Штатный профиль не определён.")

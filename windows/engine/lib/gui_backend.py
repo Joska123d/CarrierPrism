@@ -1,4 +1,4 @@
-"""Structured GUI adapter for the CarrierSelector 7.0.0 engine.
+"""Structured GUI adapter for the CarrierSelector 7.0.1 engine.
 Only one worker may use an Engine. No CLI output parsing for profile selection.
 """
 from __future__ import annotations
@@ -617,8 +617,8 @@ class Engine:
                         report(line, 'blocked', f'найден только старый пакет {cversion}'); continue
                     if c.version_tuple(cversion) == c.version_tuple(version):
                         report(line, 'unchanged', f'{name} {version}: номер версии актуален'); continue
-                    if c.load_baseline(line) is None:
-                        report(line, 'blocked', 'нет исходного baseline; откат невозможен'); continue
+                    # A clean installation is eligible. Read only on preview.
+                    needs_original = c.load_baseline(line) is None
                     line_with_device = dict(line, product=overview['product'], hardware=overview['hardware'],
                                             version=overview['version'], build=overview['build'])
                     verified = []
@@ -649,6 +649,10 @@ class Engine:
                         changes += ['Предупреждение: ' + text for text in comparison.get('blockers', [])]
                     except Exception as exc:
                         changes = ['Не удалось сравнить функциональные настройки: ' + c.explain_error(exc)]
+                    if needs_original:
+                        changes.insert(0, 'Для этой SIM ещё нет записи об исходном профиле. '
+                                       'После подтверждения программа сохранит данные для возврата до записи на iPhone. '
+                                       'Текущий профиль может отличаться от заводского.')
                     candidate = dict(candidate, package_digest=candidate_digest, source_digest=current_digest)
                     updates.append({'slot': line.get('slot'), 'line': line, 'profile': candidate,
                                     'current': current, 'candidate': cdir, 'current_digest': current_digest,
@@ -717,6 +721,28 @@ class Engine:
                     raise c.BuildError('Существует незавершённая точка восстановления; обновление не начато')
                 chosen.append(current_line)
                 selected[slot] = profile
+            # A fresh state may have no saved original profile for this SIM.
+            # The current bundle is preserved as pending recovery below, so
+            # record the active profile as the original baseline now; an
+            # existing baseline is never replaced.
+            for line in chosen:
+                if c.load_baseline(line) is not None:
+                    continue
+                record = dict(line, product=now['product'], hardware=now['hardware'],
+                              version=now['version'], build=now['build'])
+                if now.get('udid'):
+                    record['udid'] = now['udid']
+                try:
+                    saved = c.remember_baseline(record, allow_current=True,
+                                                allow_legacy_prompt=False)
+                except Exception as exc:
+                    raise c.BuildError(
+                        f"{c.slot_label(line.get('slot'))}: не удалось сохранить исходный профиль: "
+                        f"{c.explain_error(exc)}; обновление не начато")
+                if saved is None:
+                    raise c.BuildError(
+                        f"{c.slot_label(line.get('slot'))}: не удалось сохранить исходный профиль; "
+                        "обновление не начато")
             # Every selected donor is explicit and already verified. Do not
             # re-resolve the historical native baseline from today's catalog.
             built = c.build_plan([], chosen, selected, allow_legacy_prompt=False,
@@ -970,6 +996,7 @@ class Engine:
             current_slots = slot_map(c, now)
             chosen = []
             reset_chosen = []
+            verified_targets = {}
             seen = set()
             for item in plan['updates']:
                 slot = item.get('slot')
@@ -1021,6 +1048,13 @@ class Engine:
                         raise c.BuildError(f"{c.slot_label(slot)}: подтверждение предыдущего RESET изменилось; восстановление не начато")
                 else:
                     reset_chosen.append(line)
+                    # Only a committed, signed recovery from this device can
+                    # identify an exact return when iOS has no SIM mapping.
+                    if pending is None and c.recovery_owner(recovery)[0] == 'valid':
+                        verified_targets[c.selector_digest(line)] = {
+                            'bundle_identifier': str(recovery['identifier']),
+                            'bundle_version': str(recovery['version']),
+                        }
                 chosen.append(line)
             # The normal RESET builder resolves and verifies a signed donor
             # for the current firmware; it does not install the old baseline.
@@ -1033,6 +1067,9 @@ class Engine:
                         original = c.load_baseline(reset['state'])
                         if original:
                             reset['rollback_original'] = dict(original)
+                            target = verified_targets.get(c.selector_digest(reset['state']))
+                            if target:
+                                reset['rollback_target'] = target
                 reset_code = asyncio.run(c.execute_reset(reset_items))
                 if reset_code != 0:
                     return reset_code

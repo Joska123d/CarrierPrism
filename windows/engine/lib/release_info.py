@@ -1,5 +1,5 @@
 """Shared release identity; the core protocol version remains independent."""
-APP_VERSION = "7.0.0"
+APP_VERSION = "7.0.1"
 GUI_VERSION_LABEL = APP_VERSION
 WINDOW_TITLE = f"CarrierSelector {APP_VERSION}"
 
