@@ -96,11 +96,11 @@ async def read_states() -> dict[str, object]:
     usb = [device for device in devices if device.connection_type == "USB"]
     if not usb:
         raise RuntimeError(
-            "iPhone не найден по USB: подключите кабель, разблокируйте iPhone "
+            "Не найдено устройство USB. Подключите кабель, разблокируйте iPhone или iPad "
             "и подтвердите «Доверять этому компьютеру»"
         )
     if len(usb) > 1:
-        raise RuntimeError("подключено несколько iPhone по USB; оставьте один")
+        raise RuntimeError("Подключено несколько устройств по USB. Оставьте одно.")
     device = await asyncio.wait_for(
         create_using_usbmux(
             serial=usb[0].serial,
@@ -163,6 +163,10 @@ async def read_states() -> dict[str, object]:
         lines = []
         for index, row in enumerate(rows):
             slot = str(row.get("Slot", ""))
+            # A single active line on Cellular iPads may have no Slot key.
+            # Do not infer identity or map any multi-line response by position.
+            if not slot and len(rows) == 1 and common["product"].startswith("iPad"):
+                slot = "kOne"
             # Dual-SIM lockdown responses sometimes omit identifiers from the
             # CarrierBundleInfoArray row but still expose per-slot root keys:
             # unsuffixed ("root") and "2"-suffixed.  For old responses without

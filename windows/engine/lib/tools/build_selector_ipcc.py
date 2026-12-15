@@ -160,6 +160,9 @@ def signature_group(name: str) -> str | None:
         "device+carrier.plist", "supported_devices.plist",
         "profile.mobileconfig", "ERI.plist", "carrier.ims", "carrier.dmu",
         "hexvalues.plist", "tree.xml", "carrier.prl", "bundle.metadata",
+        # KDDI and Verizon on iPad. Both the unmodified bytes and filename
+        # are covered by Apple's common P-384 signature.
+        "A002_certificate.crt", "carrier_ota.pri",
     }
     if path.name in signed_common:
         return "common"
