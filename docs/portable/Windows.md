@@ -2,6 +2,21 @@
 
 [Скачать для x64](https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.2/CarrierSelector-8.4.2-Portable-Windows-x64.zip) · [На главную](../../README.md) · [Проверки](VERIFICATION.md) · [Совместимость iPad](iPad.md)
 
+## Минимальные требования
+
+Сборка рассчитана на **x64**. Для проверки нажмите **Win + R**, введите `winver` и нажмите **Enter**. Сравните с таблицей число до точки в строке «Сборка ОС».
+
+| Система | Версия и сборка |
+|---|---|
+| **Windows 10** | Обычные редакции — **22H2** (19045). Для Enterprise LTSC 2021 ориентир — **21H2** (19044) |
+| **Windows 11** | С **21H2** (22000) включается оформление Windows 11. Для домашнего ПК рекомендуем **25H2** (26200) или новее |
+| **iPhone** | **iOS 18.0** и новее. В каталоге есть серия iPhone 12, включая 12 mini, более новые серии и iPhone SE 3-го поколения |
+| **iPad Wi-Fi + Cellular** | **iPadOS 18.0** и новее. От iPad 7, mini 5, Air 3, Pro 11″ 1-го поколения, Pro 12,9″ 3-го поколения и Pro 13″ с M4. Поддержка экспериментальная |
+
+Для 32-разрядной Windows эта сборка не подходит. Программа не блокирует запуск по номеру сборки Windows 10. Режимы 19044 и 19045 проверяли на Windows 11. Запуск и подключение по USB на отдельном ПК с Windows 10 ещё не проверяли.
+
+[Первые версии ОС для каждой модели](Compatibility.md) · [Обслуживание Windows 10](https://learn.microsoft.com/ru-ru/windows/release-health/release-information) · [Обслуживание Windows 11](https://learn.microsoft.com/ru-ru/windows/release-health/windows11-release-information)
+
 ## Можно начать без телефона
 
 1. Распакуйте **весь** ZIP в отдельную папку, где можно создавать файлы. Откройте **CarrierSelector.exe**. Программа хранит данные в соседней папке **Data**.
@@ -30,7 +45,7 @@
 
 Режим выбирается автоматически. Откройте **О программе**, чтобы увидеть режим и номер сборки Windows. В **Настройках** можно отключить анимацию или выбрать более компактные строки.
 
-Для Windows 10 ориентиром служат обновлённые версии 21H2 LTSC (19044) и 22H2 (19045). Формальная поддержка системы со стороны Microsoft зависит от редакции и программы обслуживания. [Матрица поддержки .NET](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md) и [требования Python](https://docs.python.org/3.15/using/windows.html). Ветка интерфейса Windows 10 проверена на хосте Windows 11. Отдельного испытания на ПК с Windows 10 пока нет. Для 32-разрядной Windows эта сборка не подходит.
+В комплект уже входят .NET 11 и Python 3.15. Срок поддержки этих компонентов зависит от редакции и обновлений Windows. [Поддерживаемые системы для .NET 11](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md) · [Требования Python](https://docs.python.org/3.15/using/windows.html)
 
 ## Если iPhone или iPad не определяется
 
