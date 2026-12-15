@@ -13,8 +13,8 @@ internal static class Startup
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void ShowError(string reason)=>MessageBox.Show(
-        "Не удалось открыть CarrierSelector. Проверьте комплектность папки приложения. Код "+reason,
-        "CarrierSelector",MessageBoxButton.OK,MessageBoxImage.Error);
+        "Не удалось открыть CarrierPrism. Проверьте комплектность папки приложения. Код "+reason,
+        "CarrierPrism",MessageBoxButton.OK,MessageBoxImage.Error);
     internal static Preferences InitialAppearance()
     {
         var p=new Preferences();
