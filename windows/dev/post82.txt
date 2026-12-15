@@ -6,6 +6,13 @@ Windows 10 и 11 x64 · 15.12.2026 · независимая сборка
 [b][url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.2/CarrierSelector-8.4.2-Portable-Windows-x64.zip]Скачать Portable · {{MB}} МБ[/url][/b]   ·   [url=https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.2]Страница выпуска и SHA-256[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector/tree/v8.4.2/windows]Исходники[/url]
 [url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.2/CarrierSelector-8.4.2-Guide.html]Скачать сравнение для 13 операторов в HTML[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector]Форк на GitHub[/url]   ·   [url=https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1]Оригинал 7.0.1[/url]
 
+[b]Минимальные требования[/b]
+
+[b]Windows 10 x64[/b] · Ориентир — 22H2 (19045) или Enterprise LTSC 2021, версия 21H2 (19044). Режимы проверены на Windows 11.
+[b]Windows 11 x64[/b] · Оформление Windows 11 включается с 21H2 (22000). Для домашнего ПК рекомендуем 25H2 (26200) или новее.
+[b]iOS 18.0 и новее[/b] · В каталоге есть все модели серии iPhone 12, включая 12 mini, более новые серии и SE 3-го поколения.
+[b]iPadOS 18.0 и новее[/b] · Только Wi-Fi + Cellular. От iPad 7, mini 5, Air 3, Pro 11″ 1-го поколения, Pro 12,9″ 3-го поколения и Pro 13″ с M4. Поддержка экспериментальная.
+
 [b]ZIP во вложении[/b]
 CarrierSelector-8.4.2-Portable-Windows-x64.zip
 Распакуйте целиком. Внутри CarrierSelector.exe, Data и README.txt. Устанавливать .NET и Python не нужно.
