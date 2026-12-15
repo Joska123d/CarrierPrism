@@ -292,7 +292,7 @@ class Engine:
 
     def _checked_snapshot(self):
         if self.snapshot is None:
-            raise self.core.BuildError('Сначала прочитайте подключённый iPhone')
+            raise self.core.BuildError('Сначала прочитайте данные устройства')
         now = self.read()
         if firmware_identity(now) != firmware_identity(self.snapshot):
             raise self.core.BuildError('Устройство или прошивка изменились. Обновите список')
@@ -349,7 +349,7 @@ class Engine:
         self.rows = []
         self.dynamic_rows = []
         with self.core.device_operation_lock():
-            self.emit('Чтение данных iPhone и SIM…\n')
+            self.emit('Чтение данных устройства и SIM…\n')
             overview = self.read()
             self.last_read_usb_id = str(overview['udid'])
             self.core.log_overview(overview)
@@ -361,9 +361,12 @@ class Engine:
                 return self.device_view(overview, self.core.scrub(exc))
 
     def _refresh_catalog(self, overview):
-        self.emit(f"Получение каталога для iOS {overview['version']} ({overview['build']})…\n")
+        os_name = 'iPadOS' if str(overview['product']).startswith('iPad') else 'iOS'
+        self.emit(f"Получение каталога для {os_name} {overview['version']} ({overview['build']})…\n")
         profiles = self._profiles(overview)
         self.rows = self.core.offered_profiles(profiles)
+        if str(overview['product']).startswith('iPad'):
+            self.rows = [p for p in self.rows if p.get('cdn') and int(p.get('compatibility_score',0))>=300]
         # profiles_for deduplicates by identifier/version. Use the full
         # dynamic index, including hidden/incompatible rows, for cache totals.
         cdn = self.core._cdn_integration()
@@ -413,7 +416,7 @@ class Engine:
 
     def view(self):
         if self.snapshot is None:
-            raise self.core.BuildError('Нет актуальных данных iPhone')
+            raise self.core.BuildError('Нет актуальных данных устройства')
         # Clear lookups before recommendations too. A successful download
         # can turn an earlier negative result into verified settings.
         clear=getattr(getattr(self.core,'bundle_settings',None),'cache_clear',None)
@@ -438,15 +441,21 @@ class Engine:
         for slot, line in slots.items():
             if not lines[slot]['usable']:
                 continue
-            lines[slot]['native_profile'] = 'Не определён (нет данных каталога iOS)'
+            lines[slot]['native_profile'] = 'Не определён (нет данных каталога)'
             # A saved original is evidence about the previous state, not the
             # native profile of the currently installed firmware.
             try:
                 load = getattr(c, 'load_baseline', None)
                 original = load(line) if load else None
+                if str(overview['product']).startswith('iPad'):
+                    source = c.exact_profile(self.rows, original or line)
+                    if len(slots) != 1 or source is None:
+                        lines[slot].update(usable=False, status='Нет точного исходного пакета для возврата.' if len(slots)==1 else 'Нужна одна активная SIM.')
                 if original:
                     lines[slot]['baseline_profile'] = (str(original['bundle_identifier']).removeprefix('com.apple.')+' '+str(original['bundle_version']))
             except Exception as exc:
+                if str(overview['product']).startswith('iPad'):
+                    lines[slot].update(usable=False, status='Не удалось проверить исходный пакет.')
                 self.emit('Исходный профиль: '+c.scrub(exc)+'\n')
             try:
                 native = c.native_profile(self.catalog, line)
@@ -1109,6 +1118,14 @@ class Engine:
                 if key not in offered:
                     raise c.BuildError('Пакет больше не предлагается для этой модели. Обновите список')
                 selected[slot] = offered[key]
+            if str(now.get('product','')).startswith('iPad'):
+                for line in chosen:
+                    original = c.load_baseline(line) or line
+                    donor = c.exact_profile(profiles, original)
+                    if not donor:
+                        raise c.BuildError('Нет точного исходного пакета для возврата на этом iPad. Доступны просмотр и загрузка.')
+                    c.require_profile_installable(donor, line)
+                    c.require_profile_installable(selected[line['slot']], line)
             # Use original forward+rollback preparation, downgrade gate and receipt handling.
             plan = c.build_plan(profiles, chosen, selected, allow_legacy_prompt=False)
             if not plan:
@@ -1125,7 +1142,15 @@ class Engine:
             if version_gate:
                 version_gate(now)
             chosen = self._selected(now, slots)
-            plan, notes = c.build_restore_plan(self._profiles(now), chosen, allow_legacy_prompt=False)
+            profiles = self._profiles(now)
+            if str(now.get('product','')).startswith('iPad'):
+                for line in chosen:
+                    original = c.load_baseline(line)
+                    exact = c.exact_profile(profiles, original) if original else None
+                    if not exact:
+                        raise c.BuildError('В текущей сборке iPadOS нет точной версии исходного профиля. Устройство не изменено.')
+                    c.require_profile_installable(exact, line)
+            plan, notes = c.build_restore_plan(profiles, chosen, allow_legacy_prompt=False)
             for note in notes: c.print(note)
             if not plan:
                 c.print('Возврат не требуется; телефон не изменён.')
@@ -1141,6 +1166,8 @@ class Engine:
             if version_gate:
                 version_gate(now)
             selected = self._selected(now, slots)
+            if str(now.get('product','')).startswith('iPad'):
+                raise c.BuildError('На iPad доступен возврат исходного пакета. Сброс привязки не проверен.')
             items = c.build_reset_items(self.catalog, selected)
             c.print('RESET: удаление привязки выбранной SIM, а не сброс iPhone.')
             for item in items:
@@ -1168,6 +1195,9 @@ class Engine:
             products, boards=family.get('products',[]),family.get('hardwares',[])
             if len(products)==len(boards):
                 result.extend((str(p),str(b)) for p,b in zip(products,boards))
+        from carrier_cdn.tablets import TABLETS
+        existing = dict(result)
+        result.extend((key, row[0]) for key, row in TABLETS.items() if key not in existing)
         return result
 
     @staticmethod
@@ -1197,7 +1227,7 @@ class Engine:
 
     def firmware_list(self, device):
         if device not in dict(self.device_models()):
-            raise self.core.BuildError('Неизвестная модель iPhone')
+            raise self.core.BuildError('Неизвестная модель устройства')
         from carrier_cdn.discovery import Discovery
         d=Discovery()
         try: index=d.load()

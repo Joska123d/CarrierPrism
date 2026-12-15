@@ -96,7 +96,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.0"
-APP_VERSION = "8.2.0"
+APP_VERSION = "8.3.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -486,15 +486,15 @@ def _exception_is(exc: BaseException, *names: str) -> bool:
 def explain_error(exc: BaseException) -> str:
     """Turn library exceptions into an actionable Russian message."""
     if _exception_is(exc, "PasswordRequiredError", "PasscodeRequiredError"):
-        return "iPhone заблокирован. Разблокируйте его, не отключая кабель, и повторите."
+        return "Устройство заблокировано. Разблокируйте его, не отключая кабель, и повторите."
     if _exception_is(exc, "PairingDialogResponsePendingError"):
-        return ("на iPhone ждёт ответа вопрос «Доверять этому компьютеру?». "
+        return ("на экране устройства появился запрос «Доверять этому компьютеру?». "
                 "Нажмите «Доверять», введите код-пароль и повторите.")
     if _exception_is(exc, "UserDeniedPairingError"):
-        return ("на iPhone выбрано «Не доверять». Отключите и снова подключите кабель, "
+        return ("на устройстве выбрано «Не доверять». Отключите и снова подключите кабель, "
                 "затем нажмите «Доверять».")
     if _exception_is(exc, "NotPairedError", "InvalidHostIDError", "FatalPairingError", "PairingError"):
-        return ("компьютер не сопряжён с iPhone. Переподключите кабель, разблокируйте iPhone "
+        return ("компьютер не сопряжён с устройством. Переподключите кабель, разблокируйте устройство "
                 "и подтвердите «Доверять этому компьютеру».")
     if _exception_is(exc, "ConnectionFailedToUsbmuxdError"):
         if os.name == "nt":
@@ -506,7 +506,7 @@ def explain_error(exc: BaseException) -> str:
                 "sudo systemctl start usbmuxd")
     if isinstance(exc, (asyncio.TimeoutError, ConnectionTerminatedError)) or _exception_is(
             exc, "DeviceNotFoundError", "ConnectionFailedError", "MuxException"):
-        return ("iPhone не ответил вовремя. Проверьте кабель, разблокируйте iPhone "
+        return ("Устройство не ответило вовремя. Проверьте кабель, разблокируйте устройство "
                 "и повторите действие.")
     if isinstance(exc, PermissionError):
         return 'Нет доступа к файлу. Проверьте права на папку данных и закройте другие программы, которые используют этот файл.'
@@ -530,6 +530,8 @@ def _folded(values: object) -> set[str]:
 
 
 def matching_family(catalog: dict[str, object], overview: dict[str, object]) -> dict[str, object] | None:
+    if str(overview.get("product", "")).startswith("iPad"):
+        return None  # The embedded families and donors are for phones only.
     # Board names are compared without case: lockdown may report "D53GAP" for "D53gAP".
     product = str(overview.get("product", "")).casefold()
     hardware = str(overview.get("hardware", "")).casefold()
@@ -623,7 +625,7 @@ def _supported_devices(directory: Path) -> set[str]:
 def profile_compatibility(directory: Path, overview: dict[str, object] | None) -> tuple[int, str]:
     """Rank a signed bundle without treating a missing board override as rejection."""
     if not overview:
-        return 100, "плата iPhone не определена"
+        return 100, "плата устройства не определена"
     hardware = str(overview.get("hardware", ""))
     short = board_short(hardware)
     product = str(overview.get("product", ""))
@@ -735,7 +737,10 @@ def profiles_for(
         # Older than every known catalog set: keep only clearly older rows.
         release = phone_ios
     unique: dict[tuple[str, str], dict[str, object]] = {}
-    for source in _all_profile_sources(catalog, family):
+    # The static donors and recommendations were collected for iPhones.
+    # Use only an iPad-specific index on a tablet, never a phone fallback.
+    tablet = overview and str(overview.get("product", "")).startswith("iPad")
+    for source in (() if tablet else _all_profile_sources(catalog, family)):
         row = dict(source)
         source_ios = profile_source_ios(catalog, row)
         row["ios"] = source_ios
@@ -1455,8 +1460,17 @@ def _downgrade_message(state: dict[str, object], info: dict[str, object], label:
 
 
 def require_model(overview: dict[str, object]) -> None:
-    if not str(overview.get("hardware", "")).strip() or not str(overview.get("product", "")).strip():
-        raise BuildError("iPhone не сообщил модель и плату; без этого установка запрещена")
+    product = str(overview.get("product", ""))
+    if product.startswith("iPad"):
+        from carrier_cdn.tablets import TABLETS
+        if product not in TABLETS:
+            raise BuildError("Нужен поддерживаемый iPad Wi-Fi + Cellular с iPadOS 18 или новее. Модели без модема не поддерживаются.")
+        if str(overview.get("hardware", "")).casefold() != TABLETS[product][0].casefold():
+            raise BuildError("Плата не соответствует модели iPad. Подбор пакетов остановлен.")
+        if _full_ios_tuple(overview.get("version")) < (18, 0):
+            raise BuildError("Для этого iPad нужна iPadOS 18 или новее.")
+    if not str(overview.get("hardware", "")).strip() or not product.strip():
+        raise BuildError("Устройство не сообщило модель и плату. Установка недоступна.")
 
 
 def require_suitable(profile: dict[str, object], phone: dict[str, object]) -> None:
@@ -2436,19 +2450,19 @@ def valid_line(line: dict[str, object]) -> bool:
 def line_status(line: dict[str, object]) -> str:
     if line.get("conflict"):
         if line.get("conflict_reason") == "duplicate":
-            return "недоступно: iPhone сообщил одинаковые данные для двух SIM"
-        return "недоступно: iPhone сообщил противоречивые данные SIM"
+            return "недоступно, устройство сообщило одинаковые данные для двух SIM"
+        return "недоступно, устройство сообщило противоречивые данные SIM"
     missing = []
     if not str(line.get("imsi", "")).strip():
         missing.append("IMSI")
     if not str(line.get("iccid", "")).strip():
         missing.append("ICCID")
     if missing:
-        return "недоступно: iPhone не сообщил " + " и ".join(missing)
+        return "недоступно, устройство не сообщило " + " и ".join(missing)
     try:
         normalized_selector(str(line.get("imsi", "")), str(line.get("iccid", "")))
     except BuildError:
-        return "недоступно: iPhone сообщил неполные данные SIM"
+        return "недоступно, устройство сообщило неполные данные SIM"
     return "готова"
 
 
@@ -2583,6 +2597,8 @@ def recommended_rows(offered: list[dict[str, object]],
     """(row, note) for the SIM's operator; only profiles that are offered for
     this iPhone (with settings for its board)."""
     result: list[tuple[dict[str, object], str]] = []
+    if str(line.get("product", "")).startswith("iPad"):
+        return []  # Phone radio experience is not a tablet recommendation.
     for name, version, note in RECOMMENDED.get(operator_name(line) or "", ()):
         identifier = f"com.apple.{name}"
         # Only variants with this board's modem file (.der.pri): those are the
@@ -2729,6 +2745,8 @@ def breaks_beeline_incoming(profile: dict[str, object], line: dict[str, object])
 
 def profile_warnings(row: dict[str, object], line: dict[str, object]) -> list[str]:
     """Warnings for a chosen profile, reusable by the GUI preflight."""
+    if str(line.get("product", "")).startswith("iPad"):
+        return ["Поддержка iPad Cellular экспериментальная. Проверьте сотовые данные и режим модема. Голосовые услуги iPhone на планшет не переносятся."]
     warnings = []
     if (is_mts_russia(line) and str(row.get("identifier")) != "com.apple.MTS_ru"
             and not mts_wifi_calling(row, line)):
@@ -3651,7 +3669,11 @@ def build_plan(
         if original is None:
             raise BuildError(f"для {slot_label(line.get('slot'))} не удалось сохранить исходный профиль")
         rollback_profile = exact_profile(profiles, original)
-        if rollback_profile is None:
+        if str(line.get("product", "")).startswith("iPad"):
+            if rollback_profile is None:
+                raise BuildError("Нет точного исходного пакета для этой сборки iPadOS. Установка не начата.")
+            require_suitable(rollback_profile, line)
+        elif rollback_profile is None:
             rollback_profile = compatible_original_profile(profiles, original)
         if rollback_profile is None:
             name = str(original.get("bundle_identifier", "?")).removeprefix("com.apple.")
@@ -3759,6 +3781,10 @@ def ios_capabilities(version: object, *, channel: str = "stable",
 
 def require_supported_ios(overview: dict[str, object]) -> None:
     """Gate writes, not device reads or package downloads."""
+    if str(overview.get("product", "")).startswith("iPad"):
+        require_model(overview)
+        if len(overview.get("lines", [])) != 1:
+            raise BuildError("Для iPad нужна одна однозначно определённая активная SIM. Доступны просмотр и загрузка.")
     text = str(overview.get("version", "")).strip()
     channel = str(overview.get("channel", "stable"))
     try:
@@ -3789,6 +3815,15 @@ def require_profile_installable(profile: dict[str, object], phone: dict[str, obj
     # Source package build (catalog/donor) is not the target iPhone build.
     # Compatibility is decided by board, signatures and the package identity;
     # the exact target build is revalidated separately against the device.
+    if str(phone.get("product", "")).startswith("iPad"):
+        require_model(phone)
+        source = profile.get("cdn")
+        if (not isinstance(source, dict) or source.get("device") != phone["product"]
+                or not source.get("build") or source["build"] != phone.get("build")
+                or source.get("index_ios") != phone.get("version")
+                or board_short(source.get("hardware")).casefold() != board_short(phone["hardware"]).casefold()
+                or int(profile.get("compatibility_score", 0)) < 300):
+            raise BuildError("Для iPad нужен проверенный пакет из каталога именно этой модели, платы и сборки iPadOS.")
 
 
 def _require_same_device(original: dict[str, object], current: dict[str, object]) -> None:
@@ -3920,9 +3955,17 @@ def build_restore_plan(
             )
         profile = exact_profile(profiles, original)
         exact = profile is not None
-        if profile is None:
-            profile = compatible_original_profile(profiles, original)
-        cached = cached_rollback_package(line, original)
+        if str(line.get("product", "")).startswith("iPad"):
+            # Never substitute a different build or an older unscoped receipt.
+            # prepare_package uses the verified, board-specific bundle cache.
+            if not exact:
+                raise BuildError("Для возврата на iPad нужна точная версия исходного пакета.")
+            require_suitable(profile, line)
+            cached = None
+        else:
+            if profile is None:
+                profile = compatible_original_profile(profiles, original)
+            cached = cached_rollback_package(line, original)
         if cached is not None and (profile is None or _version_key(cached[0]["version"])
                                    >= _version_key(profile["version"])):
             if not already_active(line, cached[0], restore=True):
@@ -3973,9 +4016,17 @@ def restore_interactive(catalog: dict[str, object]) -> int:
             )
         profile = exact_profile(profiles, original)
         exact = profile is not None
-        if profile is None:
-            profile = compatible_original_profile(profiles, original)
-        cached = cached_rollback_package(line, original)
+        if str(line.get("product", "")).startswith("iPad"):
+            # Never substitute a different build or an older unscoped receipt.
+            # prepare_package uses the verified, board-specific bundle cache.
+            if not exact:
+                raise BuildError("Для возврата на iPad нужна точная версия исходного пакета.")
+            require_suitable(profile, line)
+            cached = None
+        else:
+            if profile is None:
+                profile = compatible_original_profile(profiles, original)
+            cached = cached_rollback_package(line, original)
         if cached is not None and (profile is None or _version_key(cached[0]["version"])
                                    >= _version_key(profile["version"])):
             # A package prepared earlier is used only while the catalog has
@@ -4118,6 +4169,8 @@ def reset_donor(catalog: dict[str, object], line: dict[str, object],
         rows = [row for row in profiles if str(row.get("identifier")) == identifier]
         if rows:
             return max(rows, key=lambda row: (is_suitable(row), _version_key(row.get("version"))))
+    if str(line.get("product", "")).startswith("iPad"):
+        raise BuildError("У iPad нет подходящего исходного пакета. Пакеты iPhone исключены.")
     return dict(catalog["revert"], key="mts73-common", legacy=False)
 
 

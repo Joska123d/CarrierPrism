@@ -431,11 +431,12 @@ def safe_cache_path(path):
 
 
 def cache_set_path(root, product, hardware, build, models):
+    from carrier_cdn.tablets import supported_product
     from carrier_cdn.util import board_component
     root=Path(root).absolute()
     expected=dict(models).get(product)
     if (not expected or str(hardware).casefold()!=str(expected).casefold()
-            or not re.fullmatch(r'iPhone\d+,\d+',str(product))
+            or not supported_product(product)
             or not re.fullmatch(r'\d+[A-Z]\d+[a-z]?',str(build))):
         raise ValueError('Недопустимый комплект кеша')
     target=root/product/build/board_component(hardware)

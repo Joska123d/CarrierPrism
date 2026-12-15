@@ -1,5 +1,6 @@
 """Display-only ProductType mapping; never used for hardware compatibility decisions."""
 from pathlib import Path
+from carrier_cdn.tablets import TABLETS
 
 MODELS = {
     'iPhone13,1': 'iPhone 12 mini', 'iPhone13,2': 'iPhone 12',
@@ -21,6 +22,8 @@ MODELS = {
 }
 
 def model_name(product):
+    if product in TABLETS:
+        return TABLETS[product][1]
     return MODELS.get(product, product or 'iPhone')
 
 def image_path(root, product):

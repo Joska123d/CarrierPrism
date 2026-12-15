@@ -115,8 +115,9 @@ def package_folders(root: Path) -> list[Path]:
     if not root.exists():
         return []
     found = []
+    from carrier_cdn.tablets import supported_product
     for path in sorted(root.iterdir()):
-        if not re.fullmatch(r"iPhone[0-9]{1,4},[0-9]{1,4}", path.name):
+        if not supported_product(path.name):
             continue
         if redirected(path):
             raise OSError("Каталог модели перенаправлен. Кеш не удалён.")
