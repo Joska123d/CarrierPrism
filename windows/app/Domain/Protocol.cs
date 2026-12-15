@@ -54,7 +54,7 @@ public sealed class Preferences
     public string WatchProduct {get;set;}="";
     public string Theme {get;set;}="system";
     public bool Compact {get;set;}
-    public bool Conserve {get;set;}=true;
+    public bool Conserve {get;set;}
     public bool Animations {get;set;}=true;
     public List<string> Favorites {get;set;}=[];
 }
