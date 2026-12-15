@@ -1,0 +1,64 @@
+using System.Windows;
+using System.IO;
+using System.Globalization;
+using System.Text.Json;
+using System.Windows.Threading;
+
+namespace CarrierSelector;
+
+internal static class Program
+{
+    static async Task<int> Test()
+    {
+        await using var core=new AdapterClient(true);
+        var status=await core.Call<Diagnostics>("health");
+        var data=await core.Call<Initialization>("hello");
+        Console.WriteLine(JsonSerializer.Serialize(status,JsonFormat.Options));
+        return status.FilesOnly&&!status.OldUi&&status.Models>0&&status.Models==data.Models.Length?0:3;
+    }
+    [STAThread] public static int Main(string[] args)
+    {
+        if(args is ["--adapter-files"] or ["--adapter"])
+        {
+            try {return PythonHost.Start(args[0]=="--adapter-files");}
+            catch(Exception ex)
+            {
+#if QA
+                Console.Error.WriteLine(ex.ToString());
+#endif
+                var cause=ex switch{UnauthorizedAccessException=>"access",InvalidDataException or FileNotFoundException=>"integrity",_=>"worker"};
+                Console.Error.WriteLine("ADAPTER:"+cause);
+                return 2;
+            }
+        }
+        try
+        {
+            if(args is ["--self-test"])return Test().GetAwaiter().GetResult();
+#if QA
+            if(args is ["--lab",var path])return Lab.Run(path);
+#endif
+            if(args is not ([] or ["--no-device-window"]))return 64;
+            return Startup.Open(args.Length>0);
+        }
+        catch(Exception ex)
+        {
+#if QA
+            Console.Error.WriteLine(ex.ToString());return 2;
+#else
+            if(args.Length>0)Console.Error.WriteLine(ex.GetType().Name);
+            else Startup.ShowError(ex.GetType().Name);
+            return 2;
+#endif
+        }
+    }
+    internal static Application StartApp(Preferences? initial=null)
+    {
+        CultureInfo.DefaultThreadCurrentCulture=CultureInfo.GetCultureInfo("ru-RU");
+        CultureInfo.DefaultThreadCurrentUICulture=CultureInfo.GetCultureInfo("ru-RU");
+        var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
+        Palette.Apply(initial??new Preferences());
+        foreach(var name in new[]{"Styles","Rows"})
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/Views/"+name+".xaml",UriKind.Absolute)});
+        return app;
+    }
+}
