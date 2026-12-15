@@ -113,7 +113,7 @@ internal sealed partial class ShellWindow
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            sheet.Explain("Папка Data недоступна","Проверьте, что папка Data лежит рядом с CarrierSelector.exe на локальном диске и открывается в Проводнике.");
+            sheet.Explain("Папка Data недоступна","Проверьте, что папка Data лежит рядом с CarrierPrism.exe на локальном диске и открывается в Проводнике.");
         }
     }
     void SaveDisplay()
@@ -140,7 +140,7 @@ internal sealed partial class ShellWindow
                 b.IsEnabled=ready&&!writing;
             }
             themeCaption.Text=SystemParameters.HighContrast?"Windows управляет контрастностью.":preferences.Theme=="system"?
-                "Приложение следует системной теме Windows.":"Выбранная тема действует только в CarrierSelector.";
+                "Приложение следует системной теме Windows.":"Выбранная тема действует только в CarrierPrism.";
             motionCaption.Text=SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast?
                "Плавная смена темы, подсветка кнопок, переходы между разделами и прокрутка.":"Эффекты движения отключены в параметрах Windows.";
             motionCheck.IsChecked=preferences.Animations;
@@ -153,21 +153,95 @@ internal sealed partial class ShellWindow
         }
         finally{painting=false;}
     }
+    // A snapshot of the catalogue, never a request to Apple or to the USB adapter.
+    // The local selection is deliberately independent of Downloads and Releases.
+    sealed record CatalogueVersion(string Version,string Builds);
+    static (CatalogueVersion? First,CatalogueVersion? Last) PublicBounds(IEnumerable<IosChoice> rows)
+    {
+        var stable=rows.Where(v=>v.Channel is "stable" or "release" or "public")
+            .Where(v=>!string.IsNullOrWhiteSpace(v.Build)&&Version.TryParse(v.Version,out var parsed)&&parsed.Major>=18)
+            .OrderBy(v=>Version.Parse(v.Version)).ThenBy(v=>v.Released,StringComparer.Ordinal)
+            .ThenBy(v=>v.Build,StringComparer.Ordinal)
+            .GroupBy(v=>Version.Parse(v.Version))
+            .Select(g=>new CatalogueVersion(g.Key.ToString(),
+                string.Join(", ",g.Select(v=>v.Build).Distinct(StringComparer.OrdinalIgnoreCase))))
+            .ToArray();
+        return (stable.FirstOrDefault(),stable.LastOrDefault());
+    }
+
+    void Compatibility()
+    {
+        var panel=Stack();
+        var pick=Picker("Модель для проверки совместимости");
+        var details=Stack();
+        var info=Body("",13.5,"Secondary");
+        var catalogue=new Dictionary<string,IosChoice[]>(releases,StringComparer.Ordinal);
+        var desktop=WindowsDesktop.Current;
+        var active=Connected?connected?.Target?.Product:null;
+        var choice=models.FirstOrDefault(m=>m.Product==active)??iphone.SelectedItem as PhoneModel??WatchModel??models.FirstOrDefault();
+        void Paint()
+        {
+            details.Children.Clear();
+            if(pick.SelectedItem is not PhoneModel m)
+            {
+                info.Text="Список моделей пока недоступен. Закройте окно и повторите после загрузки каталога.";
+                return;
+            }
+            var (first,last)=PublicBounds(catalogue.GetValueOrDefault(m.Product)??[]);
+            string Build(CatalogueVersion v)=>$"{m.SystemName} {v.Version} ({v.Builds})";
+            details.Put(Fact("Модель",m.Product+(m.Numbers==""?"":" · "+m.Numbers)));
+            if(first is not null&&last is not null)
+            {
+                if(first==last)details.Put(Fact("Релиз в каталоге",Build(first),line:false));
+                else
+                {
+                    details.Put(Fact("Первая версия в каталоге",Build(first)));
+                    details.Put(Fact("Последняя версия в каталоге",Build(last),"AccentInk",line:false));
+                }
+            }
+            else details.Put(Fact("Релизы в каталоге","Нет данных","Warning",line:false));
+            info.Text=m.Tablet?
+                "iPadOS 18 и новее. Только Wi-Fi + Cellular. Поддержка экспериментальная. Для записи нужна одна распознанная SIM или eSIM и исходный пакет для возврата.":
+                "Для программы нужна iOS 18 или новее. В каталоге есть серия iPhone 12, более новые модели и iPhone SE 3-го поколения. Сверьте номер сборки в «Настройки → Основные → Об этом устройстве».";
+        }
+        panel.Put(Text("iPhone и iPad",16,"Ink",true));
+        panel.Put(pick.Pad(0,9,0,9));
+        panel.Put(Card(details,12,"Field",11));
+        panel.Put(info.Pad(0,12));
+        panel.Put(Body("Здесь показаны обычные релизы из локального каталога, без бета-версий и RC. Наличие сборки в списке не гарантирует, что Apple разрешает её установку или что для неё доступны все пакеты.",12.8).Pad(0,8));
+        panel.Put(Divider(16));
+        panel.Put(Text("Компьютер",16,"Ink",true));
+        panel.Put(Fact("Сборка Windows",desktop.Build.ToString(),line:false));
+        panel.Put(Body("Ориентиры для x64 — Windows 10 22H2 (19045), Enterprise LTSC 2021 (19044) или Windows 11 с 21H2 (22000). Режим Windows 10 проверен на Windows 11. Проверки на отдельном ПК с Windows 10 пока не было.",13,"Secondary"));
+        pick.ItemsSource=models;
+        pick.SelectedItem=choice;
+        pick.IsEnabled=models.Length!=0;
+        pick.SelectionChanged+=(_,_)=>Paint();
+        Paint();
+        sheet.ShowContent("Совместимость",panel,
+            [Btn("Подробнее",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/docs/portable/Compatibility.md"),"external"),
+             Btn("Закрыть",sheet.Dismiss,style:"Primary")],"device",650);
+    }
     UIElement MakeAbout()
     {
         var stack=Stack();
         var header=Cols(0,-1,0);
         header.Put(Brand(66).Pad(0,0,19));
-        header.Put(Stack(Text("CarrierSelector",25,"Ink",true),Text("Windows 10 / 11 x64   ·   Portable",14,"Muted",false,true).Pad(0,5)),1);
-        header.Put(Pill("8.4.2","AccentInk","Tint").Pad(11),2);
+        header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
+        header.Put(Pill("8.5.0","AccentInk","Tint").Pad(11),2);
         stack.Put(Card(header,24));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));
-        info.Put(Body("Обновлены анимации, прокрутка и подсветка кнопок заголовка. При первом запуске экономия памяти выключена. Приложение использует графическое ускорение, если оно доступно.",14,"Secondary").Pad(0,11));
+        info.Put(Body("У нашей сборки для Windows новое имя — CarrierPrism. При переходе с CarrierSelector 8.4.2 оставьте прежнюю папку Data рядом с CarrierPrism.exe, чтобы сохранить настройки, избранное и данные для возврата.",14,"Secondary").Pad(0,11));
         info.Put(Body("Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18. Каталоги и проверка совместимости разделены по устройствам. Запись и возврат на физических iPad не проверялись.",14,"Secondary").Pad(0,8));
         info.Put(Body($"Оформление {WindowsDesktop.Current.FrameName}   ·   Сборка ОС {WindowsDesktop.Current.Build}   ·   Системный масштаб",13,"Muted").Pad(0,11));
         info.Put(Body("C# 15  ·  .NET 11.0.1  ·  Python 3.15.3  ·  pymobiledevice3 11.77.0").Pad(0,8));
-        info.Put(Divider(18));
+        var quick=new WrapPanel();
+        quick.Put(Btn("Совместимость",Compatibility,"device","Primary").Pad(0,0,9,7));
+        quick.Put(Btn("Тема на 4ПДА",()=>OpenProject("https://4pda.to/forum/index.php?showtopic=1131653"),"external").Pad(0,0,9,7));
+        quick.Put(Btn("История версий",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/CHANGELOG.md"),"external").Pad(0,0,9,7));
+        info.Put(quick.Pad(0,15));
+        info.Put(Divider(13));
         info.Put(Text("Быстрые действия",16,"Ink",true));
         info.Put(Fact("Поиск в текущем разделе","Ctrl + F"));
         info.Put(Fact("Обновить данные","F5"));
@@ -178,9 +252,9 @@ internal sealed partial class ShellWindow
         info.Put(Fact("Журнал","Ctrl + J",line:false));
         stack.Put(Card(info,21).Pad(0,14));
         var actions=new WrapPanel();
-        actions.Put(Btn("Проект на GitHub",()=>OpenProject("https://github.com/Joska123d/CarrierSelector"),"external").Pad(0,0,9,9));
-        actions.Put(Btn("Сравнение операторов",()=>OpenProject("https://github.com/Joska123d/CarrierSelector/blob/main/docs/portable/Operators.md"),"external").Pad(0,0,9,9));
-        actions.Put(Btn("Совместимость iPad",()=>OpenProject("https://github.com/Joska123d/CarrierSelector/blob/main/docs/portable/iPad.md"),"external").Pad(0,0,9,9));
+        actions.Put(Btn("Проект на GitHub",()=>OpenProject("https://github.com/Joska123d/CarrierPrism"),"external").Pad(0,0,9,9));
+        actions.Put(Btn("Сравнение операторов",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/docs/portable/Operators.md"),"external").Pad(0,0,9,9));
+        actions.Put(Btn("Совместимость iPad",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/docs/portable/iPad.md"),"external").Pad(0,0,9,9));
         actions.Put(Btn("Исходный проект",OpenUpstream,"external").Pad(0,0,9,9));
         actions.Put(Btn("Лицензии",Licenses,"book").Pad(0,0,9,9));
         stack.Put(actions.Pad(0,14));

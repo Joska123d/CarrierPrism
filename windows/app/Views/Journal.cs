@@ -149,7 +149,7 @@ internal sealed partial class ShellWindow
         if(writing||visible.Count==0)return;
         var text=string.Join(Environment.NewLine,visible.Select(record=>$"{record.Time}   {record.Text}"));
         var dialog=new SaveFileDialog {DefaultExt="txt",Filter="Текстовый документ (*.txt)|*.txt",
-            Title="Сохранить видимые события",FileName=$"CarrierSelector-{DateTime.Now:yyyyMMdd-HHmmss}.txt",OverwritePrompt=true,AddExtension=true};
+            Title="Сохранить видимые события",FileName=$"CarrierPrism-{DateTime.Now:yyyyMMdd-HHmmss}.txt",OverwritePrompt=true,AddExtension=true};
         if(dialog.ShowDialog(this)!=true)return;
         try
         {

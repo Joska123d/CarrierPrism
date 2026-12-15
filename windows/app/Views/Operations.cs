@@ -448,7 +448,7 @@ internal sealed partial class ShellWindow
         if(busy && activeCancel!=null)
         {
             var which=turn;
-            var ok=await sheet.Decide("Закрыть CarrierSelector?",Body("Текущая операция остановится. Уже скачанные и проверенные пакеты останутся на компьютере."),"Остановить и закрыть",true);
+            var ok=await sheet.Decide("Закрыть CarrierPrism?",Body("Текущая операция остановится. Уже скачанные и проверенные пакеты останутся на компьютере."),"Остановить и закрыть",true);
             if(!ok||closing||which!=turn&&busy)return;
             if(busy)
             {

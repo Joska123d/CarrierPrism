@@ -141,7 +141,7 @@ internal sealed partial class ShellWindow
         if(row.Region.Note!="")body.Put(Body(row.Region.Note,13.2,"International").Pad(0,13));
         if(row.Explanation!="")body.Put(BoxedInfo(row.Explanation,"star","Warning","WarningTint").Pad(0,13));
         if(pane.Model.Target is {} t)body.Put(Fact("Сборка",TargetName(t,models)).Pad(0,10));
-        body.Put(Fact("Источник",row.Bundled?"Комплект CarrierSelector":"Каталог Apple"));
+        body.Put(Fact("Источник",row.Bundled?"Комплект CarrierPrism":"Каталог Apple"));
         if(row.Data.Compatibility!="")body.Put(Fact("Совместимость",row.Data.Compatibility));
         if(!row.Data.Eligible)body.Put(Body("Эта версия доступна для изучения. Добавление в план недоступно.",13.5,"Warning").Pad(0,12));
         var tablet=pane.Model.Target?.Tablet==true;

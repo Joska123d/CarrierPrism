@@ -45,7 +45,7 @@ internal sealed partial class ShellWindow : Window
     readonly Border rail=new(),indicator=Card(null,0,"Accent",2,null);
     readonly TranslateTransform drawerShift=new();
     bool drawerClosing;
-    readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Text("CarrierSelector",17,"Ink",true);
+    readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Text("CarrierPrism",17,"Ink",true);
     readonly TextBlock navTitle=Text("РАБОТА",11,"Muted",true),navTools=Text("ИНСТРУМЕНТЫ",11,"Muted",true);
     readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true),deviceStatus=Text("Поиск…",12,"Muted",true);
     readonly TextBlock deviceOs=Text("",12.2,"Muted");
@@ -85,7 +85,7 @@ internal sealed partial class ShellWindow : Window
     public ShellWindow(IAdapter adapter,bool noUsb,Task<Initialization>? coldStart=null)
     {
         bridge=adapter;filesOnly=noUsb;firstRun=coldStart;
-        Title="CarrierSelector";
+        Title="CarrierPrism";
         Icon=Brand().Source;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         var screen=SystemParameters.WorkArea;
