@@ -33,9 +33,9 @@ doc=f"""<!doctype html>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierSelector 8.4.0</title>
+<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierSelector 8.4.1</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierSelector <b>8.4.0</b></div><div class="day">15 декабря 2026 г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierSelector <b>8.4.1</b></div><div class="day">15 декабря 2026 г.</div></div></header>
 <main class="wrap">
 <h1>Профили для SIM России и Беларуси</h1>
 <p class="lead">Выберите свою сеть, чтобы увидеть альтернативы, отзывы и отличия от штатного профиля. Выбор сборки меняет значения из файлов. Рекомендации основаны преимущественно на версиях 73.0 и 74.0.</p>
@@ -50,7 +50,7 @@ doc=f"""<!doctype html>
 <div class="foot">
 <p><b>Как читать таблицу.</b> В каждой паре сравниваются 30 параметров из одного каталога. Число отличий не показывает качество связи. «Нет данных» означает, что приложение не нашло явное значение. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
 <p>Для четырёх сетей отдельного профиля по названию в этих каталогах нет. Посмотрите, какой пакет использует ваша SIM. Если связь устраивает, можно оставить текущий. Перед сменой сохраните параметры интернета и раздачи.</p>
-<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4ПДА</a>. Файлы прочитаны в CarrierSelector 8.4.0. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
+<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4ПДА</a>. Файлы прочитаны в CarrierSelector 8.4.1. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
 </div></main>
 <script type="application/json" id="records">{payload}</script><script>{js}</script></body></html>"""
 out=Path(sys.argv[1]);out.write_bytes(doc.encode('utf8'))

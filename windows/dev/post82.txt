@@ -1,23 +1,26 @@
-[size=3][b]CarrierSelector 8.4.0 Portable · профили операторов для iPhone и iPad[/b][/size]
+[size=3][b]CarrierSelector 8.4.1 Portable · профили операторов для iPhone и iPad[/b][/size]
 Windows 10 и 11 x64 · 15.12.2026 · независимая сборка
 
 [b]yvl86[/b], спасибо за [url=https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834]CarrierSelector 7.0.0 и подборку по операторам[/url]. Сделал свою версию для Windows. В ней можно посмотреть текущий профиль каждой SIM, сравнить его с другим и заранее проверить, что изменится в файле. Для просмотра и скачивания устройство не нужно.
 
-[b][url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.0/CarrierSelector-8.4.0-Portable-Windows-x64.zip]Скачать Portable · {{MB}} МБ[/url][/b]   ·   [url=https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.0]Страница выпуска и SHA-256[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector/tree/v8.4.0/windows]Исходники[/url]
-[url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.0/CarrierSelector-8.4.0-Guide.html]Скачать сравнение для 13 операторов в HTML[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector]Форк на GitHub[/url]   ·   [url=https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.0]Оригинал 7.0.0[/url]
+[b][url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.1/CarrierSelector-8.4.1-Portable-Windows-x64.zip]Скачать Portable · {{MB}} МБ[/url][/b]   ·   [url=https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.1]Страница выпуска и SHA-256[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector/tree/v8.4.1/windows]Исходники[/url]
+[url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.1/CarrierSelector-8.4.1-Guide.html]Скачать сравнение для 13 операторов в HTML[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector]Форк на GitHub[/url]   ·   [url=https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1]Оригинал 7.0.1[/url]
 
 [b]ZIP во вложении[/b]
-CarrierSelector-8.4.0-Portable-Windows-x64.zip
+CarrierSelector-8.4.1-Portable-Windows-x64.zip
 Распакуйте целиком. Внутри CarrierSelector.exe, Data и README.txt. Устанавливать .NET и Python не нужно.
 
 [b]Перед записью[/b] сохраните резервную копию устройства и папки Data. Проверял каталоги и подписи файлов Apple, интерфейс и логику на тестовых данных. Запись этой сборкой на физический iPhone или iPad не проверял. Есть риск остаться без связи.
 
-[b]Что изменилось по сравнению с 7.0.0[/b]
+[b]Исправление из CarrierSelector 7.0.1[/b]
+Уже привязанный профиль на iPhone можно обновить и при первом запуске без истории SIM. После подтверждения программа подготовит данные для возврата по каждой выбранной линии. Если это невозможно, запись на iPhone не начнётся. Текущий профиль не всегда заводской.
+
+[b]Отличия от оригинальных версий 7.0.0 и 7.0.1[/b]
+• [b]Экспериментальная поддержка iPad Wi-Fi + Cellular[/b]. Отдельные каталоги и фильтры для 34 аппаратных вариантов на iPadOS 18 и новее. Ограничения описал ниже.
 • [b]Гид по профилям · Ctrl + G[/b]. Россия и Беларусь, отзывы со ссылками, 30 параметров и фильтры по задачам. Совпадающие строки можно скрыть.
 • [b]Загрузки[/b]. Можно скачать один пакет, выбранные или все. Сразу видны сборки для каждой модели. Обновление идёт в фоне, выбранная сборка сохраняется.
 • [b]Выпуски ОС[/b]. Автопроверка при входе и смене модели. Новые каталоги поддерживаемого формата можно получать без обновления программы. Уже есть финальные iOS и iPadOS 27.3.
-• [b]Экспериментальная поддержка iPad Wi-Fi + Cellular[/b]. Отдельные каталоги и фильтры для 34 аппаратных вариантов на iPadOS 18 и новее. Ограничения описал ниже.
-• [b]Windows 10 и 11 x64[/b]. Один портативный EXE для обеих систем. C# и WPF, светлая и тёмная темы, системный масштаб, поиск по региону, избранное и план для двух SIM.
+• [b]Интерфейс для Windows[/b]. Поиск по региону, избранное и единое окно на C# и WPF.
 
 [b]Как читать сравнение[/b]
 Если связь устраивает, я бы оставил текущий профиль. Ниже привожу варианты под конкретные задачи для [b]iPhone[/b]. Цифры сверил по файлам iPhone 17 Pro на iOS 27.3 (24C69) и 27.2.1 (24B156). В девяти парах число отличий по 30 полям совпало. Большее число отличий не означает лучшую связь.
@@ -142,7 +145,7 @@ CarrierSelector-8.4.0-Portable-Windows-x64.zip
 [spoiler=Первый запуск и перенос]
 Распакуйте архив в локальную папку с правом записи. Если уже пользуетесь моей портативной версией, закройте её и сделайте копию папки. Обновите EXE и README.txt, сохраните свою Data.
 
-[b]Если переходите с 7.0.0[/b]
+[b]Если переходите с 7.0.x[/b]
 Сохраните старую папку программы и данные в %LOCALAPPDATA%\CarrierSelector, если они там есть. История автоматически не переносится. Порядок переноса описан в README.txt. Не удаляйте Data ради очистки кеша, для этого есть «Хранилище».
 
 К [url=https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146502270]сообщению Aramir_[/url]. Помимо IPSW, программа умеет читать некоторые полные OTA-архивы iOS 18.7.x. Для iPhone 13 Pro с iOS 18.7.2 (22H124) удалось получить и проверить 680 пакетов. Ещё три пришлось пропустить из-за неподдерживаемых ресурсов. Для других сборок результат может отличаться.
@@ -164,7 +167,7 @@ CarrierSelector-8.4.0-Portable-Windows-x64.zip
 Одна надпись Unknown с номером версии не подтверждает возврат к штатному профилю. Сверьте данные обеих SIM в «Настройки» → «Основные» → «Об этом устройстве». Не повторяйте запись вслепую.
 [/spoiler]
 [spoiler=Контрольные суммы SHA-256 · ZIP и EXE]
-[code]{{ZIP_HASH}}  CarrierSelector-8.4.0-Portable-Windows-x64.zip
+[code]{{ZIP_HASH}}  CarrierSelector-8.4.1-Portable-Windows-x64.zip
 {{EXE_HASH}}  CarrierSelector.exe[/code]
 [/spoiler]
 

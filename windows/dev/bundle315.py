@@ -12,7 +12,7 @@ dist=top/'artifacts/portable'
 kit=Path(sys.base_prefix).resolve()
 source=top/'engine'
 runtime=dist/'CarrierEngine'
-origin_sha='69c770b276e30ee021386e35902a0fa07963aa9b2fdc139ccdb9eb1328b5cb58'
+origin_sha='7fbae4b4428484866701b15244394f0056943c43825158255731bafe60efb880'
 stamp=(2026,12,14,0,0,0)
 
 def sha(file):

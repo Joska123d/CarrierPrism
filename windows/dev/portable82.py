@@ -2,10 +2,10 @@
 import argparse,hashlib,zipfile,sys,json,shutil,os
 from pathlib import Path,PurePosixPath
 ROOT=Path(__file__).resolve().parents[1]
-NAME='CarrierSelector-8.4.0-Portable-Windows-x64.zip'
-STAMP=(2026,12,14,0,0,0)
+NAME='CarrierSelector-8.4.1-Portable-Windows-x64.zip'
+STAMP=(2026,12,15,0,0,0)
 BINARY='CarrierSelector.exe'
-ORIGIN='69c770b276e30ee021386e35902a0fa07963aa9b2fdc139ccdb9eb1328b5cb58'
+ORIGIN='7fbae4b4428484866701b15244394f0056943c43825158255731bafe60efb880'
 def digest(path):
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 def windows(value):
