@@ -20,11 +20,11 @@
   <Nullable>enable</Nullable>
   <ImplicitUsings>enable</ImplicitUsings>
   <UseAppHost>true</UseAppHost>
-  <Version>8.4.0</Version>
+  <Version>8.4.1</Version>
   <ApplicationManifest>app.manifest</ApplicationManifest>
   <ApplicationIcon>Assets\Brand.ico</ApplicationIcon>
-  <AssemblyVersion>8.4.0.0</AssemblyVersion>
-  <FileVersion>8.4.0.0</FileVersion>
+  <AssemblyVersion>8.4.1.0</AssemblyVersion>
+  <FileVersion>8.4.1.0</FileVersion>
   <RootNamespace>CarrierSelector</RootNamespace>
   <Product>CarrierSelector · Windows Edition</Product>
   <Company>Independent local build</Company>
