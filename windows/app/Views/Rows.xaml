@@ -45,7 +45,7 @@
    </Grid>
    <TextBlock Grid.Column="3" Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Version}" FontSize="13.5"
        Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
-   <ui:ActionButton Grid.Column="4" x:Name="star" Opacity="0" Tag="star" Style="{DynamicResource IconButton}" Padding="4" Width="31" Height="31"
+   <ui:ActionButton Grid.Column="4" x:Name="star" ui:Motion.Level="0" Tag="star" Style="{DynamicResource IconButton}" Padding="4" Width="31" Height="31"
      Visibility="{DynamicResource StarVisibility}" ToolTip="В избранное" AutomationProperties.Name="{Binding Caption,StringFormat='Избранное, {0}'}">
     <ui:Vector x:Name="fav" Symbol="heart" Width="17" Height="17" Foreground="{DynamicResource Tertiary}"/>
    </ui:ActionButton>
@@ -83,16 +83,16 @@
    </DataTrigger>
    <DataTrigger Binding="{Binding Current}" Value="True"><Setter TargetName="badge" Property="Visibility" Value="{DynamicResource BadgeVisibility}"/></DataTrigger>
    <Trigger SourceName="row" Property="IsMouseOver" Value="True">
-    <Setter TargetName="star" Property="Opacity" Value="1"/>
+    <Setter TargetName="star" Property="ui:Motion.Level" Value="1"/>
    </Trigger>
    <Trigger SourceName="row" Property="IsKeyboardFocusWithin" Value="True">
-    <Setter TargetName="star" Property="Opacity" Value="1"/>
+    <Setter TargetName="star" Property="ui:Motion.Level" Value="1"/>
    </Trigger>
    <DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-    <Setter TargetName="star" Property="Opacity" Value="1"/>
+    <Setter TargetName="star" Property="ui:Motion.Level" Value="1"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding Favorite}" Value="True">
-    <Setter TargetName="star" Property="Opacity" Value="1"/>
+    <Setter TargetName="star" Property="ui:Motion.Level" Value="1"/>
     <Setter TargetName="star" Property="ToolTip" Value="Убрать из избранного"/>
     <Setter TargetName="fav" Property="Foreground" Value="{DynamicResource Accent}"/><Setter TargetName="fav" Property="Filled" Value="True"/>
    </DataTrigger>

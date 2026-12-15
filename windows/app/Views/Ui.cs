@@ -15,69 +15,86 @@ using System.Text.RegularExpressions;
 
 namespace CarrierSelector;
 
+public enum ButtonFace { Normal, Caption, Close }
+
 public sealed class ActionButton:Button
 {
     public static readonly DependencyProperty HotBrushProperty=DependencyProperty.Register(nameof(HotBrush),typeof(Brush),typeof(ActionButton));
     public static readonly DependencyProperty RadiusProperty=DependencyProperty.Register(nameof(Radius),typeof(CornerRadius),typeof(ActionButton),new PropertyMetadata(new CornerRadius(8)));
+    public static readonly DependencyProperty FaceProperty=DependencyProperty.Register(nameof(Face),typeof(ButtonFace),typeof(ActionButton));
     public Brush HotBrush {get=>(Brush)GetValue(HotBrushProperty);set=>SetValue(HotBrushProperty,value);}
     public CornerRadius Radius {get=>(CornerRadius)GetValue(RadiusProperty);set=>SetValue(RadiusProperty,value);}
+    public ButtonFace Face {get=>(ButtonFace)GetValue(FaceProperty);set=>SetValue(FaceProperty,value);}
+
     Border? wash;
-    bool nativeHot;
-    internal void NonClientHover(bool active){if(nativeHot!=active){nativeHot=active;Respond();}}
-    FrameworkElement? frame;
+    FrameworkElement? inner;
+    bool nativeHot,nativeDown;
+    internal void NonClientHover(bool active,bool down=false)
+    {
+        if(nativeHot==active&&nativeDown==down)return;
+        nativeHot=active;
+        nativeDown=active&&down;
+        Respond();
+    }
     public ActionButton()
     {
-        IsEnabledChanged+=(_,_)=>Respond();
-        Unloaded+=(_,_)=>Respond();
+        IsEnabledChanged+=(_,_)=>{if(!IsEnabled)nativeHot=nativeDown=false;Respond();};
+        IsVisibleChanged+=(_,_)=>{if(!IsVisible)nativeHot=nativeDown=false;Respond(false);};
     }
     public override void OnApplyTemplate()
     {
         base.OnApplyTemplate();
         wash=GetTemplateChild("Wash") as Border;
-        if(wash!=null){wash.RenderTransformOrigin=new Point(.5,.5);wash.RenderTransform=new ScaleTransform();}
-        frame=GetTemplateChild("Inner") as FrameworkElement;
-        if(frame!=null){frame.RenderTransformOrigin=new Point(.5,.5);frame.RenderTransform=new ScaleTransform();}
-        Respond();
+        inner=GetTemplateChild("Inner") as FrameworkElement;
+        Respond(false);
     }
     protected override void OnMouseEnter(MouseEventArgs e){base.OnMouseEnter(e);Respond();}
     protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);Respond();}
     protected override void OnIsPressedChanged(DependencyPropertyChangedEventArgs e)
     {
-        base.OnIsPressedChanged(e);
-        if(frame?.RenderTransform is not ScaleTransform zoom)return;
-        var scale=IsPressed?.965:1;
-        var prior=zoom.ScaleX;
-        zoom.BeginAnimation(ScaleTransform.ScaleXProperty,null);
-        zoom.BeginAnimation(ScaleTransform.ScaleYProperty,null);
-        zoom.ScaleX=zoom.ScaleY=1;
-        if(!Palette.Animate||ActualWidth>350||!IsEnabled)return;
-        zoom.ScaleX=zoom.ScaleY=scale;
-        var anim=new DoubleAnimation(prior,scale,TimeSpan.FromMilliseconds(IsPressed?65:135))
-             {EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop};
-        zoom.BeginAnimation(ScaleTransform.ScaleXProperty,anim);
-        zoom.BeginAnimation(ScaleTransform.ScaleYProperty,anim);
+        base.OnIsPressedChanged(e);Respond();
     }
-    void Respond()
+    void Respond(bool transition=true)
     {
-        if(wash==null)return;
-        var target=(nativeHot||IsMouseOver)&&IsEnabled?1:0;
-        var old=wash.Opacity;
-        wash.BeginAnimation(OpacityProperty,null);
-        wash.Opacity=target;
-        if(Palette.Animate && old!=target&&IsVisible)
+        if(wash==null||inner==null)return;
+        bool active=IsEnabled&&IsVisible;
+        bool pressed=active&&(IsPressed||nativeDown);
+        bool over=active&&(nativeHot||IsMouseOver);
+        bool animate=transition&&Palette.Animate&&IsVisible&&IsLoaded;
+        bool caption=Face!=ButtonFace.Normal;
+        bool contrast=SystemParameters.HighContrast;
+        int ms=!animate?0:pressed?Motion.Press:over?Motion.Hover:Motion.Leave;
+        // The entire hit target stays fixed. Only transparent pixels inside the
+        // title bar change. In particular no scaling is applied to window glyphs.
+        double strength=Face switch
         {
-            // Only the tint grows, from slightly inset to the existing border.
-            // No layout, hit testing, or adjacent control is moved by the motion.
-            if(wash.RenderTransform is ScaleTransform surface&&target==1&&old<.02&&IsEnabled)
+            ButtonFace.Caption when !contrast=>pressed?1:over?.62:0,
+            ButtonFace.Close when !contrast=>pressed?.84:over?1:0,
+            _=>over||pressed?1:0
+        };
+        Motion.To(wash,OpacityProperty,strength,ms);
+        Motion.To(inner,OpacityProperty,pressed&&!contrast?.78:1,
+            !animate?0:pressed?Motion.Press:Motion.Release);
+        if(caption)
+        {
+            if(Face==ButtonFace.Close||contrast)
             {
-                var expand=new DoubleAnimation(.962,1,TimeSpan.FromMilliseconds(132))
-                    {EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop};
-                if(ActualWidth<=165)surface.BeginAnimation(ScaleTransform.ScaleXProperty,expand);
-                if(ActualHeight<=85)surface.BeginAnimation(ScaleTransform.ScaleYProperty,expand);
+                if(over||pressed)this.Ink("CloseInk");else ClearValue(ForegroundProperty);
             }
-            wash.BeginAnimation(OpacityProperty,new DoubleAnimation(old,target,TimeSpan.FromMilliseconds(target==1?92:148))
-                {EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
+            return;
         }
+        // Limit the depression to about one DIP per side, even on large cards.
+        if(!pressed&&inner.RenderTransform is not ScaleTransform)return;
+        if(inner.RenderTransform is not ScaleTransform scale||scale.IsFrozen)
+        {
+            inner.RenderTransformOrigin=new Point(.5,.5);
+            inner.RenderTransform=scale=new ScaleTransform();
+        }
+        double size=Math.Max(1,Math.Max(inner.ActualWidth,inner.ActualHeight));
+        double end=pressed&&animate&&size<340?1-Math.Min(.046,1.9/size):1;
+        ms=!animate?0:pressed?Motion.Press:Motion.Release;
+        Motion.To(scale,ScaleTransform.ScaleXProperty,end,ms);
+        Motion.To(scale,ScaleTransform.ScaleYProperty,end,ms);
     }
 }
 internal static class Ui
@@ -224,8 +241,14 @@ internal static class Ui
         frame.SizeChanged+=(_,_)=>ghost.Text=frame.ActualWidth<206?"Поиск":hint;
         frame.PreviewMouseLeftButtonDown+=(_,e)=>{if(Parent<ActionButton>(e.OriginalSource as DependencyObject)==null)box.Focus();};
         box.TextChanged+=(_,_)=>{ghost.Show(box.Text.Length==0);clear.Show(box.Text.Length>0);changed(box.Text);};
-        box.GotKeyboardFocus+=(_,_)=>{frame.Paint(Border.BorderBrushProperty,"Accent");frame.Paint(Border.BackgroundProperty,"Surface");};
-        box.LostKeyboardFocus+=(_,_)=>{frame.Paint(Border.BorderBrushProperty,"Stroke");frame.Paint(Border.BackgroundProperty,"Field");};
+        void SearchFocus(bool active)
+        {
+            frame.Paint(Motion.EdgeProperty,active?"Accent":"Stroke");
+            frame.Paint(Motion.FillProperty,active?"Surface":"Field");
+        }
+        SearchFocus(false);
+        box.GotKeyboardFocus+=(_,_)=>SearchFocus(true);
+        box.LostKeyboardFocus+=(_,_)=>SearchFocus(false);
         input=box;
         return frame;
     }
@@ -262,8 +285,19 @@ internal sealed class SmoothScroll
 {
     static readonly ConditionalWeakTable<ScrollViewer,SmoothScroll> Instances=[];
     readonly ScrollViewer scroll;
-    double goal,start;
-    readonly Stopwatch frames=new();
+    // Integrate overlapping wheel pulses instead of restarting a cubic ease
+    // with an abrupt change of speed on every notch. Short, precise deltas
+    // settle sooner than a wheel detent. A change of direction cancels the tail.
+    readonly record struct Pulse(long Start,double Distance,double Seconds)
+    {
+        public double Remaining(long now)
+        {
+            double t=Math.Clamp(Stopwatch.GetElapsedTime(Start,now).TotalSeconds/Seconds,0,1);
+            return Distance*(1-t)*(1-t)*(1+2*t);
+        }
+    }
+    readonly List<Pulse> pulses=new(8);
+    double goal;
     bool inProgress;
     TimeSpan previousPresentation=TimeSpan.MinValue;
     long lastArrange;
@@ -300,15 +334,21 @@ internal sealed class SmoothScroll
         double step=lines<0?scroll.ViewportHeight:Math.Min(scroll.ViewportHeight,lines*31.0);
         generation++;
         var current=scroll.VerticalOffset;
+        double delta=-e.Delta/120d*step;
+        if(inProgress&&pulses.Count>0&&delta*pulses[^1].Distance<0)Stop();
         double basis=inProgress?goal:current;
-        if((basis-current)*e.Delta>0)basis=current;
-        goal=Math.Clamp(basis-e.Delta/120d*step,0,scroll.ScrollableHeight);
+        goal=Math.Clamp(basis+delta,0,scroll.ScrollableHeight);
         e.Handled=true;
-        if(!Palette.Animate || Math.Abs(goal-current)<1)
+        if(!Palette.Animate)
         {
             Stop();scroll.ScrollToVerticalOffset(goal);return;
         }
-        start=current;frames.Restart();
+        if(goal==basis)return;
+        long stamp=Stopwatch.GetTimestamp();
+        double duration=Math.Abs((double)e.Delta)>=120?.174:.090;
+        if(pulses.Count>0&&Stopwatch.GetElapsedTime(pulses[^1].Start,stamp).TotalMilliseconds<3)
+            pulses[^1]=pulses[^1] with{Distance=pulses[^1].Distance+goal-basis};
+        else pulses.Add(new Pulse(stamp,goal-basis,duration));
         if(!inProgress)
         {
             inProgress=true;
@@ -331,13 +371,21 @@ internal sealed class SmoothScroll
             previousPresentation=frame.RenderingTime;
         }
         long now=Stopwatch.GetTimestamp();
-        if(lastArrange>0&&Stopwatch.GetElapsedTime(lastArrange,now).TotalMilliseconds<5.4)return;
-        var t=Math.Clamp(frames.Elapsed.TotalMilliseconds/158,0,1);
-        var offset=start+(goal-start)*(1-Math.Pow(1-t,3));
-        if(t>=1 || !Palette.Animate){offset=goal;Stop();}
-        var requested=Math.Clamp(offset,0,scroll.ScrollableHeight);
-        if(Math.Abs(scroll.VerticalOffset-requested)<.3)return;
-        lastArrange=now;
+        if(lastArrange>0&&Stopwatch.GetElapsedTime(lastArrange,now).TotalMilliseconds<3.6)return;
+        double offset=goal;
+        for(int i=pulses.Count-1;i>=0;i--)
+        {
+            double left=pulses[i].Remaining(now);
+            if(left==0)pulses.RemoveAt(i);
+            else offset-=left;
+        }
+        bool done=pulses.Count==0||!Palette.Animate;
+        var requested=Math.Clamp(done?goal:offset,0,scroll.ScrollableHeight);
+        if(done)Stop();
+        // Submit at most one command for this frame. Settle at the exact logical
+        // destination to avoid accumulating rounding errors on scaled displays.
+        if(Math.Abs(scroll.VerticalOffset-requested)<(done?.001:.32))return;
+        if(!done)lastArrange=now;
         scroll.ScrollToVerticalOffset(requested);
     }
     void Interrupt(){generation++;Stop();}
@@ -345,6 +393,6 @@ internal sealed class SmoothScroll
     {
         if(inProgress)CompositionTarget.Rendering-=Paint;
         backupFrame?.Stop();
-        inProgress=false;frames.Reset();lastArrange=0;previousPresentation=TimeSpan.MinValue;
+        inProgress=false;pulses.Clear();lastArrange=0;previousPresentation=TimeSpan.MinValue;
     }
 }

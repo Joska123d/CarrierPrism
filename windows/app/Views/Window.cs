@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Input;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -44,6 +43,8 @@ internal sealed partial class ShellWindow : Window
     readonly StackPanel primaryNav=Stack(),secondaryNav=Stack(),commands=Line();
     readonly Border dim=new(){Background=new SolidColorBrush(Color.FromArgb(78,10,17,36))};
     readonly Border rail=new(),indicator=Card(null,0,"Accent",2,null);
+    readonly TranslateTransform drawerShift=new();
+    bool drawerClosing;
     readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Text("CarrierSelector",17,"Ink",true);
     readonly TextBlock navTitle=Text("РАБОТА",11,"Muted",true),navTools=Text("ИНСТРУМЕНТЫ",11,"Muted",true);
     readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true),deviceStatus=Text("Поиск…",12,"Muted",true);
@@ -115,29 +116,25 @@ internal sealed partial class ShellWindow : Window
         railToggle=topbar.Put(Icon("menu","Свернуть меню",ToggleRail,18),1);
         WindowChrome.SetIsHitTestVisibleInChrome(railToggle,true);
         var sys=topbar.Put(Line(),4);sys.VerticalAlignment=VerticalAlignment.Top;
-        quickTheme=sys.Put(Icon("moon","Сменить тему",QuickTheme,17).Pad(0,0,6));
-        quickTheme.Width=42;
-        quickTheme.Height=38;
-        quickTheme.VerticalAlignment=VerticalAlignment.Top;
-        WindowChrome.SetIsHitTestVisibleInChrome(quickTheme,true);
+        quickTheme=sys.Put(Btn("",QuickTheme,style:"ThemeCaption").Pad(0,0,2));
+        quickTheme.Content=Glyph("moon",17);
         WindowChrome.SetIsHitTestVisibleInChrome(sys,true);
-        ActionButton Caption(string glyph,string label,Action action)
+        ActionButton Caption(string glyph,string label,Action action,string style="Caption")
         {
-            var b=Btn("",action,style:"Caption").NameAs(label);
+            var b=Btn("",action,style:style).NameAs(label);
             var shape=Glyph(glyph,16);
             shape.Weight=1.6;
             b.Content=shape;
-            b.Height=38;b.Hint(label);sys.Put(b);return b;
+            WindowChrome.SetIsHitTestVisibleInChrome(b,true);
+            b.Hint(label);sys.Put(b);return b;
         }
         Caption("winMin","Свернуть",()=>SystemCommands.MinimizeWindow(this));
         windowMax=Caption("winMax","Развернуть",ToggleWindow);
-        var close=Caption("winClose","Закрыть",Close);
-        close.HotBrush=new SolidColorBrush(Color.FromRgb(196,43,56));
-        close.MouseEnter+=(_,_)=>close.Ink("White");
-        close.MouseLeave+=(_,_)=>close.ClearValue(Control.ForegroundProperty);
+        Caption("winClose","Закрыть",Close,"CloseCaption");
         frame.Put(region,0,1);
         rail.Paint(Border.BackgroundProperty,"Rail");
         rail.Child=sidebar;
+        rail.RenderTransform=drawerShift;
         region.Put(dim.Show(false),0,0,2);Panel.SetZIndex(dim,2);
         dim.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;HideDrawer();};
         region.Put(rail);Panel.SetZIndex(rail,3);
@@ -162,6 +159,12 @@ internal sealed partial class ShellWindow : Window
         deviceBox.Child=deviceLine;
         deviceBox.Padding=new Thickness(10,9,10,9);
         deviceBox.Cursor=Cursors.Hand;
+        deviceBox.Paint(Motion.EdgeProperty,"Stroke");
+        void HighlightDevice()=>deviceBox.Paint(Motion.EdgeProperty,
+            deviceBox.IsKeyboardFocused?"Accent":deviceBox.IsMouseOver?"Scroll":"Stroke");
+        deviceBox.MouseEnter+=(_,_)=>HighlightDevice();
+        deviceBox.MouseLeave+=(_,_)=>HighlightDevice();
+        deviceBox.IsKeyboardFocusedChanged+=(_,_)=>HighlightDevice();
         deviceBox.MouseLeftButtonUp+=(_,_)=>{HideDrawer();DeviceDetails();};
         deviceBox.Focusable=true;
         deviceBox.KeyDown+=(_,e)=>{if(e.Key is Key.Return or Key.Space){HideDrawer();DeviceDetails();}};
@@ -202,7 +205,9 @@ internal sealed partial class ShellWindow : Window
         indicator.HorizontalAlignment=HorizontalAlignment.Left;
         indicator.IsHitTestVisible=false;
         indicator.RenderTransform=new TranslateTransform();
-        indicator.Show(false);region.Put(indicator);
+        // The indicator and its target now share a coordinate system, including
+        // while the whole menu is moving or the user resizes the window.
+        indicator.Show(false);sidebar.Put(indicator,0,0,1,3);
         scroll.ScrollChanged+=(_,_)=>AlignIndicator(false);
         sheet=stage.Put(new Sheet(frame));
         profiles=new CatalogPane(favorites);
@@ -239,7 +244,9 @@ internal sealed partial class ShellWindow : Window
     {
         bool max=WindowState==WindowState.Maximized;
         UpdateInsets(VisualTreeHelper.GetDpi(this));
-        ((Vector)windowMax.Content).Symbol=max?"winBack":"winMax";
+        ResetCaption();
+        if(WindowState!=WindowState.Minimized)
+            Motion.IconChange((Vector)windowMax.Content,max?"winBack":"winMax",false);
         windowMax.NameAs(max?"Восстановить":"Развернуть").Hint(max?"Восстановить":"Развернуть");
     }
     void ToggleWindow()
@@ -275,7 +282,7 @@ internal sealed partial class ShellWindow : Window
             catch(DllNotFoundException){}
             catch(EntryPointNotFoundException){}
         }
-        quickTheme.Content=Glyph(Palette.Dark?"sun":"moon",17);
+        Motion.IconChange((Vector)quickTheme.Content,Palette.Dark?"sun":"moon",true);
         var themeLabel=Palette.Dark?"Включить светлую тему":"Включить тёмную тему";
         quickTheme.Hint(themeLabel).NameAs(themeLabel);
     }
@@ -283,17 +290,30 @@ internal sealed partial class ShellWindow : Window
     {
         if(!drawer)return;
         drawer=false;
+        drawerClosing=pocket&&Palette.Animate&&rail.IsVisible;
         LayoutShell();
         railToggle.Focus();
+        if(!drawerClosing)return;
+        // Keep the backdrop in place during the exit so that a second click
+        // cannot reach a command behind the moving menu. Focus returns now.
+        Motion.To(dim,OpacityProperty,0,Motion.Release);
+        Motion.To(drawerShift,TranslateTransform.XProperty,-232,Motion.Release,finished:()=>
+        {
+            if(!drawerClosing||drawer)return;
+            drawerClosing=false;
+            LayoutShell();
+        },soft:true);
     }
     void ToggleRail()
     {
         if(pocket)
         {
             if(drawer){HideDrawer();return;}
+            bool reverse=drawerClosing;
+            drawerClosing=false;
             drawer=true;LayoutShell();
-            Motion.Pan(rail,-110);
-            Motion.Fade(dim,false,true,145);
+            Motion.To(drawerShift,TranslateTransform.XProperty,0,Motion.Travel,reverse?null:-232);
+            Motion.To(dim,OpacityProperty,1,Motion.Switch,reverse?null:0);
             nav[current].Focus();
             return;
         }
@@ -309,15 +329,21 @@ internal sealed partial class ShellWindow : Window
     {
         var w=ActualWidth;var h=ActualHeight;
         narrow=w<1170;pocket=w<720;
-        if(!pocket)drawer=false;
+        if(!pocket)drawer=drawerClosing=false;
+        bool overlay=drawer||drawerClosing;
+        if(!overlay)
+        {
+            Motion.To(drawerShift,TranslateTransform.XProperty,0,0);
+            Motion.To(dim,OpacityProperty,0,0);
+        }
         bool small=h<725;
-        collapsed=!drawer&&(narrow!=manualRail || w<946);
+        collapsed=!overlay&&(narrow!=manualRail || w<946);
         region.ColumnDefinitions[0].Width=new GridLength(pocket?0:collapsed?74:232);
-        Grid.SetColumnSpan(rail,drawer?2:1);
-        Grid.SetColumnSpan(indicator,drawer?2:1);
-        rail.Width=drawer?232:double.NaN;
-        rail.HorizontalAlignment=drawer?HorizontalAlignment.Left:HorizontalAlignment.Stretch;
-        rail.Show(!pocket||drawer);dim.Show(drawer);
+        Grid.SetColumnSpan(rail,overlay?2:1);
+        rail.Width=overlay?232:double.NaN;
+        rail.HorizontalAlignment=overlay?HorizontalAlignment.Left:HorizontalAlignment.Stretch;
+        rail.Show(!pocket||overlay);dim.Show(overlay);
+        rail.IsEnabled=!drawerClosing;
         main.IsEnabled=!drawer;
         if(main.Parent is Border surface)surface.ClipToBounds=true;
         main.Margin=new Thickness(w<940?14:23,0,w<940?14:23,0);
@@ -347,19 +373,19 @@ internal sealed partial class ShellWindow : Window
     }
     void AlignIndicator(bool animate)
     {
-        if(pocket&&!drawer){indicator.Show(false);return;}
+        if(pocket&&!drawer&&!drawerClosing){indicator.Show(false);return;}
         var item=nav[current];
         if(!item.IsLoaded || item.ActualHeight<=0)return;
-        var pos=item.TranslatePoint(new Point(0,item.ActualHeight/2),region);
+        var pos=item.TranslatePoint(new Point(0,item.ActualHeight/2),sidebar);
         var tr=(TranslateTransform)indicator.RenderTransform;
-        bool within=current is Section.Settings or Section.About || pos.Y>deviceBox.TranslatePoint(new Point(0,deviceBox.ActualHeight),region).Y &&
-            pos.Y<secondaryNav.TranslatePoint(new Point(0,0),region).Y;
+        bool within=current is Section.Settings or Section.About || pos.Y>deviceBox.TranslatePoint(new Point(0,deviceBox.ActualHeight),sidebar).Y &&
+            pos.Y<secondaryNav.TranslatePoint(new Point(0,0),sidebar).Y;
         bool go=indicator.IsVisible&&animate&&Palette.Animate;
         indicator.Show(within);
-        var y=pos.Y-indicator.Height/2;var old=tr.Y;
-        tr.BeginAnimation(TranslateTransform.YProperty,null);tr.X=pos.X;tr.Y=y;
-        if(go)tr.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(old,y,TimeSpan.FromMilliseconds(235))
-            {EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
+        var y=pos.Y-indicator.Height/2;
+        tr.X=pos.X;
+        if(!animate&&Math.Abs((double)tr.GetAnimationBaseValue(TranslateTransform.YProperty)-y)<.1)return;
+        Motion.To(tr,TranslateTransform.YProperty,y,go?Motion.Travel:0);
     }
     string ShortTitle(Section page)=>ActualWidth<610?page switch
     {
@@ -384,7 +410,11 @@ internal sealed partial class ShellWindow : Window
         foreach(var (id,panel) in pages)panel.Show(id==page);
         UpdateCommands();
         ArrangePage();
-        if(!initial)Motion.Fade(pages[page]);
+        if(!initial)
+        {
+            Motion.Fade(pages[page]);
+            Motion.Fade(headingGrid,false,false,Motion.Release);
+        }
         storageDeferred=page==Section.Storage&&(busy||!ready);
         if(page==Section.Storage&&!storageDeferred)_=LoadStorage();
         if(page!=Section.Journal)archiveDeferred=false;

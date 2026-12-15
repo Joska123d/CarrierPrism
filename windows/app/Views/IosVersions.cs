@@ -128,8 +128,7 @@ internal sealed partial class ShellWindow
         bool updating=ListingVersions;
         loadVersions.IsEnabled=ready&&!busy&&!closing&&iphone.SelectedIndex>=0&&!updating;
         loadVersions.Hint(updating?"Фоновое обновление списка сборок":"Обновить список сборок");
-        if(loadVersions.Content is Vector icon&&
-           (icon.RenderTransform is RotateTransform)!=(updating&&Palette.Animate))Motion.Spin(icon,updating);
+        if(loadVersions.Content is Vector icon)Motion.Spin(icon,updating);
         iosPlaceholder.Text=updating?"Ищем версии…":"Список сборок";
     }
 

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -9,7 +10,30 @@ namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
     const int HitTest=0x84, MaxButton=9, NcMove=0xa0, NcPress=0xa1, NcRelease=0xa2, NcDouble=0xa3;
+    // A non-client hit bypasses WPF MouseLeave. Ask the window manager for
+    // one leave notification, including when the pointer leaves the window.
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseTracking
+    {
+        public uint Size,Flags;
+        public nint Window;
+        public uint HoverTime;
+    }
+    [DllImport("user32.dll",ExactSpelling=true)]
+    static extern bool TrackMouseEvent(ref MouseTracking tracking);
     bool pressedMax,hoverMax;
+    void EnterMax(nint hwnd,bool pressed)
+    {
+        if(!hoverMax)
+        {
+            const uint leave=2,nonClient=16;
+            var tracking=new MouseTracking{Size=(uint)Marshal.SizeOf<MouseTracking>(),Flags=leave|nonClient,Window=hwnd};
+            TrackMouseEvent(ref tracking);
+        }
+        hoverMax=true;
+        pressedMax=pressed;
+        windowMax.NonClientHover(true,pressed);
+    }
     HwndSource? windowSource;
     void EnableSnapLayouts()
     {
@@ -17,6 +41,8 @@ internal sealed partial class ShellWindow
         if(PresentationSource.FromVisual(this) is not HwndSource src)return;
         windowSource=src;
         src.AddHook(ChromeHit);
+        Deactivated+=(_,_)=>ResetCaption();
+        windowMax.IsEnabledChanged+=(_,_)=>{if(!windowMax.IsEnabled)ResetCaption();};
         Closed+=(_,_)=>{if(!src.IsDisposed)src.RemoveHook(ChromeHit);windowSource=null;};
     }
     void ResetCaption()
@@ -44,13 +70,13 @@ internal sealed partial class ShellWindow
             case NcMove:
                 if(param==MaxButton&&windowMax.IsEnabled)
                 {
-                    if(!hoverMax){hoverMax=true;windowMax.NonClientHover(true);}
+                    if(!hoverMax)EnterMax(hwnd,false);
                 }
                 else ResetCaption();
                 break;
             case NcPress:
             case NcDouble:
-                if(param==MaxButton&&InsideMax(raw)){pressedMax=true;handled=true;}
+                if(param==MaxButton&&InsideMax(raw)){EnterMax(hwnd,true);handled=true;}
                 break;
             case NcRelease:
                 if(pressedMax&&param==MaxButton)
@@ -63,9 +89,10 @@ internal sealed partial class ShellWindow
                         if(!closed&&!closing&&windowMax.IsEnabled)ToggleWindow();
                     });
                 }
-                else pressedMax=false;
+                else ResetCaption();
                 break;
             case 0x0200: // WM_MOUSEMOVE
+            case 0x0215: // WM_CAPTURECHANGED
             case 0x02a2: // WM_NCMOUSELEAVE
             case 0x001f: // WM_CANCELMODE
             case 0x0008: // WM_KILLFOCUS

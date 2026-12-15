@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Input;
 using static CarrierSelector.Ui;
 
@@ -37,20 +36,11 @@ internal sealed class SlideSwitch:CheckBox
     {
         if(offset==null||size==null)return;
         double to=IsChecked==true?20:0;
-        double zoom=IsPressed?1.19:IsMouseOver?1.09:1;
-        double old=offset.X,s=size.ScaleX;
-        offset.BeginAnimation(TranslateTransform.XProperty,null);offset.X=to;
-        size.BeginAnimation(ScaleTransform.ScaleXProperty,null);size.BeginAnimation(ScaleTransform.ScaleYProperty,null);
-        size.ScaleX=size.ScaleY=zoom;
-        if(!animate||!Palette.Animate||!IsVisible)return;
-        static DoubleAnimation Fly(double a,double b,int ms)=>new(a,b,TimeSpan.FromMilliseconds(ms)){
-            EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop};
-        if(Math.Abs(old-to)>.01)offset.BeginAnimation(TranslateTransform.XProperty,Fly(old,to,177));
-        if(Math.Abs(s-zoom)>.01)
-        {
-            size.BeginAnimation(ScaleTransform.ScaleXProperty,Fly(s,zoom,115));
-            size.BeginAnimation(ScaleTransform.ScaleYProperty,Fly(s,zoom,115));
-        }
+        bool move=animate&&IsEnabled&&Palette.Animate&&IsVisible;
+        double zoom=move?(IsPressed?1.18:IsMouseOver?1.09:1):1;
+        Motion.To(offset,TranslateTransform.XProperty,to,move?Motion.Switch:0);
+        Motion.To(size,ScaleTransform.ScaleXProperty,zoom,move?Motion.Hover:0);
+        Motion.To(size,ScaleTransform.ScaleYProperty,zoom,move?Motion.Hover:0);
     }
 }
 

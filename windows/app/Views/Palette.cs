@@ -1,8 +1,6 @@
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
-using System.Windows.Controls;
 
 namespace CarrierSelector;
 
@@ -19,20 +17,23 @@ internal static class Palette
         catch(Exception){return false;}
     }
     public static SolidColorBrush Brush(string key)=>(SolidColorBrush)Application.Current.FindResource(key);
-    public static Color Color(string key)=>Brush(key).Color;
-    public static void Apply(Preferences p)
+    public static Color Color(string key)=>(Color)Brush(key).GetAnimationBaseValue(SolidColorBrush.ColorProperty);
+    public static void Apply(Preferences p,bool transition=false)
     {
+        bool previous=Dark,wasMoving=Animate;
         bool high=SystemParameters.HighContrast;
         Dark=high?SystemColors.WindowColor.R<128:p.Theme=="dark" || p.Theme=="system" && SystemDark();
         Compact=p.Compact;
         Animate=!high && p.Animations && SystemParameters.ClientAreaAnimation;
+        if(wasMoving!=Animate)Motion.PreferenceChanged();
+        bool blend=transition&&previous!=Dark&&Animate&&wasMoving;
         var app=Application.Current.Resources;
         void Set(string key,string day,string night,Color? contrast=null)
         {
             var c=high && contrast.HasValue?contrast.Value:(Color)ColorConverter.ConvertFromString("#"+(Dark?night:day));
-            if(app[key] is SolidColorBrush active&&active.Color==c)return;
-            var brush=new SolidColorBrush(c);brush.Freeze();
-            app[key]=brush;
+            var prior=app[key] as SolidColorBrush;
+            if(prior!=null&&(Color)prior.GetAnimationBaseValue(SolidColorBrush.ColorProperty)==c)return;
+            app[key]=Motion.Blend(prior?.Color??c,c,blend?205:0,true);
         }
         var bg=SystemColors.WindowColor;
         var fg=SystemColors.WindowTextColor;
@@ -63,6 +64,10 @@ internal static class Palette
         Set("NavHover","E5EAF4","212531",bg);
         Set("Hover","F1F4FA","2D3240",bg);
         Set("Pressed","E6EAF3","353B4A",hi);
+        // These are alpha layers over the title bar, not opaque substitutes for it.
+        Set("CaptionWash","24000000","30FFFFFF",hi);
+        Set("CloseWash","C42B1C","C42B1C",hi);
+        Set("CloseInk","FFFFFF","FFFFFF",ht);
         Set("Good","0B7857","59D6AA",fg);
         Set("GoodTint","E0F7EF","143C36",bg);
         Set("Danger","C33246","FF8697",fg);
@@ -84,43 +89,7 @@ internal static class Palette
         Use("RowHeight",p.Compact?44d:53d);
         Use("NavHeight",p.Compact?38d:43d);
         Use("PopupEffect",Animate?System.Windows.Controls.Primitives.PopupAnimation.Fade:System.Windows.Controls.Primitives.PopupAnimation.None);
-        Use("MotionDuration",new Duration(TimeSpan.FromMilliseconds(Animate?125:0)));
         if(!app.Contains("Typeface"))app["Typeface"]=new FontFamily(WindowsDesktop.Current.BodyFont);
         if(!app.Contains("DisplayFace"))app["DisplayFace"]=new FontFamily(WindowsDesktop.Current.TitleFont);
-    }
-}
-internal static class Motion
-{
-    public static void Fade(UIElement view,bool move=true,bool enter=true,int ms=205)
-    {
-        view.BeginAnimation(UIElement.OpacityProperty,null);
-        if(!Palette.Animate)return;
-        var ease = new CubicEase{EasingMode=EasingMode.EaseOut};
-        var fade=new DoubleAnimation(enter?0:.58,1,TimeSpan.FromMilliseconds(ms)){EasingFunction=ease,FillBehavior=FillBehavior.Stop};
-        view.BeginAnimation(UIElement.OpacityProperty,fade);
-        if(!move)return;
-        var offset=new TranslateTransform();
-        view.RenderTransform=offset;
-        offset.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(enter?9:4,0,TimeSpan.FromMilliseconds(ms+45)){EasingFunction=ease,FillBehavior=FillBehavior.Stop});
-    }
-    public static void Pan(FrameworkElement view,double offset)
-    {
-        if(!Palette.Animate)return;
-        var pan=new TranslateTransform();
-        view.RenderTransform=pan;
-        pan.BeginAnimation(TranslateTransform.XProperty,
-            new DoubleAnimation(offset,0,TimeSpan.FromMilliseconds(211)){
-                EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
-    }
-    public static void Spin(UIElement view,bool start)
-    {
-        if(view.RenderTransform is RotateTransform rt)rt.BeginAnimation(RotateTransform.AngleProperty,null);
-        if(!start||!Palette.Animate){view.RenderTransform=Transform.Identity;return;}
-        view.RenderTransformOrigin=new Point(.5,.5);
-        var spin=new RotateTransform();
-        view.RenderTransform=spin;
-        var anim=new DoubleAnimation(0,360,TimeSpan.FromMilliseconds(1150)){RepeatBehavior=RepeatBehavior.Forever};
-        spin.BeginAnimation(RotateTransform.AngleProperty,anim);
     }
 }

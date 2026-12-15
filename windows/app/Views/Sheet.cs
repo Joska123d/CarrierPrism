@@ -23,7 +23,7 @@ internal sealed class Sheet:Grid
     IInputElement? prior;
     Action? closed;
     long generation;
-    public bool Active=>Visibility==Visibility.Visible;
+    public bool Active {get;private set;}
     public string Title=>heading.Text;
     public bool Critical {get;private set;}
     public Sheet(Grid root)
@@ -66,7 +66,11 @@ internal sealed class Sheet:Grid
     public void ShowContent(string title,UIElement content,IEnumerable<ActionButton> buttons,string icon="info",
                             double width=570,Action? cancel=null,bool critical=false,ActionButton? focus=null)
     {
-        if(Active)Dismiss();
+        if(Active)Hide(true);
+        // Closing visuals are inert. A subsequent dialog can replace them
+        // synchronously without reviving the old action or losing focus.
+        Active=true;
+        IsEnabled=true;IsHitTestVisible=true;
         generation++;
         var version=generation;
         closed=cancel;
@@ -86,7 +90,7 @@ internal sealed class Sheet:Grid
         }
         face.Width=width;
         this.Show(true);
-        Resize();Motion.Fade(this,false,true,130);Motion.Fade(face,true,true,180);
+        Resize();Motion.Fade(this,false,true,155);Motion.Fade(face,true,false,195);
         viewport.ScrollToTop();
         Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
         {
@@ -98,14 +102,26 @@ internal sealed class Sheet:Grid
     public void Hide(bool cancelled=false)
     {
         if(!Active)return;
-        generation++;
-        this.Show(false);
+        var version=++generation;
+        Active=false;
+        bool fade=Palette.Animate&&IsVisible&&!Critical;
         var action=closed;closed=null;
-        main.Child=null;footer.Children.Clear();
-        underneath.IsEnabled=true;
-        if(prior is UIElement e && e.IsVisible && e.IsEnabled)e.Focus();
-        prior=null;
         Critical=false;
+        // An inert backdrop catches a second click until it has faded away.
+        IsHitTestVisible=fade;IsEnabled=false;
+        underneath.IsEnabled=true;
+        var restore=prior;prior=null;
+        if(restore is UIElement e&&e.IsVisible&&e.IsEnabled)e.Focus();
+        void Detach()
+        {
+            if(version!=generation||Active)return;
+            this.Show(false);
+            IsHitTestVisible=false;
+            main.Child=null;footer.Children.Clear();
+        }
+        // Never defer cancellation, validation or the result of a decision.
+        // Sensitive confirmations are removed from the visual tree immediately.
+        Motion.To(this,OpacityProperty,0,fade?115:0,finished:Detach);
         if(cancelled)action?.Invoke();
     }
     public void Dismiss()=>Hide(true);

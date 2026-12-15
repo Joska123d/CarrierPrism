@@ -394,7 +394,10 @@ internal sealed partial class ShellWindow
     }
     void ApplyPalette()
     {
-        Palette.Apply(preferences);SystemTheme();
+        bool before=Palette.Animate;
+        Palette.Apply(preferences,ready&&IsVisible&&WindowState!=WindowState.Minimized);
+        if(before!=Palette.Animate)strip.MotionChanged();
+        SystemTheme();
         UpdateSettingsView();
     }
     void QueueSettings()

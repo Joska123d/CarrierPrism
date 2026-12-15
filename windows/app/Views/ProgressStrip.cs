@@ -50,7 +50,9 @@ internal sealed class ProgressStrip:Grid
         cancel.FontSize=12.8;cancel.VerticalAlignment=VerticalAlignment.Center;
         panel.Put(show=Icon("journal","Открыть журнал",()=>Details?.Invoke(),16).Pad(6),4);
         counter.SetValue(System.Windows.Documents.Typography.NumeralAlignmentProperty,FontNumeralAlignment.Tabular);
-        SizeChanged+=(_,_)=>{if(enabled)Tick();if(indeterminate)Sweep();};
+        SizeChanged+=(_,_)=>{if(enabled)Tick();};
+        rail.SizeChanged+=(_,_)=>{if(indeterminate)Sweep();};
+        IsVisibleChanged+=(_,_)=>{if(indeterminate)Sweep();};
         timer.Tick+=(_,_)=>Tick();
         Unloaded+=(_,_)=>{timer.Stop();};
         Idle("Ожидаем подключения устройства");
@@ -73,8 +75,7 @@ internal sealed class ProgressStrip:Grid
         timer.Stop();clock.Stop();enabled=false;
         Label(message,tone);
         rail.Show(false);cancel.Show(false);counter.Text="";
-        bar.BeginAnimation(OpacityProperty,null);
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
+        Motion.To(scale,ScaleTransform.ScaleXProperty,0,0);
         move.BeginAnimation(TranslateTransform.XProperty,null);
         indeterminate=false;target=0;scale.ScaleX=0;move.X=0;
         show.Show(true);
@@ -85,6 +86,7 @@ internal sealed class ProgressStrip:Grid
         total=done=queued=0;bytes=0;clock.Restart();cancel.Show(allowCancel);cancel.IsEnabled=true;
         SetButton(cancel,"Отменить","close");show.Show(false);
         rail.Show(true);indeterminate=true;Sweep();Tick();timer.Start();
+        Motion.Fade(rail,false,true,Motion.Hover);
     }
     public void Waiting(int count)
     {
@@ -112,12 +114,17 @@ internal sealed class ProgressStrip:Grid
         if(compact&&queued>0)counter.Hint($"В очереди — {queued}");
         else if(counter.ToolTip!=null)counter.Hint("");
     }
+    internal void MotionChanged()
+    {
+        if(indeterminate)Sweep();
+        else if(enabled)Motion.To(scale,ScaleTransform.ScaleXProperty,target,0);
+    }
     void Sweep()
     {
         if(!indeterminate)return;
         move.BeginAnimation(TranslateTransform.XProperty,null);
         scale.ScaleX=Palette.Animate?.32:.25;
-        if(!Palette.Animate || rail.ActualWidth<1){move.X=0;return;}
+        if(!Palette.Animate || !IsVisible || rail.ActualWidth<1){move.X=0;return;}
         var w=rail.ActualWidth;
         move.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(-.32*w,w,TimeSpan.FromMilliseconds(1380)){
             EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut},RepeatBehavior=RepeatBehavior.Forever});
@@ -160,10 +167,6 @@ internal sealed class ProgressStrip:Grid
             indeterminate=false;move.BeginAnimation(TranslateTransform.XProperty,null);move.X=0;
         }
         target=Math.Max(v,target);
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);
-        scale.ScaleX=target;
-        if(!Palette.Animate)return;
-        scale.BeginAnimation(ScaleTransform.ScaleXProperty,new DoubleAnimation(Math.Min(old,target),target,TimeSpan.FromMilliseconds(170))
-            {EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
+        Motion.To(scale,ScaleTransform.ScaleXProperty,target,155,Math.Min(old,target));
     }
 }
