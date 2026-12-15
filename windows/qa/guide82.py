@@ -1,0 +1,65 @@
+"""Verify the bundled reference values, version scope and privacy of new public data."""
+import json,re,sys
+from pathlib import Path
+from urllib.parse import urlparse
+root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root/'engine/lib'))
+from profile_info import address_kind,conference_address,describe,flag,label_text
+def asset(name):return json.loads((root/'app/Assets'/name).read_bytes())
+def main():
+ manual=asset('ProfileGuide.json')
+ data=asset('GuideExamples.json')
+ fields=data['fields'];entries=manual['entries'];notes=manual['notes'];ss=data['snapshots']
+ assert len(fields)==len(set(fields))==30
+ assert [len(s['files']) for s in ss]==[681,684,681,315]
+ assert [s['target']['build'] for s in ss]==['24B156','24C69','22H124','24C69']
+ assert ss[-1]['target']['product']=='iPad17,2' and all(not row['bundled'] for row in ss[-1]['files'])
+ assert all(x['target']['product'].startswith('iPhone') for x in ss[:3])
+ names={x['name'] for s in ss[:3] for x in s['files']}
+ assert len(names)==709
+ assert len(entries)==14 and len(set(o['id'] for o in entries))==14
+ assert len([o for o in entries if o['country']=='Россия'])==10
+ assert len([o for o in entries if o['country']=='Беларусь'])==3
+ assert len([o for o in entries if o['native']])==9
+ assert all(any(k in (f['name'],f['name']+'@'+f['version']) for s in ss for f in s['files']) for k in notes)
+ sources=manual['sources']
+ assert len({v['url'] for v in sources.values()})==len(sources)
+ for item in list(notes.values())+entries:
+  assert item['refs'] and all(ref in sources for ref in item['refs'])
+ for source in sources.values():
+  link=urlparse(source['url'])
+  assert link.scheme=='https' and link.hostname and not link.username and not link.password
+ for s in ss:
+  assert set(s['target'])=={'product','hardware','version','build'}
+  for f in s['files']:
+   assert len(f['values'])==30 and set(f)=={'name','version','international','bundled','values'}
+   assert not re.search(r'(?i)https?://|\\users\\|.{0,1}\d{13,}|BEGIN .*PRIVATE KEY',json.dumps(f,ensure_ascii=False))
+  assert len({(f['name'],f['version']) for f in s['files']})==len(s['files'])
+ base=ss[0]['files']
+ def get(name,ver="73.0"):
+  return next(f['values'] for f in base if (f['name'],f['version'])==(name,ver))
+ def compare(a,b):return sum(i!=j for i,j in zip(get(a),get(b)))
+ pairs={('MTS_ru','Vodafone_tr'):15,('VimpelCom_ru','MobiCom_mn'):13,('Tele2_ru','MTN_cy'):9,('MegaFon_ru','MTN_cy'):16,
+        ('MegaFon_Yota_ru','MTN_cy'):11,('Tele2_Sberbank_ru','MTN_cy'):11,('MTS_by','Telia_dk'):18,('life_by','MTS_ua'):8,('mobilkom_by','MTN_cy'):8}
+ assert all(compare(x,y)==v for (x,y),v in pairs.items())
+ rows=[f['values'] for f in base]
+ for i,ans,n in [(3,['Wi-Fi'],58),(6,['До SWB','Есть'],36),(14,[],22),(15,[],20),(1,['Включено'],3),(11,['Включено'],0)]:
+  rows=[r for r in rows if (r[i] in ans if ans else r[i].endswith(' · редактируется'))]
+  assert len(rows)==n
+ assert get('Telia_dk','68.0')[18]=='По коду сети SIM'
+ assert get('Tele2_ru')[14].startswith('internet.tele2.ru ')
+ assert 'редактируется' in get('MTN_cy')[15] and 'нет флага' in get('MobiCom_mn')[15]
+ assert get('MegaFon_ru')[4]=='Wi-Fi' and get('MegaFon_ru')[3]=='IMS'
+ assert get('MTS_ru')[3]=='Wi-Fi' and get('Vodafone_tr')[3]=='Сотовая сеть'
+ assert not describe({}) and not describe(None)
+ assert flag(False)=='Выключено' and flag(None)=='Нет данных' and flag(1)=='Нет данных'
+ assert address_kind(['+35711111111','100'])=='Международный +357 / Короткий номер'
+ assert address_kind('123456789012345')=='Номер задан'
+ assert address_kind(None)=='Нет данных'
+ assert conference_address('sip:example.ims.mnc{MNC}.mcc{MCC}.test')=='По коду сети SIM'
+ assert conference_address('sip:example.ims.mnc011.mcc250.test')=='Задан в файле · MCC 250'
+ assert label_text('  A\r\n B   ')=='A B'
+ assert dict(describe({'IMSConfig':None,'TechSettings':[],'apns':[False,{}]}))['EVS']=='Нет данных'
+ assert dict(describe({'TechSettings':{'iRatPolicies':{'PreferredTechnology':'wifi','PreferredTechnologyInRoaming':'cellular'}}}))['Приоритет в роуминге']=='Сотовая сеть'
+ print('PASS 4 reference catalogs, 2046 iPhone rows, 709 iPhone names, 315 iPad rows, 30 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
+if __name__=='__main__':main()

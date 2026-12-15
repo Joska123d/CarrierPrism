@@ -1,0 +1,73 @@
+from pathlib import Path
+import sys,os,base64,hashlib
+from urllib.parse import unquote
+sys.path.insert(0,str(Path('../qa-browser').resolve()))
+os.environ['PLAYWRIGHT_BROWSERS_PATH']=str(Path('../qa-chromium').resolve())
+from playwright.sync_api import sync_playwright
+out=Path(sys.argv[1]).resolve()
+post=(out/'4PDA-post.txt').read_text('utf-8-sig')
+test=Path('tmp')/sys.argv[2];test.mkdir(exist_ok=True,parents=True)
+pagepath=out/'Предпросмотр.html'
+with sync_playwright() as pw:
+ br=pw.chromium.launch(headless=True)
+ for w,h,theme in [(1280,920,'light'),(390,844,'dark'),(320,740,'light'),(1024,710,'dark'),(768,955,'light')]:
+  ctx=br.new_context(viewport={'width':w,'height':h},color_scheme=theme,offline=True)
+  page=ctx.new_page()
+  errors=[]; extern=[]
+  page.on('pageerror',lambda e: errors.append(str(e)))
+  page.on('console',lambda msg:errors.append(str(msg.text)[:250]) if msg.type=='error' else None)
+  page.on('request',lambda r:extern.append(r.url[:100]) if r.url.startswith(('http://','https://')) else None)
+  page.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText: async t=>{window.copied=t}},configurable:true})")
+  page.goto(pagepath.as_uri(),wait_until='load')
+  assert page.locator('#text').input_value()==post, 'Raw source differs from post'
+  assert page.locator('details').count()==21
+  assert page.locator('#preview a').count()==36
+  def fits():
+   assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), ('overflow',w)
+  fits()
+  if w in (1280,390,320):page.screenshot(path=test/f'preview-{w}.png',full_page=False)
+  assert page.locator('#jump option').count()==14
+  for i,name in enumerate(['МТС','билайн','МегаФон','t2','Yota','СберМобайл','Т-Мобайл','Ростелеком','ВТБ Мобайл','Газпромбанк Мобайл','МТС Беларусь','life:)','A1']):
+   page.locator('#jump').select_option(str(i))
+   det=page.locator('details').nth(i)
+   assert det.evaluate("d=>d.open")
+   assert det.locator('summary').inner_text().startswith(name)
+   assert det.locator('summary').bounding_box()['y']>page.locator('.top').bounding_box()['height']-1
+   if i==10 and w==1280:page.screenshot(path=test/'jump-by.png')
+   det.locator('summary').click()
+   assert not det.evaluate("d=>d.open")
+  page.evaluate("window.scrollTo(0,0)")
+  page.locator('#copy').click()
+  assert page.evaluate('window.copied')==post,(w,'copy')
+  page.locator('#tab-source').click()
+  assert page.locator('#text').is_visible() and not page.locator('#jump').is_visible()
+  fits()
+  page.locator('#tab-preview').click()
+  page.locator('#expand').click()
+  assert page.locator('details[open]').count()==21
+  fits()
+  page.locator('#expand').click()
+  assert page.locator('details[open]').count()==0
+  for e in page.locator('summary').all():
+   e.click()
+  assert page.locator('details[open]').count()==21
+  fits()
+  assert page.locator('pre').inner_text().strip() in post
+  assert page.locator('.pic img').count()==7
+  for e in page.locator('.pic').all():
+   name=e.get_attribute('data-file')
+   assert base64.b64decode(e.locator('img').get_attribute('src').split(',')[1])==(out/'Вложения'/name).read_bytes()
+   e.click()
+   assert page.locator('#viewer').is_visible()
+   page.wait_for_function('document.querySelector("#full").naturalWidth>0')
+   fits()
+   page.keyboard.press('Escape')
+   assert not page.locator('#viewer').is_visible()
+  for e in page.locator('a[href]').all():
+   url=e.get_attribute('href')
+   if not url.startswith(('https://','data:')): assert (out/unquote(url)).exists(),url
+  assert not errors, errors[:2]
+  assert not extern,extern
+  print('PASS',w,theme,'copy, previews, SHA text, spoiler, links, screenshots, no overflow or external requests')
+  ctx.close()
+ br.close()

@@ -1,0 +1,404 @@
+"""Offline release logic, integrity & cross-copy regression tests. No USB calls."""
+from pathlib import Path
+import contextlib,os,sys,json,subprocess,unittest,ssl,tempfile,types,plistlib
+from datetime import datetime,timezone,timedelta
+from unittest.mock import patch,Mock
+from urllib.error import URLError
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'engine'),str(ROOT/'engine/lib')]
+os.environ['USBMUXD_SOCKET_ADDRESS']='127.0.0.1:0'
+from carrier_cdn import apple_feed, download_retry as retry
+from carrier_cdn.discovery import Discovery
+from carrier_cdn.errors import NetworkError,IntegrityError
+import cs_operations as op,cs_packages as packs,cs_releases as nw,cs_verification as obs
+import storage_safety as st
+from cs_status import source_problem
+from gui_polish import read_settings,write_settings
+from types import SimpleNamespace
+MODEL='iPhone18,1'
+APPLE=dict(version='27.2.1',build='24B156',url='https://updates.cdn-apple.com/2026FallFCS/3940ea4c-2d34-40fb-8b5e-1cce1534a75b/iPhone18,1_27.2.1_24B156_Restore.ipsw')
+R1=dict(build='24B156',version='27.2.1',released='2026-11-09',channel='stable')
+R2=dict(build='24C65',version='27.3 RC',released='2026-12-07',channel='rc')
+R3=dict(build='24C65',version='27.3',released='',channel='stable')
+def unused(*a,**kw):raise AssertionError('No real device or network operations in this test')
+def req():return SimpleNamespace(stopped=lambda:False,log=Mock(),meter=Mock(),received=Mock(),amount=0,item=Mock())
+
+class Session(unittest.TestCase):
+    def test_mutex_new_process_and_released_after_exception(self):
+        def other():
+            p=subprocess.run([sys.executable,'-B',__file__,'--compete'],capture_output=True,timeout=30,creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(p.returncode,0,p.stderr[-300:])
+            return p.stdout.strip()
+        with self.assertRaisesRegex(RuntimeError,'local'):
+            with obs.device_session(op.core):
+                self.assertEqual(other(),b'busy')
+                raise RuntimeError('local')
+        self.assertEqual(other(),b'free')
+    def test_files_only_never_touches_usb(self):
+        with patch.object(op,'read_usb_ids',unused),patch.object(op,'device_session',unused):
+            w=op.Workspace(files_only=True,engine=Mock())
+            for method in op.DEVICE|{'probe'}:
+                with self.assertRaises(op.core.BuildError):w.execute(method,{},req())
+    def test_device_mutex_for_every_phone_method_only(self):
+        w=op.Workspace(files_only=False,engine=Mock())
+        with patch.object(op,'device_session',side_effect=lambda core:contextlib.nullcontext()) as guard,patch.object(w,'_execute') as run:
+            for m in op.DEVICE:w.execute(m,{},None)
+            self.assertEqual(guard.call_count,len(op.DEVICE))
+            for m in ('inventory','hello','journal','news','versions','changes','download','catalog','settings','disk','probe'):
+                w.execute(m,{},None)
+            self.assertEqual(guard.call_count,len(op.DEVICE))
+
+class Disk(unittest.TestCase):
+    def setUp(self):
+        t=tempfile.TemporaryDirectory(dir=ROOT/'tmp')
+        self.addCleanup(t.cleanup)
+        self.d=Path(t.name)
+        self.f=self.d/'gui-settings.json'
+        base=patch.object(op.core,'state_root',return_value=self.d)
+        base.start();self.addCleanup(base.stop)
+    def test_invalid_syntax_unknown_root_not_overwritten(self):
+        for bad in (b'{',b'[1,2]',b'null',b'false',b'1',b'['*1800+b']'*1800,b'\xff',b'{'*2100000):
+            self.f.write_bytes(bad)
+            with self.assertRaises((ValueError,OSError)):op.save_options(dict(theme='light',favorites=[]))
+            self.assertEqual(self.f.read_bytes(),bad)
+            self.assertTrue(op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro()['warning'])
+    def test_invalid_numbers_unicode_and_errors_do_not_leak_into_ui(self):
+        from cs_service import Request
+        for bad in (b'{"raw":"\\uD800"}', b'{"a":NaN}', b'{"a":1e9999}', b'{"t":', b'null', b'\xff', b'{'*2100000):
+            with self.subTest(sample=bad[:12]):
+                self.f.write_bytes(bad)
+                ws=op.Workspace(True,SimpleNamespace(device_models=lambda:[],callbacks=lambda *args:contextlib.nullcontext()))
+                with patch.object(op.core,'log'):
+                    r=Request(4,'settings',ws,Mock()).execute(dict(theme='dark',favorites=[]))
+                self.assertFalse(r['success'])
+                self.assertEqual('SettingsUnreadable',r['code'])
+                self.assertIn('README.txt',r['message'])
+                self.assertNotIn('Error',r['message'])
+                self.assertNotIn(str(self.d),r['message'])
+                self.assertEqual(bad,self.f.read_bytes())
+    def test_invalid_preferences_fallback_keep_unknown_key(self):
+        data={'settings_schema':2,'starred_profiles':['ok','no\n',False,0],'ios_model':'x'*1500,'theme':['dark'],'keep':{'custom':10}}
+        write_settings(self.f,data)
+        p=op.options(op.preferences()[0])
+        self.assertEqual((p['favorites'],p['watchProduct'],p['theme']),(['ok'],'','system'))
+        op.save_options(dict(theme='dark',favorites=['c','a','c'],watchProduct=MODEL))
+        v=read_settings(self.f)
+        self.assertEqual((v['keep'],v['ios_model'],v['starred_profiles']),(data['keep'],MODEL,['a','c']))
+    def test_hardlink_rejected_for_settings_and_receipts(self):
+        out=self.d/'outside'
+        out.write_bytes(b'{"keep":42}')
+        os.link(out,self.f)
+        self.assertFalse(st.private_file(self.f))
+        for func in (lambda:st.receipt(self.f),lambda:read_settings(self.f),lambda:write_settings(self.f,{})):
+            with self.assertRaises(OSError):func()
+        self.assertEqual(out.read_bytes(),b'{"keep":42}')
+    def test_redirected_parent_and_subdirectory_rejected(self):
+        import _winapi
+        out=self.d/'outside';out.mkdir()
+        (out/'data').write_bytes(b'{"ok":1}')
+        cache=self.d/'cache';cache.mkdir()
+        link=cache/'j'
+        _winapi.CreateJunction(str(out),str(link))
+        try:
+            self.assertTrue(link.is_junction())
+            self.assertFalse(st.local_tree(link/'missing'))
+            with self.assertRaises(OSError):st.check_subtree(cache)
+            with self.assertRaises(OSError):st.receipt(link/'data')
+            with self.assertRaises(OSError):write_settings(link/'data',{})
+            self.assertEqual((out/'data').read_bytes(),b'{"ok":1}')
+        finally:
+            if link.is_junction():link.rmdir()
+    def test_apple_cache_limit_for_auto_and_manual(self):
+        d=Discovery(self.d)
+        with patch.object(apple_feed,'_fetch',return_value={MODEL:APPLE}) as fetch:
+            self.assertEqual(apple_feed.lookup(d)[2],'live')
+            self.assertEqual(apple_feed.lookup(d)[2],'recent')
+            self.assertEqual(fetch.call_count,1)
+            self.assertEqual(apple_feed.lookup(d,force=True)[2],'live')
+            self.assertEqual(fetch.call_count,2)
+            path=d.index_path.with_name('apple-releases.json')
+            v=json.loads(path.read_bytes())
+            v['checked']=(datetime.now(timezone.utc)-timedelta(hours=4,seconds=5)).isoformat()
+            path.write_text(json.dumps(v))
+            self.assertEqual(apple_feed.lookup(d)[2],'live')
+            self.assertEqual(fetch.call_count,3)
+            fetch.side_effect=NetworkError('network')
+            rows,_,state=apple_feed.lookup(d,force=True)
+            self.assertEqual((state,rows),('offline',{MODEL:APPLE}))
+            self.assertEqual(apple_feed.lookup(d,force=True,offline=True)[2],'offline')
+            self.assertEqual(fetch.call_count,4)
+        self.assertEqual(apple_feed.cached(d)[0][MODEL]['url'],APPLE['url'])
+    def test_bulletin_does_not_claim_an_update_from_stale_records(self):
+        d=Discovery(self.d)
+        records=[R1,R2]
+        engine=SimpleNamespace(device_models=lambda:[(MODEL,'V53AP')],validate_target=Mock())
+        args=dict(product=MODEL,force=True,preview=True,baseline=dict(product=MODEL,hardware='V53AP',version='27.2.1',build='24B156'))
+        with (patch.object(nw,'Discovery',return_value=d),patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=True)),
+              patch.object(apple_feed,'lookup',return_value=({MODEL:APPLE},None,'offline')),patch.object(d,'load',return_value='cached') as cached,
+              patch.object(d,'records',return_value=records)):
+            b=nw.bulletin(engine,args,req())
+            cached.assert_called_once_with(offline=True)
+            self.assertEqual((b['fresh'],b['newer'],b['latest']['build']),(False,False,R2['build']))
+            self.assertIn('сохранённые',b['warning'])
+            args['preview']=False
+            self.assertEqual(nw.bulletin(engine,args,req())['latest']['build'],R1['build'])
+
+class Versions(unittest.TestCase):
+    def test_promotion_same_build(self):
+        items=nw._merged([R1,R2],R3.copy())
+        self.assertEqual([(i['build'],i['channel']) for i in items],[('24C65','stable'),('24B156','stable')])
+        self.assertFalse(nw._is_new(items[0],R2,items,official_live=True))
+        self.assertTrue(nw._is_new(items[0],R1,items,official_live=True))
+        self.assertFalse(nw._is_new(items[1],R3,items))
+    def test_reissue_with_same_version(self):
+        candidate=dict(R1,build='24B12',released='2026-11-23')
+        items=nw._merged([R1,candidate],dict(candidate,released=''))
+        self.assertTrue(nw._is_new(items[0],R1,items))
+        self.assertFalse(nw._is_new(items[1],items[0],items))
+        unknown=dict(candidate,released='')
+        self.assertFalse(nw._is_new(unknown,R1,items))
+        self.assertTrue(nw._is_new(unknown,R1,items,official_live=True))
+    def test_diff_added_changed_removed_numeric_order(self):
+        def catalog(d):
+            return dict(profiles={k+'.bundle':dict(identifier='com.apple.'+k,version=v) for k,v in d.items()})
+        before=catalog(dict(A='73.9',B='73.0',C='73.8',D='80'))
+        after=catalog(dict(A='73.10',B='73.0',C='73.7',E='4.0'))
+        d=nw.compare(before,after)
+        self.assertEqual([(i['name'],i['state']) for i in d['items']],[('A','newer'),('C','changed'),('D','absent'),('E','added')])
+        self.assertTrue(all(i['state']=='catalog' for i in nw.compare(None,after)['items']))
+    def test_apple_feed_does_not_accept_wrong_model_build_or_host(self):
+        self.assertTrue(apple_feed.valid(APPLE,MODEL))
+        self.assertFalse(apple_feed.valid(APPLE,'iPhone17,1'))
+        self.assertFalse(apple_feed.valid(dict(APPLE,build='24B600'),MODEL))
+        for u in (APPLE['url'].replace('apple.com','example.org'),APPLE['url'].replace('https','http'),APPLE['url']+'?q=1'):
+            self.assertFalse(apple_feed.valid(dict(APPLE,url=u),MODEL))
+        with self.assertRaises((ValueError,plistlib.InvalidFileException)):apple_feed.parse(b'not a list')
+    def test_future_release_does_not_require_new_binary(self):
+        v=dict(APPLE,version='28.1.1',build='25B111',url=APPLE['url'].replace('27.2.1_24B156','28.1.1_25B111'))
+        r=dict(ProductVersion=v['version'],BuildVersion=v['build'],FirmwareURL=v['url'])
+        data={'MobileDeviceSoftwareVersionsByVersion':{'12':{'MobileDeviceSoftwareVersions':{MODEL:{'Unknown':{'Universal':{'Restore':r}}}}}}}
+        parsed=apple_feed.parse(plistlib.dumps(data))
+        candidate=nw._merged([R1],apple_feed.record(parsed[MODEL],MODEL))[0]
+        self.assertTrue(nw._is_new(candidate,R1,[R1,candidate]))
+
+class Downloads(unittest.TestCase):
+    def test_transient_socket_and_archive_retry_only(self):
+        for exc in (URLError(ssl.SSLEOFError('dropped')),retry.IncompleteDirectory('zip'),TimeoutError()):
+            get=Mock(side_effect=[exc,'ok'])
+            with retry.firmware_download(lambda:False,Mock()),patch.object(retry,'_pause'):
+                self.assertEqual(retry.read_firmware(get),'ok')
+                self.assertEqual(get.call_count,2)
+    def test_no_retry_on_auth_or_signature_failure(self):
+        for exc in (ssl.SSLCertVerificationError('bad certificate'),URLError(ssl.SSLCertVerificationError('bad')),IntegrityError('Apple signature'),ssl.SSLError('bad')):
+            get=Mock(side_effect=exc)
+            with retry.firmware_download(lambda:False,Mock()),patch.object(retry,'_pause',unused):
+                with self.assertRaises(type(exc)):retry.read_firmware(get)
+            self.assertEqual(get.call_count,1)
+    def test_retry_limit(self):
+        get=Mock(side_effect=TimeoutError())
+        with retry.firmware_download(lambda:False,Mock()),patch.object(retry,'_pause'):
+            with self.assertRaises(retry.FirmwareUnavailable):retry.read_firmware(get)
+        self.assertEqual(get.call_count,3)
+    def test_bad_source_ends_queue_once(self):
+        p=Mock()
+        p.fetcher=None
+        p.profiles.return_value=[dict(label=str(i)) for i in range(679)]
+        p.materialize.side_effect=packs.BatchSourceProblem('File is not a zip file')
+        with (patch.object(packs,'public_id',side_effect=lambda r:r['label']),patch.object(packs.integration,'provider',return_value=p),
+              patch.object(packs,'batch_bundle_fetcher',return_value=contextlib.nullcontext()),
+              patch.object(packs.core,'device_operation_lock',return_value=contextlib.nullcontext())):
+            result=packs.download(Mock(),{},dict(mode='all',keys=[]),req())
+        self.assertEqual(p.materialize.call_count,1)
+        self.assertEqual((result['status'],result['saved'],result['total'],len(result['issues'])),('interrupted',0,679,1))
+        self.assertIn('архива',result['interruption'])
+
+class CatalogInventory(unittest.TestCase):
+    def setUp(self):
+        from carrier_cdn.provider import DynamicProvider
+        from carrier_cdn.cache import BundleCache
+        p = self.provider = DynamicProvider.__new__(DynamicProvider)
+        p.cache = BundleCache.__new__(BundleCache)
+        self.rows = [dict(path=f'cdn/test/{i}', cdn={'build':'24B156'}) for i in range(140)]
+        p._rows = {r['path']:r for r in self.rows}
+        p.fetcher = Mock(side_effect=AssertionError('unexpected network'))
+        self.calls = []
+        def read(k, *, strict=False):
+            self.calls.append((k,strict))
+            return Path(k)
+        p._cached_bundle = read
+
+    def tearDown(self):
+        import threading
+        self.provider.fetcher.assert_not_called()
+        self.assertFalse(any(t.name.startswith('CatalogRead') for t in threading.enumerate()))
+
+    def test_exact_order_and_no_snapshot_across_passes(self):
+        p = self.provider
+        with p.display_snapshot(self.rows) as checked:
+            seen = []
+            for item in checked:
+                seen.append(item)
+                self.assertEqual(p.cached_bundle(item['path'],strict=True),Path(item['path']))
+            self.assertEqual(seen,self.rows)
+        self.assertEqual(len(self.calls),len(self.rows))
+        self.assertTrue(all(strict for k,strict in self.calls))
+        p.cached_bundle(self.rows[0]['path'],strict=True)
+        self.assertEqual(len(self.calls),len(self.rows)+1)
+
+    def test_error_or_missing_file_not_published_or_cached(self):
+        p = self.provider
+        key = self.rows[0]['path']
+        other = self.rows[1]['path']
+        def damaged(k, *, strict=False):
+            if k == key: raise IntegrityError('bad')
+            return None
+        p._cached_bundle = damaged
+        with p.display_snapshot(self.rows) as checked:
+            list(checked)
+            with self.assertRaises(IntegrityError):p.cached_bundle(key,strict=True)
+            self.assertIsNone(p.cached_bundle(other))
+            p._cached_bundle = lambda k,strict=False: Path('repaired')
+            self.assertEqual(p.cached_bundle(other),Path('repaired'))
+            self.assertEqual(p.cached_bundle(key),Path('repaired'))
+
+    def test_catalog_row_replaced_while_running_is_reverified(self):
+        p = self.provider
+        key = self.rows[0]['path']
+        def replace(k, *, strict=False):
+            if k == key:
+                p._rows[k] = dict(p._rows[k])
+            return Path('previous-entry')
+        p._cached_bundle = replace
+        with p.display_snapshot(self.rows) as checked:
+            list(checked)
+            p._cached_bundle = lambda k,strict=False: Path('current-entry')
+            self.assertEqual(p.cached_bundle(key),Path('current-entry'))
+
+    def test_cancel_stops_scheduling_and_cleans_up(self):
+        import threading
+        stop = threading.Event()
+        with self.assertRaises(retry.ReadStopped):
+            with self.provider.display_snapshot(self.rows,stopped=stop.is_set) as checked:
+                next(checked)
+                stop.set()
+                raise retry.ReadStopped('cancel')
+        self.assertLessEqual(len(self.calls),17)
+        self.calls.clear()
+        with self.provider.display_snapshot(self.rows,stopped=stop.is_set) as checked:
+            list(checked)
+        self.assertFalse(self.calls)
+
+    def test_previous_display_does_not_conceal_damage(self):
+        p = self.provider
+        key = self.rows[2]['path']
+        with p.display_snapshot(self.rows) as checked:
+            list(checked)
+            self.assertEqual(p.cached_bundle(key),Path(key))
+        p._cached_bundle = Mock(side_effect=IntegrityError('file replaced'))
+        with p.display_snapshot(self.rows) as checked:
+            list(checked)
+            with self.assertRaises(IntegrityError):p.cached_bundle(key,strict=True)
+
+class ImageOwnership(unittest.TestCase):
+    def setUp(self):
+        from carrier_cdn import ipsw
+        self.api = ipsw
+        self.stream = Mock()
+        self.image = Mock()
+        self.params = (APPLE['url'], MODEL, 'V53AP', '24B156', '27.2.1')
+
+    def test_failed_manifest_releases_remote(self):
+        with patch.object(self.api,'RemoteRange',return_value=self.stream), \
+             patch.object(self.api,'checked_zip',side_effect=ValueError('bad manifest')):
+            with self.assertRaises(ValueError):
+                with self.api.open_image(*self.params):
+                    self.fail('unexpected image')
+        self.stream.close.assert_called_once()
+
+    def test_failed_constructor_releases_remote(self):
+        with patch.object(self.api,'_remote_and_manifest',return_value=(self.stream,{},None)), \
+             patch.object(self.api,'AEAImage',side_effect=ValueError('bad header')):
+            with self.assertRaises(ValueError):
+                with self.api.open_image(*self.params):
+                    self.fail('unexpected image')
+        self.stream.close.assert_called_once()
+
+    def test_failed_single_extraction_clears_and_closes(self):
+        with patch.object(self.api,'_remote_and_manifest',return_value=(self.stream,{},None)), \
+             patch.object(self.api,'AEAImage',return_value=self.image):
+            with self.assertRaises(retry.ReadStopped):
+                with self.api.open_image(*self.params) as (image,stream):
+                    self.assertIs(stream,self.stream)
+                    self.assertIs(image,self.image)
+                    raise retry.ReadStopped('cancel')
+        self.stream.close.assert_called_once()
+        self.image._segment.cache_clear.assert_called_once()
+
+    def test_normal_index_releases_segments_and_source(self):
+        self.image.index.return_value = {'total':679}
+        with patch.object(self.api,'Discovery') as discovery, \
+             patch.object(self.api,'_remote_and_manifest',return_value=(self.stream,{},None)), \
+             patch.object(self.api,'AEAImage',return_value=self.image):
+            discovery.return_value.find.return_value = dict(urls=[APPLE['url']])
+            data=self.api.fetch_index(device=MODEL,build='24B156',version='27.2.1',hardware='V53AP')
+        self.assertEqual(data['total'],679)
+        self.stream.close.assert_called_once()
+        self.image._segment.cache_clear.assert_called_once()
+
+    def test_in_memory_ota_has_no_reader_to_close(self):
+        with patch.object(self.api,'valid_ota_url',return_value=True), \
+             patch('carrier_cdn.ota.open_ota',return_value=self.image):
+            with self.api.open_image(*self.params) as (image,stream):
+                self.assertIsNone(stream)
+                self.assertIs(image,self.image)
+        self.image.close.assert_not_called()
+
+
+class ReturnReference(unittest.TestCase):
+    def setUp(self):
+        self.old = dict(bundle_identifier='com.apple.A',bundle_version='71.0')
+        self.before = dict(bundle_identifier='com.apple.B',bundle_version='73.0')
+        self.item = dict(state=dict(self.before,slot='kOne',mcc='250',mnc='20'),digest='owner',
+                         expected_live=self.before,rollback_original=self.old.copy())
+        self.changed = dict(self.item['state'],bundle_identifier='com.apple.A',bundle_version='72.0')
+
+    def seen(self, **updates):
+        with patch.object(op.core,'valid_line',return_value=True), \
+             patch.object(op.core,'selector_digest',side_effect=lambda row:row.get('owner','owner')), \
+             patch.object(op.core,'load_baseline',return_value=self.old):
+            return op.core._observed_return(dict(self.changed,**updates),self.item)
+
+    def test_last_known_original_after_ios_update_only(self):
+        self.assertTrue(self.seen())
+        self.item.pop('rollback_original')
+        self.assertFalse(self.seen())
+        self.assertTrue(self.seen(bundle_version='71.0'))
+
+    def test_no_inference_from_different_or_stale_phone_information(self):
+        for p in (dict(owner='different'),dict(slot='kTwo'),dict(bundle_identifier='com.apple.other'),
+                  dict(bundle_identifier='com.apple.B'),dict(bundle_version='70.0'),
+                  dict(mnc='01'),dict(bundle_version='unknown')):
+            with self.subTest(p=p):self.assertFalse(self.seen(**p))
+        self.old['bundle_version']='72.0'
+        self.assertFalse(self.seen())
+
+    def test_matching_catalog_always_wins_over_history(self):
+        self.item['expected']=dict(bundle_identifier='com.apple.C',bundle_version='73.0')
+        self.assertFalse(self.seen())
+        self.assertTrue(self.seen(bundle_identifier='com.apple.C',bundle_version='73.1'))
+
+    def test_no_known_source_stays_unconfirmed(self):
+        self.old=None
+        self.assertFalse(self.seen())
+        self.item.pop('rollback_original')
+        self.assertFalse(self.seen())
+
+if __name__=='__main__':
+    if sys.argv[1:]==['--compete']:
+        try:
+            with obs.device_session(op.core):print('free')
+        except op.core.BuildError as exc:
+            if 'другая копия' not in str(exc):raise
+            print('busy')
+    else:
+        unittest.main(verbosity=2)
