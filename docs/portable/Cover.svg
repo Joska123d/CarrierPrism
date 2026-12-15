@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="244" viewBox="0 0 1140 244" role="img" aria-labelledby="label desc">
+<title id="label">CarrierSelector Portable</title>
+<desc id="desc">Профили операторов для iPhone и iPad. Windows 10 и 11 x64.</desc>
+<defs>
+ <linearGradient id="navy" x1="0" x2="1" y1=".15" y2=".79"><stop stop-color="#0d1733"/><stop offset=".65" stop-color="#182b63"/><stop offset="1" stop-color="#294dc0"/></linearGradient>
+ <radialGradient id="light"><stop stop-color="#4d7bff" stop-opacity=".68"/><stop offset="1" stop-color="#365df4" stop-opacity="0"/></radialGradient>
+ <linearGradient id="screen" x1="0" y1="0" x2=".95" y2="1"><stop stop-color="#5378ea"/><stop offset="1" stop-color="#142864"/></linearGradient>
+ <linearGradient id="line" x1="0" x2=".65" y1=".9" y2=".1"><stop stop-color="#6996ff"/><stop offset="1" stop-color="#d5e8ff"/></linearGradient>
+ <clipPath id="frame"><rect width="1140" height="244" rx="26"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+ <rect width="1140" height="244" fill="url(#navy)"/>
+ <ellipse cx="903" cy="142" rx="360" ry="265" fill="url(#light)"/>
+ <g fill="none" stroke="#abd4ff" opacity=".19">
+  <circle cx="926" cy="132" r="115"/><circle cx="926" cy="132" r="147"/><circle cx="926" cy="132" r="189"/><circle cx="926" cy="132" r="243"/>
+ </g>
+ <path d="M651 161C760 165 873 73 989 93S1124 156 1202 143" stroke="#7ab9ff" opacity=".28" stroke-width="1.5" fill="none" stroke-dasharray="2 7"/>
+ <g transform="translate(43,55) scale(.96)"><defs>
+ <linearGradient id="sky" x1="0" x2="0.74" y1="0.1" y2="1">
+ <stop stop-color="#198BFF"/><stop offset="0.53" stop-color="#365FEF"/><stop offset="1" stop-color="#5342D9"/></linearGradient>
+ <linearGradient id="signal" x1="0" x2="0.85" y1="1" y2="0"><stop stop-color="#41FFE1"/><stop offset="1" stop-color="#9FF7FF"/></linearGradient>
+</defs>
+<rect x="3" y="3" width="122" height="122" rx="33" fill="url(#sky)"/>
+<path d="M5 84C24 56 94 64 122 22C126 34 125 61 125 88Q125 125 90 125H38Q2 125 3 90Z" fill="#171B98" opacity=".14"/>
+<path d="M31 80V95" fill="none" stroke="url(#signal)" stroke-width="15" stroke-linecap="round"/>
+<path d="M58 62V95M85 44V95" fill="none" stroke="white" stroke-width="15" stroke-linecap="round"/>
+<path d="M30 50C38 38 49 30 63 26" stroke="#BCF7FF" stroke-width="8" opacity=".95" stroke-linecap="round" fill="none"/>
+<path d="M34 14C14 17 10 32 10 49" stroke="white" stroke-opacity=".14" stroke-width="3" stroke-linecap="round" fill="none"/>
+</g>
+ <g font-family="Segoe UI,Arial,sans-serif">
+  <text x="192" y="69" fill="#8deaea" font-size="16" font-weight="700" letter-spacing="3.3">PORTABLE · 8.4.0</text>
+  <text x="189" y="132" fill="#ffffff" font-size="64" font-weight="700" letter-spacing="-2">CarrierSelector</text>
+  <text x="192" y="177" fill="#e1ebff" font-size="24">Профили операторов для iPhone и iPad</text>
+ </g>
+ <g transform="rotate(7 956 141)">
+  <rect x="845" y="43" width="222" height="165" rx="19" fill="#122652" stroke="url(#line)" stroke-width="3"/>
+  <rect x="854" y="52" width="204" height="147" rx="12" fill="url(#screen)"/>
+  <rect x="885" y="80" width="143" height="90" rx="13" fill="#b9ddff" fill-opacity=".12" stroke="#d4e5ff" stroke-opacity=".42" stroke-width="1.6"/>
+  <path d="M908 106h5m5 0h6m-16 9h6m5 0h5m-16 9h5m5 0h6" stroke="#95f4eb" stroke-width="5" stroke-linecap="round"/>
+  <path d="M953 111h47m-47 13h29m-65 23h86" stroke="#d3e6ff" stroke-width="4" stroke-linecap="round" opacity=".8"/>
+ </g>
+ <g transform="rotate(-8 824 137)">
+  <rect x="775" y="44" width="96" height="180" rx="21" fill="#0c1a3e" stroke="url(#line)" stroke-width="3"/>
+  <rect x="782" y="51" width="82" height="166" rx="15" fill="url(#screen)"/>
+  <rect x="807" y="56" width="33" height="8" rx="4" fill="#0c1a3e"/>
+  <path d="M803 120Q823 103 843 120M810 129Q823 118 836 129M817 138Q823 133 829 138" stroke="white" fill="none" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="823" cy="146" r="3" fill="#75fff0"/>
+  <path d="M809 210h28" stroke="#c3e2ff" stroke-width="2.8" stroke-linecap="round"/>
+ </g>
+ <circle cx="1087" cy="56" r="5" fill="#8affef"/>
+ <circle cx="701" cy="40" r="3.4" fill="#779aff"/>
+</g>
+</svg>
