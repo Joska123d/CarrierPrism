@@ -1,6 +1,6 @@
 # История версий CarrierSelector для Windows
 
-[Скачать последнюю версию](https://github.com/Joska123d/CarrierSelector/releases/latest) · [Все выпуски на GitHub](https://github.com/Joska123d/CarrierSelector/releases) · [Инструкция для Windows](docs/portable/Windows.md) · [Обсуждение на 4ПДА](https://4pda.to/forum/index.php?showtopic=1055886)
+[Скачать последнюю версию](https://github.com/Joska123d/CarrierSelector/releases/latest) · [Все выпуски на GitHub](https://github.com/Joska123d/CarrierSelector/releases) · [Инструкция для Windows](docs/portable/Windows.md) · [Обсуждение на 4ПДА](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146515540)
 
 Здесь собраны публичные выпуски этой сборки. У [оригинального проекта](https://github.com/carrierselector/CarrierSelector/releases) своя нумерация.
 

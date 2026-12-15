@@ -9,7 +9,7 @@
   <a href="https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.2/CarrierSelector-8.4.2-Portable-Windows-x64.zip"><b>Скачать для Windows · ZIP · 96,7 МБ</b></a>
   &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.2">Все файлы и SHA-256</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">История версий</a>
-  &nbsp; · &nbsp; <a href="https://4pda.to/forum/index.php?showtopic=1055886">Обсуждение на 4ПДА</a>
+  &nbsp; · &nbsp; <a href="https://4pda.to/forum/index.php?showtopic=1055886&amp;view=findpost&amp;p=146515540">Обсуждение на 4ПДА</a>
 </p>
 
 Узнайте, какой профиль стоит на каждой SIM, и сравните его с другими пакетами для той же сборки iOS. До замены можно посмотреть настройки **звонков по Wi-Fi, VoLTE, EVS, SMS, 5G и режима модема**. Открывать каталоги и скачивать пакеты можно без устройства.
@@ -108,7 +108,7 @@
 
 ## Обратная связь и авторы
 
-В [обсуждении на 4ПДА](https://4pda.to/forum/index.php?showtopic=1055886) укажите сборку Windows, устройство, версию ОС, оператора и шаги для повторения. Скройте идентификаторы SIM и устройства. Публиковать рабочую папку Data и полные журналы не нужно.
+В [обсуждении на 4ПДА](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146515540) укажите сборку Windows, устройство, версию ОС, оператора и шаги для повторения. Скройте идентификаторы SIM и устройства. Публиковать рабочую папку Data и полные журналы не нужно.
 
 Спасибо [авторам CarrierSelector](https://github.com/carrierselector/CarrierSelector), [yvl86 и участникам темы 4ПДА](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834) за исходный проект, таблицу и отчёты о работе сетей. Названия и знаки операторов принадлежат их владельцам.
 
