@@ -8,13 +8,13 @@ out=Path(sys.argv[1]).resolve()
 book=json.loads(Path('app/Assets/ProfileGuide.json').read_bytes())
 permitted={escape(entry['url']) for entry in book['sources'].values()}
 permitted.update("https://4pda.to/forum/index.php?showtopic=1055886&amp;view=findpost&amp;p="+p for p in ('146503987','146502270','146504131','146504089'))
-project='https://github.com/Joska123d/CarrierSelector'
+project='https://github.com/Joska123d/CarrierPrism'
 permitted.add('https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1')
-permitted.update(project+tail for tail in ('','/tree/v8.4.2/windows','/releases/tag/v8.4.2',
-    '/releases/download/v8.4.2/CarrierSelector-8.4.2-Portable-Windows-x64.zip',
-    '/releases/download/v8.4.2/CarrierSelector-8.4.2-Guide.html'))
+permitted.update(project+tail for tail in ('','/tree/v8.5.0/windows','/releases/tag/v8.5.0',
+    '/releases/download/v8.5.0/CarrierPrism-8.5.0-Portable-Windows-x64.zip',
+    '/releases/download/v8.5.0/CarrierPrism-8.5.0-Guide.html'))
 post=(out/'4PDA-post.txt').read_text('utf-8-sig')
-zipname='CarrierSelector-8.4.2-Portable-Windows-x64.zip'
+zipname='CarrierPrism-8.5.0-Portable-Windows-x64.zip'
 folder='Вложения'
 attach=out/folder
 size=(attach/zipname).stat().st_size/1048576
@@ -245,10 +245,10 @@ page=f"""<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
 <meta name="referrer" content="no-referrer">
-<title>CarrierSelector 8.4.2 — пост для 4ПДА</title>
+<title>CarrierPrism 8.5.0 — пост для 4ПДА</title>
 <style>{css}</style></head>
 <body>
-<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Пост для 4ПДА<small>CarrierSelector 8.4.2 · 15.12.2026</small></div></div>
+<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Пост для 4ПДА<small>CarrierPrism 8.5.0 · 15.12.2026</small></div></div>
 <button type="button" class="action" id="copy">{clip}Скопировать BBCode</button></header></div>
 <main class="wrap">
 <section class="card" aria-label="Сообщение для форума">
@@ -260,7 +260,7 @@ page=f"""<!doctype html>
 <aside class="card">
 <h2>Вложения к посту</h2>
 <p>Вставьте BBCode в редактор 4ПДА и прикрепите ZIP и семь снимков из папки «Вложения».</p>
-<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierSelector 8.4.2</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
+<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.5.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
 <div class="grid">{''.join(gallery)}</div>
 <a class="folder" href="{quote(folder)}/">Открыть папку вложений ↗</a>
 <p class="foot">Перед отправкой проверьте в редакторе 4ПДА, что снимки собраны под спойлером. <a href="https://4pda.to/forum/index.php?showtopic=1073338" rel="noopener noreferrer" target="_blank">Справка 4ПДА</a></p>

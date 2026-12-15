@@ -8,7 +8,7 @@ def sha(path):
  with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 bundle=src/meta['package']
 assert sha(bundle)==meta['packageSha256']
-assert sha(src/'Portable/CarrierSelector.exe')==meta['exeSha256']
+assert sha(src/'Portable/CarrierPrism.exe')==meta['exeSha256']
 doc=(root/'dev/post82.txt').read_text('utf-8').strip().replace('{{ZIP_HASH}}',meta['packageSha256']).replace('{{EXE_HASH}}',meta['exeSha256']).replace('{{MB}}',str(round(meta['packageBytes']/1048576,1)).replace('.',','))
 assert '{{' not in doc and '}}' not in doc and '8.1.0' not in doc and '8.0.0' not in doc and len(doc)<20000
 assert doc.count('[spoiler=')==doc.count('[/spoiler]')==21

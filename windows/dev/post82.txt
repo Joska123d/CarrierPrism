@@ -1,10 +1,10 @@
-[size=3][b]CarrierSelector 8.4.2 Portable · профили операторов для iPhone и iPad[/b][/size]
+[size=3][b]CarrierPrism 8.5.0 Portable · профили операторов для iPhone и iPad[/b][/size]
 Windows 10 и 11 x64 · 15.12.2026 · независимая сборка
 
-[b]yvl86[/b], спасибо за [url=https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834]CarrierSelector 7.0.0 и подборку по операторам[/url]. Сделал свою версию для Windows. В ней можно посмотреть текущий профиль каждой SIM, сравнить его с другим и заранее проверить, что изменится в файле. Для просмотра и скачивания устройство не нужно.
+[b]yvl86[/b], спасибо за [url=https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834]CarrierSelector 7.0.0 и подборку по операторам[/url]. Моя сборка для Windows теперь называется CarrierPrism. Для сравнения и загрузки профилей подключать устройство не обязательно.
 
-[b][url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.2/CarrierSelector-8.4.2-Portable-Windows-x64.zip]Скачать Portable · {{MB}} МБ[/url][/b]   ·   [url=https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.2]Страница выпуска и SHA-256[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector/tree/v8.4.2/windows]Исходники[/url]
-[url=https://github.com/Joska123d/CarrierSelector/releases/download/v8.4.2/CarrierSelector-8.4.2-Guide.html]Скачать сравнение для 13 операторов в HTML[/url]   ·   [url=https://github.com/Joska123d/CarrierSelector]Форк на GitHub[/url]   ·   [url=https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1]Оригинал 7.0.1[/url]
+[b][url=https://github.com/Joska123d/CarrierPrism/releases/download/v8.5.0/CarrierPrism-8.5.0-Portable-Windows-x64.zip]Скачать Portable · {{MB}} МБ[/url][/b]   ·   [url=https://github.com/Joska123d/CarrierPrism/releases/tag/v8.5.0]Страница выпуска и SHA-256[/url]   ·   [url=https://github.com/Joska123d/CarrierPrism/tree/v8.5.0/windows]Исходники[/url]
+[url=https://github.com/Joska123d/CarrierPrism/releases/download/v8.5.0/CarrierPrism-8.5.0-Guide.html]Скачать сравнение для 13 операторов в HTML[/url]   ·   [url=https://github.com/Joska123d/CarrierPrism]Форк на GitHub[/url]   ·   [url=https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1]Оригинал 7.0.1[/url]
 
 [b]Минимальные требования[/b]
 
@@ -14,15 +14,21 @@ Windows 10 и 11 x64 · 15.12.2026 · независимая сборка
 [b]iPadOS 18.0 и новее[/b] · Только Wi-Fi + Cellular. От iPad 7, mini 5, Air 3, Pro 11″ 1-го поколения, Pro 12,9″ 3-го поколения и Pro 13″ с M4. Поддержка экспериментальная.
 
 [b]ZIP во вложении[/b]
-CarrierSelector-8.4.2-Portable-Windows-x64.zip
-Распакуйте целиком. Внутри CarrierSelector.exe, Data и README.txt. Устанавливать .NET и Python не нужно.
+CarrierPrism-8.5.0-Portable-Windows-x64.zip
+Распакуйте целиком. Внутри CarrierPrism.exe, Data и README.txt. Устанавливать .NET и Python не нужно.
 
 [b]Перед записью[/b] сохраните резервную копию устройства и папки Data. Проверял каталоги и подписи файлов Apple, интерфейс и логику на тестовых данных. Запись этой сборкой на физический iPhone или iPad не проверял. Есть риск остаться без связи.
 
-[b]Что изменилось в 8.4.2[/b]
+[b]Что изменилось в 8.5.0[/b]
+В «О программе → Совместимость» можно выбрать iPhone или iPad и увидеть первую и последнюю версию в локальном каталоге. У каждой есть номер сборки. Если номеров несколько, видны все. Бета-версии и RC сюда не входят. Выбор в «Загрузках» и «Выпусках ОС» останется прежним.
+
+[b]Обновление с 8.4.2[/b]
+Закройте старую программу и сохраните копию всей её папки. Распакуйте новый архив отдельно. Перенесите только CarrierPrism.exe и README.txt к прежней Data. Запускайте CarrierPrism.exe. Повторно ставить профили не нужно.
+
+[b]8.4.2 · Интерфейс и настройки[/b]
 Кнопки смены темы и управления окном плавно подсвечиваются. Доработал переходы между разделами, прокрутку, переключатели, меню и полосу загрузки. У кнопок при наведении сохраняется размер.
 
-При первом запуске «Плавные переходы» включены, «Экономия памяти» выключена. При обновлении сохраняется ваш выбор. Если включали экономию и хотите вернуть графическое ускорение, выключите её в разделе «Настройки → Интерфейс» и перезапустите программу.
+На первом запуске экономия памяти выключена. После обновления сохранится ваш выбор.
 
 [b]8.4.1 · Обновление профиля с нового компьютера[/b]
 В эту сборку перенесено исправление из оригинальной версии CarrierSelector 7.0.1.
@@ -180,8 +186,8 @@ CarrierSelector-8.4.2-Portable-Windows-x64.zip
 Одна надпись Unknown с номером версии не подтверждает возврат к штатному профилю. Сверьте данные обеих SIM в «Настройки» → «Основные» → «Об этом устройстве». Не повторяйте запись вслепую.
 [/spoiler]
 [spoiler=Контрольные суммы SHA-256 · ZIP и EXE]
-[code]{{ZIP_HASH}}  CarrierSelector-8.4.2-Portable-Windows-x64.zip
-{{EXE_HASH}}  CarrierSelector.exe[/code]
+[code]{{ZIP_HASH}}  CarrierPrism-8.5.0-Portable-Windows-x64.zip
+{{EXE_HASH}}  CarrierPrism.exe[/code]
 [/spoiler]
 
 Если проверите на своей SIM, напишите модель, сборку, оператора, регион, профиль с версией и что реально заработало. Не выкладывайте номер телефона, идентификаторы SIM, рабочую Data и необработанные журналы.

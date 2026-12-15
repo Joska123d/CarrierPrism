@@ -1,13 +1,30 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+<title>CarrierPrism</title>
 <defs>
- <linearGradient id="sky" x1="0" x2="0.74" y1="0.1" y2="1">
- <stop stop-color="#198BFF"/><stop offset="0.53" stop-color="#365FEF"/><stop offset="1" stop-color="#5342D9"/></linearGradient>
- <linearGradient id="signal" x1="0" x2="0.85" y1="1" y2="0"><stop stop-color="#41FFE1"/><stop offset="1" stop-color="#9FF7FF"/></linearGradient>
+ <linearGradient id="glass" x1="0.12" y1="0" x2="0.88" y2="1">
+  <stop stop-color="#1369E8"/><stop offset="0.5" stop-color="#354ADC"/><stop offset="1" stop-color="#4926A1"/>
+ </linearGradient>
+ <radialGradient id="gleam" cx=".09" cy="0" r=".88">
+  <stop stop-color="#31DCFF" stop-opacity=".83"/><stop offset="1" stop-color="#2B91FF" stop-opacity="0"/>
+ </radialGradient>
+ <linearGradient id="ice" x1=".2" y1=".1" x2=".65" y2=".95">
+  <stop stop-color="#D1FFFF"/><stop offset="1" stop-color="#2BFAE0"/>
+ </linearGradient>
+ <linearGradient id="edge" x1=".08" y1="0" x2=".8" y2="1">
+  <stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#B0DFFF"/>
+ </linearGradient>
+ <linearGradient id="facet" x1=".3" y1="0" x2="1" y2="1">
+  <stop stop-color="#96CEFF"/><stop offset="1" stop-color="#BF98FF"/>
+ </linearGradient>
 </defs>
-<rect x="3" y="3" width="122" height="122" rx="33" fill="url(#sky)"/>
-<path d="M5 84C24 56 94 64 122 22C126 34 125 61 125 88Q125 125 90 125H38Q2 125 3 90Z" fill="#171B98" opacity=".14"/>
-<path d="M31 80V95" fill="none" stroke="url(#signal)" stroke-width="15" stroke-linecap="round"/>
-<path d="M58 62V95M85 44V95" fill="none" stroke="white" stroke-width="15" stroke-linecap="round"/>
-<path d="M30 50C38 38 49 30 63 26" stroke="#BCF7FF" stroke-width="8" opacity=".95" stroke-linecap="round" fill="none"/>
-<path d="M34 14C14 17 10 32 10 49" stroke="white" stroke-opacity=".14" stroke-width="3" stroke-linecap="round" fill="none"/>
+<rect x="3" y="3" width="122" height="122" rx="32" fill="url(#glass)"/>
+<rect x="3" y="3" width="122" height="122" rx="32" fill="url(#gleam)"/>
+<path d="M4 91Q26 58 74 52T125 27V92Q125 125 92 125H36Q4 125 4 91Z" fill="#141483" fill-opacity=".12"/>
+<path d="M20 93 55 31Q65 15 75 31L110 93Q115 103 103 103H27Q15 103 20 93Z" fill="#121667" fill-opacity=".22"/>
+<path d="M18 88 55 25Q64 10 73 25L110 88Q115 98 103 98H26Q13 98 18 88Z" fill="url(#edge)"/>
+<path d="M64 18Q69 18 73 25L110 88Q115 98 103 98H64Z" fill="url(#facet)"/>
+<path d="M64 18 64 98H26Q13 98 18 88L55 25Q59 18 64 18Z" fill="url(#ice)"/>
+<path d="M18 90 64 62 110 90Q113 98 103 98H26Q16 98 18 90Z" fill="#D6F6FE"/>
+<path d="M64 18Q69 18 73 25L110 88 64 62Z" fill="#FAFEFF"/>
+<path d="M46 88V82M64 88V70M82 88V58" fill="none" stroke="#3944CF" stroke-width="10.5" stroke-linecap="round"/>
 </svg>

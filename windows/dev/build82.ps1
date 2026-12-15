@@ -92,9 +92,9 @@ try {
     Invoke-VerifiedTool $py @('-B','-u','dev/bundle315.py')
     Invoke-VerifiedTool $sdk @('restore','app/CarrierSelector.csproj','-r','win-x64','--configfile','NuGet.Config')
     Invoke-VerifiedTool $sdk @('publish','app/CarrierSelector.csproj','-c','Release','-r','win-x64','--no-restore','-o','artifacts/rebuilt')
-    Invoke-VerifiedTool $py @('-B','-u','dev/portable82.py','artifacts/rebuilt/CarrierSelector.exe','artifacts/package')
+    Invoke-VerifiedTool $py @('-B','-u','dev/portable82.py','artifacts/rebuilt/CarrierPrism.exe','artifacts/package')
     if(-not $SkipPortableCheck){
-        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierSelector-8.4.2-Portable-Windows-x64.zip')
+        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.5.0-Portable-Windows-x64.zip')
     }
     Write-Output 'Ready in artifacts\package'
 } finally {Pop-Location}
