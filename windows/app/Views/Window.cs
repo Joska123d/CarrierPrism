@@ -1,0 +1,422 @@
+using System.Windows;
+using System.Windows.Shell;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using System.Windows.Input;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
+using System.ComponentModel;
+using static CarrierSelector.Ui;
+
+namespace CarrierSelector;
+
+internal enum Section { Profiles, Downloads, Storage, Recovery, Guide, Journal, Settings, About, Releases, Library }
+
+internal sealed partial class ShellWindow : Window
+{
+    internal static readonly Dictionary<Section,(string Label,string Title,string Icon)> Sections=new()
+    {
+        [Section.Profiles]=("Профили","Профили SIM","sim"),
+        [Section.Downloads]=("Загрузки","Загрузка пакетов","download"),
+        [Section.Releases]=("Выпуски ОС","Выпуски iOS и iPadOS","release"),
+        [Section.Storage]=("Хранилище","Хранилище","storage"),
+        [Section.Recovery]=("Восстановление","Управление привязками","restore"),
+        [Section.Library]=("Гид по профилям","Гид по профилям","book"),
+        [Section.Guide]=("APN и MMS","APN и MMS","globe"),
+        [Section.Journal]=("Журнал","Журнал операций","journal"),
+        [Section.Settings]=("Настройки","Настройки","settings"),
+        [Section.About]=("О программе","О программе","info")
+    };
+    readonly IAdapter bridge;
+    Task<Initialization>? firstRun;
+    readonly bool filesOnly;
+    readonly Grid stage=new(), frame=Rows(48,-1), region=Cols(234,-1), main=Rows(0,-1,0), host=new();
+    readonly Dictionary<Section,UIElement> pages=[];
+    readonly Dictionary<Section,ActionButton> nav=[];
+    readonly Dictionary<Section,TextBlock> navLabels=[];
+    readonly StackPanel primaryNav=Stack(),secondaryNav=Stack(),commands=Line();
+    readonly Border dim=new(){Background=new SolidColorBrush(Color.FromArgb(78,10,17,36))};
+    readonly Border rail=new(),indicator=Card(null,0,"Accent",2,null);
+    readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Text("CarrierSelector",17,"Ink",true);
+    readonly TextBlock navTitle=Text("РАБОТА",11,"Muted",true),navTools=Text("ИНСТРУМЕНТЫ",11,"Muted",true);
+    readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true),deviceStatus=Text("Поиск…",12,"Muted",true);
+    readonly TextBlock deviceOs=Text("",12.2,"Muted");
+    readonly Border deviceBox=Card(null,0,"Surface",14,"Stroke"),deviceLamp=Card(null,0,"Scroll",4,null);
+    readonly Image phonePicture=new(){Width=45,Height=78,Stretch=Stretch.Uniform};
+    readonly Border phonePlaceholder=Box("device","Accent","Tint",40,24);
+    readonly Grid deviceLine=Cols(49,-1),headingGrid=Cols(-1,0),sidebar=Rows(0,-1,0);
+    readonly ProgressStrip strip=new();
+    readonly Sheet sheet;
+    readonly ActionButton refresh,menu,windowMax,railToggle;
+    readonly HashSet<string> favorites=new(StringComparer.OrdinalIgnoreCase);
+    readonly DispatcherTimer watch=new(){Interval=TimeSpan.FromSeconds(2)};
+    readonly DispatcherTimer settingsSave=new(){Interval=TimeSpan.FromMilliseconds(450)};
+    readonly CatalogPane profiles,downloads;
+    readonly StackPanel identityTitle;
+    readonly Grid topbar;
+    readonly Border navDevice;
+    readonly ActionButton quickTheme;
+    readonly Dictionary<Section,FrameworkElement> pageButtons=[];
+    Preferences preferences=new();
+    PhoneModel[] models=[];
+    Initialization? init;
+    CatalogData? connected;
+    string slot="kOne";
+    readonly Dictionary<string,string> plan=[];
+    Section current=Section.Profiles;
+    bool closed,closing,ready,busy,writing,probing,narrow,collapsed,manualRail,allowClosing,pocket,drawer;
+    string lastUsb="",lastState="";
+    string deviceInfo="";
+    string fallbackDevice="Нет подключения";
+    bool canRetry;
+    CancellationTokenSource? activeCancel;
+    long turn;
+    int orient=-1;
+    [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
+
+    public ShellWindow(IAdapter adapter,bool noUsb,Task<Initialization>? coldStart=null)
+    {
+        bridge=adapter;filesOnly=noUsb;firstRun=coldStart;
+        Title="CarrierSelector";
+        Icon=Brand().Source;
+        WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        var screen=SystemParameters.WorkArea;
+        Width=Math.Max(680,Math.Min(1400,screen.Width-72));
+        Height=Math.Max(490,Math.Min(898,screen.Height-66));
+        MinWidth=Math.Min(480,Math.Max(430,screen.Width-32));
+        MinHeight=Math.Min(550,Math.Max(425,screen.Height-42));
+        if(screen.Width<1060||screen.Height<680)WindowState=WindowState.Maximized;
+        UseLayoutRounding=true;SnapsToDevicePixels=true;
+        this.Paint(FontFamilyProperty,"Typeface").Paint(ForegroundProperty,"Ink").Paint(BackgroundProperty,"Rail");
+        FontSize=14;
+        Language=System.Windows.Markup.XmlLanguage.GetLanguage("ru-RU");
+        TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(this,TextRenderingMode.Auto);
+        WindowChrome.SetWindowChrome(this,new WindowChrome
+        {
+            CaptionHeight=46, ResizeBorderThickness=new Thickness(6), GlassFrameThickness=new Thickness(0),
+            CornerRadius=new CornerRadius(0), UseAeroCaptionButtons=false
+        });
+        stage.Paint(Panel.BackgroundProperty,"Rail");
+        Content=stage;
+        stage.Put(frame);
+        topbar=frame.Put(Cols(0,0,-1,0,0));
+        topbar.Paint(Panel.BackgroundProperty,"Rail");
+        identityTitle=topbar.Put(Line(Brand(28),brand.Pad(10)).Pad(18,0,14));
+        railToggle=topbar.Put(Icon("menu","Свернуть меню",ToggleRail,18),1);
+        WindowChrome.SetIsHitTestVisibleInChrome(railToggle,true);
+        var sys=topbar.Put(Line(),4);sys.VerticalAlignment=VerticalAlignment.Top;
+        quickTheme=sys.Put(Icon("moon","Сменить тему",QuickTheme,17).Pad(0,0,6));
+        quickTheme.Width=42;
+        quickTheme.Height=38;
+        quickTheme.VerticalAlignment=VerticalAlignment.Top;
+        WindowChrome.SetIsHitTestVisibleInChrome(quickTheme,true);
+        WindowChrome.SetIsHitTestVisibleInChrome(sys,true);
+        ActionButton Caption(string glyph,string label,Action action)
+        {
+            var b=Btn(glyph,action,style:"Caption").NameAs(label);
+            b.Height=38;b.Hint(label);sys.Put(b);return b;
+        }
+        Caption("\uE921","Свернуть",()=>SystemCommands.MinimizeWindow(this));
+        windowMax=Caption("\uE922","Развернуть",ToggleWindow);
+        var close=Caption("\uE8BB","Закрыть",Close);
+        close.HotBrush=new SolidColorBrush(Color.FromRgb(196,43,56));
+        close.MouseEnter+=(_,_)=>close.Ink("White");
+        close.MouseLeave+=(_,_)=>close.ClearValue(Control.ForegroundProperty);
+        frame.Put(region,0,1);
+        rail.Paint(Border.BackgroundProperty,"Rail");
+        rail.Child=sidebar;
+        region.Put(dim.Show(false),0,0,2);Panel.SetZIndex(dim,2);
+        dim.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;HideDrawer();};
+        region.Put(rail);Panel.SetZIndex(rail,3);
+        Panel.SetZIndex(indicator,4);
+        var back=Card(main,0,"Page",0,null);
+        back.BorderThickness=new Thickness(1,1,0,0);back.Paint(Border.BorderBrushProperty,"Stroke");
+        back.CornerRadius=new CornerRadius(20,0,0,0);
+        region.Put(back,1);
+        main.Margin=new Thickness(26,0,26,0);
+        main.Put(headingGrid.Pad(0,13,0,15));
+        headingGrid.MinHeight=42;
+        headingGrid.Put(pageHeading);
+        headingGrid.Put(commands,1);
+        refresh=Icon("refresh","Обновить устройство   ·   F5",()=>_ = RefreshExplicit(),18);
+        menu=Btn("Обновить",()=>_ = RefreshExplicit(),"refresh","Basic").Hint("Обновить устройство   ·   F5");
+        main.Put(host,0,1);
+        main.Put(strip,0,2);
+        strip.Cancel+=CancelNow;
+        strip.Details+=()=>Navigate(Section.Journal);
+
+        navDevice=sidebar.Put(deviceBox.Pad(13,10,13,17));
+        deviceBox.Child=deviceLine;
+        deviceBox.Padding=new Thickness(10,9,10,9);
+        deviceBox.Cursor=Cursors.Hand;
+        deviceBox.MouseLeftButtonUp+=(_,_)=>{HideDrawer();DeviceDetails();};
+        deviceBox.Focusable=true;
+        deviceBox.KeyDown+=(_,e)=>{if(e.Key is Key.Return or Key.Space){HideDrawer();DeviceDetails();}};
+        deviceBox.NameAs("Сведения об устройстве");
+        deviceLine.Put(phonePicture.Center().Show(false));
+        RenderOptions.SetBitmapScalingMode(phonePicture,BitmapScalingMode.HighQuality);
+        deviceLine.Put(phonePlaceholder.Center());
+        deviceLamp.Width=deviceLamp.Height=7;
+        deviceLine.Put(Stack(deviceTitle,deviceOs.Pad(0,4),Line(deviceLamp.Pad(0,1,6),deviceStatus).Pad(0,5)).Pad(10),1).VerticalAlignment=VerticalAlignment.Center;
+        var scroll=sidebar.Put(Scroll(primaryNav),0,1);
+        scroll.Margin=new Thickness(12,0,12,0);
+        var bottom=sidebar.Put(secondaryNav.Pad(12,8,12,14),0,2);
+        primaryNav.Put(navTitle.Pad(14,3,0,7));
+        foreach(var entry in Sections)
+        {
+            Section page=entry.Key;
+            var (label,_,icon)=entry.Value;
+            if(page==Section.Library)primaryNav.Put(navTools.Pad(14,21,0,7));
+            var area=page is Section.Settings or Section.About?bottom:primaryNav;
+            var button=Btn(label,()=>Navigate(page),style:"Navigation").Pad(0,1,0,2);
+            var pair=Cols(24,-1);
+            pair.Put(Glyph(icon,20).Center());
+            navLabels[page]=pair.Put(Text(label,14).Pad(11),1);
+            navLabels[page].ClearValue(TextBlock.ForegroundProperty);
+            navLabels[page].ClearValue(TextBlock.FontWeightProperty);
+            if(page==Section.Releases)
+            {
+                releaseDot.Width=releaseDot.Height=8;
+                releaseDot.VerticalAlignment=VerticalAlignment.Top;
+                releaseDot.HorizontalAlignment=HorizontalAlignment.Right;
+                pair.Put(releaseDot.Show(false).Pad(0,0,0,0));
+            }
+            button.Content=pair;
+            nav[page]=area.Put(button);
+        }
+        indicator.Width=3.5;indicator.Height=20;
+        indicator.VerticalAlignment=VerticalAlignment.Top;
+        indicator.HorizontalAlignment=HorizontalAlignment.Left;
+        indicator.IsHitTestVisible=false;
+        indicator.RenderTransform=new TranslateTransform();
+        indicator.Show(false);region.Put(indicator);
+        scroll.ScrollChanged+=(_,_)=>AlignIndicator(false);
+        sheet=stage.Put(new Sheet(frame));
+        profiles=new CatalogPane(favorites);
+        downloads=new CatalogPane(favorites,true);
+        BuildPages();
+        foreach(var page in pages.Values)host.Put(page.Show(false));
+        watch.Tick+=async (_,_)=>await Detect();
+        settingsSave.Tick+=async (_,_)=>await FlushSettings();
+        StateChanged+=(_,_)=>WindowStateChanged();
+        SizeChanged+=(_,_)=>LayoutShell();
+        SourceInitialized+=(_,_)=>{SystemTheme();WindowStateChanged();EnableSnapLayouts();};
+        Loaded+=async (_,_)=>{
+            Navigate(Section.Profiles,true);
+            LayoutShell();
+            SystemEvents.UserPreferenceChanged+=SystemChanged;
+            SystemParameters.StaticPropertyChanged+=ParametersChanged;
+            await Initialize();
+        };
+        Closing+=WindowClosing;
+        Closed+=(_,_)=>{
+            closed=true;releaseClock.Stop();watch.Stop();settingsSave.Stop();SystemEvents.UserPreferenceChanged-=SystemChanged;
+            SystemParameters.StaticPropertyChanged-=ParametersChanged;
+        };
+        PreviewKeyDown+=Keys;
+    }
+    void WindowStateChanged()
+    {
+        bool max=WindowState==WindowState.Maximized;
+        stage.Margin=max?new Thickness(8):new Thickness(0);
+        windowMax.Content=max?"\uE923":"\uE922";
+        windowMax.NameAs(max?"Восстановить":"Развернуть").Hint(max?"Восстановить":"Развернуть");
+    }
+    void ToggleWindow()
+    {
+        if(WindowState==WindowState.Maximized)SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+    void SystemChanged(object? s,UserPreferenceChangedEventArgs e)
+    {
+        if(!closed)Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>{if(!closed)ApplyPalette();});
+    }
+    void ParametersChanged(object? s,PropertyChangedEventArgs e)
+    {
+        if(e.PropertyName is "HighContrast" or "ClientAreaAnimation" && !closed)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background,()=>{if(!closed)ApplyPalette();});
+    }
+    void SystemTheme()
+    {
+        try
+        {
+            var win=new WindowInteropHelper(this).Handle;
+            if(win==0)return;
+            int dark=Palette.Dark?1:0,corners=2;
+            DwmSetWindowAttribute(win,20,ref dark,sizeof(int));
+            DwmSetWindowAttribute(win,33,ref corners,sizeof(int));
+            var c=Palette.Color("Frame");
+            int border=c.R|(c.G<<8)|(c.B<<16);
+            DwmSetWindowAttribute(win,34,ref border,sizeof(int));
+        }
+        catch(DllNotFoundException){}
+        quickTheme.Content=Glyph(Palette.Dark?"sun":"moon",17);
+        var themeLabel=Palette.Dark?"Включить светлую тему":"Включить тёмную тему";
+        quickTheme.Hint(themeLabel).NameAs(themeLabel);
+    }
+    void HideDrawer()
+    {
+        if(!drawer)return;
+        drawer=false;
+        LayoutShell();
+        railToggle.Focus();
+    }
+    void ToggleRail()
+    {
+        if(pocket)
+        {
+            if(drawer){HideDrawer();return;}
+            drawer=true;LayoutShell();
+            Motion.Pan(rail,-110);
+            Motion.Fade(dim,false,true,145);
+            nav[current].Focus();
+            return;
+        }
+        bool before=collapsed;
+        manualRail=!manualRail;LayoutShell();
+        if(before!=collapsed)
+        {
+            Motion.Pan(main,collapsed?56:-39);
+            Motion.Fade(rail,false,false,170);
+        }
+    }
+    void LayoutShell()
+    {
+        var w=ActualWidth;var h=ActualHeight;
+        narrow=w<1170;pocket=w<720;
+        if(!pocket)drawer=false;
+        bool small=h<725;
+        collapsed=!drawer&&(narrow!=manualRail || w<946);
+        region.ColumnDefinitions[0].Width=new GridLength(pocket?0:collapsed?74:232);
+        Grid.SetColumnSpan(rail,drawer?2:1);
+        Grid.SetColumnSpan(indicator,drawer?2:1);
+        rail.Width=drawer?232:double.NaN;
+        rail.HorizontalAlignment=drawer?HorizontalAlignment.Left:HorizontalAlignment.Stretch;
+        rail.Show(!pocket||drawer);dim.Show(drawer);
+        main.IsEnabled=!drawer;
+        if(main.Parent is Border surface)surface.ClipToBounds=true;
+        main.Margin=new Thickness(w<940?14:23,0,w<940?14:23,0);
+        headingGrid.Margin=new Thickness(0,small?7:15,0,small?9:16);
+        pageHeading.FontSize=small?23:27;headingGrid.MinHeight=small?36:40;
+        frame.RowDefinitions[0].Height=new GridLength(small?42:48);
+        railToggle.IsEnabled=w>=946||pocket;
+        var hint=pocket?drawer?"Закрыть меню":"Открыть меню":collapsed?"Развернуть меню":"Свернуть меню";
+        railToggle.Hint(hint).NameAs(hint);
+        railToggle.Show(railToggle.IsEnabled);
+        pageHeading.Text=ShortTitle(current);
+        navTitle.Show(!collapsed&&!small);navTools.Show(!collapsed&&!small);
+        foreach(var (key,button) in nav)
+        {
+            button.HorizontalContentAlignment=collapsed?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
+            button.Padding=collapsed?new Thickness(2):new Thickness(12,4,8,4);
+            navLabels[key].Show(!collapsed);
+            if(collapsed)button.Hint(Sections[key].Label);else button.ToolTip=null;
+        }
+        deviceBox.Margin=new Thickness(collapsed?9:13,small?5:12,collapsed?9:13,small?9:18);
+        deviceBox.Padding=collapsed?new Thickness(2,7,2,7):new Thickness(10,small?6:11,10,small?6:11);
+        deviceLine.Children[2].Show(!collapsed);
+        deviceLine.ColumnDefinitions[0].Width=new GridLength(collapsed?49:48);
+        phonePicture.Height=collapsed?64:small?65:80;
+        ArrangePage();
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>AlignIndicator(false));
+    }
+    void AlignIndicator(bool animate)
+    {
+        if(pocket&&!drawer){indicator.Show(false);return;}
+        var item=nav[current];
+        if(!item.IsLoaded || item.ActualHeight<=0)return;
+        var pos=item.TranslatePoint(new Point(0,item.ActualHeight/2),region);
+        var tr=(TranslateTransform)indicator.RenderTransform;
+        bool within=current is Section.Settings or Section.About || pos.Y>deviceBox.TranslatePoint(new Point(0,deviceBox.ActualHeight),region).Y &&
+            pos.Y<secondaryNav.TranslatePoint(new Point(0,0),region).Y;
+        bool go=indicator.IsVisible&&animate&&Palette.Animate;
+        indicator.Show(within);
+        var y=pos.Y-indicator.Height/2;var old=tr.Y;
+        tr.BeginAnimation(TranslateTransform.YProperty,null);tr.X=pos.X;tr.Y=y;
+        if(go)tr.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(old,y,TimeSpan.FromMilliseconds(235))
+            {EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop});
+    }
+    string ShortTitle(Section page)=>ActualWidth<610?page switch
+    {
+        Section.Library=>"Гид",Section.Downloads=>"Загрузки",Section.Recovery=>"Привязки",Section.Journal=>"Журнал",
+        _=>Sections[page].Title
+    }:Sections[page].Title;
+    internal void Navigate(Section page,bool initial=false)
+    {
+        if(sheet.Active)return;
+        HideDrawer();
+        bool switched=current!=page||initial;
+        if(!switched)return;
+        current=page;
+        foreach(var (id,value) in nav)
+        {
+            OnOff(value,id==page,"NavPick");
+            value.Paint(ActionButton.HotBrushProperty,id==page?"NavPick":"NavHover");
+            AutomationProperties.SetItemStatus(value,id==page?"Открыто":"");
+        }
+        AlignIndicator(!initial);
+        pageHeading.Text=ShortTitle(page);
+        foreach(var (id,panel) in pages)panel.Show(id==page);
+        UpdateCommands();
+        ArrangePage();
+        if(!initial)Motion.Fade(pages[page]);
+        storageDeferred=page==Section.Storage&&(busy||!ready);
+        if(page==Section.Storage&&!storageDeferred)_=LoadStorage();
+        if(page!=Section.Journal)archiveDeferred=false;
+        if(page==Section.Downloads)
+        {
+            TryRefreshVersions();
+            if(pendingCatalog!=null)_=OpenPendingCatalog();
+        }
+        if(page==Section.Guide)SuggestOperator();
+        if(page==Section.Library)BookOpened();
+        if(page==Section.Releases)ReleasesOpened();
+        if(page==Section.Settings)UpdateSettingsView();
+        if(page==Section.Journal)JournalOpened();
+    }
+    void UpdateCommands()
+    {
+        commands.Children.Clear();
+        if(pageButtons.TryGetValue(current,out var control))commands.Put(control);
+        if(current is Section.Profiles or Section.Recovery)
+        {
+            menu.IsEnabled=refresh.IsEnabled=ready&&!busy&&!filesOnly;
+            if(!filesOnly)commands.Put(ActualWidth<970?refresh:menu);
+        }
+        if(current==Section.Downloads&&!filesOnly)
+        {
+            refresh.IsEnabled=ready&&!busy;
+            commands.Put(refresh);
+        }
+    }
+    void Keys(object sender,KeyEventArgs e)
+    {
+        if(sheet.Active || e.IsRepeat)return;
+        if(drawer&&e.Key==Key.Escape){HideDrawer();e.Handled=true;return;}
+        if(e.Key==Key.F6&&railToggle.IsEnabled){ToggleRail();e.Handled=true;return;}
+        var ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
+        if(ctrl&&e.Key==Key.F)
+        {
+            e.Handled=true;
+            if(current==Section.Journal){findLog.Focus();findLog.SelectAll();}
+            else if(current==Section.Library)BookFocus();
+            else if(current==Section.Guide){searchApn.Focus();searchApn.SelectAll();}
+            else if(current==Section.Releases){if(releaseQuery.IsVisible){releaseQuery.Focus();releaseQuery.SelectAll();}else releasePhone.Focus();}
+            else if(current==Section.Profiles&&Connected)profiles.FocusSearch();
+            else {Navigate(Section.Downloads);downloads.FocusSearch();}
+        }
+        else if(ctrl&&e.Key>=Key.D1&&e.Key<=Key.D9)
+        {e.Handled=true;Navigate((Section)(e.Key-Key.D1));}
+        else if(ctrl&&e.Key==Key.G){e.Handled=true;Navigate(Section.Library);}
+        else if(ctrl&&e.Key==Key.J){e.Handled=true;Navigate(Section.Journal);}
+        else if(e.Key==Key.F5){e.Handled=true;if(current==Section.Library)BookOpened(true);else if(current==Section.Storage)_=LoadStorage();else if(current==Section.Releases)_=CheckReleases();else if(current==Section.Downloads)_=OpenCatalog(false);else _=RefreshExplicit();}
+        else if(e.Key==Key.Escape&&Keyboard.FocusedElement is TextBox search)search.Clear();
+    }
+}

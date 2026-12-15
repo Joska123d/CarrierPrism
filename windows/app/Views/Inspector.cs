@@ -1,0 +1,258 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using static CarrierSelector.Ui;
+
+namespace CarrierSelector;
+
+internal sealed partial class ShellWindow
+{
+    static FrameworkElement RegionSign(ProfileRow row,double w=31)
+        =>RegionSign(row.Region,w);
+    static FrameworkElement RegionSign(Location local,double w)
+    {
+        if(local.Flag is not {} flag)return Glyph(local.International?"globe":"pin",w*.86,local.International?"International":"Muted");
+        var tile=Card(null,0,"Clear",4,null);
+        tile.Width=w;tile.Height=w*.75;
+        var brush=new ImageBrush(flag){Stretch=Stretch.UniformToFill};
+        tile.Background=brush;
+        RenderOptions.SetBitmapScalingMode(tile,BitmapScalingMode.HighQuality);
+        tile.BorderThickness=new Thickness(.65);
+        tile.BorderBrush=new SolidColorBrush(Color.FromArgb(32,92,106,134));
+        tile.VerticalAlignment=VerticalAlignment.Center;
+        return tile;
+    }
+    static string FeatureTone(string value)=>value switch{"Включено" or "Есть" or "До SWB"=>"Good",
+        "Нет данных" or "Не задан"=>"Muted",_=>"Secondary"};
+    static FrameworkElement TitleBlock(ProfileRow row,double font=20)
+    {
+        var top=Cols(0,-1);
+        var sign=row.OperatorImage is {} image?OperatorIdentity.Tile(image,36):RegionSign(row,36);
+        top.Put(sign.Pad(0,0,13));
+        top.Put(Stack(Text(row.Name,font,"Ink",true).Hint(row.Name),
+            Text($"{row.Country}   ·   {row.Version}",13,"Muted",false,true).Pad(0,3)),1);
+        return top;
+    }
+    const string Caveat="Параметры взяты из файла профиля. Работа услуг также зависит от сети, тарифа и версии системы.";
+    ProfileRow? lastDetail;
+    (string slot,string state,string notes,string values,bool heart,bool active,bool recommended) lastFacts;
+    void RenderDetail()
+    {
+        if(!attachedDetails){lastDetail=null;SetProfileAccess();return;}
+        if(profiles.Selected is not {} entry)
+        {
+            detailHeader.Child=Text("О профиле",18,"Ink",true);
+            inspectorBody.Child=Stack(Box("sim","Muted","Field",48,24).Center().Pad(0,34),
+                Body("Выберите профиль в каталоге, чтобы посмотреть его настройки.",14).Pad(0,13));
+            lastDetail=null;previouslyShown="";SetProfileAccess();return;
+        }
+        // Keep the side-panel widgets, scroll offset and keyboard focus on an
+        // unchanged snapshot, including repeated device reads during scrolling.
+        var facts=(slot,entry.State+"|"+entry.Country,entry.Explanation,
+            string.Join("\n",entry.Data.Features.Select(x=>x.Key+"="+x.Value)),entry.Favorite,entry.Current,entry.Recommended);
+        if(ReferenceEquals(lastDetail,entry)&&lastFacts==facts){SetProfileAccess();return;}
+        lastDetail=entry;lastFacts=facts;
+        bool animate=previouslyShown!=entry.Key;
+        previouslyShown=entry.Key;
+        var head=Stack();
+        detailHeader.Child=head;
+        var caption=head.Put(Cols(-1,0));
+        caption.Put(Text("О ПРОФИЛЕ",11.5,"Muted",true));
+        var star=caption.Put(Icon("heart",entry.Favorite?"Убрать из избранного":"В избранное",()=>ToggleFavorite(entry),18),1);
+        var heart=(Vector)star.Content;heart.Filled=entry.Favorite;heart.Ink(entry.Favorite?"Accent":"Muted");
+        head.Put(TitleBlock(entry).Pad(1,7,0,12));
+        var tags=head.Put(new WrapPanel());
+        if(entry.Current)tags.Put(Pill("На "+Slot(slot),"Good","GoodTint","sim").Pad(0,0,5,4));
+        if(entry.Recommended)tags.Put(Pill("Рекомендован","Warning","WarningTint","star").Pad(0,0,5,4));
+        tags.Put(Pill(entry.Bundled?"В комплекте":entry.Available?"Скачан":entry.State=="error"?"Ошибка":"В облаке",
+            entry.Available?"Good":entry.State=="error"?"Danger":"AccentInk",
+            entry.Available?"GoodTint":entry.State=="error"?"DangerTint":"Tint",
+            entry.Available?"verified":entry.State=="error"?"warning":"cloud").Pad(0,0,0,4));
+        head.Put(Divider().Pad(0,11,0,2));
+        var content=Stack();
+        inspectorBody.Child=content;
+        if(!entry.Available)
+        {
+            var box=Card(Stack(Box("download","Accent","Tint",40,21).Center(),
+                Text("Настройки профиля",15,"Ink",true,true).Center().Pad(0,12,0,6)),15,"Subtle",12,null);
+            var about=Body(ConnectedTablet?"Скачайте пакет, чтобы проверить настройки интернета, 5G и режима модема.":"Скачайте этот пакет, чтобы увидеть настройки звонков, интернета и режима модема.",13);
+            about.TextAlignment=TextAlignment.Center;
+            ((StackPanel)box.Child).Put(about);
+            content.Put(box.Pad(0,12,0,3));
+            content.Put(Body("На компьютер сохранится один пакет. Настройки SIM останутся без изменений.",12.8).Pad(0,9,0,8));
+        }
+        else
+        {
+            if(entry.Data.Features.Count==0)
+                content.Put(Body("В пакете не удалось прочитать параметры этой модели.").Pad(0,14,0,10));
+            else
+            {
+                foreach(string k in ConnectedTablet?new[]{"APN интернета","Режим модема","5G по умолчанию","5G Авто по умолчанию","Выбор 5G в меню","Подпись сети LTE"}:new[]{"VoLTE по умолчанию","Приоритет звонков","VoWiFi без проверки услуги","EVS","Выбор 5G в меню","Режим модема"})
+                {
+                    var value=entry.Data.Features.GetValueOrDefault(k,"Нет данных");
+                    string label=k=="Приоритет звонков"?"Приоритет связи":k;
+                    content.Put(Fact(label,value,FeatureTone(value),13.1));
+                }
+            }
+        }
+        if(entry.Explanation.Length>0)
+        {
+            var shortNote=string.Join(" · ",entry.Explanation.Split(" · ").Where(x=>x!=entry.Data.Compatibility)).Trim();
+            if(shortNote.Length>0)content.Put(Body(shortNote,13,"Secondary").Pad(0,10));
+        }
+        if(entry.Region.International)content.Put(Body(entry.Region.Note,12.5,"International").Pad(0,7));
+        if(!ConnectedTablet&&entry.Name is "Ufone_pk" or "Algar_br"&&MyOperatorId()=="beeline")
+            content.Put(Body("Для билайна есть сообщения о пропущенных входящих. Этот вариант не рекомендуется.",13,"Warning").Pad(0,10));
+        var bookmark=content.Put(Btn("Гид по профилям",()=>BookForFile(profiles,entry),"book","SecondaryButton",16).Pad(0,8,0,2));
+        bookmark.Hint("Отзывы, ограничения и сравнение для этой версии");
+        var more=content.Put(Btn("Все сведения",()=>ViewProfile(profiles,entry),"info","QuietButton",16).Pad(0,5,0,7));
+        more.Ink("AccentInk");more.HorizontalAlignment=HorizontalAlignment.Left;more.Padding=new Thickness(1,5,7,5);
+        if(animate)
+        {
+            if(inspectorBody.Parent is ScrollViewer area)area.ScrollToTop();
+            Motion.Fade(inspectorBody,false,false,125);
+        }
+        SetProfileAccess();
+    }
+    static Border ServiceCheck(bool tablet=false)
+    {
+        if(tablet)return BoxedInfo("Выключите Wi-Fi на iPad и проверьте доступ в интернет. Если тариф позволяет, подключите другое устройство к режиму модема. Сотовые данные и 5G зависят от покрытия, оператора и модели.","tablet");
+        var content=Stack(Text("Проверка связи на каждой SIM",14.5,"Ink",true,true));
+        content.Put(Body("Выберите линию в «Сотовой связи». Проверьте обычный вызов и мобильный интернет. Для VoWiFi дождитесь имени оператора с пометкой Wi-Fi и проверьте входящий и исходящий звонки.",13.4,"Secondary").Pad(0,6));
+        content.Put(Body("Переключатель в меню не подтверждает регистрацию в сети. VoLTE, VoWiFi, SMS, 5G и режим модема зависят от оператора, тарифа и покрытия.",13.4,"Secondary").Pad(0,6));
+        return Card(content,15,"Subtle",12,null);
+    }
+    static Border BoxedInfo(string value,string icon="info",string tone="Accent",string back="Hint")
+    {
+        var g=Cols(0,-1);
+        g.Put(Glyph(icon,18,tone).Pad(0,1,11));
+        g.Put(Body(value,13.4,"Secondary"),1);
+        return Card(g,14,back,11,null);
+    }
+    void ViewProfile(CatalogPane pane,ProfileRow row)
+    {
+        if(writing||row.State=="checking"||pane.Model.Row(row.Key)!=row)return;
+        var body=Stack();
+        var top=body.Put(Cols(-1,0));
+        top.Put(TitleBlock(row,21));
+        top.Put(Pill(row.Bundled?"В комплекте":row.Available?"На компьютере":row.State=="error"?"Ошибка":"Не скачан",
+            row.Available?"Good":"AccentInk",row.Available?"GoodTint":"Tint",row.Available?"verified":"cloud"),1);
+        if(row.Region.Note!="")body.Put(Body(row.Region.Note,13.2,"International").Pad(0,13));
+        if(row.Explanation!="")body.Put(BoxedInfo(row.Explanation,"star","Warning","WarningTint").Pad(0,13));
+        if(pane.Model.Target is {} t)body.Put(Fact("Сборка",TargetName(t,models)).Pad(0,10));
+        body.Put(Fact("Источник",row.Bundled?"Комплект CarrierSelector":"Каталог Apple"));
+        if(row.Data.Compatibility!="")body.Put(Fact("Совместимость",row.Data.Compatibility));
+        if(!row.Data.Eligible)body.Put(Body("Эта версия доступна для изучения. Добавление в план недоступно.",13.5,"Warning").Pad(0,12));
+        var tablet=pane.Model.Target?.Tablet==true;
+        var atlas=Handbook.Manual;
+        var note=atlas.NoteFor(row.Name,row.Version);
+        var net=atlas.ByNative(row.Name);
+        var guide=Stack();
+        if(tablet)BookInfo(guide,"tablet","iPad Cellular","Это пакет для передачи данных. Параметры голоса в файле не означают, что iPad умеет звонить через собственную SIM.");
+        else if(note!=null)
+        {
+            BookInfo(guide,"book","Из гида",note.Benefit);
+            guide.Put(Body(note.Risk,13.4,"Warning").Pad(0,8));
+        }
+        else if(net!=null)BookInfo(guide,"sim",net.Caption,net.Base);
+        else BookInfo(guide,"book","Гид по профилям","Сравните этот пакет с другими и прочитайте пояснения к параметрам.");
+        BookAction(guide,"Открыть в гиде",()=>BookForFile(pane,row),"book");
+        body.Put(Card(guide,14,"Subtle",12,null).Pad(0,14,0,16));
+        if(row.Available && row.Data.Features.Count!=0)
+        {
+            BookFacts(body,GuideFile.From(row));
+            body.Put(BoxedInfo(Caveat).Pad(0,16));
+            body.Put(ServiceCheck(tablet).Pad(0,12));
+        }
+        else body.Put(BoxedInfo(row.Available?"Параметры этой версии не удалось прочитать.":
+                           "Чтобы прочитать параметры, скачайте один пакет на компьютер. Это действие не изменит устройство.","cloud").Pad(0,16));
+        var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
+        if(row.Available)buttons.Add(Btn("Сравнить",()=>{sheet.Hide();Compare(pane,row);},"compare"));
+        if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":CanQueue(pane)?"В очередь":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));
+        else if(pane==profiles&&PlanPermitted(row))
+            buttons.Add(Btn(ActionTitle(row),()=>{sheet.Hide();Place(row);},row.InPlan?"minus":"plus","Primary"));
+        sheet.ShowContent("Сведения о профиле",body,buttons,"package",660);
+    }
+    sealed record CompareEntry(ProfileRow Row)
+    {
+        public override string ToString()=>Row.Caption+(Row.Current?"  ·  SIM":Row.Bundled?"  ·  В комплекте":"");
+    }
+    static ComboBox Picker(string hint)
+    {
+        var box=new ChoicePicker{IsTextSearchEnabled=true,IsEditable=false,MinWidth=70}.NameAs(hint);
+        box.SelectionChanged+=(_,_)=>box.Hint(box.SelectedItem is PhoneModel m?m.Help:box.SelectedItem?.ToString()??hint);
+        return box;
+    }
+    void Compare(CatalogPane pane,ProfileRow row)
+    {
+        if(!row.Available||writing||pane.Model.Row(row.Key)!=row)return;
+        var body=Stack();
+        var options=pane.Model.Rows.Where(r=>r.Available).OrderByDescending(r=>r.Current).ThenByDescending(r=>r.Favorite)
+            .ThenBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenByDescending(r=>r.Sortable).Select(r=>new CompareEntry(r)).ToArray();
+        if(options.Length<2)
+        {
+            sheet.ShowContent("Сравнение профилей",Body("Нужны два проверенных профиля одной сборки. Скачайте ещё один в разделе «Загрузки»."),
+                [Btn("Закрыть",sheet.Dismiss),Btn("Загрузки",()=>{sheet.Hide();Navigate(Section.Downloads);},"download","Primary")],"compare");
+            return;
+        }
+        var active=NativeCurrent(pane);
+        if(active!=null&&!active.Available)
+        {
+            var tip=body.Put(Cols(-1,0).Pad(0,0,0,11));
+            tip.Put(Body($"{Slot(slot)} · {active.Caption} ещё не скачан. Для сравнения сохраните его на компьютере."));
+            var acquire=Btn("Скачать",null,"cloud","SecondaryButton").Pad(10);
+            acquire.Click+=async (_,_)=>{
+                sheet.Hide();await Fetch(pane,[active]);
+                if(!sheet.Active&&!closing&&active.Available&&ReferenceEquals(row,pane.Model.Row(row.Key)))Compare(pane,row);
+            };
+            tip.Put(acquire,1).IsEnabled=!busy;
+        }
+        var selectors=body.Put(Cols(-1,17,-1));
+        var left=selectors.Put(Picker("Первый профиль"));
+        var right=selectors.Put(Picker("Второй профиль"),2);
+        // Keep independently selected values even when CollectionView.CurrentItem changes.
+        left.IsSynchronizedWithCurrentItem=false;right.IsSynchronizedWithCurrentItem=false;
+        left.ItemsSource=right.ItemsSource=options;
+        left.SelectedItem=options.First(r=>r.Row!=row);
+        right.SelectedItem=options.First(r=>r.Row==row);
+        var check=body.Put(Line().Pad(0,14,0,15));
+        var only=check.Put(new CheckBox().NameAs("Только отличия"));
+        var text=check.Put(Text("Только отличия",13.5,"Secondary").Pad(9));text.Cursor=Cursors.Hand;
+        text.MouseLeftButtonUp+=(_,_)=>only.IsChecked=only.IsChecked!=true;
+        var delta=check.Put(Text("",13,"AccentInk",true).Pad(15));
+        var table=body.Put(Stack());
+        void Update()
+        {
+            if(left.SelectedItem is not CompareEntry l||right.SelectedItem is not CompareEntry r)return;
+            table.Children.Clear();
+            if(l.Row==r.Row){table.Put(Body("Выберите два разных профиля."));delta.Text="";return;}
+            var a=l.Row.Data.Features;var b=r.Row.Data.Features;
+            var keys=a.Keys.Union(b.Keys).ToArray();
+            int amount=0;
+            void Row(string key,string one,string two,bool header=false)
+            {
+                bool diff=one!=two;
+                if(diff&&!header)amount++;
+                if(!header&&!diff&&only.IsChecked==true)return;
+                var cells=Cols(-1.25,-1,-1);
+                if(!header)cells.Hint(Handbook.Tip(key));
+                cells.Put(Text(key,13.3,header?"Muted":"Secondary",header,true).Pad(11,10,8,10));
+                cells.Put(Text(one,13.3,"Ink",diff||header,true).Pad(6,10,8,10),1);
+                cells.Put(Text(two,13.3,diff&&!header?"AccentInk":"Ink",diff||header,true).Pad(6,10,10,10),2);
+                if(diff&&!header)table.Put(Card(cells,0,"Hint",8,null));else table.Put(cells);
+                table.Put(Divider());
+            }
+            Row("Параметр",l.Row.Caption,r.Row.Caption,true);
+            foreach(var k in keys)Row(k,a.GetValueOrDefault(k,"Нет данных"),b.GetValueOrDefault(k,"Нет данных"));
+            delta.Text=$"Различий   {amount} из {keys.Length}";
+            if(keys.Length==0)table.Put(Body("Параметры для сравнения отсутствуют.").Pad(0,10));
+            else if(only.IsChecked==true&&amount==0)table.Put(Body("Прочитанные параметры совпадают.").Pad(0,10));
+        }
+        left.SelectionChanged+=(_,_)=>Update();right.SelectionChanged+=(_,_)=>Update();
+        only.Checked+=(_,_)=>Update();only.Unchecked+=(_,_)=>Update();
+        Update();
+        body.Put(Body(Caveat,13).Pad(0,14));
+        sheet.ShowContent("Сравнение профилей",body,[Btn("Закрыть",sheet.Dismiss,style:"Primary")],"compare",825);
+    }
+}

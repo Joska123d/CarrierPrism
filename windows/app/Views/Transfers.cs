@@ -1,0 +1,250 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using static CarrierSelector.Ui;
+
+namespace CarrierSelector;
+
+internal sealed partial class ShellWindow
+{
+    void IndicateTransfer(ItemState[] items)
+    {
+        if(transferring is not {} target)return;
+        foreach(var item in items)
+        {
+            if(item.State!="saved"||!reported.Add(item.Key))continue;
+            foreach(var pane in ForFirmware(target))
+                if(pane.Model.Row(item.Key) is {Busy:true} r)r.ReadBack=true;
+            if(target.Same(downloads.Model.Target)&&downloads.Model.Row(item.Key)?.State=="cloud")freshCount++;
+        }
+        // While the operation is running keep the list view and its scroll anchor stable.
+        // Never allow provisional readbacks in a phone plan.
+        DisplayTotals();
+    }
+    IEnumerable<CatalogPane> ForFirmware(Firmware t)
+    {
+        if(t.Same(downloads.Model.Target))yield return downloads;
+        if(t.Same(profiles.Model.Target))yield return profiles;
+    }
+    async Task Fetch(CatalogPane origin,IReadOnlyList<ProfileRow> choices,bool all=false,bool queued=false)
+    {
+        if(!ready||closing||origin.Model.Target is not {} target)return;
+        if(busy)
+        {
+            if(!all&&!queued&&!sheet.Active)ChangeWaiting(origin,choices);
+            return;
+        }
+        if(sheet.Active&&!queued)return;
+        if(all&&origin!=downloads||!all&&choices.Count==0||all&&choices.Count!=0)return;
+        if(choices.Any(r=>!r.CanFetch||origin.Model.Row(r.Key)!=r))return;
+        if(all&&(!HasIndex||!target.Same(SelectedTarget)))return;
+        int n=all?origin.Model.Dynamic:choices.Count;
+        if(n==0)return;
+        int hidden=choices.Count(r=>!origin.Model.View.Contains(r));
+        if(!queued&&(all||hidden>0||choices.Count>=15))
+        {
+            var review=Stack(Text(TargetName(target,models),16,"Ink",true,true));
+            if(all)
+            {
+                review.Put(Body($"В прошивке {n} {Files(n)}. На компьютере уже проверено {origin.Model.Saved}. Программа запросит недостающие данные у Apple и перепроверит файлы.").Pad(0,10));
+                review.Put(Body("Загрузка всех пакетов может занять много времени. Один пакет можно скачать кнопкой в его строке.").Pad(0,8));
+            }
+            else
+            {
+                review.Put(Body($"Отмечено {n}. Вне текущего фильтра — {hidden}.",14,hidden>0?"Warning":"Secondary").Pad(0,7));
+                var list=Stack();
+                foreach(var c in choices)list.Put(Text(c.Caption,13.3,"Secondary").Pad(4,3));
+                var scroll=Scroll(list);scroll.MaxHeight=190;review.Put(scroll.Pad(0,10));
+            }
+            review.Put(BoxedInfo("Пакеты сохранятся на компьютере. Настройки устройства не изменятся.","devicepc").Pad(0,15));
+            if(!await sheet.Decide(all?"Скачать все пакеты?":"Проверить выбор",review,all?"Скачать все":$"Скачать ({n})",icon:"download"))return;
+            if(busy||closing||!target.Same(origin.Model.Target))return;
+        }
+        var keys=choices.Select(r=>r.Key).Distinct().ToArray();
+        if(keys.Length!=choices.Count)return;
+        var marked=all?origin.Model.Rows.Where(x=>x.CanFetch).Select(x=>x.Key).ToHashSet():keys.ToHashSet();
+        void Mark(bool v)
+        {
+            foreach(var pane in ForFirmware(target))
+                foreach(var key in marked)if(pane.Model.Row(key) is {} row)
+                {
+                    if(!v)row.ReadBack=false;
+                    row.Busy=v;
+                }
+            downloads.Touch();
+        }
+        Mark(true);transferring=target;freshCount=0;reported.Clear();
+        var label=!all&&n==1?"Скачиваем "+choices[0].Caption:$"Загружаем {n} {Files(n)}";
+        DownloadResult? result=null;
+        stopTransferRequested=false;
+        try
+        {
+            result=await Run<DownloadResult>("download",label,new{target,mode=all?"all":"selection",keys});
+        }
+        finally
+        {
+            Mark(false);transferring=null;freshCount=0;reported.Clear();
+            if(result?.Status!="verified"||closing||waitingForClose)ClearWaiting(target,!closing&&!waitingForClose);
+            if(!closing){DisplayTotals();SelectedCount();}
+        }
+        if(closing||result==null)return;
+        if(!target.Same(result.Target)||n!=result.Total||result.Saved!=result.Items.Length||
+            result.Items.Any(d=>d.State!="saved"||!all&&!marked.Contains(d.Key)))
+        {ClearWaiting(target,true);Say("Результат не совпал с запросом. Проверьте кеш выбранной сборки.","Danger");return;}
+        foreach(var r in result.Items)issues.Remove(r.Key);
+        foreach(var failed in result.Issues)issues[failed.Key]=failed;
+        foreach(var pane in ForFirmware(target))
+        {
+            var errors=result.Issues.Select(f=>pane.Model.Row(f.Key))
+                .OfType<ProfileRow>().Select(r=>r.Data with {State="error",Features=[]});
+            pane.Sync(()=>pane.Model.Apply([..result.Items,..errors]));
+        }
+        foreach(var key in plan.Keys.ToArray())
+            if(profiles.Model.Row(plan[key]) is not {Available:true})plan.Remove(key);
+        MarkerUpdate();SetDownloadAccess();
+        var note=result.Status switch
+        {
+            "verified" when !all&&n==1=>choices[0].Caption+(result.Fetched>0?" · скачан и проверен":" · уже на компьютере, проверка пройдена"),
+            "verified"=>$"Проверено {result.Saved} из {n}   ·   Скачано {result.Fetched}   ·   Уже было {result.Existing}",
+            _=>$"{result.Message}   ·   Проверено {result.Saved} из {n}   ·   Ошибок {result.Issues.Length}"
+        };
+        if(stopTransferRequested&&result.Status=="verified")note+="   ·   Очередь остановлена";
+        Say(note,result.Status switch{"verified"=>"Good","cancelled"=>"Muted",_=>"Warning"});
+        if(later.Count>0)
+        {
+            var next=TakeWaiting(target,origin,out var source);
+            if(next.Length>0&&!waitingForClose)
+            {
+                await Fetch(source,next,queued:true);
+                return;
+            }
+        }
+        if(current==Section.Storage&&!waitingForClose)await LoadStorage(true);
+        if(result.Issues.Length>0&&!sheet.Active)
+        {
+            var report=Stack(Body(note,14,"Secondary"));
+            foreach(var x in result.Issues.Take(14))
+            {
+                report.Put(Text(x.Title,14,"Ink",true,true).Pad(0,12));
+                report.Put(Body(x.Reason,13).Pad(0,3));
+                Record(x.Title+" · "+x.Reason,"error");
+            }
+            if(result.Issues.Length>14)report.Put(Body("Остальные ошибки — в журнале.").Pad(0,12));
+            var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
+            if(result.Issues.Length>0)
+            {
+                var retry=result.Issues.Select(f=>origin.Model.Row(f.Key)).OfType<ProfileRow>().Where(r=>r.CanFetch).ToList();
+                if(retry.Count>0)buttons.Add(Btn($"Повторить ({retry.Count})",()=>{sheet.Hide();_=Fetch(origin,retry);},"refresh","Primary"));
+            }
+            sheet.ShowContent("Загрузка не завершена",report,buttons,"warning");
+        }
+    }
+
+    DiskSet[] sets=[];
+    readonly StackPanel setsPanel=Stack();
+    readonly TextBlock storageTitle=Text("Файлы на компьютере",19,"Ink",true,true);
+    readonly TextBlock storageNote=Body("Здесь видны файлы на диске. Откройте сборку, чтобы проверить пакеты и их подписи.");
+    readonly List<ActionButton> statefulStorage=[];
+    ActionButton clearSets=null!,reloadSets=null!;
+    UIElement MakeStorage()
+    {
+        var sc=Stack();
+        var icons=Line();
+        pageButtons[Section.Storage]=icons;
+        clearSets=icons.Put(Btn("Очистить кеш",()=>_=RemoveSet(null),"remove").Pad(0,0,9));
+        reloadSets=icons.Put(Icon("refresh","Обновить список",()=>_=LoadStorage()));
+        var heading=Cols(0,-1);
+        heading.Put(Box("storage","Accent","Tint",48,24).Pad(0,0,17));
+        heading.Put(Stack(storageTitle,storageNote.Pad(0,4)),1);
+        sc.Put(Card(heading,21));
+        sc.Put(setsPanel.Pad(0,15,0,12));
+        return Scroll(sc);
+    }
+    void SetStorageAccess()
+    {
+        reloadSets.IsEnabled=ready&&!busy;
+        clearSets.IsEnabled=ready&&!busy&&sets.Length>0;
+        foreach(var b in statefulStorage)b.IsEnabled=ready&&!busy;
+    }
+    async Task LoadStorage(bool quiet=false)
+    {
+        if(!ready||busy||closing)return;
+        storageDeferred=false;
+        string prior=strip.Message;string tone=strip.Tone;
+        var list=await Run<DiskSet[]>("inventory","Читаем хранилище",quiet:quiet);
+        if(list==null||closing)return;
+        sets=list.OrderByDescending(s=>s.Target.Same(connected?.Target)).ThenByDescending(s=>s.Build).ToArray();
+        RenderStorage();SetStorageAccess();
+        if(quiet)strip.Idle(prior,tone);
+        else strip.Idle($"Сборки на компьютере   ·   {sets.Length}     Пакеты на диске   ·   {sets.Sum(s=>s.Count)}","Good");
+    }
+    void RenderStorage()
+    {
+        setsPanel.Children.Clear();statefulStorage.Clear();
+        if(sets.Length==0)
+        {
+            storageTitle.Text="Сохранённых пакетов пока нет";
+            storageNote.Text="Здесь появятся пакеты, скачанные из каталога Apple. Встроенные профили хранятся отдельно.";
+            var go=setsPanel.Put(Btn("Перейти к загрузкам",()=>Navigate(Section.Downloads),"download","Primary"));
+            go.HorizontalAlignment=HorizontalAlignment.Left;return;
+        }
+        int files=sets.Sum(s=>s.Count);
+        storageTitle.Text=$"{files} {Files(files)} на диске";
+        storageNote.Text="Показаны файлы без встроенных пакетов. Откройте сборку, чтобы проверить содержимое и подписи.";
+        foreach(var s in sets)
+        {
+            var g=Cols(0,-1,0,0);
+            var image=PhoneImage(s.Product);
+            if(image!=null)
+            {
+                var phone=new Image{Source=image,Width=44,Height=78,Stretch=Stretch.Uniform};
+                RenderOptions.SetBitmapScalingMode(phone,BitmapScalingMode.HighQuality);
+                g.Put(phone.Pad(0,0,17));
+            }
+            var details=g.Put(Stack(),1);
+            details.VerticalAlignment=VerticalAlignment.Center;
+            string name=ModelName(s.Product,models);
+            details.Put(Text(name+"   ·   "+(s.Total>0?"iOS "+s.Ios+"  ":"")+s.Build,16,"Ink",true,true));
+            string count=s.Matched is {} m?$"{m} из {s.Total}":s.Count+" "+Files(s.Count);
+            details.Put(Text(count+"   ·   "+s.Note,13,s.Total==s.Matched&&s.Total>0?"Good":"Muted",false,true).Pad(0,5));
+            if(s.Total>0)
+            {
+                var line=Card(null,0,"Field",3,null);line.Height=5;line.MaxWidth=350;line.ClipToBounds=true;
+                var loaded=Card(null,0,"Action",3,null);
+                loaded.RenderTransform=new ScaleTransform((double)(s.Matched??0)/s.Total.Value,1);
+                line.Child=loaded;
+                var container=details.Put(Cols(-1,0).Pad(0,11,18));container.Put(line);line.HorizontalAlignment=HorizontalAlignment.Stretch;
+            }
+            if(s.Total>0)
+            {
+            var open=g.Put(Btn("Проверить",()=>{if(busy)return;UseTarget(s.Target,true,picked:true);Navigate(Section.Downloads);_=OpenCatalog(true);},"verified").Pad(14),2);
+                open.VerticalAlignment=VerticalAlignment.Center;
+                statefulStorage.Add(open);
+            }
+            var delete=g.Put(Icon("remove","Удалить файлы этой сборки",()=>_=RemoveSet(s)).Pad(8),3);
+            delete.Ink("Danger");delete.VerticalAlignment=VerticalAlignment.Center;statefulStorage.Add(delete);
+            setsPanel.Put(Card(g,19).Pad(0,0,0,11));
+        }
+    }
+    async Task RemoveSet(DiskSet? choice)
+    {
+        if(busy||!ready||closing)return;
+        var result=await Run<DeviceResult>("delete","Очистка кеша",new{all=choice==null,target=choice?.Target});
+        if(result==null||closing)return;
+        if(result.Status=="verified")
+        {
+            if(choice==null||choice.Target.Same(downloads.Model.Target))
+            {
+                downloads.Sync(downloads.Model.Clear,true);
+                ChangedFirmware();
+            }
+            if(Connected)
+            {
+                Disconnect("Нужно обновить","После удаления пакетов обновите сведения об устройстве.");
+                lastUsb="";
+            }
+            await LoadStorage(true);
+        }
+        Say(result.Message,result.Status switch{"verified"=>"Good","cancelled"=>"Muted",_=>"Warning"});
+    }
+}
