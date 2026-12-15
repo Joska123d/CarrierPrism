@@ -40,7 +40,7 @@ def device_session(core):
         if outcome==0x80:
             raise core.BuildError('Другая копия программы завершилась во время операции. Обновите данные устройства.')
         if outcome==0x102:
-            raise core.BuildError('С устройством уже работает другая копия CarrierSelector. Дождитесь окончания операции и обновите данные.')
+            raise core.BuildError('С устройством уже работает другая копия CarrierPrism или CarrierSelector. Дождитесь окончания операции и обновите данные.')
         if not acquired:
             raise core.BuildError('Не удалось проверить доступ к устройству. Обновите подключение.')
         yield
