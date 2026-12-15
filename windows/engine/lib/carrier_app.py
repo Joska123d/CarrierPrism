@@ -96,7 +96,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.4.2"
+APP_VERSION = "8.5.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -4913,7 +4913,7 @@ def run_menu() -> int:
     print(f"\nЖурнал программы: {log_location()}")
     last_result = 0
     while True:
-        print(f"\nCarrierSelector v.{APP_VERSION}")
+        print(f"\nCarrierPrism v.{APP_VERSION}")
         print("1. Привязать пакет: выбрать одну SIM или обе")
         print("2. Обе SIM одновременно: отдельный пакет для каждой")
         print("3. Вернуть профиль, встроенный в iOS (удалить привязку пакета)")
