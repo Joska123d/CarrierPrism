@@ -81,7 +81,7 @@ def _by_product(index,products):
     """Partition the shared directory once. Discovery still validates all download links."""
     groups={device:[] for device in products}
     for row in index:
-        if not isinstance(row,dict) or row.get('osStr')!='iOS':continue
+        if not isinstance(row,dict) or row.get('osStr') not in ('iOS','iPadOS'):continue
         ver=str(row.get('version',''))
         if len(ver)>90 or not ver.isprintable() or _version_tuple(ver)<(18,):continue
         sources=row.get('sources',[])
@@ -102,7 +102,7 @@ def _include_local_catalogs(lists,models):
     root=Path(os.environ.get('CARRIER_CDN_INDEX_ROOT') or cdn_data_root()/'indexes')
     if not local_tree(root) or not root.is_dir():return
     seen={m:{v['build'] for v in rows} for m,rows in lists.items()}
-    for path in sorted(root.glob('iPhone*.json')):
+    for path in sorted(root.glob('iP*.json')):
         fields=path.stem.split('_')
         if len(fields)!=3:continue
         product,build,board=fields
@@ -177,15 +177,15 @@ def _is_new(candidate,base,options,*,official_live=False):
 def bulletin(engine,args,req):
     model=args.get("product")
     models=dict(engine.device_models())
-    require(model in models,"Выберите модель iPhone.")
+    require(model in models,"Выберите модель устройства.")
     base=target(engine,{"target":args["baseline"]}) if args.get("baseline") else None
-    require(not base or base["product"]==model,"Выбраны разные модели iPhone.")
+    require(not base or base["product"]==model,"Выбраны разные модели устройств.")
     offline=integration.provider().offline
     force=args.get("force") is True
     previews=args.get("preview") is True
     d=Discovery()
     with firmware_download(req.stopped,req.log):
-        req.meter("versions",0,0,"Проверяем новые выпуски iOS",force=True)
+        req.meter("versions",0,0,"Проверяем новые выпуски iPadOS" if model.startswith("iPad") else "Проверяем новые выпуски iOS",force=True)
         apple,when,apple_state=apple_feed.lookup(d,force=force,offline=offline)
         official=apple_feed.record(apple.get(model),model)
         check_read()
@@ -214,7 +214,7 @@ def bulletin(engine,args,req):
             official=None
         choices=_merged(directory,official)
         tables=version_lists(models,db,apple,stale_apple=stale_apple) if args.get('allModels') is True else None
-        require(choices or tables,"Не удалось получить выпуски iOS. Проверьте доступ к itunes.apple.com и raw.githubusercontent.com.")
+        require(choices or tables,"Не удалось получить список выпусков. Проверьте доступ к itunes.apple.com и raw.githubusercontent.com.")
         # Refresh keys are not inferred from a cached date after a failed request.
         stamps=[t for t in (when if official else None,d.checked_at()) if t is not None]
         candidates=[q for q in choices if q["channel"]=="stable" or previews and q["channel"]=="rc"]
@@ -242,7 +242,7 @@ def changes(engine,args,req):
                 "Нельзя сравнить разные модели или платы.")
     p=integration.provider()
     with firmware_download(req.stopped,req.log),observe_ranges(req.received):
-        req.meter("catalog",0,0,"Проверяем пакеты iOS "+new["version"],force=True)
+        req.meter("catalog",0,0,"Проверяем пакеты "+("iPadOS " if new["product"].startswith("iPad") else "iOS ")+new["version"],force=True)
         latest=p.ensure_index(new["product"],new["build"],new["version"],new["hardware"])
         require(latest,"Нет проверенного каталога для этой сборки.")
         check_read()

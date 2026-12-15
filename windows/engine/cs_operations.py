@@ -1,6 +1,7 @@
 """Permit only checked operations with explicit, single-use selections."""
 import json,re,os
 import carrier_app as core
+from carrier_cdn.tablets import supported_product
 from gui_backend import Engine,identity,operation_outcome,gui_message
 from gui_polish import read_usb_ids,read_settings,write_settings,migrate_settings
 from privacy import export_text,saved_tail
@@ -46,7 +47,7 @@ def options(data):
     theme=data.get('theme')
     saved=data.get('starred_profiles') or []
     return dict(autoCheck=data.get('ios_auto') is not False,preview=data.get('ios_rc') is True,
-                watchProduct=data.get('ios_model','') if re.fullmatch(r'iPhone[0-9]{1,3},[0-9]{1,3}',str(data.get('ios_model',''))) else '',
+                watchProduct=data.get('ios_model','') if supported_product(data.get('ios_model')) else '',
                 theme=theme if theme in ('light','dark','system') else 'system',
                 compact=data.get('compact_rows') is True,conserve=data.get('memory_saver') is not False,animations=data.get('motion_enabled') is not False,
                 favorites=[x for x in saved if type(x) is str and 0<len(x)<=160 and x.isprintable()][:2000] if type(saved) is list else [])
@@ -60,7 +61,7 @@ def save_options(args):
     old.update(theme=theme,settings_schema=2,compact_rows=args.get('compact') is True,
                motion_enabled=args.get('animations') is not False,memory_saver=args.get('conserve') is not False,
                ios_auto=args.get('autoCheck') is not False,ios_rc=args.get('preview') is True,
-               ios_model=args.get('watchProduct','') if re.fullmatch(r'iPhone\d{1,3},\d{1,3}',str(args.get('watchProduct',''))) else '',
+               ios_model=args.get('watchProduct','') if supported_product(args.get('watchProduct')) else '',
                starred_profiles=sorted(set(starred)))
     write_settings(p,old)
     return options(old)
@@ -140,9 +141,9 @@ class Workspace:
     def read(self,req):
         observation,self.observation=self.observation,None
         connection=self.usb()
-        require(connection['state']=='one',{'multiple':'Оставьте подключённым один iPhone.',
+        require(connection['state']=='one',{'multiple':'Оставьте одно подключённое устройство.',
                     'service':'Недоступна служба Apple Mobile Device. Установите Apple Devices или iTunes.'}.get(connection['state'],
-                    'Подключите один разблокированный iPhone по USB.'))
+                    'Подключите разблокированный iPhone или iPad по USB.'))
         old_handle,old_identity=self.handle,self.plan_identity
         self.forget(keep_context=True)
         with firmware_download(req.stopped,req.log), observe_ranges(req.received):
@@ -191,7 +192,7 @@ class Workspace:
         if method=='bind':
             ids=args.get('choices')
             require(type(ids) is dict and 0<len(ids)<=2 and all(k in SLOTS and type(v) is str and v in self.selection
-                    for k,v in ids.items()),'Выбор профилей устарел. Обновите сведения об iPhone.')
+                    for k,v in ids.items()),'Выбор профилей устарел. Обновите сведения об устройстве.')
             selected={s:self.selection[k] for s,k in ids.items()}
             code=eng.bind(selected)
             name='INSTALL'
@@ -215,17 +216,17 @@ class Workspace:
                 current=str(line.get('bundle_identifier','')).removeprefix('com.apple.')+' '+str(line.get('bundle_version',''))
                 final=str(profile.get('identifier','')).removeprefix('com.apple.')+' '+str(profile.get('version',''))
                 text.append(f"SIM {SLOTS.index(item['slot'])+1} · {current} → {final}")
-            if not req.ask(name,'\n'.join(text)):return dict(status='cancelled',message='Операция отменена. iPhone не изменён.')
+            if not req.ask(name,'\n'.join(text)):return dict(status='cancelled',message='Операция отменена. Устройство не изменено.')
             code=eng.update_binding_apply(subset) if which=='updates' else eng.rollback_binding_apply(subset)
         else:raise core.BuildError('Команда не поддерживается.')
         outcome=operation_outcome(name,code,eng.transcript)
         if outcome.status=='verified':
             # A completion string alone never determines the final UI status.
             if not req.confirmed or not req.targets or not owner:
-                return dict(status='unconfirmed',message='Недостаточно данных для сверки. Проверьте каждую SIM на iPhone.')
+                return dict(status='unconfirmed',message='Недостаточно данных для сверки. Проверьте каждую SIM на устройстве.')
             self.observation=FollowUp(owner,ticket(),method=='reset',dict(req.targets))
             return dict(status='reported',token=self.observation.token,
-                        message='Получен ответ iPhone. Сверяем профили по USB.')
+                        message='Получен ответ устройства. Сверяем профили по USB.')
         return dict(status=outcome.status,message=export_text(outcome.message))
 
     def execute(self,method,args,req):
@@ -277,10 +278,12 @@ class Workspace:
                 result=eng.delete_cache_set(identify)
             if result.status=='verified':self.forget()
             return dict(status=result.status,message=export_text(result.message))
-        require(method in DEVICE and not self.files_only,'Управление телефоном в этом сеансе отключено.')
+        require(method in DEVICE and not self.files_only,'Управление устройством в этом сеансе отключено.')
         if method=='read':return self.read(req)
-        require(self.handle and args.get('handle')==self.handle and self.verified,'Сначала обновите данные iPhone.')
-        require(self.check_connected(),'iPhone отключён или заменён. Обновите подключение.')
+        require(self.handle and args.get('handle')==self.handle and self.verified,'Сначала обновите данные устройства.')
+        require(self.check_connected(),'Устройство отключено или заменено. Обновите подключение.')
+        if str((getattr(eng, 'snapshot', None) or {}).get('product','')).startswith('iPad'):
+            require(method in ('bind','restore'), 'Для iPad доступны выбор подписанного пакета и возврат точной исходной версии.')
         if method in ('updates','rollback'):return self.prepare(method)
         preserve=False
         try:

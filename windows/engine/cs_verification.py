@@ -32,17 +32,17 @@ def device_session(core):
         func.restype=w.BOOL
     handle=create(None,False,r'Local\CarrierSelector.Portable.Usb')
     if not handle:
-        raise core.BuildError('Не удалось получить исключительный доступ к iPhone. Повторите подключение.')
+        raise core.BuildError('Не удалось получить исключительный доступ к устройству. Повторите подключение.')
     acquired=False
     try:
         outcome=wait(handle,0)
         acquired=outcome in (0,0x80)
         if outcome==0x80:
-            raise core.BuildError('Другая копия программы завершилась во время операции. Обновите данные iPhone.')
+            raise core.BuildError('Другая копия программы завершилась во время операции. Обновите данные устройства.')
         if outcome==0x102:
-            raise core.BuildError('С iPhone уже работает другая копия CarrierSelector. Дождитесь окончания операции и обновите данные.')
+            raise core.BuildError('С устройством уже работает другая копия CarrierSelector. Дождитесь окончания операции и обновите данные.')
         if not acquired:
-            raise core.BuildError('Не удалось проверить доступ к iPhone. Обновите подключение.')
+            raise core.BuildError('Не удалось проверить доступ к устройству. Обновите подключение.')
         yield
     finally:
         if acquired:release(handle)
@@ -93,9 +93,9 @@ class FollowUp:
         def answer(ok,note):
             return dict(token=self.token,matched=ok,details=note)
         if not ready:
-            return answer(False,'Не удалось повторно проверить каталог этой сборки iOS.')
+            return answer(False,'Не удалось повторно проверить каталог этой сборки системы.')
         if not self.owner or self.owner!=self.before(engine):
-            return answer(False,'Не удалось подтвердить, что iPhone, сборка iOS и состав SIM остались прежними.')
+            return answer(False,'Не удалось подтвердить, что устройство, сборка системы и состав SIM остались прежними.')
         if not self.targets:
             return answer(False,'Нет данных о выбранных профилях для сверки.')
         lines=slot_map(engine.core,engine.snapshot)
@@ -131,7 +131,7 @@ def histories(engine,public):
             record=c.load_binding(line)
             if not record:continue
             if record.get('device_proof') and record['device_proof']!=owner:
-                note='Запись относится к другому iPhone.'
+                note='Запись относится к другому устройству.'
             elif record['status']==c.BINDING_PENDING:
                 note='Предыдущая операция не подтверждена.'
             elif record['status']==c.BINDING_UNBOUND:
@@ -140,7 +140,7 @@ def histories(engine,public):
                 saved=_profile(record.get('identity') or {})
                 if not all(saved):note='Нет точных данных о предыдущей привязке.'
                 elif saved==_profile(line):note='Последняя запись совпадает с данными USB.'
-                else:note='Ранее записан другой профиль · '+' '.join(saved)+'. Сверьте данные на iPhone.'
+                else:note='Ранее записан другой профиль · '+' '.join(saved)+'. Сверьте данные на устройстве.'
         except (ValueError,OSError,AttributeError,KeyError,TypeError,c.BuildError):
             note='Не удалось прочитать запись об этой SIM. Сохраните папку Data.'
         ui['history']=note

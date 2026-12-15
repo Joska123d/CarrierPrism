@@ -39,7 +39,7 @@ def settings(row,target,verified):
 
 def target(engine,args):
     raw=args.get('target')
-    require(isinstance(raw,dict),'Укажите модель и версию iOS.')
+    require(isinstance(raw,dict),'Укажите модель и версию системы.')
     result={k:raw.get(k) for k in ('product','hardware','version','build')}
     require(all(isinstance(x,str) and 0<len(x)<=48 for x in result.values()),'Данные прошивки неполные.')
     engine.validate_target(result)
@@ -55,7 +55,7 @@ def device_view(engine,view):
     warning=view.get('warning') or ''
     if not ready:
         reason=source_problem(warning) or export_text(warning)[:330] or 'Сведения о прошивке недоступны.'
-        warning=('Каталог iOS не получен. Показаны только встроенные пакеты. ' if rows else 'Каталог iOS не получен. ')+reason
+        warning=('Каталог системы не получен. Показаны только встроенные пакеты. ' if rows else 'Каталог системы не получен. ')+reason
     return dict(target=view['device'],lines=view['lines'],ready=ready,rows=rows,
                 warning=warning,summary=view.get('cache_summary'),excluded=exclusions(view['device']) if ready else [])
 
@@ -63,9 +63,9 @@ def enumerate_rows(engine,t,req,report=True,*,preview=False):
     """For the download screen include every firmware entry, even one not eligible to bind."""
     provider=integration.provider()
     dynamic=provider.profiles(t)
-    require(dynamic,'Не найдено пакетов для этой сборки. Проверьте подключение к интернету и выбор iOS.')
+    require(dynamic,'Не найдено пакетов для этой сборки. Проверьте подключение к интернету и выбор сборки.')
     offered=core.offered_profiles(engine._profiles(t))
-    choices={identity(r) for r in offered}
+    choices={identity(r) for r in offered if not t['product'].startswith('iPad') or (r.get('cdn') and int(r.get('compatibility_score',0))>=300)}
     seen=set()
     rows=[]
     for row in [*dynamic,*offered]:
@@ -139,7 +139,7 @@ def download(engine,t,args,req):
     report=[];issues=[];stopped=False;network=''
     verified=hits=fetched=0
     with core.device_operation_lock(), firmware_download(req.stopped,req.log) as policy, observe_ranges(req.received):
-        req.meter('catalog',0,0,'Проверяем сборку iOS',force=True)
+        req.meter('catalog',0,0,'Проверяем сборку системы',force=True)
         provider=integration.provider()
         dynamic=provider.profiles(t)
         index={public_id(r):r for r in dynamic}

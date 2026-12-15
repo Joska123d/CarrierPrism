@@ -129,7 +129,7 @@ class Request:
             msg=export_text(gui_message(msg))[:1700] or 'Не удалось завершить операцию.'
             if self.confirmed and self.method in WRITES:
                 code='unknown'
-                msg='Результат не подтверждён. Проверьте состояние iPhone и журнал, прежде чем продолжить. '+msg
+                msg='Результат не подтверждён. Проверьте состояние устройства и журнал, прежде чем продолжить. '+msg
             if self.method not in ('health','probe','journal','hello'):
                 core.log('gui_error',operation=self.method,error=msg)
             return dict(success=False,code=code,message=msg)
