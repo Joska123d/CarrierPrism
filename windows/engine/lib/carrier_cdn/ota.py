@@ -1,8 +1,9 @@
-"""Read-only, exact-build fallback for unencrypted full iOS 18.7 OTA ZIPs."""
+"""Read-only, exact-build fallback for unencrypted full iOS / iPadOS 18.7 OTA ZIPs."""
 from functools import lru_cache
 import plistlib
 from pathlib import Path
 import re
+from .tablets import TABLETS, supported_product
 from .discovery import valid_ota_url
 from .errors import IntegrityError
 from .download_retry import check_read
@@ -18,12 +19,14 @@ def _plist(data):
 
 
 def confirm_target(archive, device, hardware, build, version):
-    require(re.fullmatch(r"iPhone\d+,\d+",device) and
+    require(supported_product(device) and
             re.fullmatch(r"18\.7(?:\.\d+)?",version) and
             re.fullmatch(r"22H\d+[a-z]?",build),"Unsupported OTA request")
     names=archive.namelist()
     require(len(names)<=5000 and len(set(names))==len(names),"Duplicate OTA ZIP member")
     board=board_component(hardware)
+    if device in TABLETS:
+        require(board==board_component(TABLETS[device][0]),"Unsupported iPad hardware")
     top=_plist(member(archive,"Info.plist",MiB)).get("MobileAssetProperties",{})
     item=_plist(member(archive,"AssetData/Info.plist",MiB))
     manifest=_plist(member(archive,"AssetData/boot/BuildManifest.plist",4*MiB))
@@ -34,13 +37,32 @@ def confirm_target(archive, device, hardware, build, version):
     require(not any(meta.get(f) for meta in (top,item,manifest) for f in
                     ("PrerequisiteBuild","PrerequisiteOSVersion","PrerequisiteProductBuildVersion")),
             "Delta OTA update is unsupported")
-    require(item.get("ProductType")==device and item.get("DeviceClass")=="iPhone" and
-            top.get("SupportedDevices")==[device] and manifest.get("SupportedProductTypes")==[device],
-            "OTA ProductType mismatch")
+    products=top.get("SupportedDevices")
     boards=top.get("SupportedDeviceModels")
-    require(isinstance(boards,list) and len(boards)==1 and
-            board_component(boards[0])==board_component(item.get("HardwareModel"))==board,
-            "OTA hardware mismatch")
+    if device in TABLETS:
+        # A full iPadOS OTA can cover several Wi-Fi and Cellular variants.
+        # The two scalar hints in AssetData/Info.plist can describe different
+        # members of the group. Match the complete inventories, the fixed
+        # ProductType-to-board mapping above and the unique update identity.
+        require(isinstance(products,list) and 1<=len(products)<=32 and
+                all(isinstance(p,str) and re.fullmatch(r"iPad[0-9]{1,3},[0-9]{1,3}",p) for p in products)
+                and len(set(products))==len(products) and device in products
+                and manifest.get("SupportedProductTypes")==products
+                and item.get("DeviceClass")=="iPad" and item.get("ProductType") in products,
+                "OTA ProductType mismatch")
+        require(isinstance(boards,list) and len(boards)==len(products),"OTA hardware mismatch")
+        available={board_component(v) for v in boards}
+        require(len(available)==len(products) and board in available
+                and board_component(item.get("HardwareModel")) in available
+                and all(board_component(TABLETS[p][0]) in available for p in products if p in TABLETS),
+                "OTA hardware mismatch")
+    else:
+        require(item.get("ProductType")==device and item.get("DeviceClass")=="iPhone" and
+                products==[device] and manifest.get("SupportedProductTypes")==[device],
+                "OTA ProductType mismatch")
+        require(isinstance(boards,list) and len(boards)==1 and
+                board_component(boards[0])==board_component(item.get("HardwareModel"))==board,
+                "OTA hardware mismatch")
     match=[h for identity in manifest.get("BuildIdentities",[]) if isinstance(identity,dict)
            and isinstance(h:=identity.get("Info"),dict) and h.get("Variant")=="Customer Software Update"
            and h.get("RestoreBehavior")=="Update" and board_component(h.get("DeviceClass"))==board]
@@ -141,10 +163,10 @@ class OTAImage:
 def open_ota(url,device,hardware,build,version):
     from .ipsw import RemoteRange, checked_zip
     require(valid_ota_url(url),"Invalid OTA URL")
-    check_read("Проверяем обновление Apple для iOS "+version+"…")
+    check_read("Проверяем обновление Apple для "+("iPadOS " if device in TABLETS else "iOS ")+version+"…")
     with RemoteRange(url) as remote, checked_zip(remote) as archive:
         confirm_target(archive,device,hardware,build,version)
-        rows,files=collect(archive,check_read)
+        rows,files=collect(archive,check_read,tablet=device in TABLETS)
         tree,listing=_index(rows,files)
         check_read()
         return OTAImage(dict(format=1,device=device,hardware=board_component(hardware),build=build,ios=version,

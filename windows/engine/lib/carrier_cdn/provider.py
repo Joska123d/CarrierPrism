@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+from .tablets import TABLETS, supported_product
 from . import index as index_module
 from .cache import BundleCache, validate_bundle
 from .errors import DynamicError, IndexError, IntegrityError, OfflineCacheMiss
@@ -94,6 +95,8 @@ class DynamicProvider:
 
     def ensure_index(self, device: str, build: str, version: str,
                      hardware: str) -> dict | None:
+        if device in TABLETS:
+            require(board_component(hardware) == board_component(TABLETS[device][0]), "Wrong iPad hardware")
         require(version and hardware, "Exact iOS version and HardwareModel are required")
         key = (device_component(device), build_component(build), board_component(hardware))
         data = self.index_for(device, build, hardware)
@@ -122,7 +125,7 @@ class DynamicProvider:
         device = str(overview.get("product", ""))
         build = str(overview.get("build", ""))
         hardware = str(overview.get("hardware", ""))
-        if not device.startswith("iPhone") or not build:
+        if not supported_product(device) or not build:
             return []
         data = self.ensure_index(device, build, str(overview.get("version", "")), hardware)
         if data is None:

@@ -33,6 +33,7 @@ try:
 except ImportError:  # fail closed only when an AEA image is actually opened
     AEADId = CipherSuite = KDFId = KEMId = KEMKey = None
 
+from .tablets import TABLETS
 from .discovery import Discovery, valid_ipsw_url, valid_ota_url
 from .errors import DynamicError, IntegrityError
 from .download_retry import read_firmware, ReadStopped, FirmwareUnavailable, ShortRange
@@ -166,6 +167,9 @@ def select_image(manifest: dict, product: str, hardware: str, build: str) -> dic
             "ProductType mismatch")
     board = re.sub(r"AP$", "", str(hardware), flags=re.IGNORECASE).casefold()
     require(re.fullmatch(r"[a-z][a-z0-9]{1,31}", board), "Invalid HardwareModel")
+    if product.startswith("iPad"):
+        require(product in TABLETS and board == TABLETS[product][0].casefold().removesuffix("ap"),
+                "Unsupported or mismatched iPad board")
     candidates = []
     for item in _identities(manifest):
         if item["board"].casefold().removesuffix("ap") != board:
@@ -411,12 +415,18 @@ class AEAImage:
             raise DynamicError("APFS reader is unavailable on this platform") from exc
         return pyfsapfs.open_file_object(self.apfs_reader())
 
+    @property
+    def carrier_path(self):
+        if self.manifest.get("device") in TABLETS:
+            return "/System/Library/Carrier Bundles/iPad"
+        return BASE_PATH
+
     def carrier_directory(self):
         container = self.container()
         matches = []
         for index in range(container.get_number_of_volumes()):
             volume = container.get_volume(index)
-            entry = volume.get_file_entry_by_path(BASE_PATH)
+            entry = volume.get_file_entry_by_path(self.carrier_path)
             if entry is not None:
                 matches.append((volume, entry))
         require(len(matches) == 1 and stat.S_ISDIR(matches[0][1].get_file_mode()),
@@ -522,7 +532,7 @@ class AEAImage:
     def extract_bundle(self, bundle: str, destination: Path) -> Path:
         require(re.fullmatch(r"[A-Za-z0-9_.+-]+\.bundle", bundle), "Invalid bundle name")
         container, directory = self.carrier_directory()
-        entry = self._volume.get_file_entry_by_path(BASE_PATH + "/" + bundle)
+        entry = self._volume.get_file_entry_by_path(self.carrier_path + "/" + bundle)
         require(entry is not None and stat.S_ISDIR(entry.get_file_mode()),
                 "Bundle not found")
         destination = Path(destination)

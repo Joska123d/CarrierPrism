@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from .tablets import TABLETS, tablet_archive
 from .errors import DynamicError, IntegrityError, NetworkError
 from .http import request_json
 from .download_retry import read_firmware, ReadStopped
@@ -50,6 +51,8 @@ def valid_ipsw_url(url: str, device: str, build: str) -> bool:
     if not match:
         return False
     devices, version, found_build = match.groups()
+    if device in TABLETS:
+        return found_build == build and tablet_archive(devices, device)
     identifiers = re.findall(r"iPhone\d+,\d+", devices)
     return device in identifiers and found_build == build
 
@@ -144,7 +147,7 @@ class Discovery:
         today = datetime.now(timezone.utc).date().isoformat()
         records = []
         for item in index:
-            if not isinstance(item, dict) or item.get("osStr") != "iOS":
+            if not isinstance(item, dict) or item.get("osStr") != ("iPadOS" if device in TABLETS else "iOS"):
                 continue
             build = str(item.get("build", ""))
             version = str(item.get("version", ""))

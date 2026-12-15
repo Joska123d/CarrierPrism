@@ -1,4 +1,4 @@
-"""Read the iPhone carrier subtree of a *full*, public OTA payload.
+"""Read the selected carrier subtree of a *full*, public OTA payload.
 
 Supports only the bounded BOMStore v1 / PBZX / YAA1 forms checked below.
 Never mounts the filesystem, executes an updater, follows on-disk links or
@@ -14,6 +14,7 @@ from .errors import IntegrityError
 from .util import require
 
 BASE = b"System/Library/Carrier Bundles/iPhone/"
+PAD_BASE = b"System/Library/Carrier Bundles/iPad/"
 SKIP = frozenset({"Default.bundle", "DefaultBCAM.bundle", "OtherKnown.bundle"})
 MiB = 1 << 20
 _COMPONENT = re.compile(rb"[A-Za-z0-9_+.-]{1,170}")
@@ -31,7 +32,7 @@ def _block(data, offset, length):
     return data[offset:offset+length]
 
 
-def bom_carriers(data):
+def bom_carriers(data,prefix=BASE):
     """Walk the Paths B-tree, retaining only direct parents in this subtree."""
     require(32 <= len(data) <= 64 * MiB and data[:8] == b"BOMStore", "Invalid OTA BOM")
     version, count, base, size, labels, namesize = struct.unpack_from(">6I", data, 8)
@@ -63,7 +64,7 @@ def bom_carriers(data):
     require(version == 1 and 1 <= total <= 780_000 and 12 <= node_size <= 65536,
             "Unsupported OTA path table")
     parents, visited, rows = {0:b""}, set(), {}
-    root = b"./"+BASE
+    root = b"./"+prefix
     num = last = 0
     leaf_level = False
     while pointer:
@@ -161,15 +162,15 @@ def member(archive,name,limit):
         return b"".join(iter(lambda:stream.read(2*MiB),b""))
 
 
-def hardlinks(data,rows):
+def hardlinks(data,rows,prefix=BASE):
     """Map aliases to the exact source inside the same verified subtree."""
     source=None
     copies={}
     for line in data.splitlines():
         if line.startswith(b"="):
-            source=line[1+len(BASE):].decode("ascii") if line.startswith(b"="+BASE) else None
-        elif line.startswith(b"+"+BASE):
-            name=line[1+len(BASE):].decode("ascii")
+            source=line[1+len(prefix):].decode("ascii") if line.startswith(b"="+prefix) else None
+        elif line.startswith(b"+"+prefix):
+            name=line[1+len(prefix):].decode("ascii")
             if name in rows:
                 require(source in rows and name!=source and isinstance(rows[name],tuple)
                         and rows[source]==rows[name] and name not in copies,
@@ -264,7 +265,7 @@ def _entry(inp):
     return name,info[4],size or 0
 
 
-def _scan(src,rows,files,remaining,aliases):
+def _scan(src,rows,files,remaining,aliases,prefix=BASE):
     stream=_Payload(_pbzx(src))
     seen=False
     for _ in range(250000):
@@ -272,13 +273,13 @@ def _scan(src,rows,files,remaining,aliases):
         if not entry:
             return
         name,kind,length=entry
-        if not name.startswith(BASE):
-            if seen and name>BASE:
+        if not name.startswith(prefix):
+            if seen and name>prefix:
                 return
             stream.take(length)
             continue
         seen=True
-        name=name[len(BASE):].decode("ascii")
+        name=name[len(prefix):].decode("ascii")
         if name.split("/")[0] in SKIP or name.startswith("._"):
             stream.take(length)
             continue
@@ -301,10 +302,11 @@ def _scan(src,rows,files,remaining,aliases):
     raise IntegrityError("Excessive OTA record count")
 
 
-def collect(archive,progress):
+def collect(archive,progress,*,tablet=False):
+    prefix=PAD_BASE if tablet else BASE
     progress("Сверяем список файлов обновления Apple…")
-    rows=bom_carriers(member(archive,"AssetData/post.bom",64*MiB))
-    aliases=hardlinks(member(archive,"AssetData/payloadv2/links.txt",16*MiB),rows)
+    rows=bom_carriers(member(archive,"AssetData/post.bom",64*MiB),prefix)
+    aliases=hardlinks(member(archive,"AssetData/payloadv2/links.txt",16*MiB),rows,prefix)
     wanted={name for name,meta in rows.items() if isinstance(meta,tuple)}
     require(1<=len(wanted)<=18000 and sum(rows[n][0] for n in wanted)<=64*MiB,
             "Unsupported OTA carrier data size")
@@ -318,11 +320,11 @@ def collect(archive,progress):
     for name in (parts[0],parts[-1],parts[-2]):
         if not remaining:
             break
-        progress("Читаем файлы iOS · проверено "+str(len(files))+" из "+str(len(wanted)-len(aliases))+"…")
+        progress("Читаем файлы системы · проверено "+str(len(files))+" из "+str(len(wanted)-len(aliases))+"…")
         part=_zipitem(archive,name,512*MiB)
         with archive.open(part) as unbuffered:
             with io.BufferedReader(unbuffered,buffer_size=2*MiB) as source:
-                _scan(source,rows,files,remaining,aliases)
+                _scan(source,rows,files,remaining,aliases,prefix)
     require(not remaining, "OTA layout incomplete for the selected build")
     for name,original in aliases.items():
         require(original in files and original not in aliases,"Unresolved OTA file")

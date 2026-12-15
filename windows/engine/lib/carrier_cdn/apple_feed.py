@@ -1,6 +1,7 @@
 """Apple's public restore catalog. No model or personal parameters in the request."""
 import plistlib
 import re
+from .tablets import supported_product
 import ssl
 import urllib.request
 from urllib.error import URLError, HTTPError
@@ -37,7 +38,7 @@ def _fetch():
 
 def valid(row,device):
     from .discovery import valid_ipsw_url
-    if not isinstance(row,dict) or not re.fullmatch(r"iPhone\d{1,3},\d{1,3}",device):
+    if not isinstance(row,dict) or not supported_product(device):
         return False
     version,build,url=(row.get(k,"") for k in ("version","build","url"))
     if not all(isinstance(s,str) and 0<len(s)<460 for s in (version,build,url)):
@@ -59,7 +60,7 @@ def parse(data):
         if not isinstance(versions,dict):
             continue
         for model,entries in versions.items():
-            if not isinstance(entries,dict) or not re.fullmatch(r"iPhone\d{1,3},\d{1,3}",model):
+            if not isinstance(entries,dict) or not supported_product(model):
                 continue
             # Only the public restore endpoint, not OTA deltas, test builds,
             # signing policies or carrier overrides listed elsewhere in the plist.

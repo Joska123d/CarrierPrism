@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Iterable
 
+from .tablets import supported_product
 from .errors import IndexError
 from .util import board_component, require, safe_child
 
@@ -54,13 +55,13 @@ def _supported(row: dict) -> set[str]:
 def compatibility(row: dict, overview: dict | None) -> tuple[int, str]:
     """Return (score, human-readable reason) without touching a bundle."""
     if not overview:
-        return 100, "плата iPhone не определена"
+        return 100, "плата устройства не определена"
     hardware = str(overview.get("hardware", ""))
     product = str(overview.get("product", ""))
     try:
         board = board_component(hardware)
     except Exception:
-        return OTHER_BOARD, "плата iPhone не определена"
+        return OTHER_BOARD, "плата устройства не определена"
     groups = _groups(row)
     supported = {item.removesuffix("ap") for item in _supported(row)}
     if any(board in group for group in groups):
@@ -97,7 +98,7 @@ def load_index(path: Path) -> dict:
     data = read_json(Path(path), max_bytes=16 << 20)
     if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise IndexError("Unsupported dynamic index format")
-    require(isinstance(data.get("device"), str) and data["device"].startswith("iPhone"), "Invalid index device")
+    require(supported_product(data.get("device")), "Invalid index device")
     require(isinstance(data.get("build"), str) and data["build"], "Invalid index build")
     require(isinstance(data.get("ios"), (str, int, float)), "Invalid index iOS")
     profiles = data.get("profiles")

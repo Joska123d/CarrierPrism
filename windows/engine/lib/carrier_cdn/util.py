@@ -56,7 +56,7 @@ def read_json(path: Path, *, max_bytes: int = 32 << 20) -> object:
         raise IntegrityError("Invalid JSON: " + str(path)) from exc
 
 
-_DEVICE = re.compile(r"iPhone\d+,\d+")
+from .tablets import supported_product
 _BUILD = re.compile(r"\d+[A-Z]\d+[a-z]?")
 _VERSION = re.compile(r"\d+(?:\.\d+)*")
 _BUNDLE = re.compile(r"[A-Za-z0-9_.+-]+\.bundle")
@@ -65,7 +65,7 @@ _BOARD = re.compile(r"[A-Za-z][A-Za-z0-9]{1,31}")
 
 def device_component(value: object) -> str:
     text = str(value)
-    require(_DEVICE.fullmatch(text), "Invalid ProductType")
+    require(supported_product(text), "Invalid ProductType")
     return text
 
 
