@@ -1,15 +1,33 @@
-# История версий CarrierSelector для Windows
+# История версий CarrierPrism для Windows
 
-[Скачать последнюю версию](https://github.com/Joska123d/CarrierSelector/releases/latest) · [Все выпуски на GitHub](https://github.com/Joska123d/CarrierSelector/releases) · [Инструкция для Windows](docs/portable/Windows.md) · [Обсуждение на 4ПДА](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146515540)
+[Скачать последнюю версию](https://github.com/Joska123d/CarrierPrism/releases/latest) · [Все выпуски на GitHub](https://github.com/Joska123d/CarrierPrism/releases) · [Инструкция для Windows](docs/portable/Windows.md) · [Обсуждение на 4ПДА](https://4pda.to/forum/index.php?showtopic=1131653)
 
-Здесь собраны публичные выпуски этой сборки. У [оригинального проекта](https://github.com/carrierselector/CarrierSelector/releases) своя нумерация.
+CarrierPrism продолжает независимую ветку для Windows, выходившую под именем CarrierSelector до версии 8.4.2 включительно. У [оригинального проекта](https://github.com/carrierselector/CarrierSelector) сохранились своё название и своя нумерация.
 
 | Версия | Что изменилось |
 |---|---|
-| [**8.4.2**](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.2) | Плавные переходы, подсветка кнопок окна и прокрутка. При первом запуске экономия памяти выключена. |
-| [**8.4.1**](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.1) | Исправлены обновление профиля без истории SIM и распознавание версии при откате. |
-| [**8.4.0**](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.0) | Добавлена поддержка Windows 10 x64. Окно учитывает версию системы и масштаб экрана. |
-| [**8.3.0**](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.3.0) | Первый выпуск форка на GitHub. Экспериментальная поддержка iPad с сотовой связью и автономное сравнение профилей iPhone. |
+| [**8.5.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.5.0) | Новое имя CarrierPrism. Справка по моделям, сборкам iOS и iPadOS и версиям Windows в программе и в браузере. |
+| [**8.4.2**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.4.2) | Плавные переходы, подсветка кнопок окна и прокрутка. При первом запуске экономия памяти выключена. |
+| [**8.4.1**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.4.1) | Исправлены обновление профиля без истории SIM и распознавание версии при откате. |
+| [**8.4.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.4.0) | Добавлена поддержка Windows 10 x64. Окно учитывает версию системы и масштаб экрана. |
+| [**8.3.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.3.0) | Первый выпуск форка на GitHub. Экспериментальная поддержка iPad с сотовой связью и автономное сравнение профилей iPhone. |
+
+## 8.5.0 · CarrierPrism и проверка совместимости
+
+15 декабря 2026 года
+
+- Программа получила собственное название, значок и имя файла **CarrierPrism.exe**.
+- В разделе **О программе → Совместимость** можно выбрать любую модель из каталога. Справка показывает номера сборок первой и последней стабильной версии. Бета-версии и RC исключены.
+- Просмотр не меняет выбранную модель и прошивку в «Загрузках» и «Выпусках ОС». Для проверки не нужно подключение по USB.
+- В «О программе» добавлены ссылки на [отдельную тему 4ПДА](https://4pda.to/forum/index.php?showtopic=1131653) и историю версий. Появилась [автономная справка для браузера](https://github.com/Joska123d/CarrierPrism/releases/download/v8.5.0/CarrierPrism-8.5.0-Compatibility.html).
+
+**Обновление с 8.4.2**
+
+1. Закройте CarrierSelector и сделайте резервную копию всей рабочей папки вместе с **Data**.
+2. Распакуйте новый архив отдельно. Перенесите из него только **CarrierPrism.exe** и **README.txt** в рабочую папку рядом с прежней **Data**.
+3. Запускайте **CarrierPrism.exe**. Если пользовались ярлыком, измените его. Переустанавливать профили на устройстве не нужно.
+
+[Описание и файлы 8.5.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.5.0) · [Проверки и ограничения](docs/portable/VERIFICATION.md) · [Снимок нового раздела](docs/portable/12-iPhone.png)
 
 ## 8.4.2 · Плавный интерфейс и настройки первого запуска
 
@@ -23,7 +41,7 @@
 
 **При обновлении** сохраняется ваш выбор. Если экономия памяти была включена, откройте **Настройки → Интерфейс**, выключите её и перезапустите программу. Проверьте, что «Плавные переходы» включены.
 
-[Описание и файлы 8.4.2](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.2) · [Проверки и ограничения](https://github.com/Joska123d/CarrierSelector/blob/v8.4.2/docs/portable/VERIFICATION.md)
+[Описание и файлы 8.4.2](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.4.2) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.4.2/docs/portable/VERIFICATION.md)
 
 ## 8.4.1 · Обновление профиля и откат на iPhone
 
@@ -35,7 +53,7 @@
 
 **Возврат к предыдущей версии.** Если после подтверждённого сброса и перезагрузки на SIM уже видна нужная версия, программа распознаёт её и не отправляет тот же пакет повторно. Для отката используется версия до обновления. Она может отличаться от заводской.
 
-[Описание и файлы 8.4.1](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.1) · [Проверки и ограничения](https://github.com/Joska123d/CarrierSelector/blob/v8.4.1/docs/portable/VERIFICATION.md)
+[Описание и файлы 8.4.1](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.4.1) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.4.1/docs/portable/VERIFICATION.md)
 
 ## 8.4.0 · Поддержка Windows 10
 
@@ -47,7 +65,7 @@
 
 **Сведения о системе.** В разделе «О программе» теперь видны режим оформления и номер сборки Windows. Их можно указать в сообщении об ошибке.
 
-[Описание и файлы 8.4.0](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.4.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierSelector/blob/v8.4.0/docs/portable/VERIFICATION.md)
+[Описание и файлы 8.4.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.4.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.4.0/docs/portable/VERIFICATION.md)
 
 ## 8.3.0 · Первый выпуск для Windows 11
 
@@ -59,7 +77,7 @@
 
 **Сравнение в браузере.** В отдельном HTML-файле можно выбрать оператора, сравнить параметры профилей iPhone и скрыть совпадающие строки. Для просмотра скачанной таблицы интернет не нужен.
 
-[Описание и файлы 8.3.0](https://github.com/Joska123d/CarrierSelector/releases/tag/v8.3.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierSelector/blob/v8.3.0/docs/portable/VERIFICATION.md)
+[Описание и файлы 8.3.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.3.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.3.0/docs/portable/VERIFICATION.md)
 
 ## Как обновить программу
 
