@@ -131,7 +131,7 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
                 _=>"Не удалось открыть встроенный модуль. Проверьте доступ к папке Data и перезапустите приложение."
             };
             throw new AdapterException(changing?"unknown":"runtime",changing?
-                "Связь прервана. Результат неизвестен. Проверьте iPhone и журнал, прежде чем продолжать.":msg);
+                "Связь прервана. Результат неизвестен. Проверьте устройство и журнал, прежде чем продолжать.":msg);
         }
         finally{inWrite=false;activity.Release();}
     }
