@@ -1,6 +1,6 @@
 # iPad Wi-Fi + Cellular · экспериментальная поддержка
 
-CarrierSelector 8.4.0 · проверка архивов Apple от 15 декабря 2026 г.
+CarrierSelector 8.4.1 · проверка архивов Apple от 15 декабря 2026 г.
 
 [К началу работы](../../README.md) · [Подключение по USB](Windows.md) · [Протокол проверок](VERIFICATION.md)
 
