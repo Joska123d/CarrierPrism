@@ -530,14 +530,25 @@ class AEAImage:
         }
 
     def extract_bundle(self, bundle: str, destination: Path) -> Path:
+        raw=self._read_bundle(bundle, Path(destination))
+        from .origin import witness
+        witness(self.manifest['device'],self.manifest['build'],self.manifest['hardware'],bundle,raw)
+        return Path(destination)
+
+    def reference_files(self, bundle: str) -> dict[str, bytes]:
+        # In-memory reference, no writable staging tree or local cache.
+        return self._read_bundle(bundle, None)
+
+    def _read_bundle(self, bundle: str, destination: Path | None) -> dict[str, bytes]:
         require(re.fullmatch(r"[A-Za-z0-9_.+-]+\.bundle", bundle), "Invalid bundle name")
         container, directory = self.carrier_directory()
         entry = self._volume.get_file_entry_by_path(self.carrier_path + "/" + bundle)
         require(entry is not None and stat.S_ISDIR(entry.get_file_mode()),
                 "Bundle not found")
-        destination = Path(destination)
-        require(not destination.exists(), "Destination exists")
-        destination.mkdir(parents=True, mode=0o700)
+        memory: dict[str, bytes] = {}
+        if destination is not None:
+            require(not destination.exists(), "Destination exists")
+            destination.mkdir(parents=True, mode=0o700)
         files = total = 0
 
         def copy(item, target: Path, depth: int = 0):
@@ -545,14 +556,15 @@ class AEAImage:
             require(depth <= 16, "Bundle tree too deep")
             mode = item.get_file_mode()
             if stat.S_ISDIR(mode):
-                target.mkdir(mode=0o700, exist_ok=True)
+                if destination is not None:
+                    target.mkdir(mode=0o700, exist_ok=True)
                 for index in range(item.get_number_of_sub_file_entries()):
                     child = item.get_sub_file_entry(index)
                     name = child.get_name()
                     require(name not in ("", ".", "..") and "/" not in name
                             and "\\" not in name and ":" not in name
                             and "\x00" not in name, "Unsafe bundle entry")
-                    copy(child, safe_child(target, name), depth + 1)
+                    copy(child, safe_child(target, name) if destination is not None else target/name, depth + 1)
             elif stat.S_ISREG(mode):
                 size = item.get_size()
                 require(0 <= size <= 8 << 20, "Bundle file too large")
@@ -561,13 +573,17 @@ class AEAImage:
                 require(files <= 4096 and total <= 16 << 20, "Bundle too large")
                 data = item.read_buffer(size) if size else b""
                 require(len(data) == size, "Short bundle file")
-                with target.open("xb") as handle:
-                    handle.write(data)
+                relative = (target.relative_to(destination) if destination is not None else target).as_posix()
+                require(relative not in memory, "Duplicate file in Apple archive")
+                memory[relative] = data
+                if destination is not None:
+                    with target.open("xb") as handle:
+                        handle.write(data)
             else:
                 raise DynamicError("Unsupported bundle file type")
 
-        copy(entry, destination)
-        return destination
+        copy(entry, destination if destination is not None else Path(), 0)
+        return memory
 
 
 def checked_zip(remote):
@@ -594,15 +610,17 @@ def open_image(url, device, hardware, build, version):
         # The OTA snapshot is already materialized and owns no live reader.
         yield open_ota(url, device, board_component(hardware), build, version), None
         return
-    remote, manifest, info = _remote_and_manifest(url, device, hardware, build, version)
-    try:
-        image = AEAImage(remote, info, manifest)
+    from .pinned_transport import image_session
+    with image_session():
+        remote, manifest, info = _remote_and_manifest(url, device, hardware, build, version)
         try:
-            yield image, remote
+            image = AEAImage(remote, info, manifest)
+            try:
+                yield image, remote
+            finally:
+                image._segment.cache_clear()
         finally:
-            image._segment.cache_clear()
-    finally:
-        remote.close()
+            remote.close()
 
 
 def _remote_and_manifest(url: str, device: str, hardware: str, build: str, version: str):
@@ -641,7 +659,8 @@ def fetch_bundle(*, device: str, build: str, version: str, bundle: str,
     for url in firmware["urls"]:
         directory = None
         try:
-            with open_image(url, device, hardware, build, version) as (image, _):
+            from .origin import apple_image
+            with apple_image(url, device, hardware, build, version) as (image, _):
                 directory = Path(tempfile.mkdtemp(prefix="cs-cdn-"))
                 image.extract_bundle(bundle, directory / bundle)
             return directory / bundle
@@ -665,8 +684,14 @@ def fetch_index(*, device: str, hardware: str, build: str, version: str,
     errors = []
     for url in firmware["urls"]:
         try:
-            with open_image(url, device, hardware, build, version) as (image, _):
+            from .origin import apple_image
+            with apple_image(url, device, hardware, build, version) as (image, reader):
                 data = image.index()
+                from .probe import assess
+                assess(image,data,authenticated=reader is not None)
+                if reader is not None:
+                    data['downloaded_bytes']=getattr(reader,'transferred',0)
+                    data['http_requests']=getattr(reader,'requests',0)
             data["channel"] = str(firmware.get("channel", "stable"))
             return data
         except ReadStopped:

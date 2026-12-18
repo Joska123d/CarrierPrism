@@ -346,8 +346,25 @@ class ImageOwnership(unittest.TestCase):
         self.stream.close.assert_called_once()
         self.image._segment.cache_clear.assert_called_once()
 
-    def test_normal_index_releases_segments_and_source(self):
-        self.image.index.return_value = {'total':679}
+    def test_reference_requires_its_own_authenticated_connection(self):
+        from carrier_cdn.reference import _archive
+        self.stream.url=APPLE['url']
+        self.image.manifest={'hardware':'v53'}
+        # The offline reader did not negotiate TLS. Even a matching URL and
+        # model are insufficient for it to be an independent reference.
+        with patch.object(self.api,'_remote_and_manifest',return_value=(self.stream,{},None)), \
+             patch.object(self.api,'AEAImage',return_value=self.image):
+            with self.assertRaises(IntegrityError):
+                with _archive(APPLE['url'],MODEL,'V53AP','27.2.1','24B156'):
+                    self.fail('unexpected image')
+        self.stream.close.assert_called_once()
+        self.image._segment.cache_clear.assert_called_once()
+
+    @patch('carrier_cdn.reference.reference_session',side_effect=lambda:contextlib.nullcontext({'connections':1}))
+    def test_normal_index_releases_segments_and_source(self,_tls):
+        self.stream.url=APPLE['url']
+        self.image.manifest={'hardware':'v53'}
+        self.image.index.return_value = dict(total=679,device=MODEL,build='24B156',hardware='v53',ios='27.2.1',profiles={})
         with patch.object(self.api,'Discovery') as discovery, \
              patch.object(self.api,'_remote_and_manifest',return_value=(self.stream,{},None)), \
              patch.object(self.api,'AEAImage',return_value=self.image):

@@ -26,7 +26,28 @@ internal sealed partial class ShellWindow
         if(t.Same(downloads.Model.Target))yield return downloads;
         if(t.Same(profiles.Model.Target))yield return profiles;
     }
-    async Task Fetch(CatalogPane origin,IReadOnlyList<ProfileRow> choices,bool all=false,bool queued=false)
+    async Task ArchiveOriginals(Firmware target,IReadOnlyList<ProfileRow> choices)
+    {
+        if(choices.Count==0||closing||busy||!choices.All(NeedsZip)||!target.Same(SelectedTarget))return;
+        var keys=choices.Select(x=>x.Key).ToArray();
+        var body=Stack(Text(TargetName(target,models),16,"Ink",true,true));
+        body.Put(Body($"Выбрано пакетов — {keys.Length}. Дважды получим их из прошивки Apple и побайтно сверим файлы.").Pad(0,10));
+        body.Put(BoxedInfo("Проверить подпись пока не удалось. Архив останется в Data\\Originals отдельно от рабочего кеша. Повторить проверку и перенести подтверждённые профили в кеш можно через «Настройки → Проверить ZIP».","warning","Warning").Pad(0,12));
+        if(!await sheet.Decide("Сохранить оригиналы отдельно?",body,"Сверить и сохранить ZIP",icon:"download"))return;
+        if(!target.Same(SelectedTarget)||closing||busy||keys.Any(k=>downloads.Model.Row(k) is not {CanFetch:true} r||!NeedsZip(r)))return;
+        var result=await Run<OriginalArchive>("originals","Сверяем оригиналы с прошивкой Apple",new{target,keys});
+        if(closing||result==null)return;
+        if(result.Count!=keys.Length)
+        {
+            Say("Число профилей в архиве не соответствует выбору.","Warning");return;
+        }
+        Say("Сверено с прошивкой Apple · "+result.Count+" · сохранено в Data\\Originals","Good");
+        sheet.ShowContent("Сохранено в отдельный ZIP",Body(
+            "Файлы совпали с повторно полученным оригиналом. Для повторной проверки подписи откройте «Настройки → Проверить ZIP».\n\nData\\Originals\\"+result.Filename),
+            [Btn("Закрыть",sheet.Dismiss),Btn("Открыть Data",OpenData,"folder","Primary")],"folder");
+    }
+
+    async Task Fetch(CatalogPane origin,IReadOnlyList<ProfileRow> choices,bool all=false,bool queued=false,bool guided=false)
     {
         if(!ready||closing||origin.Model.Target is not {} target)return;
         if(busy)
@@ -38,9 +59,32 @@ internal sealed partial class ShellWindow
         if(all&&origin!=downloads||!all&&choices.Count==0||all&&choices.Count!=0)return;
         if(choices.Any(r=>!r.CanFetch||origin.Model.Row(r.Key)!=r))return;
         if(all&&(!HasIndex||!target.Same(SelectedTarget)))return;
+        if(origin==downloads&&(ArchiveOnly||unverifiable.Count>0&&HasIndex))
+        {
+            var chosen=all?origin.Model.Rows.Where(x=>x.CanFetch).ToList():choices;
+            if(chosen.Any(NeedsZip))
+            {
+                if(all&&!ArchiveOnly)
+                {
+                    var eligible=chosen.Where(r=>!NeedsZip(r)).ToArray();
+                    if(eligible.Length>0)await Fetch(origin,eligible);
+                    return;
+                }
+                if(!chosen.All(NeedsZip))
+                {
+                    sheet.Explain("Разделите подборку","Некоторые подписи не подтверждены. Выберите эти профили отдельно для сохранения в ZIP. Остальные можно скачать в кеш.");
+                    return;
+                }
+                await ArchiveOriginals(target,chosen);
+                return;
+            }
+        }
         int n=all?origin.Model.Dynamic:choices.Count;
         if(n==0)return;
-        int hidden=choices.Count(r=>!origin.Model.View.Contains(r));
+        // In the wizard one explicitly named row is visible independently of
+        // the catalog's filters. Bulk/hidden selections still require review.
+        int hidden=guided&&choices.Count==1&&!all&&origin==profiles&&current==Section.Wizard
+            ?0:choices.Count(r=>!origin.Model.View.Contains(r));
         if(!queued&&(all||hidden>0||choices.Count>=15))
         {
             var review=Stack(Text(TargetName(target,models),16,"Ink",true,true));

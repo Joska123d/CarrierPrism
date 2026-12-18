@@ -11,9 +11,10 @@ import json
 import os
 import shutil
 import tempfile
+import uuid
 from pathlib import Path
 
-from .errors import DynamicError, IntegrityError, OfflineCacheMiss
+from .errors import DynamicError, IntegrityError, OfflineCacheMiss, SignatureError
 from .paths import ensure_private_dir
 from storage_safety import local_tree, redirected, check_subtree
 from .util import require, safe_child, sha256_file, board_component, device_component, version_component
@@ -45,8 +46,10 @@ def validate_bundle(path: Path, identifier: str, version: str) -> dict[str, str]
     try:
         files, info = read_bundle(path)
         groups = verify_apple_signatures(files)
+    except OSError:
+        raise
     except Exception as exc:
-        raise IntegrityError("Apple signature validation failed") from exc
+        raise SignatureError() from exc
     require(str(info.get("CFBundleIdentifier")) == identifier, "Bundle identifier mismatch")
     require(str(info.get("CFBundleVersion")) == version, "Bundle version mismatch")
     require(isinstance(groups, dict) and "common" in groups, "Missing common Apple signature")
@@ -187,6 +190,8 @@ class BundleCache:
             raise IntegrityError("Cached file hash mismatch") from exc
         if hashes != record.get("files"):
             raise IntegrityError("Cached file hash mismatch")
+        from .origin import check
+        check(device,build,hardware,bundle,hashes)
         validate_bundle(target, identifier, version)
         return target
 
@@ -196,15 +201,16 @@ class BundleCache:
         require(not redirected(source) and source.is_dir(), "Source bundle missing")
         groups = validate_bundle(source, identifier, version)
         expected = _files(source)
+        from .origin import check
+        check(device,build,hardware,bundle,expected)
         destination = self.entry_dir(device, build, version, bundle, hardware=hardware)
         if destination.exists():
             try:
                 return self.get(device, build, version, bundle, identifier, hardware=hardware)
             except (DynamicError, IntegrityError, OfflineCacheMiss):
-                # An interrupted previous put may have left a directory
-                # without metadata.  A fresh verified entry repairs it.
+                # Keep the existing directory until the new data and metadata
+                # have both been validated on the destination volume.
                 check_subtree(destination)
-                shutil.rmtree(destination)
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with tempfile.TemporaryDirectory(prefix=".stage-", dir=destination.parent) as staging:
             stage = Path(staging) / (bundle + ".entry")
@@ -228,9 +234,34 @@ class BundleCache:
             (stage / "metadata.json").write_text(
                 json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+            previous = None
+            if destination.exists():
+                # Never replace a sound entry published while we were copying.
+                try:
+                    return self.get(device, build, version, bundle, identifier, hardware=hardware)
+                except (DynamicError, IntegrityError, OfflineCacheMiss):
+                    check_subtree(destination)
+                previous = destination.parent / (".previous-" + uuid.uuid4().hex)
+                destination.rename(previous)
+            published = False
             try:
-                # One atomic rename publishes bundle + metadata together.
                 stage.rename(destination)
-            except OSError as exc:
-                raise IntegrityError("Could not commit cache entry") from exc
-        return self.get(device, build, version, bundle, identifier, hardware=hardware)
+                published = True
+                result = self.get(device, build, version, bundle, identifier, hardware=hardware)
+            except BaseException:
+                # Preserve the old directory even if the OS refuses recovery.
+                # It is deliberately outside TemporaryDirectory and is never
+                # a valid lookup target while named .previous-*.
+                if published:
+                    check_subtree(destination)
+                    destination.rename(stage)
+                if previous is not None and not destination.exists():
+                    previous.rename(destination)
+                raise
+            if previous is not None:
+                try:
+                    check_subtree(previous)
+                    shutil.rmtree(previous)
+                except OSError:
+                    pass  # A locked staging remnant is not a failed download.
+            return result

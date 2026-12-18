@@ -10,6 +10,9 @@ internal sealed partial class ShellWindow
     // model pickers, even if the user switches models before the reply arrives.
     readonly Dictionary<string,IosChoice[]> releases=new(StringComparer.Ordinal);
     readonly Dictionary<string,IosChoice> pickedBuilds=new(StringComparer.Ordinal);
+    // A background refresh can merge tomorrow's build for every model before
+    // its Releases tab opens. Preserve that event across both pickers.
+    readonly HashSet<(string Model,string Build)> newlyFound=[];
     DateTime nextVersionCheck=DateTime.MinValue;
     CancellationTokenSource? versionRequest;
     IAdapter? versionWorker;
@@ -105,8 +108,17 @@ internal sealed partial class ShellWindow
     void OfferVersions(ReleaseFeed response)
     {
         var tables=response.VersionLists??new Dictionary<string,IosChoice[]>{{response.Product,response.Versions}};
+        if(response.Archive!="offline"||response.Apple=="live")
+        {
+            foreach(var (product,rows) in tables)
+            {
+                var known=releases.GetValueOrDefault(product)?.Select(x=>x.Build).ToHashSet()??[];
+                foreach(var row in rows)
+                    if(!known.Contains(row.Build)&&row.Channel!="local")newlyFound.Add((product,row.Build));
+            }
+        }
         StoreVersionLists(tables,response.Archive=="offline");
-        if(response.Archive=="live")nextVersionCheck=DateTime.UtcNow.AddHours(4);
+        if(response.Archive=="live")nextVersionCheck=DateTime.UtcNow.AddHours(1);
         pendingChoices=true;
         ApplyOfferedChoices();
     }
@@ -132,9 +144,9 @@ internal sealed partial class ShellWindow
         iosPlaceholder.Text=updating?"Ищем версии…":"Список сборок";
     }
 
-    void TryRefreshVersions()
+    void TryRefreshVersions(bool background=false)
     {
-        if(current!=Section.Downloads||!preferences.AutoCheck||DateTime.UtcNow<nextVersionCheck||
+        if((!background&&current!=Section.Downloads)||!preferences.AutoCheck||DateTime.UtcNow<nextVersionCheck||
            !ready||closing||closed||waitingForClose||busy||checking!=null||versionRequest!=null||
            models.Length==0)return;
 #if QA
@@ -176,7 +188,7 @@ internal sealed partial class ShellWindow
         bool sharedDirectory=false;
         try
         {
-            var args=new{product=model.Product,force=true,allModels=true,preview=preferences.Preview};
+            var args=new{product=model.Product,force=true,allModels=true,preview=preferences.Preview,betas=preferences.Betas};
             var response=await worker.Call<ReleaseFeed>("news",args,cancel:cts.Token);
             if(!Live())return;
             if(response.Product!=model.Product||!StringComparer.OrdinalIgnoreCase.Equals(model.Hardware,response.Hardware))

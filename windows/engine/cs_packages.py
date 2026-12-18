@@ -4,6 +4,8 @@ All paths originate in DynamicProvider, never from a client string. Subscription
 import contextlib,hashlib,json,re
 import carrier_app as core
 from carrier_cdn import integration
+from carrier_cdn.provider import DynamicProvider
+from carrier_cdn.errors import SignatureError
 from carrier_cdn.ipsw import observe_ranges,fetch_bundle
 from carrier_cdn.download_retry import firmware_download,ReadStopped,FirmwareUnavailable
 from gui_backend import batch_bundle_fetcher, identity, BatchSourceProblem
@@ -20,10 +22,17 @@ def public_id(row):
     return hashlib.sha256(data.encode('utf-8')).hexdigest()[:32]
 
 def display(row,status,info=(),notes=None,recommended=(),offered=True,international=None):
+    from carrier_cdn.origin import confirmed
     item=str(row['identifier']).removeprefix('com.apple.')
     mode={'В комплекте':'included','Проверен':'saved','Не загружен':'cloud','Ошибка проверки':'error'}
+    from carrier_cdn import catalog_facts
+    preview=catalog_facts.get(row) if status=='Не загружен' else None
+    if preview:
+        info,international=preview
     return dict(key=public_id(row),name=item,version=str(row['version']),state=mode[status],
+                previewFacts=bool(preview),
                 eligible=offered,source='apple' if row.get('cdn') else 'app',globalFlag=international,
+                original=status=='Проверен' and confirmed(row),
                 notes=notes or {},recommended=list(recommended),compatibility=str(row.get('compatibility') or ''),
                 features={str(k):str(v) for k,v in info})
 
@@ -96,7 +105,11 @@ def enumerate_rows(engine,t,req,report=True,*,preview=False):
     finally:core.bundle_settings.cache_clear()
     require(len(stats)==len(dynamic),'Получен противоречивый каталог. Обновите список.')
     require(len({x['key'] for x in output})==len(rows),'Профили имеют неоднозначные ключи.')
-    return dict(target=t,rows=output,summary=engine.count_cache(stats),ready=True,excluded=exclusions(t))
+    from carrier_cdn.probe import report as release_report
+    result=dict(target=t,rows=output,summary=engine.count_cache(stats),ready=True,excluded=exclusions(t))
+    if isinstance(provider,DynamicProvider):
+        result['sigcheck']=release_report(provider.index_for(t['product'],t['build'],t['hardware']))
+    return result
 
 def catalog(engine,t,req,local_only,*,preview=False):
     with core.device_operation_lock(), firmware_download(req.stopped,req.log), observe_ranges(req.received):
@@ -104,6 +117,11 @@ def catalog(engine,t,req,local_only,*,preview=False):
         if local_only and provider.index_for(t['product'],t['build'],t['hardware']) is None:
             return dict(target=t,ready=False,rows=[],summary=None,warning='На компьютере ещё нет каталога этой сборки.')
         req.meter('catalog',0,0,'Читаем каталог Apple',force=True)
+        if not local_only and isinstance(provider,DynamicProvider):
+            known=provider.index_for(t['product'],t['build'],t['hardware'])
+            if provider.needs_review(known):
+                provider._check_index(known,t['product'],t['build'],t['hardware'],t['version'])
+                provider.assess_release(known)
         return enumerate_rows(engine,t,req,preview=preview)
 
 @contextlib.contextmanager
@@ -129,6 +147,54 @@ def single_status(engine,t,row):
     info,glob=settings(row,t,True)
     return display(row,'Проверен',info,offered=core.is_suitable(row),international=glob)
 
+def compare_original(engine,t,args,req):
+    from carrier_cdn.origin import compare
+    with core.device_operation_lock(), firmware_download(req.stopped,req.log), observe_ranges(req.received):
+        p=integration.provider()
+        candidates=[r for r in p.profiles(t) if public_id(r)==args.get('key')]
+        require(len(candidates)==1,'Пакет отсутствует в этой сборке.')
+        req.meter('catalog',0,0,'Сверяем оригинал с Apple',force=True)
+        return compare(p,t,candidates[0])
+
+
+def originals(engine,t,args,req):
+    from carrier_cdn.originals import save
+    with core.device_operation_lock(), firmware_download(req.stopped,req.log), observe_ranges(req.received):
+        p=integration.provider()
+        require(not p.offline and p.bundle_root is None,'Для сверки необходим доступ к Apple.')
+        keys=args.get('keys')
+        require(type(keys) is list and 0<len(keys)<=2500 and
+                all(isinstance(k,str) and re.fullmatch('[a-f0-9]{32}',k) for k in keys) and
+                len(keys)==len(set(keys)), 'Выберите профили для сохранения.')
+        dynamic=p.profiles(t)
+        index={public_id(row):row['cdn']['bundle'] for row in dynamic}
+        require(len(index)==len(dynamic) and all(k in index for k in keys),'Пакеты отсутствуют в этой сборке.')
+        data=p.index_for(t['product'],t['build'],t['hardware'])
+        require(data,'Откройте каталог этой сборки.')
+        p._check_index(data,t['product'],t['build'],t['hardware'],t['version'])
+        return save(data,[index[k] for k in keys],
+                    lambda n,total,label:req.meter('originals',n,total,label,force=n==0),
+                    automatic=args.get('automatic') is True)
+
+
+def check_archive(engine,args,req,*,publish=False):
+    from carrier_cdn.originals import recheck
+    with core.device_operation_lock(), firmware_download(req.stopped,req.log), observe_ranges(req.received):
+        p=integration.provider()
+        require(not p.offline and p.bundle_root is None,'Для сверки необходим доступ к Apple.')
+        method='archive_import' if publish else 'archive_check'
+        result=recheck(args.get('filename'),dict(engine.device_models()),
+                       lambda n,total,label:req.meter(method,n,total,label,force=n==0),
+                       provider=p if publish else None, stamp=args.get('stamp') if publish else None)
+        if not publish:
+            return result
+        data=enumerate_rows(engine,result['target'],req)
+        valid={row['name']+' '+row['version'] for row in data['rows']
+               if row['source']=='apple' and row['state']=='saved' and row.get('original')}
+        require(valid.issuperset(result['approved']),'Повторная проверка кеша не пройдена.')
+        return data
+
+
 def download(engine,t,args,req):
     mode=args.get('mode')
     keys=args.get('keys')
@@ -137,10 +203,16 @@ def download(engine,t,args,req):
     require(len(set(keys))==len(keys),'В запросе есть повторяющиеся пакеты.')
     require(mode=='all' and not keys or mode=='selection' and len(keys)>0,'Для скачивания выберите хотя бы один пакет.')
     report=[];issues=[];stopped=False;network=''
-    verified=hits=fetched=0
+    verified=hits=fetched=signature_streak=0
+    unsupported=False
     with core.device_operation_lock(), firmware_download(req.stopped,req.log) as policy, observe_ranges(req.received):
         req.meter('catalog',0,0,'Проверяем сборку системы',force=True)
         provider=integration.provider()
+        if isinstance(provider,DynamicProvider):
+            known=provider.index_for(t['product'],t['build'],t['hardware'])
+            if provider.needs_review(known,verify_files=True):
+                provider._check_index(known,t['product'],t['build'],t['hardware'],t['version'])
+                provider.assess_release(known)
         dynamic=provider.profiles(t)
         index={public_id(r):r for r in dynamic}
         require(dynamic and len(index)==len(dynamic),'Для выбранной сборки нет однозначного каталога.')
@@ -170,6 +242,7 @@ def download(engine,t,args,req):
                         report.append(data)
                         verified+=1
                         req.item(data)
+                        signature_streak=0
                     except ReadStopped:
                         stopped=True;break
                     except (FirmwareUnavailable,BatchSourceProblem) as exc:
@@ -179,11 +252,18 @@ def download(engine,t,args,req):
                         req.log(network)
                         break
                     except Exception as exc:
+                        signature_streak = signature_streak+1 if isinstance(exc, SignatureError) else 0
                         why=export_text(core.explain_error(exc))[:500]
+                        if signature_streak:
+                            why=f"{t['product']} · {t['build']} · {why}"
+                        if signature_streak>=3 and i+1<total:
+                            unsupported=True
+                            why=f'Три ошибки подписи подряд. Осталось без проверки {total-i-1} пакетов. '+why
                         req.log(title+' · '+why)
                         issues.append(dict(key=key,title=title,reason=why))
+                        if unsupported:break
                     req.meter('download',i+1,total,title,key=key,verified=verified,failures=len(issues))
-                if len(report)+len(issues)<total and not network:stopped=True
+                if len(report)+len(issues)<total and not network and not unsupported:stopped=True
             if total>1 and report:
                 req.meter('disk',0,len(report),'Сверяем файлы на диске',force=True)
                 retained=[]
@@ -200,6 +280,7 @@ def download(engine,t,args,req):
     state='interrupted' if network else 'cancelled' if stopped else 'failed' if issues else 'verified'
     if state=='verified':require(len(report)==total,'Сверка пакетов не завершена.')
     message={'verified':'Загрузка завершена','cancelled':'Загрузка отменена','failed':'Есть ошибки проверки','interrupted':'Загрузка прервана'}[state]
+    if unsupported:message='Загрузка остановлена после трёх ошибок подписи Apple'
     req.log(f'{message} · проверено {len(report)} из {total} · получено {fetched} · уже в кеше {hits} · ошибок {len(issues)}')
     return dict(status=state,message=message,target=t,total=total,saved=len(report),existing=hits,fetched=fetched,
                 items=report,issues=issues,bytes=req.amount,interruption=network)

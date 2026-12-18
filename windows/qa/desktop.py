@@ -36,9 +36,9 @@ def main(tag,mode='screens'):
             env['LAB_PYTHON']=sys.executable
             env['LAB_DIR']=str(ROOT)
             env['LAB_PATH']=os.environ['PATH']
-        if mode in ('actualcompat','actualdesktop','actualfirstlaunch','actualclean','actualcleanweb','actualreleaseweb','actualreleaseoffline'):
+        if mode in ('actualcompat','actualdesktop','actualfirstlaunch','actualclean','actualcleanweb','actualdiscovery','actualreleaseweb','actualreleaseoffline'):
             assert not (folder/'home/Data').exists()
-            if mode in ('actualcleanweb','actualreleaseweb'):env.pop('CARRIER_CDN_OFFLINE',None)
+            if mode in ('actualcleanweb','actualdiscovery','actualreleaseweb'):env.pop('CARRIER_CDN_OFFLINE',None)
         elif mode=='actualtablet':
             source=ROOT/'tmp/ipad/ios83/Data/cdn'
             dest=folder/'home/Data/cdn'
@@ -75,7 +75,7 @@ def main(tag,mode='screens'):
         assert env['CARRIER_CDN_OFFLINE']=='1' and env['USBMUXD_SOCKET_ADDRESS']=='127.0.0.1:0'
         rc=subprocess.run(cmd,cwd=folder,env=env,creationflags=subprocess.CREATE_NO_WINDOW,timeout=100).returncode
     else:
-        rc=run(cmd,folder,env)
+        rc=run(cmd,folder,env,seconds=700 if mode=="actualdiscovery" else 300)
     print('result',rc)
     if (folder/'lab.log').is_file():print((folder/'lab.log').read_text('utf-8')[-2700:])
     return rc

@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys,os,base64,json
-sys.path.insert(0,str(Path('../qa-browser').resolve()))
-os.environ['PLAYWRIGHT_BROWSERS_PATH']=str(Path('../qa-chromium').resolve())
+sys.path.insert(0,str(Path(os.getenv('CP_QA_BROWSER','../qa-browser')).resolve()))
+os.environ.setdefault('PLAYWRIGHT_BROWSERS_PATH',str(Path('../qa-chromium').resolve()))
 from playwright.sync_api import sync_playwright
 target=Path(sys.argv[1]).resolve();test=Path('tmp')/sys.argv[2];test.mkdir(exist_ok=True,parents=True)
 sample=json.loads(Path('app/Assets/GuideExamples.json').read_bytes())['snapshots']
@@ -22,7 +22,7 @@ with sync_playwright() as pw:
    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'),('overflow',w)
   check()
   assert page.locator('.net').count()==13
-  assert page.locator('#build').input_value()=='1' and page.locator('#build option').count()==3
+  assert page.locator('#build').input_value()=='1' and page.locator('#build option').count()==9
   assert page.evaluate("Array.from(document.querySelectorAll('img')).every(x=>x.complete&&x.naturalWidth>0)")
   if w in (1280,390,320,1024):page.screenshot(path=test/f'matrix-{w}.png')
   page.locator('.flagset button').nth(1).click()
@@ -50,7 +50,7 @@ with sync_playwright() as pw:
   assert page.locator('table').count()==0 and '68.0' in page.locator('.detail:visible').inner_text()
   check()
   if w in (1280,320):
-   for j in range(3):
+   for j in range(9):
     page.locator('#build').select_option(str(j))
     for op in page.locator('.selectnet').all():
      if op.get_attribute('aria-expanded')=='false':op.click()

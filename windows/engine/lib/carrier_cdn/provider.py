@@ -8,7 +8,7 @@ from pathlib import Path
 from .tablets import TABLETS, supported_product
 from . import index as index_module
 from .cache import BundleCache, validate_bundle
-from .errors import DynamicError, IndexError, IntegrityError, OfflineCacheMiss
+from .errors import DynamicError, IndexError, IntegrityError, OfflineCacheMiss, SignatureError
 from .paths import cdn_cache_root, cdn_data_root
 from .util import (require, safe_child, device_component, build_component, board_component,
                    bundle_component, version_component)
@@ -120,6 +120,47 @@ class DynamicProvider:
             raise IndexError("Index publication failed")
         self._check_index(published, device, build, hardware, version)
         return published
+
+    def needs_review(self, data, *, verify_files=False):
+        if not data or self.offline or self.bundle_root is not None:
+            return False
+        if data.get('recheck') is True or data.get('catalogReview')!=1:
+            return bool(data.get('source_url'))
+        if verify_files:
+            from .probe import report
+            from .snapshot import catalog
+            # A build newer than the app may have no embedded hashes yet.
+            # Repeat the byte-level check after a restart, before a download
+            # can claim previously cached content as an original.
+            return (report(data)['state']=='pending' and
+                    not catalog(data['device'],data['build'],data['hardware']))
+        return False
+
+    def assess_release(self, data, *, force=False):
+        from .probe import refresh
+        from .util import atomic_write_json
+
+        def update_legacy(fresh):
+            device,build,board=data['device'],data['build'],data['hardware']
+            self._check_index(fresh,device,build,board,str(data['ios']))
+            key=(device,build,board_component(board))
+            expected=self._index_stats.get(key)
+            path=self._index_path(*key)
+            # Recheck file identity immediately before publication. A stale
+            # reader must not replace a new catalog or a user-supplied fixture.
+            require(path and expected and self._indexes.get(key) is data and
+                    self._index_stamp(path)==expected and local_tree(path),
+                    "Каталог изменился во время проверки.")
+            atomic_write_json(path,fresh)
+            published=self.index_for(*key)
+            require(published==fresh,"Не удалось обновить каталог этой сборки.")
+            data.clear()
+            data.update(published)
+
+        publish=(update_legacy if data.get('catalogReview')!=1 and
+                 not self.index_root.is_file() else None)
+        return refresh(data, offline=self.offline or self.bundle_root is not None,
+                       force=force, publish=publish)
 
     def profiles(self, overview: dict) -> list[dict]:
         device = str(overview.get("product", ""))
@@ -281,6 +322,9 @@ class DynamicProvider:
                     or exact.get("identifier") != identifier
                     or exact.get("bundle", bundle) != bundle):
                 raise IndexError("Запись пакета изменилась. Обновите список пакетов.")
+        if ("index_path" in cdn and current.get("recheck") is True
+                and not (self.offline if offline is None else offline) and self.bundle_root is None):
+            self.assess_release(current)
         fixture = self._fixture_bundle(cdn)
         if fixture is not None:
             validate_bundle(fixture, identifier, bundle_version)
@@ -291,11 +335,11 @@ class DynamicProvider:
             if (self.offline if offline is None else offline):
                 raise
         except IntegrityError:
-            # A corrupted entry is quarantined, then repaired from the signed
-            # Apple source.  Offline mode cannot repair it and must fail closed.
-            self.cache.invalidate(device, build, bundle_version, bundle, hardware=str(cdn["hardware"]))
+            # A failed check is not permission to erase a package. A supported
+            # newer verifier might read it. Replace it only after a fresh copy
+            # has passed the full signature and identity checks.
             if (self.offline if offline is None else offline):
-                raise OfflineCacheMiss("Damaged cache entry cannot be repaired offline") from None
+                raise
         hardware = str(cdn.get("hardware", ""))
         if self.fetcher is None:
             from .ipsw import fetch_bundle
@@ -306,10 +350,26 @@ class DynamicProvider:
                               hardware=hardware,
                               offline=bool(self.offline if offline is None else offline))
         try:
-            return self.cache.put(
-                Path(source), device, build, bundle_version, bundle, identifier,
-                str(cdn.get("source_url", "")), hardware=hardware,
-            )
+            def publish():
+                return self.cache.put(
+                    Path(source), device, build, bundle_version, bundle, identifier,
+                    str(cdn.get("source_url", "")), hardware=hardware,
+                )
+            try:
+                return publish()
+            except SignatureError as failure:
+                # A catalog from an older release can predate our checks.
+                # Never attempt recovery from a downloaded package's own key.
+                from .probe import report
+                from tools.build_selector_ipcc import UnrecognizedSigner,SignatureFormatError
+                if (self.offline or offline or self.bundle_root is not None or
+                        not isinstance(failure.__cause__, (UnrecognizedSigner,SignatureFormatError))):
+                    raise
+                index=self.index_for(device,build,hardware)
+                if (not index or report(index)['state']!='pending'
+                        or self.assess_release(index)['state'] not in ('rotated','adapted')):
+                    raise
+                return publish()
         finally:
             import shutil
             temp_root = Path(source).parent

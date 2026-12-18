@@ -25,7 +25,8 @@ MAX_INDEX = 64 << 20
 
 
 def _version_tuple(value: object) -> tuple[int, ...]:
-    match = re.match(r"^(\d+(?:\.\d+)*)", str(value))
+    if len(str(value))>90:return ()
+    match = re.match(r"^([0-9]{1,6}(?:\.[0-9]{1,6}){0,4})(?![.0-9])", str(value))
     if not match:
         return ()
     return tuple(int(part) for part in match.group(1).split("."))
@@ -41,10 +42,19 @@ def _channel(item: dict) -> str:
 
 
 def valid_ipsw_url(url: str, device: str, build: str) -> bool:
-    parsed = urlsplit(url)
+    if (not isinstance(url,str) or len(url)>512 or not url.isascii() or not url.isprintable()
+            or url.strip()!=url or not url.startswith("https://") or "\\" in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except (ValueError,TypeError):
+        return False
     if (parsed.scheme != "https" or parsed.hostname != IPSW_HOST
-            or parsed.username or parsed.password or parsed.port not in (None, 443)
+            or parsed.username is not None or parsed.password is not None or port not in (None, 443)
             or parsed.query or parsed.fragment):
+        return False
+    if any(part in ('..','.') for part in unquote(parsed.path).split('/')):
         return False
     filename = unquote(parsed.path.rsplit("/", 1)[-1])
     match = re.fullmatch(r"(.+)_([^_]+)_([^_]+)_Restore\.ipsw", filename)
@@ -106,9 +116,9 @@ class Discovery:
             except IntegrityError:
                 state = {}
             if isinstance(state, dict) and state.get("url") == APPLE_DB_URL:
-                if state.get("etag"):
+                if isinstance(state.get("etag"),str) and state["etag"].isascii() and state["etag"].isprintable() and len(state["etag"])<300:
                     headers["If-None-Match"] = str(state["etag"])
-                if state.get("last_modified"):
+                if isinstance(state.get("last_modified"),str) and state["last_modified"].isascii() and state["last_modified"].isprintable() and len(state["last_modified"])<160:
                     headers["If-Modified-Since"] = str(state["last_modified"])
         try:
             data, response = read_firmware(lambda: request_json(
@@ -131,7 +141,13 @@ class Discovery:
                 self.fallback=exc
                 return self._cached()
             raise
-        require(isinstance(data, list) and data, "Invalid AppleDB response")
+        # A partial outage can return valid JSON with an error object, an old
+        # directory or no restore links. Never overwrite the last working index.
+        if not self._usable(data):
+            if self.index_path.is_file():
+                self.fallback=IntegrityError("Invalid AppleDB response")
+                return self._cached()
+            raise IntegrityError("Invalid AppleDB response")
         atomic_write_json(self.index_path, data)
         self.checked=True
         atomic_write_json(self.state_path, {
@@ -143,6 +159,27 @@ class Discovery:
         return data
 
     @staticmethod
+    def _usable(data):
+        from .tablets import supported_product
+        if not isinstance(data,list) or not data:
+            return False
+        for item in reversed(data):
+            if not isinstance(item,dict) or item.get("osStr") not in ("iOS","iPadOS"):
+                continue
+            if _version_tuple(item.get("version",""))<(18,):
+                continue
+            sources=item.get("sources")
+            if not isinstance(sources,list):
+                continue
+            for source in sources:
+                if not isinstance(source,dict) or source.get("type")!="ipsw":
+                    continue
+                devices=source.get("deviceMap")
+                if isinstance(devices,list) and any(supported_product(d) and Discovery.records([item],d) for d in devices[:128]):
+                    return True
+        return False
+
+    @staticmethod
     def records(index: list, device: str) -> list[dict]:
         today = datetime.now(timezone.utc).date().isoformat()
         records = []
@@ -152,7 +189,10 @@ class Discovery:
             build = str(item.get("build", ""))
             version = str(item.get("version", ""))
             released = str(item.get("released", ""))
-            if not build or not _version_tuple(version):
+            if (not re.fullmatch(r"[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?",build)
+                    or not version.isprintable() or not _version_tuple(version)):
+                continue
+            if not isinstance(item.get("sources",[]),list):
                 continue
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", released) or released > today:
                 continue
@@ -160,7 +200,8 @@ class Discovery:
             for source in item.get("sources", []):
                 if not isinstance(source, dict) or source.get("type") != "ipsw":
                     continue
-                if device not in (source.get("deviceMap") or []):
+                if (not isinstance(source.get("deviceMap"),list) or device not in source["deviceMap"]
+                        or not isinstance(source.get("links"),list)):
                     continue
                 for link in source.get("links", []):
                     if not isinstance(link, dict) or link.get("active") is False:
@@ -168,7 +209,8 @@ class Discovery:
                     url = str(link.get("url", ""))
                     if valid_ipsw_url(url, device, build):
                         urls.add(url)
-            if not urls and _version_tuple(version)[:2]==(18,7) and device in (item.get("deviceMap") or []):
+            if (not urls and _version_tuple(version)[:2]==(18,7) and
+                    isinstance(item.get("deviceMap"),list) and device in item["deviceMap"]):
                 models=item.get("devices")
                 entry=models.get(device) if isinstance(models,dict) else None
                 ota=entry.get("ota") if isinstance(entry,dict) else None

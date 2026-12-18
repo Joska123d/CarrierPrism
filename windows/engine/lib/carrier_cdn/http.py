@@ -16,7 +16,7 @@ APPLE_HOSTS = {
     "fcs-keys-pub-prod.cdn-apple.com",
 }
 METADATA_HOSTS = {"raw.githubusercontent.com"}
-USER_AGENT = "CarrierSelector/7.0"
+USER_AGENT = "CarrierPrism/8.6.0"
 
 
 def _validate(url: str, hosts: set[str], *, query: bool = False) -> None:
@@ -104,7 +104,9 @@ def apple_open(url: str, *, headers: dict[str, str] | None = None, timeout: int 
         "Accept-Encoding": "identity",
         **(headers or {}),
     })
-    return opener_for(APPLE_HOSTS, apple=True).open(request, timeout=timeout)
+    from .pinned_transport import reference_client
+    client = reference_client(url)
+    return (client or opener_for(APPLE_HOSTS, apple=True)).open(request, timeout=timeout)
 
 
 def apple_read(url: str, *, max_bytes: int, headers: dict[str, str] | None = None,

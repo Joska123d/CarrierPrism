@@ -83,6 +83,8 @@ public sealed class ProfileRow:Observable
     public string State=>Data.State;
     public bool CanFetch=>Data.Source=="apple" && State is "cloud" or "error";
     public bool Available=>State is "saved" or "included";
+    public bool Preview=>Data.PreviewFacts&&State=="cloud"&&Data.Features.Count>0;
+    public bool CanCompare=>Available||Preview;
     public bool Bundled=>State=="included";
     public bool CanMark=>CanFetch&&!Busy&&!Queued;
     public string Badge=>Queued?"В очереди":Busy?(ReadBack?"На диске":"Загрузка"):State switch{"checking"=>"Проверка…","included"=>"В комплекте","saved"=>"Скачан","error"=>"Повторить",_=>"Скачать"};
@@ -147,8 +149,8 @@ public sealed class ProfileRow:Observable
     public bool Replace(PackageData d,bool merge=false)
     {
         if(d.Key!=Key || d.Name!=Name || d.Version!=Version)throw new InvalidOperationException("Пакет изменился.");
-        bool changed=State!=d.State||Data.GlobalFlag!=d.GlobalFlag;
-        Data=merge?Data with{State=d.State,GlobalFlag=d.GlobalFlag??Data.GlobalFlag,Features=d.Features}:d;
+        bool changed=State!=d.State||Data.GlobalFlag!=d.GlobalFlag||Data.Original!=d.Original||Data.PreviewFacts!=d.PreviewFacts;
+        Data=merge?Data with{State=d.State,Original=d.Original,PreviewFacts=d.PreviewFacts,GlobalFlag=d.GlobalFlag??Data.GlobalFlag,Features=d.Features}:d;
         if(changed)
         {
             Region=Location.Lookup(Data);
@@ -264,7 +266,7 @@ public sealed class CatalogModel
         {
             var a=rows[i].Data;var b=next.Rows[i];
             if(a.Key!=b.Key||a.Name!=b.Name||a.Version!=b.Version||a.Source!=b.Source||a.State!=b.State||
-               a.Eligible!=b.Eligible||a.GlobalFlag!=b.GlobalFlag||a.Compatibility!=b.Compatibility||
+               a.Original!=b.Original||a.PreviewFacts!=b.PreviewFacts||a.Eligible!=b.Eligible||a.GlobalFlag!=b.GlobalFlag||a.Compatibility!=b.Compatibility||
                !a.Recommended.AsSpan().SequenceEqual(b.Recommended)||
                !EqualMap(a.Notes,b.Notes)||!EqualMap(a.Features,b.Features))return false;
         }

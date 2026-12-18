@@ -11,12 +11,26 @@ def main():
  data=asset('GuideExamples.json')
  fields=data['fields'];entries=manual['entries'];notes=manual['notes'];ss=data['snapshots']
  assert len(fields)==len(set(fields))==30
- assert [len(s['files']) for s in ss]==[681,684,681,315]
+ assert [len(s['files']) for s in ss]==[681,684,684,315]
  assert [s['target']['build'] for s in ss]==['24B156','24C69','22H124','24C69']
  assert ss[-1]['target']['product']=='iPad17,2' and all(not row['bundled'] for row in ss[-1]['files'])
  assert all(x['target']['product'].startswith('iPhone') for x in ss[:3])
  names={x['name'] for s in ss[:3] for x in s['files']}
  assert len(names)==709
+ ss.extend(json.loads(f.read_bytes()) for f in sorted((root/'app/Assets/Guides').glob('*.json')))
+ assert len(ss)==len({(s['target']['product'],s['target']['hardware'],s['target']['build']) for s in ss})==11
+ assert sum(len(s['files']) for s in ss[4:])==4402
+ phone=[r for s in ss if s['target']['product'].startswith('iPhone') for r in s['files']]
+ tablet=[r for s in ss if s['target']['product'].startswith('iPad') for r in s['files']]
+ assert len(phone)==6143 and len(set(p['name'] for p in phone))==715 and len(tablet)==623
+ assert {r['name'] for r in ss[2]['files']} >= {'eSIMGO','Cellcom_Golan_il','Claro_br'}
+ us=next(s for s in ss if s['target']['product']=='iPhone19,3' and s['target']['build']=='24C69')
+ rows={r['name']:dict(zip(fields,r['values'])) for r in us['files']}
+ assert rows['MTS_ru']['Приоритет звонков']=='Wi-Fi'
+ assert rows['MTS_ru']['VoWiFi без проверки услуги']=='Выключено'
+ assert rows['MTS_ru']['Выбор 5G в меню']=='Нет данных'
+ assert rows['Vodafone_ro']['Выбор 5G в меню']=='Включено'
+ assert rows['Vodafone_ro']['VoWiFi без проверки услуги']=='Включено'
  assert len(entries)==14 and len(set(o['id'] for o in entries))==14
  assert len([o for o in entries if o['country']=='Россия'])==10
  assert len([o for o in entries if o['country']=='Беларусь'])==3
@@ -61,5 +75,5 @@ def main():
  assert label_text('  A\r\n B   ')=='A B'
  assert dict(describe({'IMSConfig':None,'TechSettings':[],'apns':[False,{}]}))['EVS']=='Нет данных'
  assert dict(describe({'TechSettings':{'iRatPolicies':{'PreferredTechnology':'wifi','PreferredTechnologyInRoaming':'cellular'}}}))['Приоритет в роуминге']=='Сотовая сеть'
- print('PASS 4 reference catalogs, 2046 iPhone rows, 709 iPhone names, 315 iPad rows, 30 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
+ print('PASS 11 reference catalogs, 6143 iPhone rows, 715 iPhone names, 623 iPad rows, 30 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
 if __name__=='__main__':main()

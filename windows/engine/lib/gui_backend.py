@@ -191,8 +191,9 @@ class BatchBundleFetcher:
                 try:
                     if opening:
                         self.close()
+                        from carrier_cdn.origin import apple_image
                         self.image, self.remote = self._reader.enter_context(
-                            ipsw.open_image(url, device, hardware, build, version))
+                            apple_image(url, device, hardware, build, version))
                         self.url = url
                     opening=False
                     directory = Path(tempfile.mkdtemp(prefix='cs-cdn-'))
@@ -374,6 +375,17 @@ class Engine:
             provider = cdn.provider()
             if provider.index_for(str(overview['product']), str(overview['build']), str(overview['hardware'])) is not None:
                 self.dynamic_rows = provider.profiles(overview)
+                if self.dynamic_rows and hasattr(provider,'assess_release') and not provider.offline:
+                    catalog=provider.index_for(overview['product'],overview['build'],overview['hardware'])
+                    if catalog and hasattr(provider,'needs_review') and provider.needs_review(catalog):
+                        old_count=len(catalog.get('profiles',{}))
+                        provider.assess_release(catalog)
+                        if len(catalog.get('profiles',{}))!=old_count:
+                            self.dynamic_rows=provider.profiles(overview)
+                            self.rows=self.core.offered_profiles(self._profiles(overview))
+                            if str(overview['product']).startswith('iPad'):
+                                self.rows=[p for p in self.rows if p.get('cdn') and
+                                           int(p.get('compatibility_score',0))>=300]
         self.snapshot = overview
         try:
             self.emit('Проверка кеша и рекомендаций для обнаруженных SIM…\n')

@@ -110,6 +110,9 @@ internal sealed partial class ShellWindow
         }
         if(current==Section.Journal)JournalOpened();
         RefreshWhenIdle();
+#if !QA
+        if(WatchModel==null)TryRefreshVersions(true);
+#endif
     }
     async Task Detect(bool initial=false)
     {
@@ -158,7 +161,7 @@ internal sealed partial class ShellWindow
     }
     void Disconnect(string label,string help)
     {
-        connected=null;slot="kOne";plan.Clear();canRetry=false;
+        ResetSetup();connected=null;slot="kOne";plan.Clear();canRetry=false;
         fallbackDevice=label;deviceInfo=help;
         profiles.Sync(profiles.Model.Clear,true);
         if(downloads.Model.Total>0)
@@ -289,7 +292,7 @@ internal sealed partial class ShellWindow
     async Task<T?> Run<T>(string op,string title,object? args=null,bool quiet=false) where T:class
     {
         if(closing||!ready||busy)return null;
-        bool cancellable=op is "read" or "catalog" or "disk" or "download";
+        bool cancellable=op is "read" or "catalog" or "disk" or "download" or "originals" or "archive_check" or "archive_import" or "compare_original";
         bool change=op is "bind" or "reset" or "restore" or "apply" or "delete";
         operation=op;
         busy=true;writing=change;lastAttempt=title;lastError="";
@@ -381,6 +384,7 @@ internal sealed partial class ShellWindow
         SetDownloadAccess();
         SetStorageAccess();
         SetRepairAccess();
+        ShowSetup();
         SetReleaseAccess();
         UpdateSettingsView();
     }
@@ -421,7 +425,7 @@ internal sealed partial class ShellWindow
         saving=true;preferences.Favorites=favorites.OrderBy(s=>s).ToList();
         var copy=new Preferences{Animations=preferences.Animations,Theme=preferences.Theme,
                                 Favorites=preferences.Favorites,Compact=preferences.Compact,Conserve=preferences.Conserve,
-                                 AutoCheck=preferences.AutoCheck,Preview=preferences.Preview,WatchProduct=preferences.WatchProduct};
+                                 AutoCheck=preferences.AutoCheck,Preview=preferences.Preview,Betas=preferences.Betas,AutoPackages=preferences.AutoPackages,WatchProduct=preferences.WatchProduct};
         async Task Save()
         {
             try{await bridge.Call<Preferences>("settings",copy);}

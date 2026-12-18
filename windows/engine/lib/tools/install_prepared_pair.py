@@ -164,7 +164,8 @@ def package_path(pair: Path, filename: object) -> Path:
     return resolved
 
 
-def inspect_package(pair: Path, direction: str, manifest: dict[str, object]) -> bytes:
+def inspect_package(pair: Path, direction: str, manifest: dict[str, object], *,
+                    original: bytes | None = None) -> bytes:
     package_entry = package_entry_for(manifest, direction)
     filename = str(package_entry["file"])
     expected_identifier = str(package_entry["bundle_identifier"])
@@ -190,6 +191,10 @@ def inspect_package(pair: Path, direction: str, manifest: dict[str, object]) -> 
         info = plistlib.loads(archive.read(root + "Info.plist"))
         files = {name[len(root):]: archive.read(name) for name in names
                  if name.startswith(root) and not name.endswith("/")}
+        if original is not None:
+            from carrier_cdn.reference import fingerprint
+            if fingerprint(files)!=original:
+                raise BuildError("Состав или содержимое профиля отличается от оригинала Apple для этой сборки.")
         verify_apple_signatures(files)
     if (info.get("CFBundleIdentifier") != expected_identifier
             or info.get("CFBundleVersion") != package_entry.get("bundle_version")):

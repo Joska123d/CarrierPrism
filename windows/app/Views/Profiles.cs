@@ -26,6 +26,7 @@ internal sealed partial class ShellWindow
     bool attachedDetails,shortLayout;
     void BuildPages()
     {
+        pages[Section.Wizard]=MakeSetup();
         pages[Section.Profiles]=MakeProfiles();
         pages[Section.Downloads]=MakeDownloads();
         pages[Section.Releases]=MakeReleases();
@@ -71,6 +72,7 @@ internal sealed partial class ShellWindow
             profiles.CompactHeight(ActualHeight<665);
             downloads.CompactHeight(ActualHeight<695);
             ArrangeDownloads(body);ArrangeTools(body);ArrangeReleases(body);
+            if(current==Section.Wizard)ShowSetup();
         }
     }
     static Grid Fact(string title,string? value,string tone="Ink",double font=13.5,bool line=true)
@@ -160,7 +162,7 @@ internal sealed partial class ShellWindow
     {
         foreach(var p in new[]{profiles,downloads})
             p.Sync(()=>p.Model.SetLine(slot,ActiveSim(p),connected?.Target?.Same(p.Model.Target)==true?plan.GetValueOrDefault(slot):null));
-        RefreshSim();SetProfileAccess();
+        RefreshSim();SetProfileAccess();ShowSetup();
     }
     void ChooseSim(string next)
     {
@@ -264,7 +266,7 @@ internal sealed partial class ShellWindow
         primaryAction.IsEnabled=CanRequest(profiles,row)||readyForPlan;
         primaryAction.Hint(row.CanFetch?row.ToolTipText:row.Current?"По данным USB этот профиль уже активен":
             readyForPlan?"Сначала вы сможете проверить план":"Проверьте устройство, линию и доступность пакета");
-        secondaryAction.IsEnabled=!writing&&row.Available;
+        secondaryAction.IsEnabled=!writing&&row.CanCompare;
     }
     string ActionTitle(ProfileRow row)=>row.CanFetch?(row.Busy?"Загружается…":row.Queued?"Убрать из очереди":CanQueue(profiles)?"В очередь":"Скачать пакет"):row.Current?"Уже на "+Slot(slot):
         row.InPlan?"Убрать из плана":"В план для "+Slot(slot);

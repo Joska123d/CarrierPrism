@@ -96,7 +96,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.5.0"
+APP_VERSION = "8.6.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -485,6 +485,20 @@ def _exception_is(exc: BaseException, *names: str) -> bool:
 
 def explain_error(exc: BaseException) -> str:
     """Turn library exceptions into an actionable Russian message."""
+    from carrier_cdn.errors import SIGNATURE_GUIDANCE, SignatureError, DynamicError, IntegrityError, OfflineCacheMiss
+    from tools.build_selector_ipcc import BundleSignatureError
+    if isinstance(exc, (BundleSignatureError, SignatureError)):
+        return SIGNATURE_GUIDANCE
+    if isinstance(exc, DynamicError):
+        message=str(exc).strip()
+        if (re.match('[А-ЯЁа-яё]',message) and len(message)<=500 and
+                message.isprintable() and '://' not in message and ':\\' not in message):
+            return export_text(message)
+        if isinstance(exc,OfflineCacheMiss):
+            return "Пакет отсутствует в кеше. Подключитесь к интернету и скачайте его для своей сборки."
+        if isinstance(exc,IntegrityError):
+            return "Не удалось подтвердить целостность пакета. Сверьте его с Apple и загрузите заново."
+        return "Не удалось проверить данные сборки. Выберите свою модель и получите каталог повторно."
     if _exception_is(exc, "PasswordRequiredError", "PasscodeRequiredError"):
         return "Устройство заблокировано. Разблокируйте его, не отключая кабель, и повторите."
     if _exception_is(exc, "PairingDialogResponsePendingError"):
@@ -2316,6 +2330,8 @@ def _remove_prepared_dir(path: Path) -> None:
 
 
 def prepare_package(entry: dict[str, object], state: dict[str, object]) -> Path:
+    from carrier_cdn.origin import for_preparation
+    original = for_preparation(entry)
     expected_digest = str(entry.get("package_digest") or "")
     snapshot = None
     donor_override = None
@@ -2356,11 +2372,14 @@ def prepare_package(entry: dict[str, object], state: dict[str, object]) -> Path:
             try:
                 prepared = _prepare_package_at(output, entry, state, key, digest,
                                                donor_override=donor_override,
-                                               expected_digest=expected_digest)
+                                               expected_digest=expected_digest,
+                                               original=original)
             except PermissionError as exc:
                 log("package_cache_denied", folder=root.name, error=f"{type(exc).__name__}: {exc}")
                 denied = exc
                 continue
+            if original is not None:
+                inspect_package(prepared,"forward",load_manifest(prepared),original=original)
             if root.name != CACHE_NAMES[0]:
                 log("package_cache_fallback", folder=root.name)
             bundle_settings.cache_clear()
@@ -2384,12 +2403,12 @@ def prepare_package(entry: dict[str, object], state: dict[str, object]) -> Path:
 
 def _prepare_package_at(output: Path, entry: dict[str, object], state: dict[str, object],
                         key: str, digest: str, *, donor_override: Path | None = None,
-                        expected_digest: str = "") -> Path:
+                        expected_digest: str = "",original: bytes | None = None) -> Path:
     sidecar = output.parent / (output.name + ".digest")
     if output.exists():
         try:
             manifest = load_manifest(output)
-            inspect_package(output, "forward", manifest)
+            inspect_package(output, "forward", manifest, original=original)
             if sha_selector(manifest) != digest:
                 raise BuildError("кэшированный пакет подготовлен для другой SIM")
             prepared = package_entry_for(manifest, "forward")
@@ -3190,7 +3209,8 @@ async def execute_plan(
             # Restore also writes a package; the channel/static-build policy
             # must not be bypassed by the restore path.
             require_profile_installable(profile, state)
-        payload = inspect_package(package_dir, "forward", manifest)
+        from carrier_cdn.origin import for_preparation
+        payload = inspect_package(package_dir, "forward", manifest,original=for_preparation(profile))
         entry = package_entry_for(manifest, "forward")
         exact_active = operation in ("update-bindings", "rollback-bindings")
         if _is_active(state, entry, exact=exact_active) and not profile.get("content_update"):

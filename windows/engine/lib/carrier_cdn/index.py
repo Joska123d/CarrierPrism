@@ -104,14 +104,8 @@ def load_index(path: Path) -> dict:
     profiles = data.get("profiles")
     require(isinstance(profiles, dict) and profiles, "Empty dynamic index")
     require(len(profiles) <= 5000, "Dynamic index is too large")
-    # Keep the original ZIP and on-disk index intact. Some iOS 18 bundles
-    # contain an unsupported display resource. Do not offer a package that
-    # the unchanged signature verifier cannot process in its entirety.
-    for name,row in list(profiles.items()):
-        if isinstance(row,dict) and isinstance(row.get("files"),list) and "CBMessage.loctable" in row["files"]:
-            data.setdefault("excluded",{})[name]="unsupported_resource"
-            del profiles[name]
-    require(profiles,"No supported profiles in the selected build")
+    # CBMessage.loctable can now be checked against the exact Apple bytes.
+    # Its presence alone never grants an exception to signature checking.
     if "channel" in data:
         require(str(data["channel"]) in ("stable", "beta", "rc"), "Invalid dynamic channel")
     return data

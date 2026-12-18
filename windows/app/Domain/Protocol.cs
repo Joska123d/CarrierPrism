@@ -45,12 +45,34 @@ public sealed record ReleaseFeed(string Product,string Hardware,IosChoice? Lates
     [JsonIgnore] public Firmware? Target=>Latest is {} x?new(Product,Hardware,x.Version,x.Build):null;
 }
 public sealed record PackageChange(string Name,string Old,string New,string State);
+public sealed record SignatureAnalysis(string Layout,string Fields,string Key,string Comparison,string Report,string[] Samples);
+public sealed record SignatureCheck(string State,int Checked,int Groups,int Matched,string Release="",SignatureAnalysis? Analysis=null,
+    int Total=0,int Verified=0,int AllGroups=0,string Fingerprint="",string[]? Unverified=null)
+{
+    public bool Confirmed=>State is "ready" or "rotated" or "adapted" or "ota";
+    public bool Partial=>Confirmed&&Total>0&&Verified!=Total;
+    public string Summary=>State switch
+    {
+        _ when Partial=>$"Подписи Apple проверены у {Verified} из {Total} профилей. Для остальных установка недоступна.",
+        "ready" when Total>0=>$"Подписи Apple проверены у всех профилей в каталоге ({Verified}).",
+        "ready"=>$"Проверены подписи контрольных профилей ({Checked}).",
+        "adapted"=>$"Новый формат распознан. Подписи проверены по оригиналам Apple для этой модели ({Matched}).",
+        "rotated"=>$"Новый ключ подтверждён. С прошивкой Apple сверено пакетов — {Matched}.",
+        "ota"=>$"Проверены подписи всех доступных пакетов в обновлении Apple ({Checked}).",
+        "format"=>"Обнаружен новый формат подписи. Можно сохранить оригинал для изучения. Запись на устройство недоступна.",
+        "invalid"=>"Контрольные профили не прошли проверку. Загрузите каталог повторно.",
+        "unconfirmed"=>"Ключ не удалось подтвердить по другим прошивкам Apple. Файлы можно сохранить отдельно, без установки.",
+        _=>"Проверку контрольных профилей пока завершить не удалось. При загрузке каждый пакет проверяется отдельно."
+    };
+}
 public sealed record ReleaseDiff(Firmware Target,Firmware? Baseline,int Total,int Previous,bool Compared,
-    PackageChange[] Items,string[] Excluded);
+    PackageChange[] Items,string[] Excluded,SignatureCheck? Sigcheck=null,string[]? AutoKeys=null,bool LargeSet=false,string[]? ArchiveKeys=null);
 public sealed class Preferences
 {
     public bool AutoCheck {get;set;}=true;
     public bool Preview {get;set;}
+    public bool Betas {get;set;}
+    public bool AutoPackages {get;set;}=true;
     public string WatchProduct {get;set;}="";
     public string Theme {get;set;}="system";
     public bool Compact {get;set;}
@@ -85,6 +107,8 @@ public sealed record PackageData
     public required string Version {get;init;}
     public required string State {get;init;}
     public string Source {get;init;}="apple";
+    public bool Original {get;init;}
+    public bool PreviewFacts {get;init;}
     public bool Eligible {get;init;}
     public bool? GlobalFlag {get;init;}
     public string Compatibility {get;init;}="";
@@ -103,6 +127,7 @@ public sealed record CatalogData
     public bool Ready {get;init;}
     public Dictionary<string,SimLine> Lines {get;init;}=[];
     public PackageData[] Rows {get;init;}=[];
+    public SignatureCheck? Sigcheck {get;init;}
     public DiskCounts? Summary {get;init;}
     public string[] Excluded {get;init;}=[];
     public UsbObservation? Observation {get;init;}
@@ -114,6 +139,10 @@ public sealed record DiskSet(string Product,string Hardware,string Build,string 
 public sealed record FailureItem(string Key,string Title,string Reason);
 public sealed record UsbObservation(string Token,bool Matched,string Details);
 public sealed record DeviceResult(string Status,string Message,string Token="");
+public sealed record OriginalComparison(bool Same,bool Signed,int Changed,int Count,string Fingerprint);
+public sealed record OriginalArchive(int Count,string Filename,bool Reused=false);
+public sealed record ArchiveCheck(int Count,int Files,int Signed,string Filename,Firmware Target,string State="pending",
+    string[]? Approved=null,string Stamp="",string[]? Excluded=null);
 public sealed record DownloadResult(string Status,string Message,Firmware Target,int Total,int Saved,int Existing,int Fetched,
     PackageData[] Items,FailureItem[] Issues,long Bytes,string Interruption);
 public sealed record UpdateCandidate(string Slot,string Current,string Proposed,bool Resume,string[] Changes);

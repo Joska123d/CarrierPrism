@@ -19,6 +19,8 @@ internal sealed partial class Demo
     Initialization Hello(object? args)
     {
         var init=Read<Initialization>("hello");
+        if(ProtocolLab&&!init.Models.Any(m=>m.Product=="iPad13,2"))
+            return init with{Models=[..init.Models,new PhoneModel("iPad13,2","J308AP","iPad Air 4")]};
         if(Environment.GetEnvironmentVariable("TEST_MODE")!="versionpicker")return init;
         Lab.Require(JsonSerializer.SerializeToElement(args,JsonFormat.Options).GetProperty("includeVersions").GetBoolean(),
                     "cache requested at initial handshake");
@@ -166,16 +168,22 @@ internal sealed partial class ShellWindow
             counts.Add(choices.Length);
         }
         var main=models.Single(m=>m.Product=="iPhone18,1");iphone.SelectedItem=main;
-        Lab.Require(counts.Distinct().Count()>5&&ios.Items.Count==74&&versionCount.Text=="74 сборки"&&
-                    versionHint.Contains("Релизы — 22")&&versionHint.Contains("RC) — 10")&&versionHint.Contains("Бета-версии — 42"),
-                    "74 visible instantly for iPhone 17 Pro only where applicable, including RC/beta");
+        var embedded=releases[main.Product];
+        int count=embedded.Length;
+        int stable=embedded.Count(x=>x.Channel=="stable"),rc=embedded.Count(x=>x.Channel=="rc"),beta=embedded.Count(x=>x.Channel=="beta");
+        Lab.Require(counts.Distinct().Count()>5&&count>=75&&stable>=22&&rc>=10&&beta>=43&&
+                    embedded.Any(x=>x.Build=="24D5036h"&&x.Channel=="beta")&&
+                    ios.Items.Count==count&&versionCount.Text.StartsWith(count+" сбор")&&
+                    versionHint.Contains($"Релизы — {stable}")&&versionHint.Contains($"RC) — {rc}")&&
+                    versionHint.Contains($"Бета-версии — {beta}"),
+                    "all embedded builds visible instantly for iPhone 17 Pro, including RC/beta");
         var chosen=ios.Items.Cast<IosChoice>().First(x=>x.Channel=="beta");
         ios.SelectedItem=chosen;
         await UntilPicker(()=>!ListingVersions,wait);
-        Lab.Require(!busy&&loadVersions.IsEnabled&&ios.Items.Count>=74&&ios.IsEnabled&&
+        Lab.Require(!busy&&loadVersions.IsEnabled&&ios.Items.Count>=count&&ios.IsEnabled&&
                     SelectedTarget?.Build==chosen.Build&&SelectedTarget.Product==main.Product&&!sheet.Active,
                     "choice preserved after automatic "+(online?"online refresh":"offline failure"));
-        if(online)Lab.Require(nextVersionCheck>DateTime.UtcNow.AddHours(3),"fresh shared online directory for the whole application");
+        if(online)Lab.Require(nextVersionCheck>DateTime.UtcNow.AddMinutes(50)&&nextVersionCheck<=DateTime.UtcNow.AddMinutes(61),"fresh shared online directory for the whole application");
         Lab.Require(!HasIndex&&plan.Count==0&&downloads.Model.Total==0,"no package download or device change");
         await shot(online?"new-user-online":"new-user-offline",1);
     }

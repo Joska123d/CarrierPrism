@@ -46,7 +46,8 @@ def preferences():
 def options(data):
     theme=data.get('theme')
     saved=data.get('starred_profiles') or []
-    return dict(autoCheck=data.get('ios_auto') is not False,preview=data.get('ios_rc') is True,
+    return dict(autoCheck=data.get('ios_auto') is not False,preview=data.get('ios_rc') is True,betas=data.get('ios_betas') is True,
+                autoPackages=data.get('ios_packages') is not False,
                 watchProduct=data.get('ios_model','') if supported_product(data.get('ios_model')) else '',
                 theme=theme if theme in ('light','dark','system') else 'system',
                 compact=data.get('compact_rows') is True,conserve=data.get('memory_saver') is True,animations=data.get('motion_enabled') is not False,
@@ -60,7 +61,8 @@ def save_options(args):
             all(isinstance(s,str) and 0<len(s)<=160 and s.isprintable() for s in starred),'Настройки не сохранены.')
     old.update(theme=theme,settings_schema=2,compact_rows=args.get('compact') is True,
                motion_enabled=args.get('animations') is not False,memory_saver=args.get('conserve',old.get('memory_saver')) is True,
-               ios_auto=args.get('autoCheck') is not False,ios_rc=args.get('preview') is True,
+               ios_auto=args.get('autoCheck') is not False,ios_rc=args.get('preview') is True,ios_betas=args.get('betas',old.get('ios_betas')) is True,
+               ios_packages=args.get('autoPackages',old.get('ios_packages',True)) is True,
                ios_model=args.get('watchProduct','') if supported_product(args.get('watchProduct')) else '',
                starred_profiles=sorted(set(starred)))
     write_settings(p,old)
@@ -262,6 +264,17 @@ class Workspace:
             return bulletin(eng,args,req) if method=='news' else changes(eng,args,req)
         if method in ('catalog','disk'):
             return catalog(eng,target(eng,args),req,method=='disk',preview=args.get('previewRows') is True)
+        if method=='compare_original':
+            from cs_packages import compare_original
+            return compare_original(eng,target(eng,args),args,req)
+        if method in ('archive_check','archive_import'):
+            from cs_packages import check_archive
+            if method=='archive_import':
+                self.pending=None
+            return check_archive(eng,args,req,publish=method=='archive_import')
+        if method=='originals':
+            from cs_packages import originals
+            return originals(eng,target(eng,args),args,req)
         if method=='download':
             self.pending=None
             return download(eng,target(eng,args),args,req)

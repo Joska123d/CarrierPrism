@@ -7,6 +7,7 @@ def integrity(t):return "'sha256-"+b64(hashlib.sha256(t.encode()).digest())+"'"
 book=asset('ProfileGuide.json')
 brief=json.loads((root/'dev/Table82.json').read_bytes())
 data=asset('GuideExamples.json')
+data['snapshots'].extend(json.loads(f.read_bytes()) for f in sorted((root/'app/Assets/Guides').glob('iPhone*.json')))
 data['snapshots']=[s for s in data['snapshots'] if s['target']['product'].startswith('iPhone')]
 (root/'artifacts').mkdir(exist_ok=True)
 names=set()
@@ -33,12 +34,12 @@ doc=f"""<!doctype html>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.5.0</title>
+<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.6.0</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.5.0</b></div><div class="day">15 декабря 2026 г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.6.0</b></div><div class="day">18 декабря 2026 г.</div></div></header>
 <main class="wrap">
 <h1>Профили для SIM России и Беларуси</h1>
-<p class="lead">Выберите свою сеть, чтобы увидеть альтернативы, отзывы и отличия от штатного профиля. Выбор сборки меняет значения из файлов. Рекомендации основаны преимущественно на версиях 73.0 и 74.0.</p>
+<p class="lead">Выберите свою сеть, чтобы увидеть альтернативы, отзывы и отличия от штатного профиля. Выберите один из девяти каталогов для сравнения настроек. Отзывы относятся к конкретным версиям и могут не совпасть с результатом на вашем телефоне.</p>
 <div class="bar"><div class="flagset" role="group" aria-label="Страна"><button aria-pressed="true">Все</button><button aria-pressed="false">Россия</button><button aria-pressed="false">Беларусь</button></div>
 <input type="search" id="q" placeholder="Оператор, APN или профиль" aria-label="Поиск по названию, APN и профилю">
 <select id="build" aria-label="Модель iPhone и сборка iOS"></select></div>
@@ -50,7 +51,7 @@ doc=f"""<!doctype html>
 <div class="foot">
 <p><b>Как читать таблицу.</b> В каждой паре сравниваются 30 параметров из одного каталога. Число отличий не показывает качество связи. «Нет данных» означает, что приложение не нашло явное значение. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
 <p>Для четырёх сетей отдельного профиля по названию в этих каталогах нет. Посмотрите, какой пакет использует ваша SIM. Если связь устраивает, можно оставить текущий. Перед сменой сохраните параметры интернета и раздачи.</p>
-<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4ПДА</a>. Файлы прочитаны в CarrierPrism 8.5.0. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
+<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4ПДА</a>. Файлы прочитаны в CarrierPrism 8.6.0. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
 </div></main>
 <script type="application/json" id="records">{payload}</script><script>{js}</script></body></html>"""
 out=Path(sys.argv[1]);out.write_bytes(doc.encode('utf8'))

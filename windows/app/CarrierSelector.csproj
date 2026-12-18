@@ -20,11 +20,11 @@
   <Nullable>enable</Nullable>
   <ImplicitUsings>enable</ImplicitUsings>
   <UseAppHost>true</UseAppHost>
-  <Version>8.5.0</Version>
+  <Version>8.6.0</Version>
   <ApplicationManifest>app.manifest</ApplicationManifest>
   <ApplicationIcon>Assets\Brand.ico</ApplicationIcon>
-  <AssemblyVersion>8.5.0.0</AssemblyVersion>
-  <FileVersion>8.5.0.0</FileVersion>
+  <AssemblyVersion>8.6.0.0</AssemblyVersion>
+  <FileVersion>8.6.0.0</FileVersion>
   <RootNamespace>CarrierSelector</RootNamespace>
   <AssemblyName>CarrierPrism</AssemblyName>
   <AssemblyTitle>CarrierPrism</AssemblyTitle>
@@ -51,6 +51,7 @@
   <EmbeddedResource Include="Assets/Regions.json" LogicalName="CarrierSelector.Regions.json" />
   <EmbeddedResource Include="Assets/ProfileGuide.json" LogicalName="CarrierSelector.ProfileGuide.json" />
   <EmbeddedResource Include="Assets/GuideExamples.json" LogicalName="CarrierSelector.GuideExamples.json" />
+  <EmbeddedResource Include="Assets/Guides/*.json" LogicalName="CarrierSelector.Example.%(Filename).json" />
   <EmbeddedResource Include="Assets/Builds.json" LogicalName="CarrierSelector.Builds.json" />
   <EmbeddedResource Include="Assets/Flags/*.png" LogicalName="CarrierSelector.flag.%(Filename).png" />
   <EmbeddedResource Include="Assets/Flag-icons-LICENSE.txt" LogicalName="CarrierSelector.FlagsLicense" />

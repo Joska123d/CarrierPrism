@@ -37,6 +37,16 @@ APPLE_PRODUCTION_P384 = bytes.fromhex(
 )
 
 
+# Uncompressed SEC1 public point, pinned from the independently published
+# Apple iPhone and iPad 24D5036h archives. See qa/signatures.py for the
+# reference signatures. Only an authenticated Apple reference can supplement these pins.
+APPLE_24D_P384 = bytes.fromhex(
+    "0491fd89e6c211bbce45f3eabc9555433ea1731e77341fc6f8c794ffc8b6248c78"
+    "dbd0b00b7ec0c8932d1ad0a9ba6bc12f2c0098a2cf64f61f6aa77d3273276ecc"
+    "70f83e9676a4a8237d3336ecafc64c888968a8ce3c1635c321b3e57954ad9343"
+)
+
+
 class BuildError(ValueError):
     pass
 
@@ -137,7 +147,9 @@ def sha256(data: bytes) -> str:
 
 def signature_group(name: str) -> str | None:
     path = PurePosixPath(name)
-    if path.parts[0] == "signatures" or path.name == "version.plist":
+    if not name or not path.parts or path.as_posix()!=name or path.is_absolute() or ".." in path.parts:
+        raise BuildError("Invalid bundle member")
+    if path.parts[0] == "signatures" or name == "version.plist":
         return None
     if (len(path.parts) == 2 and path.parts[0].endswith(".lproj")
             and path.name in {"CBMessage.strings", "carrier.strings", "locversion.plist"}):
@@ -149,7 +161,7 @@ def signature_group(name: str) -> str | None:
         raise BuildError(f"unmodeled nested carrier file: {name}")
     if path.name.startswith("overrides_"):
         match = re.fullmatch(
-            r"overrides_([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)\.(plist|der\.(?:pri|tri)|pri)",
+            r"overrides_([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)\.(plist|der\.(?:pri|tri|dec)|pri)",
             path.name,
         )
         if not match:
@@ -164,11 +176,11 @@ def signature_group(name: str) -> str | None:
         # are covered by Apple's common P-384 signature.
         "A002_certificate.crt", "carrier_ota.pri",
     }
-    if path.name in signed_common:
+    if path.name in signed_common or re.fullmatch(r'global_setting_[A-Z](?:\.der)?\.gri',path.name):
         return "common"
     # These localized display resources are present in genuine Apple bundles
     # but are not part of CBSignature3's common digest.
-    if path.name == "carrier.loctable":
+    if path.name in {"carrier.loctable","CBMessage.loctable"}:
         return None
     raise BuildError(f"unmodeled carrier file: {name}")
 
@@ -184,16 +196,68 @@ def canonical_signed_file(name: str, data: bytes) -> bytes:
     return data
 
 
-def verify_apple_signatures(files: dict[str, bytes]) -> dict[str, str]:
-    try:
-        from cryptography.exceptions import InvalidSignature
-        from cryptography.hazmat.primitives import hashes
-        from cryptography.hazmat.primitives.asymmetric import ec, utils
-    except ImportError as exc:
-        raise BuildError(
-            "cryptography is required for Apple P-384 signature verification"
-        ) from exc
+class BundleSignatureError(BuildError):
+    """The package failed verification. No untrusted input is shown in the UI."""
 
+
+class UnrecognizedSigner(BundleSignatureError):
+    """Correct CBSignature3 structure but no matching trusted public point."""
+
+
+class SignatureFormatError(BundleSignatureError):
+    """Unrecognised document. Never attempt rollover for a different algorithm."""
+
+
+def _trusted_signers(files: dict[str, bytes]) -> tuple[bytes, ...]:
+    # The version in Info.plist is itself part of the signed common digest.
+    # Do not extend the new pin to older releases or malformed identities.
+    try:
+        version = plistlib.loads(files["Info.plist"])["CFBundleVersion"]
+        numbers = re.fullmatch(r"([0-9]{1,6})\.([0-9]{1,6})(?:\.[0-9]{1,6})*", version)
+    except (ValueError, KeyError, TypeError, plistlib.InvalidFileException):
+        numbers = None
+    from carrier_cdn.reference import exact_signer
+    scoped = exact_signer(files)
+    if scoped is not None:
+        return (scoped,)
+    if numbers and tuple(map(int, numbers.groups())) >= (74, 5):
+        return (APPLE_24D_P384, APPLE_PRODUCTION_P384)
+    # The same public key also occurs on older developer seeds. An older
+    # package qualifies only when every byte matches the independent survey
+    # or the authenticated source. Never widen the general pin by version.
+    if numbers:
+        from carrier_cdn.origin import whole_original
+        if whole_original(files):
+            return (APPLE_PRODUCTION_P384, APPLE_24D_P384)
+    return (APPLE_PRODUCTION_P384,)
+
+
+def _verify_group(candidates: tuple[bytes, ...], signature: bytes, digest: bytes) -> bytes:
+    """Return one of the pinned public points, or fail closed."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
+
+    for point in candidates:
+        if (len(point),len(digest))==(97,48):
+            curve,algorithm=ec.SECP384R1(),hashes.SHA384()
+        elif (len(point),len(digest))==(133,64):
+            curve,algorithm=ec.SECP521R1(),hashes.SHA512()
+        else:
+            continue
+        key = ec.EllipticCurvePublicKey.from_encoded_point(curve, point)
+        try:
+            key.verify(signature, digest, ec.ECDSA(utils.Prehashed(algorithm)))
+        except InvalidSignature:
+            continue
+        return point
+    raise UnrecognizedSigner("Не удалось подтвердить подпись Apple.")
+
+
+def signature_material(files: dict[str, bytes], *, layout=None) -> list[tuple[str, bytes, bytes]]:
+    """Construct the complete, ordered signed material. This alone grants no trust."""
+    if not {"Info.plist", "carrier.plist", "signatures/common.plist"} <= files.keys():
+        raise BundleSignatureError("В пакете не хватает обязательных файлов или подписи Apple.")
     actual = {name for name in files if name.startswith("signatures/")}
     signed_override_groups = {
         match.group(1)
@@ -214,7 +278,7 @@ def verify_apple_signatures(files: dict[str, bytes]) -> dict[str, str]:
         # matching Apple signature.  An unpaired binary cannot be allowed to
         # ride along outside the signed digest.
         if group not in (None, "common") and group not in signed_override_groups:
-            raise BuildError(f"missing Apple signature paired with {name}")
+            raise BundleSignatureError("Для файла модели нет подписи Apple.")
         if group is not None:
             grouped.setdefault(group, []).append(name)
     if "common" not in grouped:
@@ -227,15 +291,15 @@ def verify_apple_signatures(files: dict[str, bytes]) -> dict[str, str]:
         for group in grouped
     }
     if expected != actual:
-        raise BuildError("signature files do not correspond exactly to payload groups")
+        raise BundleSignatureError("Подписи Apple не соответствуют составу пакета.")
 
-    key = ec.EllipticCurvePublicKey.from_encoded_point(
-        ec.SECP384R1(), APPLE_PRODUCTION_P384
-    )
+    from carrier_cdn.signing_formats import STANDARD
+    if layout is None:
+        layout = STANDARD
     digests: dict[str, bytes] = {}
-    result: dict[str, str] = {}
+    material: list[tuple[str, bytes, bytes]] = []
     for group in ["common"] + sorted(set(grouped) - {"common"}):
-        digest = hashlib.sha384()
+        digest = layout.digest()
         if group != "common":
             digest.update(digests["common"])
         for name in grouped[group]:
@@ -252,19 +316,45 @@ def verify_apple_signatures(files: dict[str, bytes]) -> dict[str, str]:
         )
         try:
             document = plistlib.loads(files[signature_name])
-            signature = document["CBSignature3"]
-            if not isinstance(signature, bytes):
-                raise TypeError
-            key.verify(
-                signature,
-                digests[group],
-                ec.ECDSA(utils.Prehashed(hashes.SHA384())),
-            )
-        except InvalidSignature as exc:
-            raise BuildError(f"invalid Apple signature group: {group}") from exc
-        except (KeyError, TypeError, plistlib.InvalidFileException) as exc:
-            raise BuildError(f"unsupported Apple signature document: {signature_name}") from exc
-        result[group] = digest.hexdigest()
+            signature = layout.signature(document)
+        except Exception as exc:
+            raise SignatureFormatError("Не удалось прочитать подпись Apple.") from exc
+        material.append((group, signature, digests[group]))
+        if group=="common" and layout.field=="CBSignature3":
+            # Carrier OTA and global network resources appear in Apple's
+            # common digest AND have a separate signature over the raw bytes.
+            for path in sorted(grouped[group]):
+                if path+"3" not in document:
+                    if path.startswith("global_setting_"):
+                        raise BundleSignatureError("Нет отдельной подписи файла оператора.")
+                    continue
+                extra=document[path+"3"]
+                if not isinstance(extra,bytes) or not extra:
+                    raise BundleSignatureError("Не удалось прочитать подпись файла оператора.")
+                material.append(("file:"+path,extra,hashlib.sha384(files[path]).digest()))
+    return material
+
+
+def verify_apple_signatures(files: dict[str, bytes]) -> dict[str, str]:
+    from carrier_cdn.reference import exact_layout,exact_signer
+    if "CBMessage.loctable" in files:
+        # This localization is outside CBSignature3 on iOS 18. Only use
+        # exact Apple bytes. A file hash stored next to the file is insufficient.
+        from carrier_cdn.origin import whole_original
+        if not whole_original(files) and not exact_signer(files):
+            raise BundleSignatureError("Для сверки локализации заново скачайте оригинал с сервера Apple.")
+    material = signature_material(files,layout=exact_layout(files))
+    candidates = _trusted_signers(files)
+    result: dict[str, str] = {}
+    for group, signature, digest in material:
+        # The common group authenticates the signer for this entire bundle.
+        # A second signature from another pin is never a valid override.
+        try:
+            signer = _verify_group(candidates, signature, digest)
+        except ImportError as exc:
+            raise BuildError("Модуль проверки подписей недоступен. Распакуйте приложение заново.") from exc
+        candidates = (signer,)
+        result[group] = digest.hex()
     return result
 
 

@@ -13,7 +13,7 @@ def main(path,tablet):
     for build,phone,label,total in [
         ('24B156','iPhone 17 Pro','27.2.1',681),
         ('24C69','iPhone 17 Pro','27.3',684),
-        ('22H124','iPhone 13 Pro','18.7.2',681)]:
+        ('22H124','iPhone 13 Pro','18.7.2',684)]:
         data=runs[build];target=data['target']; rows=data['rows']
         assert len(rows)==total and target['build']==build
         assert data['stats']['errors']==data['stats']['missing']==0

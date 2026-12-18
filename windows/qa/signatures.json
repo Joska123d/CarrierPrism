@@ -1,0 +1,53 @@
+[
+  {
+    "origin": "https://updates.cdn-apple.com/2026FallFCS/30f10ee0-19a8-4952-a448-70cdcf06f1ca/iPhone17,2_27.3_24C69_Restore.ipsw",
+    "bundle": "MTN_cy",
+    "version": "74.0",
+    "groups": [
+      {
+        "group": "common",
+        "sha384": "b303b1f6cf7da11ec4b18a39bf879144287f022729cfa11554eacdfa355f6fd573fa0c32f552d5b2456ffaef6d01eb3e",
+        "signature": "306402303fc0f12e4e9d660281a07d1687530ebf335624afa173018c8f24dc13fceb65aae0668efd7bd5c877f076d54d5bb12c270230661d324fd8c45dd4339bf4a9e44418ac56abcd4106057b8aa9ca3af971e3bfa02c946bc1dc1f96654d783c60d3a0b7a5"
+      },
+      {
+        "group": "D93_D94_D47_D48",
+        "sha384": "69f01e17f514039911a3a20619c75b3083fb005eac5523546250191ab11214b062d63f9072f4e33bc2f04853db7006e2",
+        "signature": "306502310099fbd54ad4c1613fecddad716d875cc603345ad4757c48789bf2fbb1e8eb0d0adfd8f4dec6c2bd021a0f152e0ab3bca302304d059c2877827550c352d670f03103e292f09c65c1aaef31ce10ef81a118e14817d57f2f1a1f662d293071cbb10b8dd5"
+      }
+    ]
+  },
+  {
+    "origin": "https://updates.cdn-apple.com/2026WinterSeed/1a1551b9-d3b1-4d22-af92-6560a2b3508b/iPhone17,2_27.4_24D5036h_Restore.ipsw",
+    "bundle": "MTN_cy",
+    "version": "74.5.1",
+    "groups": [
+      {
+        "group": "common",
+        "sha384": "2de495489c3793a7c9f6e569d33e6c9253f24bf1979c2076c1eaa67a38dadb9baef34877df855fa9d1f6529c8b2ec60f",
+        "signature": "306502310087817808aa435705af1aca409b9e1a8c78068247a0ae8a47f91645e4fbfeeaf7dabd9225d3a61e1de59efe74d97548aa02304c2e517cc6c4ded08cb174d771df209e4969f499a4ff22f5e61fd623760d7f1480713044da75a8180a0091733f03af65"
+      },
+      {
+        "group": "D93_D94_D47_D48",
+        "sha384": "71bf7aab42ad36577ce9d80b4dd7a0d7d19e9d5344b7afb320300eaa979aba71e9eff43da2a7ec2834cc8b8d5e66d57e",
+        "signature": "30660231009108a1334a28f78f6d543ee194522c1ad1a75105e338d19fd095bc8688f0d714dd5ab07e9c2ba6d7f7245408901e86d60231009c8c45acdaee5b2a31d9e4e5eb6f8324e20852cc11d665386661688b353e7a788b48133c35c02146d6074986bbb9f8f4"
+      }
+    ]
+  },
+  {
+    "origin": "https://updates.cdn-apple.com/2026WinterSeed/8a3f09ba-7abc-41dc-977d-61eaa50b4135/iPad_Fall_2020_27.4_24D5036h_Restore.ipsw",
+    "bundle": "MTS_ru",
+    "version": "74.5",
+    "groups": [
+      {
+        "group": "common",
+        "sha384": "76119a3f12182d851e399d50b6f3b019f9f6a59f8363f3124ef0c46ee029190c4c5764db1146f27c52ba8565d855334e",
+        "signature": "306502310089f6d6d3ca55ce18b4860f144099fe9b070bcd58fb2b350ec04bd67dc865e736fb5358d8dc3a411fd9d14e6874e7cb1b0230449fe72449ca4951da5eecae1f5242e2f7765d368c46fe8305ce2a70d1e7f4c2c8f8c28cafaf5fab11e745307f042122"
+      },
+      {
+        "group": "J308",
+        "sha384": "f8f65b5fd222aee5d4f96f041b485a7c913efedfee75a87be46f4715edd0fba178bed5ac7855fe1802cb7b2f2fa57a34",
+        "signature": "3065023007401ddb4b89f0d82dda56c11d79f1dc08dc841610c0dab4745f7617294b8bb6cf52c99d1044f25f2d683dade0b3ec820231009ed76db496897daa78058eca5337b1544f7b3b0b97aa40e7cae37ec049fe7f22c664581bbb7ecc307df09b2412f8ec7b"
+      }
+    ]
+  }
+]

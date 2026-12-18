@@ -1,4 +1,4 @@
-"""Black-box upgrade from the original public 8.4.2 portable archive.
+"""Black-box upgrade from the public 8.4.2 / 8.5.0 portable archives.
 No device access, downloaded code or real settings. Both ZIPs are supplied by the tester.
 """
 import argparse
@@ -9,15 +9,21 @@ import zipfile
 from client import Client, ROOT, sha
 from portable import unpack
 
-OLD = 'bc99722d6203ee8463da13c7175b1a0f05a9bb724c6201a8ea1d34e005e3eea5'
-OLD_EXE = 'be7a28edcc6cdf69cad78dd3091f9b75dffe3af46794c40c058554ad4ac9cf69'
+KNOWN = {
+    'bc99722d6203ee8463da13c7175b1a0f05a9bb724c6201a8ea1d34e005e3eea5':
+        ('8.4.2','CarrierSelector.exe','be7a28edcc6cdf69cad78dd3091f9b75dffe3af46794c40c058554ad4ac9cf69'),
+    '77a3b1e38c4015cf07f6efcf7a538b4b7478e994316904a1355de60a43d33286':
+        ('8.5.0','CarrierPrism.exe','661aeea291edbb06067f15dbc54acf5d72279ef3c1609713e005f118680fac02'),
+}
 
 def inventory(root):
     return {f.relative_to(root).as_posix():sha(f) for f in root.rglob('*') if f.is_file()}
 
 def upgrade(old, new):
-    if not __debug__ or sha(old)!=OLD:
-        raise ValueError('Expected the verified v8.4.2 Windows ZIP and enabled assertions')
+    reference=KNOWN.get(sha(old))
+    if not __debug__ or not reference:
+        raise ValueError('Expected a verified v8.4.2/v8.5.0 Windows ZIP and enabled assertions')
+    version,filename,digest=reference
     if not new.resolve(strict=True).is_relative_to(ROOT/'artifacts'):
         raise ValueError('Use this build from artifacts/package')
     folder=ROOT/'tmp'/('upgrade_'+uuid.uuid4().hex)
@@ -26,8 +32,8 @@ def upgrade(old, new):
     with zipfile.ZipFile(old) as src:
         assert len(src.namelist())==163 and not src.testzip()
         src.extractall(home)
-    prev=home/'CarrierSelector.exe'
-    assert sha(prev)==OLD_EXE
+    prev=home/filename
+    assert sha(prev)==digest
     data=home/'Data'
     with Client(home,False,prev) as app:
         initial=app.command('hello')
@@ -43,16 +49,32 @@ def upgrade(old, new):
     other=folder/'Чистая сборка'
     current=unpack(new,other)
     assert inventory(other/'Data/Profiles')==inventory(data/'Profiles')
-    for f in (current,other/'README.txt'):
-        shutil.copyfile(f,home/f.name)
-    latest=home/current.name
-    assert sha(latest)==sha(current) and sha(prev)==OLD_EXE
-    for exe in (latest,prev,latest):
-        with Client(home,False,exe) as app:
-            assert app.command('hello')['settings']==config
+    kept=folder/prev.name
+    shutil.copyfile(prev,kept)
+    assert sha(kept)==digest
+    new_settings=config | dict(betas=False,autoPackages=True)
+    for exe in (current,kept,current):
+        target=home/exe.name
+        shutil.copyfile(exe,target)
+        if exe==current:
+            shutil.copyfile(other/'README.txt',home/'README.txt')
+        assert sha(target)==sha(exe)
+        with Client(home,False,target) as app:
+            assert app.command('hello')['settings']==(new_settings if exe==current else config)
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print('PASS 8.4.2 -> 8.5.0 -> 8.4.2 -> 8.5.0, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.6.0 -> {version} -> 8.6.0, settings, favorites, 161 factory files, synthetic sentinels')
+    # Save the two new settings and check that an older app still sees all
+    # of its own preferences. Older builds must preserve the newer fields.
+    extra=new_settings | dict(betas=True, autoPackages=False)
+    with Client(home,False,home/current.name) as app:
+        assert app.command('settings',**extra)==extra
+    for exe,options in ((kept,config),(current,extra)):
+        shutil.copyfile(exe,home/exe.name)
+        with Client(home,False,home/exe.name) as app:
+            assert app.command('hello')['settings']==options
+            assert app.command('settings',**options)==options
+    print('PASS preferences round trip')
     print('Original file count',len(baseline),'unchanged')
 
 if __name__=='__main__':

@@ -47,7 +47,7 @@ internal sealed record GuideFile(string Name,string Version,bool Bundled,bool? I
     }
     public Location Region=>Location.ForName(Name,International);
     public static GuideFile From(ProfileRow entry)=>new(entry.Name,entry.Version,entry.Bundled,entry.Data.GlobalFlag,
-        entry.Available&&entry.Data.Features.Count>0?
+        entry.CanCompare&&entry.Data.Features.Count>0?
             Handbook.Examples.Fields.Select(k=>entry.Data.Features.GetValueOrDefault(k,"Нет данных")).ToArray():[]);
 }
 internal sealed record GuideSet(Firmware Target,string Title,GuideFile[] Files)
@@ -71,7 +71,14 @@ internal static class Handbook
         return JsonSerializer.Deserialize<T>(stream,JsonFormat.Options)??throw new InvalidDataException("Не удалось прочитать справочник.");
     }
     static readonly Lazy<GuideManual> manual=new(()=>Read<GuideManual>("ProfileGuide"));
-    static readonly Lazy<GuideSamples> samples=new(()=>Read<GuideSamples>("GuideExamples"));
+    static readonly Lazy<GuideSamples> samples=new(()=>
+    {
+        var original=Read<GuideSamples>("GuideExamples");
+        var extra=typeof(Handbook).Assembly.GetManifestResourceNames()
+            .Where(s=>s.StartsWith("CarrierSelector.Example.",StringComparison.Ordinal)&&s.EndsWith(".json",StringComparison.Ordinal))
+            .OrderBy(s=>s,StringComparer.Ordinal).Select(s=>Read<GuideSet>(s["CarrierSelector.".Length..^5]));
+        return original with {Snapshots=[..original.Snapshots,..extra]};
+    });
     public static GuideManual Manual=>manual.Value;
     public static GuideSamples Examples=>samples.Value;
     public static GuideSet? Exact(Firmware? target)=>target==null?null:Examples.Snapshots.FirstOrDefault(x=>x.Target.Same(target));

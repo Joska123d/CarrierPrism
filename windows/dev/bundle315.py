@@ -124,6 +124,10 @@ def build():
     standard()
     files=libraries(data,analysis)
     files['Adapter.zip']=pack(data)
+    # Read-only reference data, verified by the same embedded runtime manifest.
+    reference='AppleCatalogs.zip'
+    save(runtime/reference,(source/reference).read_bytes())
+    files[reference]=sha(runtime/reference)
     if {p.relative_to(runtime).as_posix() for p in runtime.rglob('*') if p.is_file()} != set(files):
         raise ValueError('Unexpected files inside the generated CarrierEngine directory')
     save(dist/'engine.json',json.dumps(files,sort_keys=True,indent=1).encode('utf-8'))

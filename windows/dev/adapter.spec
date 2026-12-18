@@ -4,11 +4,11 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files,copy_metadata,collect_submodules
 root=Path(SPECPATH).parent.resolve()
 aux=[]
-for name in ('pymobiledevice3','cryptography','pyhpke','lzfse','libfsapfs-python'):
+for name in ('pymobiledevice3','cryptography','pyhpke','lzfse','libfsapfs-python','ecdsa','six'):
     aux+=copy_metadata(name)
 # Keep service data files, exclude the standalone IPython CLI and unused editors.
 aux+=collect_data_files('pymobiledevice3',excludes=['**/*.py','**/*.pyi','**/__pycache__/**'])
-hidden=['pyfsapfs','lzfse','carrier_cdn.integration','carrier_cdn.ota','carrier_cdn.ota_archive',
+hidden=['carrier_cdn.snapshot','carrier_cdn.snapshot_id','carrier_cdn.reference','carrier_cdn.origin','carrier_cdn.signing_formats','carrier_cdn.signing_review','carrier_cdn.originals','carrier_cdn.probe','carrier_cdn.pinned_transport','ecdsa','ecdsa.util','six','pyfsapfs','lzfse','carrier_cdn.integration','carrier_cdn.ota','carrier_cdn.ota_archive',
         'carrier_cdn.apple_feed','carrier_cdn.tablets','pymobiledevice3.lockdown','pymobiledevice3.usbmux',
         'pymobiledevice3.services.installation_proxy','pymobiledevice3.services.os_trace',
         'pymobiledevice3.services.diagnostics','pymobiledevice3.exceptions','pyhpke',

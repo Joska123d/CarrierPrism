@@ -53,7 +53,7 @@ function details(op,d){
   check.onchange=()=>{only=check.checked;populate()}
  }
  d.append(bar);
- const firmware=tag("p","note",db.s[$("build").selectedIndex].title+" · Ниже приведены значения из файлов. Советы основаны на версиях 73.0 и 74.0, кроме отдельно оговорённых случаев.");d.append(firmware);
+ const firmware=tag("p","note",db.s[$("build").selectedIndex].title+" · Значения прочитаны из файлов этой сборки. Сравнение не подтверждает доступность услуги у оператора.");d.append(firmware);
  function populate(){
   tbl.replaceChildren();
   const head=tag("thead"),tr=tag("tr");
@@ -107,7 +107,7 @@ function render(){
  $("count").textContent=hits+" из "+db.ops.length;
 }
 for(const [i,s] of db.s.entries()){
- const option=tag("option",null,s.title);option.value=i;option.selected=s.target.build==="24C69";$("build").append(option)
+ const option=tag("option",null,s.title);option.value=i;option.selected=s.target.build==="24C69"&&s.target.product==="iPhone18,1";$("build").append(option)
 }
 for(const b of document.querySelectorAll(".flagset button"))b.onclick=()=>{
  mode=b.textContent;for(const x of b.parentElement.children)press(x,b===x);selected="";render()

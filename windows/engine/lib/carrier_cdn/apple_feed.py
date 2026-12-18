@@ -43,7 +43,7 @@ def valid(row,device):
     version,build,url=(row.get(k,"") for k in ("version","build","url"))
     if not all(isinstance(s,str) and 0<len(s)<460 for s in (version,build,url)):
         return False
-    return bool(re.fullmatch(r"(?:1[89]|[2-9]\d)(?:\.\d{1,3}){1,3}",version)
+    return bool(re.fullmatch(r"(?:1[89]|[2-9][0-9]|[1-9][0-9]{2})(?:\.[0-9]{1,3}){1,3}",version)
                 and re.fullmatch(r"\d{2,3}[A-Z]\d{1,5}[a-z]?",build)
                 and url.endswith("_"+version+"_"+build+"_Restore.ipsw")
                 and valid_ipsw_url(url,device,build))
@@ -90,7 +90,7 @@ def lookup(discovery, *, force=False, offline=False):
     """Return records, check time, state. Disk fallback is never an online success."""
     rows,when=cached(discovery)
     if offline:return rows,when,"offline"
-    if not force and rows and when and datetime.now(timezone.utc)-when<timedelta(hours=4):
+    if not force and rows and when and datetime.now(timezone.utc)-when<timedelta(hours=1):
         return rows,when,"recent"
     check_read("Проверяем список выпусков Apple…")
     try:

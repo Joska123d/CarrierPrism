@@ -183,6 +183,7 @@ def bulletin(engine,args,req):
     offline=integration.provider().offline
     force=args.get("force") is True
     previews=args.get("preview") is True
+    betas=args.get("betas") is True
     d=Discovery()
     with firmware_download(req.stopped,req.log):
         req.meter("versions",0,0,"Проверяем новые выпуски iPadOS" if model.startswith("iPad") else "Проверяем новые выпуски iOS",force=True)
@@ -190,7 +191,7 @@ def bulletin(engine,args,req):
         official=apple_feed.record(apple.get(model),model)
         check_read()
         prior=d.checked_at()
-        recent=bool(prior and datetime.now(timezone.utc)-prior<timedelta(hours=4))
+        recent=bool(prior and datetime.now(timezone.utc)-prior<timedelta(hours=1))
         saved=offline or (recent and not force)
         db=[];directory=[]
         db_state="offline"
@@ -217,12 +218,16 @@ def bulletin(engine,args,req):
         require(choices or tables,"Не удалось получить список выпусков. Проверьте доступ к itunes.apple.com и raw.githubusercontent.com.")
         # Refresh keys are not inferred from a cached date after a failed request.
         stamps=[t for t in (when if official else None,d.checked_at()) if t is not None]
-        candidates=[q for q in choices if q["channel"]=="stable" or previews and q["channel"]=="rc"]
-        latest=candidates[0] if candidates else None
+        # Downloads always contains every build. These settings govern only
+        # which channels can trigger a release notice or a catalog comparison.
+        allowed={"stable"}
+        if previews:allowed.add("rc")
+        if betas:allowed.add("beta")
+        latest=next((q for q in choices if q["channel"] in allowed),None)
         same=latest and official and latest["build"]==official["build"]
         fresh=bool(latest and ((same and apple_state!="offline") or
                    (db_state!="offline" and any(v["build"]==latest["build"] for v in directory))))
-        if previews and db_state=="offline":fresh=False
+        if (previews or betas) and db_state=="offline":fresh=False
         if not fresh:note="Показаны сохранённые данные. Проверить новые выпуски в сети не удалось."
         elif not official or apple_state=="offline":note="Список получен из AppleDB. Прямой каталог Apple недоступен."
         elif db_state=="offline":note="Apple ответила. История версий AppleDB сейчас недоступна."
@@ -232,6 +237,58 @@ def bulletin(engine,args,req):
             fresh=fresh,newer=bool(fresh and latest and _is_new(latest,base,choices,official_live=bool(same and apple_state=="live"))),warning=note,
             checked=((when if same and apple_state!="offline" else d.checked_at()) or max(stamps)).isoformat() if stamps else "",apple=apple_state if official else "missing",
             archive=db_state,official=bool(same),baseline=base)
+
+
+def _suggest(provider,existing,latest,favorites):
+    """Only real Apple packages for this exact board. Never mirror full catalogs."""
+    from cs_packages import public_id
+    from carrier_cdn.index import profile_rows
+    from collections import Counter
+    if not isinstance(favorites,list) or len(favorites)>2000:
+        return [],False
+    priority={x for x in favorites if isinstance(x,str) and 0<len(x)<=160}
+    extra=set()
+    limit=12
+    device,build,board=latest['device'],latest['build'],latest['hardware']
+    cache=provider.cache
+    def exists(data,entry):
+        try:
+            from carrier_cdn.util import build_component,bundle_component,version_component,device_component
+            path=(cache.root/device_component(device)/build_component(data['build'])/board_component(board)/
+                  version_component(entry['version'])/(bundle_component(entry['bundle'])+'.entry'))
+            return path.is_dir()
+        except (OSError,ValueError,TypeError,KeyError):
+            return False
+    if existing and existing['build']!=build and existing['device']==device and existing['hardware']==board:
+        saved=[r for _,r in entries(existing) if exists(existing,r)]
+        if len(saved)<=limit:
+            for row in saved:
+                check_read()
+                try:
+                    cache.get(device,existing['build'],row['version'],row['bundle'],row['identifier'],hardware=board)
+                    extra.add(row['identifier'].removeprefix('com.apple.'))
+                except (ValueError,OSError,KeyError,TypeError):
+                    continue
+    else:
+        saved=[]
+    if not (priority or extra):
+        return [],len(saved)>limit
+    rows=profile_rows(latest,None)
+    names=Counter(r['identifier'] for r in rows)
+    pick=[]
+    for row in rows:
+        key=row['identifier'].removeprefix('com.apple.')
+        if (key in priority or key in extra) and names[row['identifier']]==1:
+            pick.append((key not in priority,key,row))
+    # Never turn a full old cache into hundreds of automatic transfers.
+    if len(pick)>limit:
+        pick=[p for p in pick if not p[0]]
+        if len(pick)>limit:
+            return [],True
+        truncated=True
+    else:
+        truncated=len(saved)>limit
+    return [public_id(row) for _,_,row in sorted(pick) if not exists(latest,row['cdn'])],truncated
 
 
 def changes(engine,args,req):
@@ -251,4 +308,25 @@ def changes(engine,args,req):
             current=p.index_for(old["product"],old["build"],old["hardware"])
             if current is not None:
                 p._check_index(current,old["product"],old["build"],old["hardware"],old["version"])
-        return dict(target=new,baseline=old,**compare(current,latest))
+        from carrier_cdn.probe import report
+        evidence=(p.assess_release(latest,force=args.get('force') is True)
+                  if hasattr(p,'assess_release') else report(None))
+        check_read()
+        keys,large=[],False
+        archive=[]
+        if args.get('autoPackages') is True:
+            if evidence['state'] in ('ready','ota','rotated','adapted'):
+                keys,large=_suggest(p,current,latest,args.get('favorites',[]))
+                if keys and evidence.get('unverifiedBundles'):
+                    from cs_packages import public_id
+                    from carrier_cdn.index import profile_rows
+                    invalid=set(evidence['unverifiedBundles'])
+                    denied={public_id(r) for r in profile_rows(latest,None) if r['cdn']['bundle'] in invalid}
+                    keys=[k for k in keys if k not in denied]
+            elif (evidence['state'] in ('format','unconfirmed')
+                  and evidence.get('total')==len(latest['profiles'])):
+                # The only automatic fallback is an inert separate ZIP. It is
+                # never a cache hit, authorized installation or recovery input.
+                archive,large=_suggest(p,current,latest,args.get('favorites',[]))
+        return dict(target=new,baseline=old,sigcheck=evidence,autoKeys=keys,
+                    archiveKeys=archive,largeSet=large,**compare(current,latest))

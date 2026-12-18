@@ -103,7 +103,7 @@ class Request:
         finally:
             with self.lock:self.pending=''
     def cancel(self):
-        if self.method not in ('read','catalog','disk','download','versions','news','changes'):return
+        if self.method not in ('read','catalog','disk','download','compare_original','originals','archive_check','archive_import','versions','news','changes'):return
         if not self.stopped():
             self.stop.set()
             core.log('gui',message='Запрошена остановка загрузки или проверки.')
@@ -120,7 +120,7 @@ class Request:
             self.flush()
             if self.method=='read':self.ws.forget()
             code=type(exc).__name__
-            problem=source_problem(exc) if self.method in ('catalog','download','news','changes','versions') else ''
+            problem=source_problem(exc) if self.method in ('catalog','download','compare_original','originals','archive_check','archive_import','news','changes','versions') else ''
             if problem:msg=problem
             elif isinstance(exc,(FirmwareUnavailable,SettingsUnreadable)):msg=str(exc)
             elif isinstance(exc,(NetworkError,TimeoutError)):

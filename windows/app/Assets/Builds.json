@@ -374,6 +374,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad12,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -518,6 +519,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad13,10": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -665,6 +667,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad13,11": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -812,6 +815,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad13,17": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -960,6 +964,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad13,19": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -1097,6 +1102,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad13,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -1241,6 +1247,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad13,6": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -1388,6 +1395,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad13,7": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -1535,6 +1543,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad14,11": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -1676,6 +1685,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad14,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -1820,6 +1830,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad14,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -1961,6 +1972,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad14,6": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2102,6 +2114,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad14,9": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2243,6 +2256,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad15,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2342,6 +2356,7 @@
     {"label":"18.3.2","version":"18.3.2","build":"22D2082","channel":"stable","released":"2025-03-11"}
   ],
   "iPad15,6": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2441,6 +2456,7 @@
     {"label":"18.3.2","version":"18.3.2","build":"22D2082","channel":"stable","released":"2025-03-11"}
   ],
   "iPad15,8": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2541,6 +2557,7 @@
     {"label":"18.3.2","version":"18.3.2","build":"22D2082","channel":"stable","released":"2025-03-11"}
   ],
   "iPad16,11": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2592,6 +2609,7 @@
     {"label":"26.3.1","version":"26.3.1","build":"23D8133","channel":"stable","released":"2026-03-04"}
   ],
   "iPad16,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2715,6 +2733,7 @@
     {"label":"18.0.1","version":"18.0.1","build":"22A8380","channel":"stable","released":"2024-10-22"}
   ],
   "iPad16,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2855,6 +2874,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad16,6": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -2995,6 +3015,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad16,9": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -3046,6 +3067,7 @@
     {"label":"26.3.1","version":"26.3.1","build":"23D8133","channel":"stable","released":"2026-03-04"}
   ],
   "iPad17,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -3117,6 +3139,7 @@
     {"label":"26.0.1","version":"26.0.1","build":"23A8464","channel":"stable","released":"2025-10-15"}
   ],
   "iPad17,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -3188,6 +3211,7 @@
     {"label":"26.0.1","version":"26.0.1","build":"23A8464","channel":"stable","released":"2025-10-15"}
   ],
   "iPad19,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -3268,6 +3292,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad8,10": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -3414,6 +3439,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPad8,12": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -4056,6 +4082,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone13,1": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -4200,6 +4227,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone13,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -4344,6 +4372,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone13,3": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -4488,6 +4517,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone13,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -4632,6 +4662,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone14,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -4775,6 +4806,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone14,3": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -4919,6 +4951,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone14,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -5063,6 +5096,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone14,5": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -5207,6 +5241,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone14,6": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -5351,6 +5386,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone14,7": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -5488,6 +5524,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone14,8": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -5625,6 +5662,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone15,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -5761,6 +5799,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone15,3": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -5898,6 +5937,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone15,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6036,6 +6076,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone15,5": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6174,6 +6215,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone16,1": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6316,6 +6358,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone16,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6458,6 +6501,7 @@
     {"label":"18.0 beta","version":"18.0","build":"22A5282m","channel":"beta","released":"2024-06-10"}
   ],
   "iPhone17,1": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6587,6 +6631,7 @@
     {"label":"18.0","version":"18.0","build":"22A3354","channel":"stable","released":"2024-09-16"}
   ],
   "iPhone17,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6715,6 +6760,7 @@
     {"label":"18.0","version":"18.0","build":"22A3354","channel":"stable","released":"2024-09-16"}
   ],
   "iPhone17,3": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6844,6 +6890,7 @@
     {"label":"18.0","version":"18.0","build":"22A3354","channel":"stable","released":"2024-09-16"}
   ],
   "iPhone17,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -6973,6 +7020,7 @@
     {"label":"18.0","version":"18.0","build":"22A3354","channel":"stable","released":"2024-09-16"}
   ],
   "iPhone17,5": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7079,6 +7127,7 @@
     {"label":"18.3.1","version":"18.3.1","build":"22D8075","channel":"stable","released":"2025-02-19"}
   ],
   "iPhone18,1": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7155,6 +7204,7 @@
     {"label":"26.0","version":"26.0","build":"23A341","channel":"stable","released":"2025-09-15"}
   ],
   "iPhone18,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7231,6 +7281,7 @@
     {"label":"26.0","version":"26.0","build":"23A341","channel":"stable","released":"2025-09-15"}
   ],
   "iPhone18,3": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7306,6 +7357,7 @@
     {"label":"26.0","version":"26.0","build":"23A341","channel":"stable","released":"2025-09-15"}
   ],
   "iPhone18,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7381,6 +7433,7 @@
     {"label":"26.0","version":"26.0","build":"23A341","channel":"stable","released":"2025-09-15"}
   ],
   "iPhone18,5": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7432,6 +7485,7 @@
     {"label":"26.3.1","version":"26.3.1","build":"23D8133","channel":"stable","released":"2026-03-04"}
   ],
   "iPhone19,2": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7449,6 +7503,7 @@
     {"label":"27.0","version":"27.0","build":"24A437","channel":"stable","released":"2026-09-14"}
   ],
   "iPhone19,3": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7466,6 +7521,7 @@
     {"label":"27.0","version":"27.0","build":"24A437","channel":"stable","released":"2026-09-14"}
   ],
   "iPhone19,4": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},
@@ -7477,6 +7533,7 @@
     {"label":"27.1","version":"27.1","build":"24A94425","channel":"stable","released":"2026-10-12"}
   ],
   "iPhone19,7": [
+    {"label":"27.4 beta","version":"27.4","build":"24D5036h","channel":"beta","released":"2026-12-15"},
     {"label":"27.3","version":"27.3","build":"24C69","channel":"stable","released":"2026-12-14"},
     {"label":"27.3 RC","version":"27.3","build":"24C65","channel":"rc","released":"2026-12-07"},
     {"label":"27.3 beta 3","version":"27.3","build":"24C5058a","channel":"beta","released":"2026-11-30"},

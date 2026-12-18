@@ -51,8 +51,14 @@ internal sealed partial class Demo(string dir) : IAdapter
             "hello"=>Hello(args),
             "probe"=>new DeviceProbe(found?1:0,found?"one":"empty",found?Read<CatalogData>("device").Session:""),
             "settings"=>args!,
-            "inventory" when FlowTest=>Array.Empty<DiskSet>(),
+            "news" when ProtocolLab=>FutureFeed(args),
+            "changes" when ProtocolLab=>FutureCompare(args),
+            "originals" when ProtocolLab=>SimulateArchive(args),
+            "download" when ProtocolLab=>SimulateRetry(args),
+            "archive_import" when ProtocolLab=>SimulateImport(args),
+            "inventory" when FlowTest||ProtocolLab=>Array.Empty<DiskSet>(),
             "inventory"=>Read<DiskSet[]>("sets"),
+            "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="wizard"=>SetupDownload(args),
             "read" when !found=>throw new AdapterException("disconnected","Нет подключения"),
             "read" when locked=>throw new AdapterException("locked","iPhone заблокирован. Разблокируйте его, не отключая кабель."),
             "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="perfasync"=>await Task.Run(PhoneRead,cancel),
@@ -120,7 +126,7 @@ internal static class Lab
             PresentationTraceSources.DataBindingSource.Listeners.Add(listener);
             app.DispatcherUnhandledException+=(_,e)=>{Log("Dispatcher error "+e.Exception);e.Handled=true;app.Shutdown(12);};
             var demo=new Demo(dir);
-            if(mode.StartsWith("perf")||mode=="releaseflow")demo.found=false;
+            if(mode.StartsWith("perf")||mode is "releaseflow" or "releaseproof")demo.found=false;
             IAdapter io=mode=="usbbench"?new AdapterClient(false):mode.StartsWith("actual")?new AdapterClient(true):demo;
             var shell=new ShellWindow(io,mode.StartsWith("actual")){WindowState=WindowState.Normal,Width=1390,Height=870,ShowInTaskbar=false};
             if(mode.StartsWith("perf"))
@@ -188,6 +194,8 @@ internal sealed partial class ShellWindow
         void Click(ButtonBase b){if(!b.IsEnabled)throw new InvalidOperationException("button disabled "+b.Content);b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));}
         await Wait(()=>ready&&!busy&&!probing,60000);
         watch.Stop();await Pause();
+        if(mode=="wizard"){await WizardTests(fake,Pause,Shot,Theme,Resize,Click);return;}
+        Navigate(Section.Profiles);await Pause();
         Lab.Log("Ready "+strip.Message+" · "+deviceTitle.Text+" · "+SelectedTarget+" · "+string.Join(",",totals.Select(t=>t.Text))+" · DPI "+VisualTreeHelper.GetDpi(stage).DpiScaleX);
         if(mode.StartsWith("perf"))
         {
@@ -215,6 +223,8 @@ internal sealed partial class ShellWindow
         if(mode is "motiongpu" or "motionsoft"){await TestTransitions(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="handbook"){await HandbookTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="releaseflow"){await ReleaseFlowTests(fake,Pause,Shot,Click);return;}
+        if(mode=="releaseproof"){await ProtocolUi(fake,Wait,Shot,Theme,Resize);return;}
+        if(mode=="actualdiscovery"){await DiscoveryTests(Wait,Shot,Theme);return;}
         if(mode is "actualreleaseweb" or "actualreleaseoffline")
         {
             await FirstReleaseTests(mode=="actualreleaseweb",Wait,Shot);

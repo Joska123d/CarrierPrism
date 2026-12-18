@@ -10,11 +10,12 @@ permitted={escape(entry['url']) for entry in book['sources'].values()}
 permitted.update("https://4pda.to/forum/index.php?showtopic=1055886&amp;view=findpost&amp;p="+p for p in ('146503987','146502270','146504131','146504089'))
 project='https://github.com/Joska123d/CarrierPrism'
 permitted.add('https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1')
-permitted.update(project+tail for tail in ('','/tree/v8.5.0/windows','/releases/tag/v8.5.0',
-    '/releases/download/v8.5.0/CarrierPrism-8.5.0-Portable-Windows-x64.zip',
-    '/releases/download/v8.5.0/CarrierPrism-8.5.0-Guide.html'))
+permitted.update(project+tail for tail in ('','/tree/v8.6.0/windows','/releases/tag/v8.6.0',
+    '/releases/download/v8.6.0/CarrierPrism-8.6.0-Portable-Windows-x64.zip',
+    '/releases/download/v8.6.0/CarrierPrism-8.6.0-Guide.html','/blob/v8.6.0/CHANGELOG.md',
+    '/blob/v8.6.0/docs/portable/Compatibility.md','/blob/v8.6.0/docs/portable/Signatures.md'))
 post=(out/'4PDA-post.txt').read_text('utf-8-sig')
-zipname='CarrierPrism-8.5.0-Portable-Windows-x64.zip'
+zipname='CarrierPrism-8.6.0-Portable-Windows-x64.zip'
 folder='Вложения'
 attach=out/folder
 size=(attach/zipname).stat().st_size/1048576
@@ -66,21 +67,13 @@ def render(body):
     prose(body[pos:])
     return '\n'.join(parts)
 gallery=[]
-specs=[('01-Guide.png','Гид по профилям','t2 · выбор профиля и проверка звонков по Wi-Fi'),
-       ('02-Compare.png','Сравнение','MegaFon_ru и MTN_cy · отличия по группам'),
-       ('03-Filters.png','Подбор','Как найти пакеты с приоритетом Wi-Fi, EVS и правкой APN'),
-       ('04-Belarus.png','МТС Беларусь','Сравнение с Telia_dk для МТС Беларуси'),
-       ('05-iOS.png','Выпуски ОС','Какие пакеты обновились до 74.0'),
-       ('06-Download.png','Загрузки','Загружен MobiCom_mn версии 74.0 из каталога iOS 27.3'),
-       ('07-iPad.png','iPad Cellular','Каталог iPadOS 27.3 для iPad Pro 11″ (M5)')]
-networks=book['entries'][:-1]
-jump='<option value="">Перейти к оператору…</option>'
-for region in ('Россия','Беларусь'):
-    jump+='<optgroup label="'+region+'">'
-    for n,item in enumerate(networks):
-        if item['country']==region:
-            jump+=f'<option value="{n}">{escape(item["name"])} · {region}</option>'
-    jump+='</optgroup>'
+specs=[('01-Wizard.png','Мастер','Мастер · выбор SIM и цели на тестовых данных'),
+       ('02-MTS.png','МТС','Пример сравнения Vodafone_ro и MTS_ru на iPhone 18 Pro Max (США)'),
+       ('03-Signatures.png','Проверка','Анализ подписей Apple в iOS 27.4 бета для iPhone 16 Pro Max'),
+       ('04-iPad.png','iPad Cellular','Экспериментальный подбор для iPad Cellular на тестовых данных')]
+jump='<option value="">Перейти к разделу…</option>'
+for n,name in enumerate(re.findall(r'\[spoiler=([^\]]+)\]',post)):
+    jump+=f'<option value="{n}">{escape(name)}</option>'
 for i,(file,cap,alt) in enumerate(specs,1):
     image=(attach/file).read_bytes()
     gallery.append(f'<button type="button" class="pic" data-caption="{escape(alt)}" data-file="{file}" aria-label="Увеличить — {escape(alt)}"><img alt="{escape(alt)}" src="data:image/png;base64,{b64(image)}"><span>{i:02} · {escape(cap)}</span></button>')
@@ -245,25 +238,25 @@ page=f"""<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
 <meta name="referrer" content="no-referrer">
-<title>CarrierPrism 8.5.0 — пост для 4ПДА</title>
+<title>CarrierPrism 8.6.0 — пост для 4ПДА</title>
 <style>{css}</style></head>
 <body>
-<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Пост для 4ПДА<small>CarrierPrism 8.5.0 · 15.12.2026</small></div></div>
+<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Пост для 4ПДА<small>CarrierPrism 8.6.0 · 18.12.2026</small></div></div>
 <button type="button" class="action" id="copy">{clip}Скопировать BBCode</button></header></div>
 <main class="wrap">
 <section class="card" aria-label="Сообщение для форума">
 <nav aria-label="Режим просмотра"><button id="tab-preview" aria-pressed="true" aria-controls="preview">Предпросмотр</button><button id="tab-source" aria-pressed="false" aria-controls="source">BBCode</button>
-<button type="button" id="expand">Раскрыть всё</button><select id="jump" aria-label="Перейти к оператору">{jump}</select><a href="4PDA-post.txt" download>TXT ↓</a></nav>
+<button type="button" id="expand">Раскрыть всё</button><select id="jump" aria-label="Перейти к разделу">{jump}</select><a href="4PDA-post.txt" download>TXT ↓</a></nav>
 <article id="preview">{render(post)}</article>
 <div id="source" hidden><textarea readonly id="text" aria-label="Полный BBCode" spellcheck="false">{escape(post,quote=False)}</textarea></div>
 </section>
 <aside class="card">
 <h2>Вложения к посту</h2>
-<p>Вставьте BBCode в редактор 4ПДА и прикрепите ZIP и семь снимков из папки «Вложения».</p>
-<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.5.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
+<p>Вставьте BBCode в редактор 4ПДА и прикрепите четыре снимка из папки «Вложения».</p>
+<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.6.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
 <div class="grid">{''.join(gallery)}</div>
 <a class="folder" href="{quote(folder)}/">Открыть папку вложений ↗</a>
-<p class="foot">Перед отправкой проверьте в редакторе 4ПДА, что снимки собраны под спойлером. <a href="https://4pda.to/forum/index.php?showtopic=1073338" rel="noopener noreferrer" target="_blank">Справка 4ПДА</a></p>
+<p class="foot">Перед отправкой соберите снимки под спойлером. Архив доступен по ссылке на выпуск. <a href="https://4pda.to/forum/index.php?showtopic=1073338" rel="noopener noreferrer" target="_blank">Справка 4ПДА</a></p>
 <p class="foot">Это локальный предпросмотр. На форуме оформление может отличаться. В буфер копируется только текст сообщения с разметкой.</p>
 </aside>
 </main>

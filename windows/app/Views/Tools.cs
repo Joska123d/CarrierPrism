@@ -87,9 +87,13 @@ internal sealed partial class ShellWindow
         stack.Put(Card(pref,21).Pad(0,14));
         pref=Stack();
         pref.Put(Text("Проверка выпусков iOS и iPadOS",18,"Ink",true).Pad(0,0,0,15));
-        Add("release","Автоматическая проверка",Body("Искать обновления при открытии раздела «Выпуски ОС», при смене модели и каждые четыре часа. В «Загрузках» обновлять список сборок всех моделей в фоне."),autoRelease);
+        Add("release","Автоматическая проверка",Body("Проверять новые выпуски при открытии «Выпусков ОС», смене модели и каждый час, пока программа открыта. Список в «Загрузках» обновляется в фоне. Выбранная сборка сохраняется."),autoRelease);
+        pref.Put(Divider(16));
+        Add("download","Автозагрузка моих профилей",Body("При выходе сборки сохранять на компьютере избранное и проверенные профили прошлой сборки для выбранной модели. До 12 за раз. Если новый формат подписи неизвестен, сохранять только сверенный ZIP в Data\\Originals. Установка всегда вручную."),packageRelease);
         pref.Put(Divider(16));
         Add("calendar","Показывать кандидаты в релиз",Body("Учитывать сборки Release Candidate (RC) при поиске новых выпусков. Предварительные версии могут отличаться от финальных."),previewRelease);
+        pref.Put(Divider(16));
+        Add("release","Уведомлять о бета-версиях",Body("Включить бета-версии в поиск новых выпусков и сравнение каталогов. В «Загрузках» они видны всегда. Программа не устанавливает систему."),betaRelease);
         stack.Put(Card(pref,21).Pad(0,14));
         stack.Put(BoxedInfo("Размер интерфейса задаёт Windows для каждого экрана. Изменить его можно в разделе «Параметры → Система → Дисплей → Масштаб».","devicepc","Accent","Tint").Pad(0,14));
         var local=Stack();
@@ -98,10 +102,126 @@ internal sealed partial class ShellWindow
         tools.Put(Btn("Открыть Data",OpenData),1);
         local.Put(Body("Профили, избранное, настройки, кеш и данные для возврата хранятся рядом с программой. Для переноса закройте приложение и скопируйте всю папку вместе с Data.").Pad(0,8));
         local.Put(Body("Не публикуйте рабочую папку Data. Для передачи программы другому человеку используйте исходный архив.",13,"Muted").Pad(0,9));
+        local.Put(Divider(16));
+        local.Put(Text("Сверка архива с Apple",15,"Ink",true));
+        local.Put(Body("Сверьте ZIP из Data\\Originals с прошивкой Apple. Когда подпись подтверждена, проверенные профили можно добавить в кеш. Для сверки нужен интернет.").Pad(0,6));
+        local.Put(Btn("Проверить ZIP",()=>_=CheckOriginalArchive(),"verified","Basic").Pad(0,12)).HorizontalAlignment=HorizontalAlignment.Left;
         stack.Put(Card(local,21).Pad(0,14));
 
         return Scroll(stack);
     }
+    async Task CheckOriginalArchive()
+    {
+        if(!ready||busy||closing||sheet.Active)return;
+        string folder=Path.Combine(AdapterFiles.LocalRoot,"Originals");
+        string filename;
+        try
+        {
+            AdapterFiles.RequireLocal(folder,true);
+            if(!Directory.Exists(folder)||!Directory.EnumerateFiles(folder,"*.zip").Any())
+            {
+                sheet.Explain("Сохранённых архивов пока нет","Здесь можно проверить архивы из Data\\Originals. Когда подпись нового формата не удаётся проверить, файлы сохраняются отдельно от кеша.");
+                return;
+            }
+            var picker=new Microsoft.Win32.OpenFileDialog{Title="Сверить архив с прошивкой Apple",InitialDirectory=folder,
+                CheckFileExists=true,Multiselect=false,Filter="Архивы CarrierPrism (*.zip)|*.zip",AddToRecent=false};
+            if(picker.ShowDialog(this)!=true||busy||closing)return;
+            if(!StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(Path.GetFullPath(picker.FileName)),Path.GetFullPath(folder)))
+            {
+                sheet.Explain("Выберите архив в Data\\Originals","Проверяются только архивы, сохранённые CarrierPrism в этой папке.");
+                return;
+            }
+            AdapterFiles.RequireLocal(picker.FileName,false);
+            filename=Path.GetFileName(picker.FileName);
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            sheet.Explain("Не удалось открыть папку архивов","Проверьте доступ к Data\\Originals.");
+            return;
+        }
+        var result=await Run<ArchiveCheck>("archive_check","Сверяем архив с Apple",new{filename});
+        if(closing||result==null||sheet.Active||result.Filename!=filename)return;
+        ShowArchiveCheck(result);
+    }
+
+    static bool CanImport(ArchiveCheck result)=>result is
+        {State:"ready" or "rotated" or "adapted",Approved:{Length:>0} list,Stamp:{Length:64}}&&
+        list.Length==result.Signed&&list.Length<=result.Count&&list.Distinct().Count()==list.Length&&
+        Regex.IsMatch(result.Stamp,"^[a-f0-9]{64}$",RegexOptions.CultureInvariant);
+
+    void ShowArchiveCheck(ArchiveCheck result)
+    {
+        bool verified=CanImport(result);
+        var body=Stack(Text(TargetName(result.Target,models),16,"Ink",true,true));
+        body.Put(BoxedInfo($"Все файлы совпали с прошивкой Apple ({result.Files}).","verified","Good","GoodTint").Pad(0,12));
+        string summary=result.Signed==0?"Пока ни одна подпись не подтверждена.":
+            $"Профили с проверенной подписью — {result.Signed} из {result.Count}.";
+        body.Put(Body(summary,14,verified&&result.Signed==result.Count?"Secondary":"Warning").Pad(0,12));
+        var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss,style:verified?"Basic":"Primary")};
+        if(verified)
+        {
+            string[] labels=result.Approved!;
+            if(result.Excluded is {Length:>0} excluded)
+            {
+                string blocked=string.Join(", ",excluded.Take(4));
+                if(excluded.Length>4)blocked+=$" и ещё {excluded.Length-4}";
+                body.Put(Body("Останутся только в ZIP — "+blocked+".",14,"Warning").Pad(0,6));
+            }
+            if(labels.Length<=8)
+                body.Put(Text(string.Join("   ·   ",labels),14,"Ink",true,true).Pad(0,8));
+            else
+            {
+                var entries=Scroll(Text(string.Join("\n",labels),14,"Ink",true,true),true);
+                entries.MaxHeight=145;
+                body.Put(entries.Pad(0,8));
+            }
+            body.Put(Body("Добавим в кеш только перечисленные профили. Перед сохранением повторим сверку. ZIP останется на месте, настройки устройства не изменятся.").Pad(0,8));
+            buttons.Add(Btn($"Добавить в кеш ({labels.Length})",()=>{sheet.Hide();_=ImportVerifiedArchive(result);},"download","Primary"));
+        }
+        else
+        {
+            var reason=result.State switch
+            {
+                "format"=>"Обнаружен новый формат подписи. Эта версия пока не умеет его проверять.",
+                "unconfirmed"=>"Пока не удалось подтвердить ключ по другим прошивкам Apple. Повторите проверку позже.",
+                "invalid"=>"Контрольные подписи не прошли проверку.",
+                "ready" or "rotated" or "adapted"=>"Подписи выбранных профилей не подтверждены.",
+                _=>"Не удалось завершить проверку подписей. Проверьте подключение и повторите попытку."
+            };
+            body.Put(Body(reason+" Архив остаётся отдельно от кеша. Установка недоступна.").Pad(0,7));
+        }
+        sheet.ShowContent("Сверка архива",body,buttons,verified?"verified":"warning");
+    }
+
+    async Task ImportVerifiedArchive(ArchiveCheck check)
+    {
+        if(!ready||closing||busy||sheet.Active||!CanImport(check))return;
+        var data=await Run<CatalogData>("archive_import","Проверяем подписи и сохраняем на компьютере",
+            new{filename=check.Filename,stamp=check.Stamp});
+        if(closing||data==null||sheet.Active)return;
+        var present=data.Rows.Where(x=>x.Source=="apple"&&x.State=="saved"&&x.Original)
+            .Select(x=>x.Name+" "+x.Version).ToHashSet(StringComparer.Ordinal);
+        if(!data.Ready||data.Summary==null||!check.Target.Same(data.Target)||data.Sigcheck?.Confirmed!=true||
+            !check.Approved!.All(present.Contains))
+        {
+            Say("Проверьте кеш выбранной сборки. Результат отличается от запроса.","Warning");
+            return;
+        }
+        if(check.Target.Same(SelectedTarget))AcceptDownloads(data);
+        if(check.Target.Same(profiles.Model.Target))
+        {
+            profiles.Sync(()=>profiles.Model.Apply(data.Rows));
+            MarkerUpdate();
+        }
+        string message=$"В кеше проверено профилей — {check.Approved!.Length}.";
+        Say(message,"Good");Record(message);
+        sheet.ShowContent("Профили готовы",Body(message+" Для установки подключите устройство с этой же сборкой, выберите линию в мастере и проверьте план. Пакеты из ZIP напрямую на устройство не передаются."),
+            [Btn("Закрыть",sheet.Dismiss),Btn("Загрузки",()=>{
+                sheet.Hide();UseTarget(check.Target,true,picked:true);Navigate(Section.Downloads);
+                if(check.Target.Same(SelectedTarget))AcceptDownloads(data);
+            },"download","Primary")],"verified");
+    }
+
     void OpenData()
     {
         try
@@ -122,7 +242,11 @@ internal sealed partial class ShellWindow
         preferences.Animations=motionCheck.IsChecked==true;
         preferences.Compact=compactCheck.IsChecked==true;
         preferences.Conserve=conserveCheck.IsChecked==true;
-        SetReleaseOptions(autoRelease.IsChecked==true,previewRelease.IsChecked==true);
+        bool automatic=packageRelease.IsChecked==true;
+        if(!automatic&&preferences.AutoPackages&&autoTransfer)StopVisibleCheck();
+        preferences.AutoPackages=automatic;
+        SetReleaseOptions(autoRelease.IsChecked==true,previewRelease.IsChecked==true,betaRelease.IsChecked==true);
+        packageRelease.IsEnabled=ready&&!writing&&preferences.AutoCheck;
         ApplyPalette();QueueSettings();LayoutShell();
     }
     void UpdateSettingsView()
@@ -148,7 +272,10 @@ internal sealed partial class ShellWindow
             conserveCheck.IsChecked=preferences.Conserve;
             autoRelease.IsChecked=preferences.AutoCheck;
             previewRelease.IsChecked=preferences.Preview;
-            autoRelease.IsEnabled=previewRelease.IsEnabled=ready&&!writing;
+            betaRelease.IsChecked=preferences.Betas;
+            packageRelease.IsChecked=preferences.AutoPackages;
+            packageRelease.IsEnabled=ready&&!writing&&preferences.AutoCheck;
+            autoRelease.IsEnabled=previewRelease.IsEnabled=betaRelease.IsEnabled=ready&&!writing;
             motionCheck.IsEnabled=compactCheck.IsEnabled=conserveCheck.IsEnabled=ready&&!writing;
         }
         finally{painting=false;}
@@ -228,12 +355,12 @@ internal sealed partial class ShellWindow
         var header=Cols(0,-1,0);
         header.Put(Brand(66).Pad(0,0,19));
         header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
-        header.Put(Pill("8.5.0","AccentInk","Tint").Pad(11),2);
+        header.Put(Pill("8.6.0","AccentInk","Tint").Pad(11),2);
         stack.Put(Card(header,24));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));
-        info.Put(Body("У нашей сборки для Windows новое имя — CarrierPrism. При переходе с CarrierSelector 8.4.2 оставьте прежнюю папку Data рядом с CarrierPrism.exe, чтобы сохранить настройки, избранное и данные для возврата.",14,"Secondary").Pad(0,11));
-        info.Put(Body("Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18. Каталоги и проверка совместимости разделены по устройствам. Запись и возврат на физических iPad не проверялись.",14,"Secondary").Pad(0,8));
+        info.Put(Body("Мастер поможет выбрать SIM и цель, сравнить профили и проверить план. В разделе «Выпуски ОС» программа сама ищет новые сборки и проверяет подписи пакетов. Скачивание не меняет настройки устройства.",14,"Secondary").Pad(0,11));
+        info.Put(Body("Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18 и новее. Каталоги и проверка совместимости разделены по устройствам. Запись и возврат на физических iPad не проверялись.",14,"Secondary").Pad(0,8));
         info.Put(Body($"Оформление {WindowsDesktop.Current.FrameName}   ·   Сборка ОС {WindowsDesktop.Current.Build}   ·   Системный масштаб",13,"Muted").Pad(0,11));
         info.Put(Body("C# 15  ·  .NET 11.0.1  ·  Python 3.15.3  ·  pymobiledevice3 11.77.0").Pad(0,8));
         var quick=new WrapPanel();
@@ -247,6 +374,7 @@ internal sealed partial class ShellWindow
         info.Put(Fact("Обновить данные","F5"));
         info.Put(Fact("Сведения о выделенном профиле","Enter / двойной щелчок"));
         info.Put(Fact("Выбрать пакет для загрузки","Пробел"));
+        info.Put(Fact("Открыть мастер","Ctrl + 0"));
         info.Put(Fact("Перейти в раздел","Ctrl + 1 … 9"));
         info.Put(Fact("Гид по профилям","Ctrl + G"));
         info.Put(Fact("Журнал","Ctrl + J",line:false));

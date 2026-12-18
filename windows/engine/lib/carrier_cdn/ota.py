@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 from .tablets import TABLETS, supported_product
 from .discovery import valid_ota_url
-from .errors import IntegrityError
+from .errors import IntegrityError, SignatureError
 from .download_retry import check_read
 from .ota_archive import collect, member, MiB
 from .util import board_component, require, safe_child
@@ -69,7 +69,7 @@ def confirm_target(archive, device, hardware, build, version):
     require(len(match)==1,"No unique OTA identity")
 
 
-def _index(directory, files):
+def _index(directory, files,*,identity=None):
     from tools.build_selector_ipcc import verify_apple_signatures, signature_group, BuildError
     aliases={k:v for k,v in directory.items() if isinstance(v,str)}
     groups={k:{} for k,v in directory.items() if v is None and "/" not in k}
@@ -95,6 +95,13 @@ def _index(directory, files):
                 and re.fullmatch(r"\d+(?:\.\d+)*",ver),"Invalid OTA package identity")
         # Do not strip resources or change digest groups. An unmodelled file
         # makes this *entire* package unavailable, not every other operator.
+        if identity:
+            from .origin import witness
+            witness(*identity,name,contents)
+        elif "CBMessage.loctable" in contents:
+            # The caller did not establish a device-bound origin witness.
+            excluded[name]="unsupported_resource"
+            continue
         try:
             for path in contents:
                 signature_group(path)
@@ -104,7 +111,7 @@ def _index(directory, files):
         try:
             signed=verify_apple_signatures(contents)
         except Exception as exc:
-            raise IntegrityError("Apple signature validation failed in OTA "+name) from exc
+            raise SignatureError() from exc
         require(isinstance(signed,dict) and "common" in signed,"No common Apple signature")
         children=sorted({n.split("/")[0] for n in contents})
         overrides=sorted(n for n in contents if n.startswith("overrides_") and n.endswith(".plist") and "/" not in n)
@@ -154,6 +161,8 @@ class OTAImage:
                 root.mkdir(exist_ok=True,mode=0o700)
             with safe_child(root,parts[-1]).open("xb") as handle:
                 handle.write(content)
+        from .origin import witness
+        witness(self._data['device'],self._data['build'],self._data['hardware'],bundle,self._tree[bundle])
         return dest
 
 
@@ -164,10 +173,11 @@ def open_ota(url,device,hardware,build,version):
     from .ipsw import RemoteRange, checked_zip
     require(valid_ota_url(url),"Invalid OTA URL")
     check_read("Проверяем обновление Apple для "+("iPadOS " if device in TABLETS else "iOS ")+version+"…")
-    with RemoteRange(url) as remote, checked_zip(remote) as archive:
+    from .pinned_transport import image_session
+    with image_session(),RemoteRange(url) as remote, checked_zip(remote) as archive:
         confirm_target(archive,device,hardware,build,version)
         rows,files=collect(archive,check_read,tablet=device in TABLETS)
-        tree,listing=_index(rows,files)
+        tree,listing=_index(rows,files,identity=(device,build,hardware))
         check_read()
         return OTAImage(dict(format=1,device=device,hardware=board_component(hardware),build=build,ios=version,
             source_url=url,source_type="ota",downloaded_bytes=remote.transferred,

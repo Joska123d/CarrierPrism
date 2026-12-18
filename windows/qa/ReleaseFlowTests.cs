@@ -127,6 +127,48 @@ internal sealed partial class ShellWindow
                     !HasIndex&&!Connected,"all supported models covered without changing phone, downloads or plan");
     }
 
+    // Optional real HTTPS test on an empty portable copy. No USB, no writes
+    // to the user's Data directory. The latest builds are deliberately removed
+    // from both pickers before making a single network request.
+    async Task DiscoveryTests(Func<Func<bool>,int,Task> wait,Func<string,double,Task> shot,
+                              Action<string,bool,bool> theme)
+    {
+        Lab.Require(filesOnly&&!Connected&&sets.Length==0&&WatchModel==null&&preferences.AutoCheck&&preferences.AutoPackages,"clean portable copy and auto checks");
+        preferences.Betas=true;
+        var ids=new[]{"iPhone17,2","iPad13,2"};
+        foreach(var id in ids)
+            releases[id]=releases[id].Where(r=>Version.TryParse(r.Version,out var n)&&n.Major<=26).ToArray();
+        // Common to both reference catalogs. Never mirror the full firmware.
+        favorites.Add("MTS_ru");
+        Navigate(Section.Releases);
+        foreach(var id in ids)
+        {
+            var model=models.Single(m=>m.Product==id);
+            if(model.Product.StartsWith("iPad"))
+            {
+                Lab.Require(releases[id].Any(r=>r.Channel=="beta"&&Version.Parse(r.Version).Major>=27),
+                     "background phone check also discovers releases for iPad");
+                theme("dark",true,false);
+            }
+            releasePhone.SelectedItem=model;
+            Lab.Require(ReleaseRunning&&!busy,"starts on selection "+id);
+            await wait(()=>!ReleaseRunning&&checking==null,310000);
+            Lab.Log($"DISCOVERY {id} · {feed?.Latest?.Label} · {feed?.Latest?.Build} · {diff?.Total} · {diff?.Sigcheck?.State} · {releaseSaved.Text} · {releaseIssue}");
+            string name=model.Product.StartsWith("iPad")?"ipad":"iphone";
+            await shot(name+"-found",1);
+            Lab.Require(feed is {Fresh:true}&&feed.Product==id&&diff?.Target.Same(feed.Target)==true&&diff.Total>0&&
+                        Version.Parse(diff.Target.Version).Major>=27&&diff.Sigcheck is {Confirmed:true,Analysis:not null},
+                        "real discovery, catalog and analysis for "+id);
+            Lab.Require(diff?.AutoKeys?.Length==1&&releaseSaved.Text.Contains("1 из 1")&&releaseIssue==""&&
+                        !Connected&&plan.Count==0&&SelectedTarget==null,"one verified favorite, no plan change "+id);
+            ShowSignatureAnalysis();
+            await wait(()=>sheet.Active,5000);
+            await shot(name+"-signatures",1);
+            sheet.Dismiss();
+            await wait(()=>!sheet.Active,5000);
+        }
+    }
+
     async Task FirstReleaseTests(bool online,Func<Func<bool>,int,Task> wait,Func<string,double,Task> shot)
     {
         Lab.Require(filesOnly&&!Connected&&sets.Length==0&&WatchModel==null&&preferences.AutoCheck,"empty portable copy, no USB or saved model");

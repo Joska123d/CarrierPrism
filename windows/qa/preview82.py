@@ -1,8 +1,8 @@
 from pathlib import Path
 import sys,os,base64,hashlib
 from urllib.parse import unquote
-sys.path.insert(0,str(Path('../qa-browser').resolve()))
-os.environ['PLAYWRIGHT_BROWSERS_PATH']=str(Path('../qa-chromium').resolve())
+sys.path.insert(0,str(Path(os.getenv('CP_QA_BROWSER','../qa-browser')).resolve()))
+os.environ.setdefault('PLAYWRIGHT_BROWSERS_PATH',str(Path('../qa-chromium').resolve()))
 from playwright.sync_api import sync_playwright
 out=Path(sys.argv[1]).resolve()
 post=(out/'4PDA-post.txt').read_text('utf-8-sig')
@@ -20,20 +20,20 @@ with sync_playwright() as pw:
   page.add_init_script("Object.defineProperty(navigator,'clipboard',{value:{writeText: async t=>{window.copied=t}},configurable:true})")
   page.goto(pagepath.as_uri(),wait_until='load')
   assert page.locator('#text').input_value()==post, 'Raw source differs from post'
-  assert page.locator('details').count()==21
-  assert page.locator('#preview a').count()==36
+  assert page.locator('details').count()==6
+  assert page.locator('#preview a').count()==8
   def fits():
    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), ('overflow',w)
   fits()
   if w in (1280,390,320):page.screenshot(path=test/f'preview-{w}.png',full_page=False)
-  assert page.locator('#jump option').count()==14
-  for i,name in enumerate(['МТС','билайн','МегаФон','t2','Yota','СберМобайл','Т-Мобайл','Ростелеком','ВТБ Мобайл','Газпромбанк Мобайл','МТС Беларусь','life:)','A1']):
+  assert page.locator('#jump option').count()==7
+  for i,name in enumerate(['МТС','Что происходит','Совместимость','Как установить','История','Контрольные суммы']):
    page.locator('#jump').select_option(str(i))
    det=page.locator('details').nth(i)
    assert det.evaluate("d=>d.open")
    assert det.locator('summary').inner_text().startswith(name)
    assert det.locator('summary').bounding_box()['y']>page.locator('.top').bounding_box()['height']-1
-   if i==10 and w==1280:page.screenshot(path=test/'jump-by.png')
+   if i==2 and w==1280:page.screenshot(path=test/'jump-compatibility.png')
    det.locator('summary').click()
    assert not det.evaluate("d=>d.open")
   page.evaluate("window.scrollTo(0,0)")
@@ -44,16 +44,16 @@ with sync_playwright() as pw:
   fits()
   page.locator('#tab-preview').click()
   page.locator('#expand').click()
-  assert page.locator('details[open]').count()==21
+  assert page.locator('details[open]').count()==6
   fits()
   page.locator('#expand').click()
   assert page.locator('details[open]').count()==0
   for e in page.locator('summary').all():
    e.click()
-  assert page.locator('details[open]').count()==21
+  assert page.locator('details[open]').count()==6
   fits()
   assert page.locator('pre').inner_text().strip() in post
-  assert page.locator('.pic img').count()==7
+  assert page.locator('.pic img').count()==4
   for e in page.locator('.pic').all():
    name=e.get_attribute('data-file')
    assert base64.b64decode(e.locator('img').get_attribute('src').split(',')[1])==(out/'Вложения'/name).read_bytes()

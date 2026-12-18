@@ -15,12 +15,13 @@ using static CarrierSelector.Ui;
 
 namespace CarrierSelector;
 
-internal enum Section { Profiles, Downloads, Storage, Recovery, Guide, Journal, Settings, About, Releases, Library }
+internal enum Section { Profiles, Downloads, Storage, Recovery, Guide, Journal, Settings, About, Releases, Library, Wizard }
 
 internal sealed partial class ShellWindow : Window
 {
     internal static readonly Dictionary<Section,(string Label,string Title,string Icon)> Sections=new()
     {
+        [Section.Wizard]=("Мастер","Подбор профиля","wizard"),
         [Section.Profiles]=("Профили","Профили SIM","sim"),
         [Section.Downloads]=("Загрузки","Загрузка пакетов","download"),
         [Section.Releases]=("Выпуски ОС","Выпуски iOS и iPadOS","release"),
@@ -47,7 +48,7 @@ internal sealed partial class ShellWindow : Window
     bool drawerClosing;
     readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Text("CarrierPrism",17,"Ink",true);
     readonly TextBlock navTitle=Text("РАБОТА",11,"Muted",true),navTools=Text("ИНСТРУМЕНТЫ",11,"Muted",true);
-    readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true),deviceStatus=Text("Поиск…",12,"Muted",true);
+    readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true,true),deviceStatus=Text("Поиск…",12,"Muted",true);
     readonly TextBlock deviceOs=Text("",12.2,"Muted");
     readonly Border deviceBox=Card(null,0,"Surface",14,"Stroke"),deviceLamp=Card(null,0,"Scroll",4,null);
     readonly Image phonePicture=new(){Width=45,Height=78,Stretch=Stretch.Uniform};
@@ -221,7 +222,7 @@ internal sealed partial class ShellWindow : Window
         SizeChanged+=(_,_)=>LayoutShell();
         SourceInitialized+=(_,_)=>{SystemTheme();WindowStateChanged();EnableSnapLayouts();};
         Loaded+=async (_,_)=>{
-            Navigate(Section.Profiles,true);
+            Navigate(Section.Wizard,true);
             LayoutShell();
             SystemEvents.UserPreferenceChanged+=SystemChanged;
             SystemParameters.StaticPropertyChanged+=ParametersChanged;
@@ -389,7 +390,7 @@ internal sealed partial class ShellWindow : Window
     }
     string ShortTitle(Section page)=>ActualWidth<610?page switch
     {
-        Section.Library=>"Гид",Section.Downloads=>"Загрузки",Section.Recovery=>"Привязки",Section.Journal=>"Журнал",
+        Section.Wizard=>"Мастер",Section.Library=>"Гид",Section.Downloads=>"Загрузки",Section.Recovery=>"Привязки",Section.Journal=>"Журнал",
         _=>Sections[page].Title
     }:Sections[page].Title;
     internal void Navigate(Section page,bool initial=false)
@@ -423,6 +424,7 @@ internal sealed partial class ShellWindow : Window
             TryRefreshVersions();
             if(pendingCatalog!=null)_=OpenPendingCatalog();
         }
+        if(page==Section.Wizard)ShowSetup();
         if(page==Section.Guide)SuggestOperator();
         if(page==Section.Library)BookOpened();
         if(page==Section.Releases)ReleasesOpened();
@@ -433,7 +435,7 @@ internal sealed partial class ShellWindow : Window
     {
         commands.Children.Clear();
         if(pageButtons.TryGetValue(current,out var control))commands.Put(control);
-        if(current is Section.Profiles or Section.Recovery)
+        if(current is Section.Profiles or Section.Recovery or Section.Wizard)
         {
             menu.IsEnabled=refresh.IsEnabled=ready&&!busy&&!filesOnly;
             if(!filesOnly)commands.Put(ActualWidth<970?refresh:menu);
@@ -462,9 +464,11 @@ internal sealed partial class ShellWindow : Window
         }
         else if(ctrl&&e.Key>=Key.D1&&e.Key<=Key.D9)
         {e.Handled=true;Navigate((Section)(e.Key-Key.D1));}
+        else if(ctrl&&e.Key==Key.D0){e.Handled=true;Navigate(Section.Wizard);}
         else if(ctrl&&e.Key==Key.G){e.Handled=true;Navigate(Section.Library);}
         else if(ctrl&&e.Key==Key.J){e.Handled=true;Navigate(Section.Journal);}
         else if(e.Key==Key.F5){e.Handled=true;if(current==Section.Library)BookOpened(true);else if(current==Section.Storage)_=LoadStorage();else if(current==Section.Releases)_=CheckReleases();else if(current==Section.Downloads)_=OpenCatalog(false);else _=RefreshExplicit();}
+        else if(e.Key==Key.Escape&&current==Section.Wizard&&setupStep>0){e.Handled=true;SetupBack();}
         else if(e.Key==Key.Escape&&Keyboard.FocusedElement is TextBox search)search.Clear();
     }
 }

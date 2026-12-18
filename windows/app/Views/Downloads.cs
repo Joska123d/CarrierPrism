@@ -9,6 +9,10 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    Firmware? originalsOnly;
+    HashSet<string> unverifiable=new(StringComparer.Ordinal);
+    bool NeedsZip(ProfileRow row)=>ArchiveOnly||HasIndex&&unverifiable.Contains(row.Name);
+    bool ArchiveOnly=>HasIndex&&originalsOnly?.Same(downloads.Model.Target)==true;
     readonly ComboBox iphone=Picker("Модель устройства"),ios=Picker("Версия и сборка iOS");
     readonly Grid picking=Cols(-1,13,-1,0,0,0),bins=Cols(-1,-1,-1,-1,-1),actionRow=Cols(-1,0,0,0,0);
     readonly StackPanel firmwareHead=Stack();
@@ -317,6 +321,11 @@ internal sealed partial class ShellWindow
             profiles.Sync(()=>profiles.Model.Apply(data.Rows));
             MarkerUpdate();
         }
+        if(ArchiveOnly)
+        {
+            Say("Подписи пока не подтверждены. Доступна сверка с Apple для отдельного ZIP.","Warning");
+            return;
+        }
         var counts=downloads.Model;
         Say($"{counts.Total} в каталоге   ·   Скачано {counts.Saved}   ·   В комплекте {counts.Included}   ·   Осталось {counts.Cloud}   ·   Ошибок {counts.Errors}",counts.Errors>0?"Warning":"Good");
     }
@@ -333,13 +342,29 @@ internal sealed partial class ShellWindow
             if(!HasIndex)downloads.Empty("Нужен полный каталог","В списке устройства часть пакетов скрыта из-за несовместимости.","Открыть каталог");
             return;
         }
+        var check=data.Sigcheck;
+        if((check is null or {State:"pending"})&&diff?.Target.Same(data.Target)==true)check=diff.Sigcheck;
+        originalsOnly=check?.State is "format" or "unconfirmed" or "invalid"?data.Target:null;
+        unverifiable=new(check?.Unverified??[],StringComparer.Ordinal);
         downloads.Accept(data);
-        if(data.Excluded.Length>0)
+        if(originalsOnly!=null)
+        {
+            unsupported.Text="Подпись пока не подтверждена. Можно сохранить оригинал Apple в ZIP без установки.";
+            unsupported.Hint(check?.Summary??"");
+        }
+        else if(unverifiable.Count>0)
+        {
+            unsupported.Text=unverifiable.Count==1
+                ?$"Профиль {unverifiable.First()} не прошёл проверку подписи. Его можно сохранить отдельно в ZIP."
+                :$"Профилей без подтверждённой подписи — {unverifiable.Count}. Их можно сверить и сохранить отдельно в ZIP.";
+            unsupported.Hint(string.Join(", ",unverifiable.Take(20)));
+        }
+        else if(data.Excluded.Length>0)
         {
             unsupported.Text=$"Пропущено пакетов с неподдерживаемыми файлами — {data.Excluded.Length}. Список в журнале.";
             unsupported.Hint(string.Join(", ",data.Excluded));ReportExceptions(data);
         }
-        unsupported.Show(data.Excluded.Length>0);
+        unsupported.Show(originalsOnly!=null||unverifiable.Count>0||data.Excluded.Length>0);
         issues.Clear();
         downloads.Sync(()=>downloads.Model.SetLine(slot,ActiveSim(downloads),connected?.Target?.Same(data.Target)==true?plan.GetValueOrDefault(slot):null));
         SetDownloadAccess();
@@ -392,18 +417,32 @@ internal sealed partial class ShellWindow
         getAll.IsEnabled=can&&model.Cloud+model.Errors>0;
         SetButton(getAll,compactTransfer?"Все":"Скачать все","cloud");
         getAll.Hint("Скачать все недостающие пакеты выбранной сборки");
+        if(ArchiveOnly)
+        {
+            SetButton(getAll,compactTransfer?"Весь ZIP":"Все в ZIP","cloud");
+            getAll.Hint("Сверить оригиналы с Apple и сохранить отдельным архивом");
+        }
+        else if(HasIndex&&unverifiable.Count>0)
+        {
+            SetButton(getAll,compactTransfer?"Доступные":"Скачать доступные","cloud");
+            getAll.IsEnabled=can&&model.Rows.Any(row=>row.CanFetch&&!NeedsZip(row));
+            getAll.Hint("Скачать в кеш только пакеты с подтверждёнными подписями");
+        }
         var one=n==0&&downloads.Selected is {CanFetch:true,Busy:false};
+        bool saveZip=ArchiveOnly||HasIndex&&(n>0?picked.All(NeedsZip):one&&NeedsZip(downloads.Selected!));
         bool queue=CanQueue(downloads);
         bool remove=queue&&one&&downloads.Selected!.Queued;
         getMarked.IsEnabled=(can||queue&&hidden==0)&&(n>0||one);
         var label=remove?(compactTransfer?"Убрать":"Убрать из очереди"):
             queue?(n>0?$"В очередь ({n})":"В очередь"):
             n>0?$"Скачать ({n})":one?"Скачать пакет":compactTransfer?"Скачать":"Скачать выбранные";
+        if(saveZip)label=n>0?$"В ZIP ({n})":"Сохранить ZIP";
         SetButton(getMarked,label,remove?"minus":queue?"queue":"download");
         getMarked.Hint(remove?"Убрать из очереди":one?(queue?"Добавить в очередь · ":"Скачать только ")+downloads.Selected!.Caption:
             n>0?$"Отмечено {n} · вне фильтра {hidden}":"Отметьте пакеты флажками");
         markSummary.Text=outlineVisible?"Сверяем файлы. Уже можно искать профили.":queue&&hidden>0?"Сбросьте фильтр, чтобы добавить отмеченные в очередь":!HasIndex?"Файлы сохраняются на компьютере":n>0?$"Выбрано {n}"+(hidden>0?$" · вне фильтра {hidden}":""):
             one?downloads.Selected!.Caption:pocket?queue?"Облако добавит в очередь":"Выберите пакеты":queue?"Добавьте ещё пакеты в очередь кнопкой в строке":"Скачайте один пакет или отметьте несколько строк";
+        if(saveZip)getMarked.Hint("Сохранить выбранные оригиналы Apple отдельно от проверенного кеша");
         markSummary.Hint(markSummary.Text);
     }
     void DownloadSelection()

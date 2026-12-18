@@ -72,7 +72,7 @@ internal sealed partial class ShellWindow
         head.Put(Divider().Pad(0,11,0,2));
         var content=Stack();
         inspectorBody.Child=content;
-        if(!entry.Available)
+        if(!entry.CanCompare)
         {
             var box=Card(Stack(Box("download","Accent","Tint",40,21).Center(),
                 Text("Настройки профиля",15,"Ink",true,true).Center().Pad(0,12,0,6)),15,"Subtle",12,null);
@@ -84,6 +84,8 @@ internal sealed partial class ShellWindow
         }
         else
         {
+            if(entry.Preview)
+                content.Put(Body("Параметры из проверенной прошивки Apple. Пакет ещё не сохранён.",12.9,"AccentInk").Pad(0,12,0,6));
             if(entry.Data.Features.Count==0)
                 content.Put(Body("В пакете не удалось прочитать параметры этой модели.").Pad(0,14,0,10));
             else
@@ -130,6 +132,46 @@ internal sealed partial class ShellWindow
         g.Put(Body(value,13.4,"Secondary"),1);
         return Card(g,14,back,11,null);
     }
+    async Task VerifyOriginal(CatalogPane pane,ProfileRow row)
+    {
+        if(writing||busy||closing||pane.Model.Target is not {} target||row.Bundled||pane.Model.Row(row.Key)!=row)return;
+        var known=row.Data;
+        sheet.Hide();
+        var result=await Run<OriginalComparison>("compare_original","Сверяем файлы с прошивкой Apple",new{target,key=row.Key});
+        if(closing||result==null||!target.Same(pane.Model.Target))return;
+        bool clean=result.Same&&result.Signed;
+        foreach(var view in ForFirmware(target))
+        {
+            if(view.Model.Row(row.Key) is not {} item)continue;
+            var data=item.Data;
+            if(!clean)data=data with{Original=false,State="error",Features=[]};
+            else if(data.State=="saved")data=data with{Original=true};
+            view.Sync(()=>view.Model.Apply([data]));
+        }
+        if(!clean)
+            foreach(var id in plan.Keys.ToArray())
+                if(plan[id]==known.Key)plan.Remove(id);
+        MarkerUpdate();SetDownloadAccess();
+        var summary=result.Same?$"Все файлы совпали с оригиналом Apple ({result.Count}).":
+            $"Различий в составе или содержимом файлов — {result.Changed}. Эту копию использовать нельзя.";
+        Say(summary,clean?"Good":"Warning");
+        if(sheet.Active)return;
+        var body=Stack(Text(row.Caption,16,"Ink",true,true));
+        body.Put(Fact("Сборка",TargetName(target,models)).Pad(0,10));
+        body.Put(BoxedInfo(summary,clean?"verified":"warning",clean?"Good":"Warning",
+                           clean?"GoodTint":"WarningTint").Pad(0,10));
+        body.Put(Body(result.Signed?"Подпись оригинала из прошивки проверена.":"Подпись оригинала пока не подтверждена.",
+                      13.5,result.Signed?"Secondary":"Warning").Pad(0,10));
+        if(result.Fingerprint.Length==64)
+        {
+            body.Put(Text("Отпечаток оригинала · SHA-256",12.5,"Muted",true).Pad(0,13));
+            body.Put(Body(result.Fingerprint[..32]+"\n"+result.Fingerprint[32..],13.5).Pad(0,4));
+        }
+        if(!clean||known.State=="error")
+            body.Put(Body("Файлы на компьютере оставлены без изменений. Для повторной проверки кеша скачайте пакет заново.").Pad(0,11));
+        sheet.ShowContent("Сверка с Apple",body,[Btn("Готово",sheet.Dismiss,style:"Primary")],clean?"verified":"warning");
+    }
+
     void ViewProfile(CatalogPane pane,ProfileRow row)
     {
         if(writing||row.State=="checking"||pane.Model.Row(row.Key)!=row)return;
@@ -142,6 +184,15 @@ internal sealed partial class ShellWindow
         if(row.Explanation!="")body.Put(BoxedInfo(row.Explanation,"star","Warning","WarningTint").Pad(0,13));
         if(pane.Model.Target is {} t)body.Put(Fact("Сборка",TargetName(t,models)).Pad(0,10));
         body.Put(Fact("Источник",row.Bundled?"Комплект CarrierPrism":"Каталог Apple"));
+        if(!row.Bundled&&row.State is "saved" or "error")
+        {
+            var match=body.Put(Cols(-1,0).Pad(0,8,0,9));
+            bool full=row.State=="saved"&&row.Data.Original;
+            match.Put(Body(full?"Подпись подтверждена. Состав и содержимое файлов совпали с прошивкой Apple.":
+                row.State=="saved"?"Подпись подтверждена. Можно заново сопоставить все файлы с оригиналом Apple.":
+                "Копия в кеше не прошла проверку.",13.4,full?"Good":"Secondary").Pad(0,0,14)).VerticalAlignment=VerticalAlignment.Center;
+            match.Put(Btn("Сверить с Apple",()=>_=VerifyOriginal(pane,row),"verified","Basic"),1).IsEnabled=!busy;
+        }
         if(row.Data.Compatibility!="")body.Put(Fact("Совместимость",row.Data.Compatibility));
         if(!row.Data.Eligible)body.Put(Body("Эта версия доступна для изучения. Добавление в план недоступно.",13.5,"Warning").Pad(0,12));
         var tablet=pane.Model.Target?.Tablet==true;
@@ -159,8 +210,10 @@ internal sealed partial class ShellWindow
         else BookInfo(guide,"book","Гид по профилям","Сравните этот пакет с другими и прочитайте пояснения к параметрам.");
         BookAction(guide,"Открыть в гиде",()=>BookForFile(pane,row),"book");
         body.Put(Card(guide,14,"Subtle",12,null).Pad(0,14,0,16));
-        if(row.Available && row.Data.Features.Count!=0)
+        if(row.CanCompare && row.Data.Features.Count!=0)
         {
+            if(row.Preview)
+                body.Put(BoxedInfo("Параметры прочитаны из проверенного пакета Apple для выбранной модели. Для установки скачайте пакет на компьютер.","cloud").Pad(0,0,0,14));
             BookFacts(body,GuideFile.From(row));
             body.Put(BoxedInfo(Caveat).Pad(0,16));
             body.Put(ServiceCheck(tablet).Pad(0,12));
@@ -168,15 +221,15 @@ internal sealed partial class ShellWindow
         else body.Put(BoxedInfo(row.Available?"Параметры этой версии не удалось прочитать.":
                            "Чтобы прочитать параметры, скачайте один пакет на компьютер. Это действие не изменит устройство.","cloud").Pad(0,16));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
-        if(row.Available)buttons.Add(Btn("Сравнить",()=>{sheet.Hide();Compare(pane,row);},"compare"));
-        if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":CanQueue(pane)?"В очередь":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));
+        if(row.CanCompare)buttons.Add(Btn("Сравнить",()=>{sheet.Hide();Compare(pane,row);},"compare"));
+        if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":CanQueue(pane)?"В очередь":pane==downloads&&ArchiveOnly?"В ZIP":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));
         else if(pane==profiles&&PlanPermitted(row))
             buttons.Add(Btn(ActionTitle(row),()=>{sheet.Hide();Place(row);},row.InPlan?"minus":"plus","Primary"));
         sheet.ShowContent("Сведения о профиле",body,buttons,"package",660);
     }
     sealed record CompareEntry(ProfileRow Row)
     {
-        public override string ToString()=>Row.Caption+(Row.Current?"  ·  SIM":Row.Bundled?"  ·  В комплекте":"");
+        public override string ToString()=>Row.Caption+(Row.Current?"  ·  SIM":Row.Bundled?"  ·  В комплекте":Row.Preview?"  ·  Из прошивки":"");
     }
     static ComboBox Picker(string hint)
     {
@@ -186,9 +239,9 @@ internal sealed partial class ShellWindow
     }
     void Compare(CatalogPane pane,ProfileRow row)
     {
-        if(!row.Available||writing||pane.Model.Row(row.Key)!=row)return;
+        if(!row.CanCompare||writing||pane.Model.Row(row.Key)!=row)return;
         var body=Stack();
-        var options=pane.Model.Rows.Where(r=>r.Available).OrderByDescending(r=>r.Current).ThenByDescending(r=>r.Favorite)
+        var options=pane.Model.Rows.Where(r=>r.CanCompare).OrderByDescending(r=>r.Current).ThenByDescending(r=>r.Favorite).ThenByDescending(r=>r.Available)
             .ThenBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenByDescending(r=>r.Sortable).Select(r=>new CompareEntry(r)).ToArray();
         if(options.Length<2)
         {
@@ -197,7 +250,7 @@ internal sealed partial class ShellWindow
             return;
         }
         var active=NativeCurrent(pane);
-        if(active!=null&&!active.Available)
+        if(active!=null&&!active.CanCompare)
         {
             var tip=body.Put(Cols(-1,0).Pad(0,0,0,11));
             tip.Put(Body($"{Slot(slot)} · {active.Caption} ещё не скачан. Для сравнения сохраните его на компьютере."));
@@ -208,6 +261,8 @@ internal sealed partial class ShellWindow
             };
             tip.Put(acquire,1).IsEnabled=!busy;
         }
+        if(options.Any(e=>e.Row.Preview))
+            body.Put(Body("«Из прошивки» — просмотр настроек Apple без сохранения пакета. Для установки потребуется его скачать.",13,"Muted").Pad(0,0,0,13));
         var selectors=body.Put(Cols(-1,17,-1));
         var left=selectors.Put(Picker("Первый профиль"));
         var right=selectors.Put(Picker("Второй профиль"),2);
