@@ -21,8 +21,8 @@ att=out/'Вложения'
 att.mkdir(parents=True,exist_ok=False)
 (out/'4PDA-post.txt').write_bytes((doc+'\n').replace('\n','\r\n').encode('utf-8-sig'))
 shutil.copyfile(bundle,att/bundle.name)
-for folder,key,name in [('wizard','01-start','01-Wizard'),('wizard','05-mts','02-MTS'),
-     ('actualdiscovery','iphone-signatures','03-Signatures'),('wizard','09-tablet','04-iPad')]:
+for folder,key,name in [('zipframe','zip-light-480','01-Settings'),('zipframe','zip-dark-480','02-Dark'),
+     ('zipframe','zip-empty-light','03-Empty'),('wizard','01-start','04-Wizard')]:
  folder=root/'tmp'/(tag+folder)
  assert 'PASS ' in (folder/'lab.log').read_text('utf-8') and (folder/'trace.log').stat().st_size==0
  img=folder/(key+'.png')

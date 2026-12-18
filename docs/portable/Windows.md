@@ -1,6 +1,6 @@
 # Windows 10 и 11 · запуск и подключение
 
-[Скачать для x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Portable-Windows-x64-r2.zip) · [На главную](../../README.md) · [Проверки](VERIFICATION.md) · [Совместимость iPad](iPad.md)
+[Скачать для x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip) · [На главную](../../README.md) · [Проверки](VERIFICATION.md) · [Совместимость iPad](iPad.md)
 
 ## Минимальные требования
 
@@ -79,17 +79,17 @@
 
 ## Проверка архива и запуск
 
-Сверьте SHA-256 архива с [контрольными суммами выпуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/SHA256SUMS-r2.txt). Если открыли PowerShell в папке со скачанным файлом, подойдёт команда
+Сверьте SHA-256 архива с [контрольными суммами выпуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/SHA256SUMS.txt). Если открыли PowerShell в папке со скачанным файлом, подойдёт команда
 
-    Get-FileHash -Algorithm SHA256 -LiteralPath '.\CarrierPrism-8.6.1-Portable-Windows-x64-r2.zip'
+    Get-FileHash -Algorithm SHA256 -LiteralPath '.\CarrierPrism-8.6.2-Portable-Windows-x64.zip'
 
 Это независимая сборка без подписи издателя Authenticode. Не отключайте защитные функции Windows. Компоненты .NET и Python входят в EXE, при запуске им требуется место во временной папке. Проверьте права на запись и не запускайте EXE из окна архиватора.
 
 ## Обновление без потери данных
 
-**Уже пользуетесь 8.6.1?** Достаточно [скачать README.txt](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/README.txt). В комплекте r2 обновилась только инструкция. Программа и все профили прежние.
+**Переход на 8.6.2** одинаков для CarrierPrism 8.6.1 (включая комплект r2), 8.6.0, 8.5.0 и CarrierSelector 8.4.2. Для исправления рамок понадобится новый EXE.
 
-1. Закройте CarrierPrism 8.6.0, 8.5.0 или CarrierSelector 8.4.2 и сохраните резервную копию всей рабочей папки вместе с **Data**.
+1. Закройте программу и сохраните резервную копию всей рабочей папки вместе с **Data**.
 2. Распакуйте новый архив отдельно. Перенесите из него только **CarrierPrism.exe** и **README.txt** в рабочую папку рядом с прежней **Data**.
 3. Запускайте **CarrierPrism.exe**. Если пользовались ярлыком, измените его. Переустанавливать профили на устройстве не нужно.
 

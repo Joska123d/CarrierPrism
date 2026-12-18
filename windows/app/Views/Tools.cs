@@ -355,7 +355,7 @@ internal sealed partial class ShellWindow
         var header=Cols(0,-1,0);
         header.Put(Brand(66).Pad(0,0,19));
         header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
-        header.Put(Pill("8.6.1","AccentInk","Tint").Pad(11),2);
+        header.Put(Pill("8.6.2","AccentInk","Tint").Pad(11),2);
         stack.Put(Card(header,24));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));

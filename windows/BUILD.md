@@ -1,6 +1,6 @@
-# Как собрать CarrierPrism 8.6.1 для Windows
+# Как собрать CarrierPrism 8.6.2 для Windows
 
-Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.6.1). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
+Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.6.2). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
 
 ## Сборка
 
@@ -50,7 +50,9 @@ $py = '.\tmp\kit315\python.exe'
 После штатной сборки укажите путь к одному из официальных для этого проекта ZIP. `qa/upgrade.py` сверит SHA-256 старого архива и EXE. Он использует отдельную папку, тестовые настройки и искусственные данные, проверяет переход на новую версию, запуск предыдущей и повторное обновление.
 
 ```powershell
-$zip = 'artifacts/package/CarrierPrism-8.6.1-Portable-Windows-x64.zip'
+$zip = 'artifacts/package/CarrierPrism-8.6.2-Portable-Windows-x64.zip'
+& $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.1-Portable-Windows-x64-r2.zip' $zip
+& $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.1-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.5.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierSelector-8.4.2-Portable-Windows-x64.zip' $zip
@@ -68,7 +70,10 @@ python -B qa/desktop.py windows10 actualdesktop
 python -B qa/desktop.py supported actualcompat
 python -B qa/desktop.py setup wizard
 python -B qa/desktop.py verification releaseproof
+python -B qa/desktop.py zipframe archiveedges
 ```
+
+Сценарий `archiveedges` проверяет нижнюю рамку «Проверить ZIP», соседнюю кнопку и окна проверки архива. На отдельном дереве WPF он отрисовывает настоящую карточку настроек в двух темах, на двух ширинах и при повторных сменах масштаба от 100 до 400%. Проверяются обрезка родительскими элементами и цвет пикселей по четырём сторонам кнопки. Масштаб Windows не меняется.
 
 Потребуется Python с pywin32. Тест использует изолированный рабочий стол. Для оформления Windows 11 замените 19045 на 22631 и выберите новые имена тестовых папок. Подмена номера действует только в Lab и проверяет выбор поведения программы. Драйверы и работу на самой Windows 10 нужно проверять отдельно. Для части дополнительных демонстрационных сценариев нужны тестовые данные в `tmp/virtual2` и включённые эффекты Windows. Для измерения анимации на обычном рабочем столе есть переменная `$env:CS_QA_VISIBLE='1'` и сценарий `motiongpu`. На скрытом рабочем столе Windows может пропускать кадры.
 

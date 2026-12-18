@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/portable/Cover.svg" width="100%" alt="CarrierPrism 8.6.1 для Windows 10 и 11 x64. Профили для iPhone и iPad" />
+  <img src="docs/portable/Cover.svg" width="100%" alt="CarrierPrism 8.6.2 для Windows 10 и 11 x64. Профили для iPhone и iPad" />
 </p>
 
-<h1 align="center">CarrierPrism 8.6.1</h1>
+<h1 align="center">CarrierPrism 8.6.2</h1>
 <p align="center"><b>Профили операторов для iPhone и iPad Cellular</b><br>Без установки · Интерфейс на русском · 18 декабря 2026 года</p>
 <p align="center">
-  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Portable-Windows-x64-r2.zip"><b>Скачать для Windows x64 · ZIP · 100,0 МБ</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.6.1">Все файлы</a>
+  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip"><b>Скачать для Windows x64 · ZIP · 100,0 МБ</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.6.2">Все файлы</a>
   &nbsp; · &nbsp; <a href="windows/dev/readme82.txt">Инструкция</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">История версий</a>
   &nbsp; · &nbsp; <a href="https://4pda.to/forum/index.php?showtopic=1131653">4PDA</a>
@@ -18,9 +18,25 @@ CarrierPrism помогает выбрать настройки оператор
 
 [![Мастер в CarrierPrism. Выбор линии и задачи на демонстрационном iPhone с двумя SIM](docs/portable/15-Wizard.png)](docs/portable/15-Wizard.png)
 
-## Что нового в 8.6.1
+## Что исправлено в 8.6.2
 
-**Уже пользуетесь 8.6.1?** Достаточно [скачать README.txt](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/README.txt). В комплекте r2 обновилась только инструкция. Программа и все профили прежние.
+При масштабе Windows **125 %** у кнопки **«Проверить ZIP»** внизу настроек могла пропасть нижняя граница. Теперь карточки учитывают масштаб текущего экрана при расчёте отступов. Рамка видна целиком, в том числе при наведении и нажатии.
+
+**Обновление с 8.6.1 и 8.6.1 r2** занимает два шага. Закройте программу и сделайте копию рабочей папки. Затем замените **CarrierPrism.exe** и **README.txt** файлами из нового архива. Оставьте папку **Data** на месте. Повторно устанавливать профили на устройство не нужно.
+
+<details>
+<summary><strong>Как выглядит исправление в обеих темах</strong></summary>
+
+| Светлая тема | Тёмная тема |
+|:---:|:---:|
+| [![Кнопка «Проверить ZIP» в светлой теме](docs/portable/24-Settings.png)](docs/portable/24-Settings.png) | [![Кнопка «Проверить ZIP» в тёмной теме](docs/portable/25-Settings-Dark.png)](docs/portable/25-Settings-Dark.png) |
+
+На снимках показано узкое окно с демонстрационными данными. Для проверки сохранённого архива откройте **Настройки → Портативная версия → Проверить ZIP**. Понадобится интернет.
+
+</details>
+
+<details>
+<summary><strong>Что изменилось в 8.6.1</strong></summary>
 
 В «Загрузках» и «Выпусках ОС» сразу видно название системы и её версию. В скобках указан точный номер сборки Apple.
 
@@ -31,12 +47,14 @@ CarrierPrism помогает выбрать настройки оператор
 
 **Когда нужен номер в скобках?** У iPhone 17 Pro есть два варианта одной бета-версии — iOS 27.3 beta 2 (24C5049d) и iOS 27.3 beta 2 (24C5049f). Откройте **Настройки → Основные → Об этом устройстве** и нажмите на версию системы. Выберите строку с тем же номером.
 
-В узком окне модель и версия занимают две строки. В «Хранилище» у пакетов iPad теперь указана iPadOS. В [отчёте о подписях](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Signature-Report.zip) можно искать по полному названию, номеру или словам «beta» и «бета».
+В узком окне модель и версия занимают две строки. В «Хранилище» у пакетов iPad теперь указана iPadOS. В [отчёте о подписях](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Signature-Report.zip) можно искать по полному названию, номеру или словам «beta» и «бета».
 
 [Как выглядит список](docs/portable/22-Versions.png) · [Загрузки в узком окне](docs/portable/23-Compact.png) · [История версий](CHANGELOG.md)
 
+</details>
+
 <details>
-<summary><strong>Что вошло из 8.6.0</strong></summary>
+<summary><strong>Что появилось в 8.6.0</strong></summary>
 
 - Мастер показывает отличия от текущего профиля и составляет отдельный план для каждой SIM. На iPad Wi-Fi + Cellular доступны задачи по мобильным данным, раздаче и 5G.
 - Исправлена проверка пакетов для iOS 27.4 beta 1 (24D5036h) и iPadOS 27.4 beta 1 (24D5036h), включая MTN_cy 74.5.1 для iPhone 16 Pro и 16 Pro Max.
@@ -82,11 +100,11 @@ CarrierPrism помогает выбрать настройки оператор
 > Сохраните резервные копии устройства и рабочей папки **Data**. При смене профиля возможна потеря связи. Наличие настройки в файле не гарантирует работу услуги у оператора. В этом выпуске запись и возврат на физических устройствах не проверялись.
 
 <a id="upgrade"></a>
-### Как перейти с 8.6.0, 8.5.0 или 8.4.2
+### Как обновить программу и сохранить данные
 
 Закройте программу и сделайте копию всей рабочей папки. Из нового архива скопируйте только **CarrierPrism.exe** и **README.txt** рядом со своей **Data**. Оставьте существующую Data на месте. Запускайте **CarrierPrism.exe**. В 8.4.2 прежнее имя файла было CarrierSelector.exe.
 
-У EXE нет подписи издателя Authenticode. Сверьте ZIP с [контрольными суммами SHA-256](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/SHA256SUMS-r2.txt). Отключать защиту Windows не требуется. При запуске встроенные компоненты извлекаются во временную папку пользователя.
+У EXE нет подписи издателя Authenticode. Сверьте ZIP с [контрольными суммами SHA-256](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/SHA256SUMS.txt). Отключать защиту Windows не требуется. При запуске встроенные компоненты извлекаются во временную папку пользователя.
 
 ## Минимальные требования
 
@@ -97,7 +115,7 @@ CarrierPrism помогает выбрать настройки оператор
 | **iOS 18.0 и новее** | iPhone 12, включая 12 mini, более новые серии и iPhone SE 3-го поколения |
 | **iPadOS 18.0 и новее** | Только **Wi-Fi + Cellular**. Первые модели в списке — iPad 7, mini 5, Air 3, Pro 11″ 1-го поколения, Pro 12,9″ 3-го поколения. Поддержка экспериментальная |
 
-Для каждой модели действует собственная минимальная версия ОС. Откройте **О программе → Совместимость** или [скачайте автономную справку по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Compatibility.html). На отдельном компьютере с Windows 10 выпуск пока не проверялся.
+Для каждой модели действует собственная минимальная версия ОС. Откройте **О программе → Совместимость** или [скачайте автономную справку по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Compatibility.html). На отдельном компьютере с Windows 10 выпуск пока не проверялся.
 
 ## Чем эта сборка отличается от оригинала
 
@@ -114,7 +132,7 @@ CarrierPrism помогает выбрать настройки оператор
 
 ### Как понять, какой профиль подойдёт
 
-Например, у **МТС** в MTS_ru 74.0 на iOS 27.3 указан приоритет Wi-Fi. Это отдельный параметр. Доступность услуги в сети и пункт выбора 5G проверяются отдельно. Посмотрите, [как мастер показывает варианты для МТС](docs/portable/16-MTS.png), или [скачайте автономное сравнение профилей iPhone](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Guide.html). Оба HTML-файла выпуска открываются в браузере без интернета.
+Например, у **МТС** в MTS_ru 74.0 на iOS 27.3 указан приоритет Wi-Fi. Это отдельный параметр. Доступность услуги в сети и пункт выбора 5G проверяются отдельно. Посмотрите, [как мастер показывает варианты для МТС](docs/portable/16-MTS.png), или [скачайте автономное сравнение профилей iPhone](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Guide.html). Оба HTML-файла выпуска открываются в браузере без интернета.
 
 [![Пример сравнения параметров двух профилей. Для удобства можно скрыть совпадающие строки](docs/portable/02-Compare.png)](docs/portable/02-Compare.png)
 
@@ -135,9 +153,11 @@ CarrierPrism помогает выбрать настройки оператор
 
 ## Как проверяли выпуск
 
-Проверены каталоги стабильных версий для 65 вариантов устройств и каталоги iOS 27.4 beta 1 и iPadOS 27.4 beta 1 для 57 вариантов. Для iPhone и iPad протестированы получение файлов у Apple, сверка с оригиналом, повторное чтение без сети и отказ при подмене файла внутри ZIP. Для будущих выпусков использовались моделируемые сценарии.
+На Windows 11 проверили рамки в обеих темах при десяти значениях масштаба от 100 до 400 %, расположение кнопок в 244 состояниях интерфейса и обновление с пяти предыдущих комплектов. Для iPhone 16e и iPad Air 4 загрузили пять профилей с серверов Apple и повторно открыли их без сети. На физические устройства профили в этих тестах не записывали.
 
-[Результаты и ограничения](docs/portable/VERIFICATION.md) · [Исследование подписей](docs/portable/Signatures.md) · [Интерактивный отчёт и CSV](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Signature-Report.zip) · [Сборка](windows/BUILD.md) · [Интерфейс C# и WPF](windows/app) · [Ядро](windows/engine) · [Тесты](windows/qa)
+[Исследование профилей Apple](docs/portable/Signatures.md) охватывает каталоги стабильных выпусков для 65 вариантов устройств и бета-версий для 57. Данные и ограничения приведены отдельно от проверок интерфейса 8.6.2.
+
+[Результаты и ограничения](docs/portable/VERIFICATION.md) · [Исследование подписей](docs/portable/Signatures.md) · [Интерактивный отчёт и CSV](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Signature-Report.zip) · [Сборка](windows/BUILD.md) · [Интерфейс C# и WPF](windows/app) · [Ядро](windows/engine) · [Тесты](windows/qa)
 
 ## Обратная связь и благодарности
 

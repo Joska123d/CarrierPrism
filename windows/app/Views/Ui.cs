@@ -97,6 +97,35 @@ public sealed class ActionButton:Button
         Motion.To(scale,ScaleTransform.ScaleYProperty,end,ms);
     }
 }
+// WPF can round a Border's total size and its child's slot in different
+// directions. A fractional inset can then clip the last device pixel of the
+// child. Align each inset before both passes, keeping the original DIP value
+// as the source for the next monitor.
+internal sealed class CardBorder : Border
+{
+    static CardBorder()
+    {
+        PaddingProperty.OverrideMetadata(typeof(CardBorder),
+            new FrameworkPropertyMetadata(new Thickness(0), FrameworkPropertyMetadataOptions.AffectsMeasure,
+                null, AlignPadding));
+    }
+
+    static object AlignPadding(DependencyObject owner, object value)
+    {
+        var p = (Thickness)value;
+        var dpi = VisualTreeHelper.GetDpi((CardBorder)owner);
+        static double Align(double inset, double scale) => Math.Round(inset * scale) / scale;
+        return new Thickness(Align(p.Left, dpi.DpiScaleX), Align(p.Top, dpi.DpiScaleY),
+                             Align(p.Right, dpi.DpiScaleX), Align(p.Bottom, dpi.DpiScaleY));
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        CoerceValue(PaddingProperty);
+    }
+}
+
 internal static class Ui
 {
     public static readonly GridLength Auto=GridLength.Auto;
@@ -159,7 +188,7 @@ internal static class Ui
     }
     public static Border Card(UIElement? child=null,double pad=0,string bg="Surface",double radius=15,string? stroke="Stroke")
     {
-        var c=new Border{Child=child,Padding=new Thickness(pad),CornerRadius=new CornerRadius(radius),BorderThickness=stroke==null?Zero:new Thickness(1)};
+        var c=new CardBorder{Child=child,Padding=new Thickness(pad),CornerRadius=new CornerRadius(radius),BorderThickness=stroke==null?Zero:new Thickness(1)};
         c.Paint(Border.BackgroundProperty,bg);if(stroke!=null)c.Paint(Border.BorderBrushProperty,stroke);return c;
     }
     public static Border Box(string icon,string ink="Accent",string back="Tint",double size=38,double glyph=20)

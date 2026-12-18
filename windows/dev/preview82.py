@@ -10,12 +10,12 @@ permitted={escape(entry['url']) for entry in book['sources'].values()}
 permitted.update("https://4pda.to/forum/index.php?showtopic=1055886&amp;view=findpost&amp;p="+p for p in ('146503987','146502270','146504131','146504089'))
 project='https://github.com/Joska123d/CarrierPrism'
 permitted.add('https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1')
-permitted.update(project+tail for tail in ('','/tree/v8.6.1/windows','/releases/tag/v8.6.1',
-    '/releases/download/v8.6.1/CarrierPrism-8.6.1-Portable-Windows-x64.zip',
-    '/releases/download/v8.6.1/CarrierPrism-8.6.1-Guide.html','/blob/v8.6.1/CHANGELOG.md',
-    '/blob/v8.6.1/docs/portable/Compatibility.md','/blob/v8.6.1/docs/portable/Signatures.md'))
+permitted.update(project+tail for tail in ('','/tree/v8.6.2/windows','/releases/tag/v8.6.2',
+    '/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip',
+    '/releases/download/v8.6.2/CarrierPrism-8.6.2-Guide.html','/blob/v8.6.2/CHANGELOG.md',
+    '/blob/v8.6.2/docs/portable/Compatibility.md','/blob/v8.6.2/docs/portable/Signatures.md'))
 post=(out/'4PDA-post.txt').read_text('utf-8-sig')
-zipname='CarrierPrism-8.6.1-Portable-Windows-x64.zip'
+zipname='CarrierPrism-8.6.2-Portable-Windows-x64.zip'
 folder='Вложения'
 attach=out/folder
 size=(attach/zipname).stat().st_size/1048576
@@ -67,10 +67,10 @@ def render(body):
     prose(body[pos:])
     return '\n'.join(parts)
 gallery=[]
-specs=[('01-Wizard.png','Мастер','Мастер · выбор SIM и цели на тестовых данных'),
-       ('02-MTS.png','МТС','Пример сравнения Vodafone_ro и MTS_ru на iPhone 18 Pro Max (США)'),
-       ('03-Signatures.png','Проверка','Анализ подписей Apple в iOS 27.4 beta 1 (24D5036h) для iPhone 16 Pro Max'),
-       ('04-iPad.png','iPad Cellular','Экспериментальный подбор для iPad Cellular на тестовых данных')]
+specs=[('01-Settings.png','Настройки','Рамка кнопки «Проверить ZIP» в светлой теме'),
+       ('02-Dark.png','Тёмная тема','Та же карточка в тёмной теме'),
+       ('03-Empty.png','Пустая папка','Сообщение, когда в папке нет архивов'),
+       ('04-Wizard.png','Мастер','Выбор SIM и цели на тестовых данных')]
 jump='<option value="">Перейти к разделу…</option>'
 for n,name in enumerate(re.findall(r'\[spoiler=([^\]]+)\]',post)):
     jump+=f'<option value="{n}">{escape(name)}</option>'
@@ -238,10 +238,10 @@ page=f"""<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
 <meta name="referrer" content="no-referrer">
-<title>CarrierPrism 8.6.1 — пост для 4PDA</title>
+<title>CarrierPrism 8.6.2 — пост для 4PDA</title>
 <style>{css}</style></head>
 <body>
-<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Пост для 4PDA<small>CarrierPrism 8.6.1 · 18.12.2026</small></div></div>
+<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Пост для 4PDA<small>CarrierPrism 8.6.2 · 18.12.2026</small></div></div>
 <button type="button" class="action" id="copy">{clip}Скопировать BBCode</button></header></div>
 <main class="wrap">
 <section class="card" aria-label="Сообщение для форума">
@@ -253,7 +253,7 @@ page=f"""<!doctype html>
 <aside class="card">
 <h2>Вложения к посту</h2>
 <p>Вставьте BBCode в редактор 4PDA и прикрепите четыре снимка из папки «Вложения».</p>
-<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.6.1</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
+<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.6.2</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
 <div class="grid">{''.join(gallery)}</div>
 <a class="folder" href="{quote(folder)}/">Открыть папку вложений ↗</a>
 <p class="foot">Перед отправкой соберите снимки под спойлером. Архив доступен по ссылке на выпуск. <a href="https://4pda.to/forum/index.php?showtopic=1073338" rel="noopener noreferrer" target="_blank">Справка 4PDA</a></p>
