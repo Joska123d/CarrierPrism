@@ -124,10 +124,12 @@ CarrierPrism помогает выбрать настройки оператор
 
 [Результаты и ограничения](docs/portable/VERIFICATION.md) · [Исследование подписей](docs/portable/Signatures.md) · [Интерактивный отчёт и CSV](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Signature-Report.zip) · [Сборка](windows/BUILD.md) · [Интерфейс C# и WPF](windows/app) · [Ядро](windows/engine) · [Тесты](windows/qa)
 
-## Обратная связь и авторы
+## Обратная связь и благодарности
 
 В [обсуждении на 4PDA](https://4pda.to/forum/index.php?showtopic=1131653) укажите сборку Windows, устройство, версию ОС, оператора и шаги для повторения. Скройте идентификаторы SIM и устройства. Публиковать рабочую папку Data и полные журналы не нужно.
 
-Спасибо [авторам CarrierSelector](https://github.com/carrierselector/CarrierSelector), [yvl86 и участникам темы 4PDA](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834) за исходный проект, таблицу и отчёты о работе сетей. Названия и знаки операторов принадлежат их владельцам.
+Автор [CarrierSelector](https://github.com/carrierselector/CarrierSelector) — **yvl86**. Его [подборка профилей на 4PDA](https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834) легла в основу гида CarrierPrism. Спасибо участникам форума за проверку связи и подробные отчёты.
+
+Названия и знаки операторов принадлежат их владельцам.
 
 [MIT](ORIGINAL-LICENSE) · [Сторонние компоненты](windows/engine/ORIGINAL-THIRD_PARTY_NOTICES.md) · [Источники логотипов](windows/app/Assets/Notices/Operators.txt) · [Документация оригинала](https://github.com/carrierselector/CarrierSelector/blob/v7.0.1/README.md)

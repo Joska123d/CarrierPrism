@@ -20,8 +20,25 @@ def check_forum_name(manual):
   if urlparse(source['url']).hostname=='4pda.to':
    assert '4PDA' in source['label'],source['label']
  print('PASS 4PDA labels and forum links')
+def check_original_credit(manual):
+ source=manual['sources']['f6415']
+ assert 'yvl86' in source['label'] and 'CarrierSelector' in source['label']
+ assert source['url']=='https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834'
+ # The original MIT copyright notice stays verbatim. Check the user-facing prose only.
+ guide=(root/'dev/readme82.txt').read_text('utf-8-sig')
+ assert source['url'] in guide and re.search(r'Автор [^\n]*CarrierSelector[^\n]*yvl86',guide)
+ texts=[guide]
+ readme=root.parent/'README.md'
+ if root.name=='windows' and readme.exists():
+  intro=readme.read_text('utf-8-sig')
+  assert source['url'] in intro and re.search(r'Автор [^\n]*CarrierSelector[^\n]*yvl86',intro)
+  texts.append(intro)
+ for text in texts:
+  assert not re.search(r'автор(?:ам|ов|ы)\s+\[?(?:проекта|CarrierSelector)',text,re.I)
+ print('PASS CarrierSelector credit and operator guide source')
 def main():
  manual=asset('ProfileGuide.json')
+ check_original_credit(manual)
  check_forum_name(manual)
  data=asset('GuideExamples.json')
  fields=data['fields'];entries=manual['entries'];notes=manual['notes'];ss=data['snapshots']

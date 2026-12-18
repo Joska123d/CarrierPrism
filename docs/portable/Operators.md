@@ -2,7 +2,7 @@
 
 **CarrierPrism 8.6.1** · 18 декабря 2026 г. · [Страница выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.6.1) · [Интерактивная таблица для iPhone](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Guide.html) · [Проверенные варианты iPad](iPad.md)
 
-Основа подборки — [сводка yvl86](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834), сообщения о фактической работе связи и сравнение параметров оригинальных пакетов Apple. Ссылки на отзывы приведены рядом с выводами. Для чтения вложений на форуме может потребоваться вход.
+Основа подборки — [сводка yvl86, автора CarrierSelector](https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834), сообщения о фактической работе связи и сравнение параметров оригинальных пакетов Apple. Ссылки на отзывы приведены рядом с выводами. Для чтения вложений на форуме может потребоваться вход.
 
 > <img src="notice.svg" alt="" width="18" height="18" align="absmiddle"> **Важно**
 >
@@ -68,7 +68,7 @@
 ### билайн · MobiCom_mn для звонков и SMS, MTN_cy для правки APN
 
 **VimpelCom_ru → MobiCom_mn · 13 различий из 30**
-В штатном пакете уже есть VoLTE, EVS и USSD через IMS. Если нужны Wi-Fi-звонки и SMS, проверьте доступность MobiCom_mn для своей модели. В [сводке по билайну](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834) есть результаты реальных звонков.
+В штатном пакете уже есть VoLTE, EVS и USSD через IMS. Если нужны Wi-Fi-звонки и SMS, проверьте доступность MobiCom_mn для своей модели. В [сводке по билайну](https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834) есть результаты реальных звонков.
 
 **Что изменится** · вместо internet.beeline.ru в MobiCom_mn записан internet. Явного разрешения на правку APN нет. Если это критично, сравните MTN_cy. С ним есть [удачный опыт](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146021629) и [отзыв о задержках SMS](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146090924). У Ncell_np задан web, есть EVS и USSD через IMS. У Vodafone_hu APN редактируется.
 
@@ -85,7 +85,7 @@
 
 **Другие варианты**
 - Ncell_np или MobiCom_mn — если нужны EVS и USSD через IMS. В первом APN web, во втором internet. Явного разрешения на правку нет.
-- Ufone_pk — при обрывах разговора на границе LTE. В [разборе модемных настроек](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834) отмечен SRVCC для части моделей. Переход на 3G или 2G должна поддержать сеть. EVS в файле не нашёл.
+- Ufone_pk — при обрывах разговора на границе LTE. В [разборе модемных настроек](https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834) отмечен SRVCC для части моделей. Переход на 3G или 2G должна поддержать сеть. EVS в файле не нашёл.
 - MTS_ua — если важны выбор сети и автоответчик. Есть [длительная проверка](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146435077) и [пример, когда автоответчик не появился](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146059153).
 - Vodafone_hu — если нужна правка APN. Описан случай с [ложной ошибкой доставки SMS](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146143341).
 
@@ -153,7 +153,7 @@
 ### МТС Беларусь · Telia_dk для проверки EVS и 5G
 
 **MTS_by → Telia_dk · 18 различий из 30**
-В MTS_by уже включён VoLTE по умолчанию. В Telia_dk 73.0 и 74.0 дополнительно видны EVS, выбор 5G и SMS через IMS в LTE. В [сводке по МТС Беларусь](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834) EVS проверяли внутри сети. При звонке на другую сеть кодек может измениться.
+В MTS_by уже включён VoLTE по умолчанию. В Telia_dk 73.0 и 74.0 дополнительно видны EVS, выбор 5G и SMS через IMS в LTE. В [сводке по МТС Беларусь](https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834) EVS проверяли внутри сети. При звонке на другую сеть кодек может измениться.
 
 **Что учесть** · ограничение на версию 68.0 из раздела про конференции МТС России сюда не переносится. Сверьте APN mts. В Telia_dk указан www.internet.mtelia.dk. Проверьте раздачу и объединение вызовов. Альтернативы для сравнения — Vodafone_hu и Vodafone_tr.
 
@@ -162,7 +162,7 @@
 ### life:) · штатный профиль для звонков, MTN_cy для проверки меню 5G
 
 **life_by → MTS_ua · 8 различий из 30**
-Если цель — 5G, первым сравнил бы MTS_ua из [подборки для life:)](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145976834). В 73.0 и 74.0 явного разрешения выбора 5G не нашёл. Если хотите именно проверить меню 5G, у MTN_cy этот параметр включён.
+Если цель — 5G, первым сравнил бы MTS_ua из [подборки для life:)](https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834). В 73.0 и 74.0 явного разрешения выбора 5G не нашёл. Если хотите именно проверить меню 5G, у MTN_cy этот параметр включён.
 
 **Что учесть** · в обоих вариантах APN internet вместо internet.life.com.by. После смены проверьте данные и раздачу. На другой модели результат может отличаться. Есть [пример с iPhone 13 и Vodafone_tr](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146022418), где вызов уходил в 3G.
 
