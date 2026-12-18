@@ -16,6 +16,7 @@ internal sealed partial class ShellWindow
     readonly ComboBox iphone=Picker("Модель устройства"),ios=Picker("Версия и сборка iOS");
     readonly Grid picking=Cols(-1,13,-1,0,0,0),bins=Cols(-1,-1,-1,-1,-1),actionRow=Cols(-1,0,0,0,0);
     readonly StackPanel firmwareHead=Stack();
+    readonly Grid phoneField=Rows(0,0),releaseField=Rows(0,0);
     readonly TextBlock phoneLabel=Text("Модель устройства",12.5,"Muted",true),versionLabel=Text("Версия и сборка iOS",12.5,"Muted",true);
     readonly TextBlock iphonePlaceholder=Text("iPhone или iPad",13.5,"Muted");
     readonly TextBlock iosPlaceholder=Text("Список сборок",13.5,"Muted");
@@ -34,7 +35,7 @@ internal sealed partial class ShellWindow
     Firmware? SelectedTarget=>iphone.SelectedItem is PhoneModel p && ios.SelectedItem is IosChoice version
         ?new Firmware(p.Product,p.Hardware,version.Version,version.Build):null;
     static bool Fits(PhoneModel p,Firmware t)=>p.Product==t.Product&&StringComparer.OrdinalIgnoreCase.Equals(p.Hardware,t.Hardware);
-    static string TargetName(Firmware t,PhoneModel[] phones)=>ModelName(t.Product,phones)+" · "+t.SystemName+" "+t.FirmwareLabel;
+    string TargetName(Firmware t,PhoneModel[] phones)=>ModelName(t.Product,phones)+" · "+SystemTitle(t);
     bool outlineVisible;
     bool HasIndex=>!outlineVisible&&SelectedTarget?.Same(downloads.Model.Target)==true&&downloads.Model.Total>0;
 
@@ -46,14 +47,16 @@ internal sealed partial class ShellWindow
         root.Put(firmwareCard.Pad(0,0,0,14));
         firmwareCard.Child=firmwareHead;
         firmwareHead.Put(picking);
-        var phones=picking.Put(Rows(0,0));
+        picking.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        picking.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        var phones=picking.Put(phoneField);
         phones.Put(phoneHeading.Pad(1,0,2,6));
         phoneHeading.Put(phoneLabel);
         phoneHeading.Put(modelNumbers,1);
         phoneHeading.SizeChanged+=(_,_)=>ShowModelNumbers();
         phones.Put(iphone,0,1);phones.Put(iphonePlaceholder.Pad(11,0,33),0,1);
         iphonePlaceholder.IsHitTestVisible=false;
-        var builds=picking.Put(Rows(0,0),2);
+        var builds=picking.Put(releaseField,2);
         builds.Put(versionHeading.Pad(1,0,2,6));
         versionHeading.Put(versionLabel);
         versionHeading.Put(versionCount,1);
@@ -128,7 +131,18 @@ internal sealed partial class ShellWindow
         firmwareCard.Padding=new Thickness(w<760?11:17,low?10:15,w<760?11:17,low?8:12);
         firmwareCard.Margin=new Thickness(0,0,0,low?9:14);
         actionRow.Margin=new Thickness(0,low?7:13,0,1);
-        iphone.FontSize=ios.FontSize=w<515?12.5:14;
+        // Preserve the build number even when the window is only 480 DIP
+        // wide. Stack inputs before the system name would crowd the model.
+        bool stacked=w<682;
+        Grid.SetColumnSpan(phoneField,stacked?6:1);
+        Grid.SetColumn(releaseField,stacked?0:2);
+        Grid.SetColumnSpan(releaseField,stacked?3:1);
+        Grid.SetRow(releaseField,stacked?1:0);
+        foreach(var button in new[]{loadVersions,verifyDisk,openFirmware})
+            Grid.SetRow(button,stacked?1:0);
+        picking.ColumnDefinitions[2].MinWidth=stacked?0:258;
+        phoneField.Margin=new Thickness(0,0,0,stacked?8:0);
+        iphone.FontSize=ios.FontSize=w<515?13:14;
         RefreshModelCaptions();
         if(w<586)
         {

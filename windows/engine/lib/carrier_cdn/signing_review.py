@@ -62,7 +62,9 @@ def _previous(current,location):
 def _comparison(current,previous,local):
     if not previous:
         return 'Для сопоставления нужна проверка более ранней версии этой модели.'
-    ref=('Сохранённый отчёт' if local else 'Контрольный образец')+' '+previous['version']+' ('+previous['build']+')'
+    from .os_labels import os_title
+    ref=('Сохранённый отчёт' if local else 'Контрольный образец')+' '+os_title(
+        current.get('product',''),previous['build'],previous['version'])
     lines=[]
     if current['fields']!=previous.get('fields'):
         lines.append('Изменился набор полей подписи.')

@@ -430,24 +430,27 @@ class DynamicProvider:
                   if str(row.get("channel")) == "stable"
                   and str(row.get("build")) != current_build
                   and (not target or vt(row.get("version")) < target)]
+        from .os_labels import os_title
         if not stable:
-            raise DynamicError(f"Предыдущий стабильный релиз не найден для {device} {current_version} ({current_build}); история AppleDB не содержит более старого stable")
+            title=os_title(device,current_build,current_version)
+            raise DynamicError(f"В истории AppleDB для {device} нет стабильного выпуска до {title}.")
         # Discovery.records is newest-first; this is the immediately preceding
         # stable release for this exact device.
         previous = stable[0]
         build = str(previous["build"]); ios = str(previous["version"])
+        title=os_title(device,build,ios)
         if progress:
-            progress(f"Проверка предыдущего стабильного релиза {ios} ({build})")
+            progress(f"Проверка предыдущего стабильного выпуска {title}")
         data = self.ensure_index(device, build, ios, hardware)
         if data is None:
-            raise DynamicError(f"Индекс предыдущего stable {ios} ({build}) отсутствует; пакет отката {identifier} {version} не найден")
+            raise DynamicError(f"Не найден каталог {title}. Пакет для возврата {identifier} {version} недоступен.")
         rows = index_module.profile_rows(data, overview)
         matches = [row for row in rows
                    if str(row.get("identifier")) == identifier
                    and str(row.get("version")) == version
                    and int(row.get("compatibility_score", 0)) >= 400]
         if not matches:
-            raise DynamicError(f"Пакет {identifier} {version} отсутствует в предыдущем stable {ios} ({build}) для {device}; обновление этой SIM не начато")
+            raise DynamicError(f"В каталоге {title} для {device} нет пакета {identifier} {version}. Обновление этой SIM не начато.")
         paths = []
         errors = []
         for row in matches:
@@ -456,10 +459,10 @@ class DynamicProvider:
             except Exception as exc:
                 errors.append(f"{type(exc).__name__}: {str(exc)[:160]}")
         if errors:
-            raise DynamicError(f"Проверка пакета {identifier} {version} в stable {ios} ({build}) неполна: " + "; ".join(errors))
+            raise DynamicError(f"Не удалось полностью проверить пакет {identifier} {version} для {title}. " + "; ".join(errors))
         digests = {bundle_digest(path): path for path in paths}
         if len(digests) != 1:
-            raise DynamicError(f"Несколько разных копий {identifier} {version} в stable {ios} ({build}): " + ", ".join(sorted(digests))[:300])
+            raise DynamicError(f"В каталоге {title} есть разные копии {identifier} {version}. " + ", ".join(sorted(digests))[:300])
         return next(iter(digests.values()))
 
     def materialize_virtual(self, relative: str) -> Path:

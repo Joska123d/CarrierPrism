@@ -2,7 +2,7 @@
 import argparse,hashlib,zipfile,sys,json,shutil,os
 from pathlib import Path,PurePosixPath
 ROOT=Path(__file__).resolve().parents[1]
-NAME='CarrierPrism-8.6.0-Portable-Windows-x64.zip'
+NAME='CarrierPrism-8.6.1-Portable-Windows-x64.zip'
 STAMP=(2026,12,18,0,0,0)
 BINARY='CarrierPrism.exe'
 ORIGIN='7fbae4b4428484866701b15244394f0056943c43825158255731bafe60efb880'

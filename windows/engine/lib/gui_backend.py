@@ -362,8 +362,8 @@ class Engine:
                 return self.device_view(overview, self.core.scrub(exc))
 
     def _refresh_catalog(self, overview):
-        os_name = 'iPadOS' if str(overview['product']).startswith('iPad') else 'iOS'
-        self.emit(f"Получение каталога для {os_name} {overview['version']} ({overview['build']})…\n")
+        from carrier_cdn.os_labels import os_title
+        self.emit(f"Получение каталога для {os_title(overview['product'],overview['build'],overview['version'])}…\n")
         profiles = self._profiles(overview)
         self.rows = self.core.offered_profiles(profiles)
         if str(overview['product']).startswith('iPad'):
@@ -1366,7 +1366,9 @@ class Engine:
             root=cdn_cache_root()
             path=cache_set_path(root,product,hardware,build,self.device_models())
             if not path.is_dir():return OperationOutcome('unchanged','Комплект уже отсутствует в кеше.')
-            if not self.ask('DELETE_CACHE',f'Модель: {product} · {hardware}\nСборка iOS: {build}\nУдаляются только скачанные полные пакеты этого комплекта. Индекс сохраняется.'):
+            from carrier_cdn.os_labels import os_title
+            title=os_title(product,build,target.get('version',''))
+            if not self.ask('DELETE_CACHE',f'Модель: {product} · {hardware}\n{title}\nУдаляются только скачанные полные пакеты этого комплекта. Индекс сохраняется.'):
                 return OperationOutcome('cancelled','Удаление отменено. Кеш не изменён.')
             path=cache_set_path(root,product,hardware,build,self.device_models())
             if not path.is_dir():return OperationOutcome('unchanged','Комплект уже отсутствует в кеше.')
@@ -1379,7 +1381,7 @@ class Engine:
                 c.bundle_settings.cache_clear()
                 integration.reset_provider()
                 self.snapshot=None;self.rows=[];self.dynamic_rows=[]
-            return OperationOutcome('verified',f'Комплект {product} · {hardware} · {build} удалён из кеша.')
+            return OperationOutcome('verified',f'Комплект {product} · {hardware} · {title} удалён из кеша.')
 
     def clear_cache_after_prompt(self):
         """Keep the original zero-argument command for embedded front ends."""

@@ -255,7 +255,8 @@ def download(engine,t,args,req):
                         signature_streak = signature_streak+1 if isinstance(exc, SignatureError) else 0
                         why=export_text(core.explain_error(exc))[:500]
                         if signature_streak:
-                            why=f"{t['product']} · {t['build']} · {why}"
+                            from carrier_cdn.os_labels import os_title
+                            why=f"{t['product']} · {os_title(t['product'],t['build'],t['version'])} · {why}"
                         if signature_streak>=3 and i+1<total:
                             unsupported=True
                             why=f'Три ошибки подписи подряд. Осталось без проверки {total-i-1} пакетов. '+why

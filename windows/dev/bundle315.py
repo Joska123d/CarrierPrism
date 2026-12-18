@@ -86,6 +86,7 @@ def pack(data):
     archive=runtime/'Adapter.zip'
     with zipfile.ZipFile(archive,'w') as z:
         put(z,'Modules.pyz',modules.read_bytes(),True)
+        put(z,'Builds.json',(top/'app/Assets/Builds.json').read_bytes())
         for key,p in sorted(items.items()):
             val=p.read_bytes()
             compile(val,key,'exec')

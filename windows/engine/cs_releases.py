@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
 from carrier_cdn import apple_feed, integration
+from carrier_cdn.os_labels import os_title, remember
 from carrier_cdn.discovery import Discovery, _version_tuple
 from carrier_cdn.download_retry import check_read, firmware_download, ReadStopped
 from carrier_cdn.errors import DynamicError
@@ -136,7 +137,9 @@ def version_lists(models,index,apple,*,stale_apple=False):
                 except (ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
         if stale_apple and official and _reissued(official,records):official=None
         rows=_merged(records,official)
-        if rows:lists[m]=rows
+        if rows:
+            lists[m]=rows
+            remember(m,rows)
     try:_include_local_catalogs(lists,models)
     except (OSError,ValueError):pass
     return lists
@@ -214,6 +217,7 @@ def bulletin(engine,args,req):
         if stale_apple and official and _reissued(official,directory):
             official=None
         choices=_merged(directory,official)
+        remember(model,choices)
         tables=version_lists(models,db,apple,stale_apple=stale_apple) if args.get('allModels') is True else None
         require(choices or tables,"Не удалось получить список выпусков. Проверьте доступ к itunes.apple.com и raw.githubusercontent.com.")
         # Refresh keys are not inferred from a cached date after a failed request.
@@ -299,7 +303,7 @@ def changes(engine,args,req):
                 "Нельзя сравнить разные модели или платы.")
     p=integration.provider()
     with firmware_download(req.stopped,req.log),observe_ranges(req.received):
-        req.meter("catalog",0,0,"Проверяем пакеты "+("iPadOS " if new["product"].startswith("iPad") else "iOS ")+new["version"],force=True)
+        req.meter("catalog",0,0,"Проверяем пакеты "+os_title(new["product"],new["build"],new["version"]),force=True)
         latest=p.ensure_index(new["product"],new["build"],new["version"],new["hardware"])
         require(latest,"Нет проверенного каталога для этой сборки.")
         check_read()

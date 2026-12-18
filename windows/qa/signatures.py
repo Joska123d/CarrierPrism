@@ -22,6 +22,20 @@ import carrier_app as core
 
 
 class SignatureTests(unittest.TestCase):
+    def test_os_titles(self):
+        from carrier_cdn.os_labels import os_title,remember
+        self.assertEqual(os_title('iPhone18,1','24D5036h','27.4'),'iOS 27.4 beta 1 (24D5036h)')
+        self.assertEqual(os_title('iPad13,2','24D5036h'),'iPadOS 27.4 beta 1 (24D5036h)')
+        self.assertEqual(os_title('iPhone18,1','24C65'),'iOS 27.3 RC (24C65)')
+        self.assertEqual(os_title('iPad13,2','24C69'),'iPadOS 27.3 (24C69)')
+        self.assertEqual(os_title('iPad13,2','24D5036h','27.3'),'iPadOS 27.3 (24D5036h)')
+        for build in ('24C5049d','24C5049f'):
+            self.assertEqual(os_title('iPhone18,1',build),f'iOS 27.3 beta 2 ({build})')
+        remember('iPad99,9',[dict(version='29.2',build='26B5050a',channel='beta',label='29.2 beta 5 · OTA')])
+        remember('iPad99,9',[dict(version='29.2',build='26B5050a',channel='local',label='29.2')])
+        self.assertEqual(os_title('iPad99,9','26B5050a'),'iPadOS 29.2 beta 5 (26B5050a)')
+        self.assertEqual(os_title('iPhone99,1','26B5050a'),'iOS · версия неизвестна (26B5050a)')
+
     def test_published_vectors(self):
         """Actual public SHA-384 digests and CBSignature3 values from Apple CDN."""
         old, new = verify.APPLE_PRODUCTION_P384, verify.APPLE_24D_P384
@@ -152,7 +166,7 @@ class SignatureTests(unittest.TestCase):
              patch.object(packs, 'public_id', side_effect=lambda r:r['key']):
             report = packs.download(Mock(), target, dict(mode='all', keys=[]), request)
         self.assertEqual((report['status'],report['saved'],len(report['issues'])), ('failed',0,3))
-        self.assertIn('24D5036h', report['issues'][0]['reason'])
+        self.assertIn('iOS 27.4 beta 1 (24D5036h)', report['issues'][0]['reason'])
         self.assertIn('без проверки 7', report['issues'][-1]['reason'])
         self.assertEqual(provider.materialize.call_count, 3)
 

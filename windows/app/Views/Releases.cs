@@ -406,11 +406,11 @@ internal sealed partial class ShellWindow
             }
             if(Live()&&active!=null&&(visible||result.Newer)&&result.Fresh)
             {
-                string message=$"{p.Label} · {p.SystemName} {result.Latest?.Label} ({active.Build})";
+                string message=p.Label+" · "+SystemTitle(active);
                 if(diff!=null)message+=$" · {diff.Total} {Files(diff.Total)} Apple";
                 Record(message);
                 if(result.Newer&&!busy&&current!=Section.Releases)
-                    strip.Idle("Доступна "+p.SystemName+" "+result.Latest?.Label+"   ·   Откройте «Выпуски ОС»","Good");
+                    strip.Idle("Доступна "+SystemTitle(active)+"   ·   Откройте «Выпуски ОС»","Good");
             }
         }
         catch(Exception ex)
@@ -466,11 +466,14 @@ internal sealed partial class ShellWindow
         {
             var same=shown.Target?.Same(shown.Baseline)==true;
             var channel=iosOffer.Channel=="beta"?"Бета-версия":iosOffer.Channel=="rc"?"Кандидат в релиз":shown.Official?"Релиз Apple":"Релиз по данным AppleDB";
-            releaseHeading.Text=(newer?"Доступна ":"")+(shown.Target?.SystemName??"iOS")+" "+iosOffer.Label;
+            releaseHeading.Text=(newer?"Доступна ":"")+(shown.Target?.SystemName??"iOS")+" "+iosOffer.DisplayLabel;
+            var buildText=new System.Windows.Documents.Run(iosOffer.BuildSuffix){FontSize=16,FontWeight=System.Windows.FontWeights.Normal};
+            buildText.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"Secondary");
+            releaseHeading.Inlines.Add(buildText);
             var start=shown.Fresh?channel:"Сохранённые данные";
             var comparison=shown.Baseline==null?"":same?"   ·   Совпадает с текущей сборкой":
-                "   ·   Для сравнения — "+shown.Baseline.SystemName+" "+shown.Baseline.FirmwareLabel;
-            releaseCaption.Text=start+"   ·   Сборка "+iosOffer.Build+comparison;
+                "   ·   Для сравнения — "+SystemTitle(shown.Baseline);
+            releaseCaption.Text=start+comparison;
             var date=DateOnly.TryParseExact(iosOffer.Released,"yyyy-MM-dd",out var day)?day.ToString("d MMMM yyyy")+"   ·   ":"";
             var checkedText=DateTimeOffset.TryParse(shown.Checked,out var when)?
                 "Проверено "+when.ToLocalTime().ToString("dd.MM.yyyy в HH:mm"):"";
@@ -502,7 +505,7 @@ internal sealed partial class ShellWindow
         if(diff?.Sigcheck is not {Analysis:{} analysis} check||sheet.Active||closing)return;
         bool ok=check.Confirmed&&!check.Partial;
         var title=feed?.Latest is {} offer&&feed.Target?.Same(diff.Target)==true?
-            $"{ModelName(diff.Target.Product,models)} · {diff.Target.SystemName} {offer.Label} ({offer.Build})":TargetName(diff.Target,models);
+            ModelName(diff.Target.Product,models)+" · "+offer.Describe(diff.Target.SystemName):TargetName(diff.Target,models);
         var content=Stack(Text(title,16,"Ink",true,true));
         content.Put(BoxedInfo(check.Summary,ok?"verified":"warning",ok?"Good":"Warning",
                                  ok?"GoodTint":"WarningTint").Pad(0,12));

@@ -102,6 +102,7 @@ public sealed class PickerCaption:IMultiValueConverter
     public object Convert(object[] values,Type targetType,object parameter,CultureInfo culture)
     {
         if(values[0]==DependencyProperty.UnsetValue||values[0]==null)return "";
+        if(values is [IosChoice release,_,string system])return release.Describe(system);
         if(values[0] is not PhoneModel m||values[1] is not double width)
             return values[0].ToString()??"";
         if(m.Tablet)

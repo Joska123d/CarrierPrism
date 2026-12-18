@@ -96,7 +96,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.6.0"
+APP_VERSION = "8.6.1"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -2493,7 +2493,8 @@ def line_status(line: dict[str, object]) -> str:
 
 def show_phone(overview: dict[str, object], catalog: dict[str, object]) -> tuple[dict[str, object] | None, list[dict[str, object]]]:
     family = matching_family(catalog, overview)
-    print(f"iPhone: {overview.get('product')} · iOS {overview.get('version')} ({overview.get('build')})")
+    from carrier_cdn.os_labels import os_title
+    print(f"{overview.get('product')} · {os_title(overview.get('product'), overview.get('build'), overview.get('version'))}")
     if not family:
         print("ВНИМАНИЕ: для этой модели нет точного встроенного варианта; выбранный профиль может не примениться.")
     lines = list(overview.get("lines", []))
@@ -3828,8 +3829,10 @@ def require_supported_ios(overview: dict[str, object]) -> None:
     caps = ios_capabilities(text, channel=channel,
                             build=str(overview.get("build", "")))
     if not caps["install"]:
+        from carrier_cdn.os_labels import os_title
+        title = os_title(overview.get("product", ""), overview.get("build", "?"), text)
         raise BuildError(
-            f"на этом iPhone iOS {text} ({overview.get('build', '?')}), а установка "
+            f"на устройстве {title}, а установка "
             f"разрешена только на iOS {IOS_WRITE_LABEL}. "
             "Доступны чтение и загрузка пакетов; телефон не изменён"
         )
@@ -4831,7 +4834,8 @@ def cache_management_interactive(catalog: dict[str, object]) -> int:
                         cached += 1
                 except Exception:
                     pass
-        print(f"\nМодель: {overview.get('product')} · iOS {overview.get('version')} ({overview.get('build')})")
+        from carrier_cdn.os_labels import os_title
+        print(f"\n{overview.get('product')} · {os_title(overview.get('product'), overview.get('build'), overview.get('version'))}")
         print(f"Пакетов в динамическом каталоге: {len(dynamic)} · в проверенном кеше: {cached}")
     else:
         print("\niPhone не подключён: доступна только локальная очистка кеша.")

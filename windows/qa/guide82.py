@@ -6,8 +6,23 @@ root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'engine/lib'))
 from profile_info import address_kind,conference_address,describe,flag,label_text
 def asset(name):return json.loads((root/'app/Assets'/name).read_bytes())
+def check_forum_name(manual):
+ # Keep the displayed name distinct from the lowercase hostname.
+ brand=re.compile(r'4[p\u041f][d\u0414][a\u0410](?!\.to\b)',re.I)
+ files=[p for d in ('app','dev') for p in (root/d).rglob('*')
+        if p.suffix.lower() in {'.cs','.xaml','.txt','.py','.json','.md','.html','.svg'}
+        and not {'bin','obj','__pycache__'}.intersection(p.parts)]
+ for path in files:
+  text=path.read_text('utf-8-sig')
+  for match in brand.finditer(text):
+   assert match.group()=='4PDA',f'Check forum name in {path.name}'
+ for source in manual['sources'].values():
+  if urlparse(source['url']).hostname=='4pda.to':
+   assert '4PDA' in source['label'],source['label']
+ print('PASS 4PDA labels and forum links')
 def main():
  manual=asset('ProfileGuide.json')
+ check_forum_name(manual)
  data=asset('GuideExamples.json')
  fields=data['fields'];entries=manual['entries'];notes=manual['notes'];ss=data['snapshots']
  assert len(fields)==len(set(fields))==30
@@ -19,6 +34,11 @@ def main():
  assert len(names)==709
  ss.extend(json.loads(f.read_bytes()) for f in sorted((root/'app/Assets/Guides').glob('*.json')))
  assert len(ss)==len({(s['target']['product'],s['target']['hardware'],s['target']['build']) for s in ss})==11
+ for sample in ss:
+  target=sample['target']
+  system='iPadOS' if target['product'].startswith('iPad') else 'iOS'
+  channel=' beta 1' if target['build']=='24D5036h' else ''
+  assert sample['title'].endswith(f"{system} {target['version']}{channel} ({target['build']})"),sample['title']
  assert sum(len(s['files']) for s in ss[4:])==4402
  phone=[r for s in ss if s['target']['product'].startswith('iPhone') for r in s['files']]
  tablet=[r for s in ss if s['target']['product'].startswith('iPad') for r in s['files']]

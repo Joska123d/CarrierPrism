@@ -1,4 +1,4 @@
-"""Black-box upgrade from the public 8.4.2 / 8.5.0 portable archives.
+"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 portable archives.
 No device access, downloaded code or real settings. Both ZIPs are supplied by the tester.
 """
 import argparse
@@ -10,6 +10,8 @@ from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    'cd9a814d6965b15e364687c1eda184e7a6d74ff5876b58371795f5f8df54412f':
+        ('8.6.0','CarrierPrism.exe','17c1ca86a08bfb45401bc4660be92f12544bdfc30c563eec3cdbdf4cd157f909'),
     'bc99722d6203ee8463da13c7175b1a0f05a9bb724c6201a8ea1d34e005e3eea5':
         ('8.4.2','CarrierSelector.exe','be7a28edcc6cdf69cad78dd3091f9b75dffe3af46794c40c058554ad4ac9cf69'),
     '77a3b1e38c4015cf07f6efcf7a538b4b7478e994316904a1355de60a43d33286':
@@ -22,7 +24,7 @@ def inventory(root):
 def upgrade(old, new):
     reference=KNOWN.get(sha(old))
     if not __debug__ or not reference:
-        raise ValueError('Expected a verified v8.4.2/v8.5.0 Windows ZIP and enabled assertions')
+        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0 Windows ZIP and enabled assertions')
     version,filename,digest=reference
     if not new.resolve(strict=True).is_relative_to(ROOT/'artifacts'):
         raise ValueError('Use this build from artifacts/package')
@@ -63,13 +65,13 @@ def upgrade(old, new):
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.6.0 -> {version} -> 8.6.0, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.6.1 -> {version} -> 8.6.1, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the two new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
     extra=new_settings | dict(betas=True, autoPackages=False)
     with Client(home,False,home/current.name) as app:
         assert app.command('settings',**extra)==extra
-    for exe,options in ((kept,config),(current,extra)):
+    for exe,options in ((kept,extra if version=='8.6.0' else config),(current,extra)):
         shutil.copyfile(exe,home/exe.name)
         with Client(home,False,home/exe.name) as app:
             assert app.command('hello')['settings']==options

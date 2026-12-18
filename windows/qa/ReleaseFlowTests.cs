@@ -153,7 +153,9 @@ internal sealed partial class ShellWindow
             releasePhone.SelectedItem=model;
             Lab.Require(ReleaseRunning&&!busy,"starts on selection "+id);
             await wait(()=>!ReleaseRunning&&checking==null,310000);
-            Lab.Log($"DISCOVERY {id} · {feed?.Latest?.Label} · {feed?.Latest?.Build} · {diff?.Total} · {diff?.Sigcheck?.State} · {releaseSaved.Text} · {releaseIssue}");
+            Lab.Require(feed?.Latest is {} offer&&releaseHeading.Text.Contains(offer.Describe(model.SystemName))&&
+                        !releaseCaption.Text.Contains(offer.Build),"release title includes the system, channel and exact build "+id);
+            Lab.Log($"DISCOVERY {id} · {feed?.Latest?.Describe(model.SystemName)} · {diff?.Total} · {diff?.Sigcheck?.State} · {releaseSaved.Text} · {releaseIssue}");
             string name=model.Product.StartsWith("iPad")?"ipad":"iphone";
             await shot(name+"-found",1);
             Lab.Require(feed is {Fresh:true}&&feed.Product==id&&diff?.Target.Same(feed.Target)==true&&diff.Total>0&&

@@ -190,6 +190,12 @@
   <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Height" Value="12"/><Setter Property="Width" Value="Auto"/></Trigger></Style.Triggers>
  </Style>
  <ui:PickerCaption x:Key="PickerCaption"/>
+ <DataTemplate x:Key="iOSChoice">
+  <TextBlock TextTrimming="CharacterEllipsis"><Run Text="iOS&#32;"/><Run Text="{Binding DisplayLabel, Mode=OneWay}"/><Run Foreground="{DynamicResource Secondary}" Text="{Binding BuildSuffix, Mode=OneWay}"/></TextBlock>
+ </DataTemplate>
+ <DataTemplate x:Key="iPadOSChoice">
+  <TextBlock TextTrimming="CharacterEllipsis"><Run Text="iPadOS&#32;"/><Run Text="{Binding DisplayLabel, Mode=OneWay}"/><Run Foreground="{DynamicResource Secondary}" Text="{Binding BuildSuffix, Mode=OneWay}"/></TextBlock>
+ </DataTemplate>
  <Style TargetType="ComboBoxItem">
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
   <Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="Padding" Value="12,6"/>
@@ -221,6 +227,7 @@
        <TextBlock.Text><MultiBinding Converter="{StaticResource PickerCaption}" Mode="OneWay">
         <Binding Path="SelectionBoxItem" RelativeSource="{RelativeSource TemplatedParent}"/>
         <Binding Path="ActualWidth" RelativeSource="{RelativeSource TemplatedParent}"/>
+        <Binding Path="Tag" RelativeSource="{RelativeSource TemplatedParent}"/>
        </MultiBinding></TextBlock.Text>
       </TextBlock>
      </DockPanel>

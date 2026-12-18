@@ -287,8 +287,9 @@ class Workspace:
                 require(isinstance(selection,dict),'Укажите сборку для удаления.')
                 identify={k:selection.get(k) for k in ('product','hardware','build')}
                 before=eng.cache_inventory()
-                require(any(all(r.get(k)==v for k,v in identify.items()) for r in before),'Комплект уже изменился.')
-                result=eng.delete_cache_set(identify)
+                row=next((r for r in before if all(r.get(k)==v for k,v in identify.items())),None)
+                require(row is not None,'Комплект уже изменился.')
+                result=eng.delete_cache_set({**identify,'version':row.get('ios','')})
             if result.status=='verified':self.forget()
             return dict(status=result.status,message=export_text(result.message))
         require(method in DEVICE and not self.files_only,'Управление устройством в этом сеансе отключено.')

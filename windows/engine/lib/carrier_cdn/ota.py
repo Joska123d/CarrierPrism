@@ -172,7 +172,8 @@ class OTAImage:
 def open_ota(url,device,hardware,build,version):
     from .ipsw import RemoteRange, checked_zip
     require(valid_ota_url(url),"Invalid OTA URL")
-    check_read("Проверяем обновление Apple для "+("iPadOS " if device in TABLETS else "iOS ")+version+"…")
+    from .os_labels import os_title
+    check_read("Проверяем обновление Apple для "+os_title(device,build,version)+"…")
     from .pinned_transport import image_session
     with image_session(),RemoteRange(url) as remote, checked_zip(remote) as archive:
         confirm_target(archive,device,hardware,build,version)

@@ -30,13 +30,31 @@ public sealed record Firmware(string Product, string Hardware, string Version, s
 {
     [JsonIgnore] public bool Tablet=>Product.StartsWith("iPad",StringComparison.Ordinal);
     [JsonIgnore] public string SystemName=>Tablet?"iPadOS":"iOS";
-    [JsonIgnore] public string FirmwareLabel => $"{Version} ({Build})";
     public bool Same(Firmware? other)=>other is not null && Product==other.Product && Version==other.Version
         && Build==other.Build && StringComparer.OrdinalIgnoreCase.Equals(Hardware,other.Hardware);
 }
 public sealed record IosChoice(string Label,string Version,string Build,string Channel="",string Released="")
 {
-    public override string ToString()=>$"{Label} ({Build})";
+    // Keep service data verbatim. The directory uses "beta" for its first
+    // beta and explicit numbers for subsequent seeds. Never infer a channel
+    // from a build suffix, ordering or a partial list of builds.
+    [JsonIgnore] public string DisplayLabel
+    {
+        get
+        {
+            string label=IsOta?Label[..^6].TrimEnd():Label;
+            if(string.IsNullOrWhiteSpace(label))label=Version;
+            if(Channel=="beta"&&label.Equals(Version+" beta",StringComparison.OrdinalIgnoreCase))
+                return Version+" beta 1";
+            if(label==Version&&Channel=="beta")return Version+" beta";
+            if(label==Version&&Channel=="rc")return Version+" RC";
+            return label;
+        }
+    }
+    bool IsOta=>Label?.EndsWith(" · OTA",StringComparison.Ordinal)==true;
+    [JsonIgnore] public string BuildSuffix=>(string.IsNullOrWhiteSpace(Build)?"":" ("+Build+")")+(IsOta?" · OTA":"");
+    public string Describe(string system)=>system+" "+this;
+    public override string ToString()=>DisplayLabel+BuildSuffix;
 }
 public sealed record ReleaseFeed(string Product,string Hardware,IosChoice? Latest,IosChoice[] Versions,bool Fresh,
     bool Newer,string Warning,string Checked,string Apple,string Archive,bool Official,Firmware? Baseline,

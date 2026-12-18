@@ -248,7 +248,7 @@ internal sealed partial class ShellWindow
             var details=g.Put(Stack(),1);
             details.VerticalAlignment=VerticalAlignment.Center;
             string name=ModelName(s.Product,models);
-            details.Put(Text(name+"   ·   "+(s.Total>0?"iOS "+s.Ios+"  ":"")+s.Build,16,"Ink",true,true));
+            details.Put(Text(name+"   ·   "+SystemTitle(s.Target),16,"Ink",true,true));
             string count=s.Matched is {} m?$"{m} из {s.Total}":s.Count+" "+Files(s.Count);
             details.Put(Text(count+"   ·   "+s.Note,13,s.Total==s.Matched&&s.Total>0?"Good":"Muted",false,true).Pad(0,5));
             if(s.Total>0)

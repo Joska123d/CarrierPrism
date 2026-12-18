@@ -251,12 +251,12 @@ internal sealed partial class ShellWindow
         deviceStatus.Text=ok?"Подключён":filesOnly?"Без USB":fallbackDevice;
         deviceStatus.Ink(ok?"Good":"Muted");
         deviceLamp.Paint(Border.BackgroundProperty,ok?"Good":"Scroll");
-        deviceOs.Text=ok?target!.SystemName+" "+target.Version:"Подключение по USB";
+        deviceOs.Text=ok?SystemTitle(target!,compact:true):"Подключение по USB";
         if(filesOnly)deviceOs.Text="Работа с файлами";
         phonePicture.Source=ok&&!target!.Tablet?PhoneImage(target!.Product):null;
         if(phonePlaceholder.Child is Vector deviceSymbol)deviceSymbol.Symbol=ConnectedTablet?"tablet":"device";
         phonePicture.Show(phonePicture.Source!=null);phonePlaceholder.Show(phonePicture.Source==null);
-        deviceBox.Hint(ok?deviceTitle.Text+" · "+deviceOs.Text+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
+        deviceBox.Hint(ok?deviceTitle.Text+" · "+SystemTitle(target!)+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
         RefreshWelcome();
     }
     void DeviceDetails()
@@ -266,7 +266,7 @@ internal sealed partial class ShellWindow
         if(connected?.Target is {} target)
         {
             b.Put(Fact("Модель",deviceTitle.Text));
-            b.Put(Fact("Система",target.SystemName+" "+target.FirmwareLabel));
+            b.Put(Fact("Система",SystemTitle(target)));
             b.Put(Fact("Идентификатор модели",target.Product));
             b.Put(Fact("Плата",target.Hardware));
             foreach(var (id,sim) in connected.Lines)

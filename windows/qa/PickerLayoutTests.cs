@@ -117,9 +117,22 @@ internal sealed partial class ShellWindow
             var label=Descendant<TextBlock>(iphone)!;
             var full=new TextBlock{Text=label.Text,FontFamily=label.FontFamily,FontSize=label.FontSize,FontWeight=label.FontWeight};
             full.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
-            Lab.Require(full.DesiredSize.Width<=label.ActualWidth+.5&&label.Text.EndsWith(m==global?"INT":"US"),
+            Lab.Require(full.DesiredSize.Width<=label.ActualWidth+.5&&label.Text.EndsWith(m.Region),
                         $"narrow field shows region {label.Text} · {full.DesiredSize.Width:F1}/{label.ActualWidth:F1}");
             await shot(m==global?"global-small":"us-small",1);
+        }
+        foreach(string id in new[]{"iPhone18,1","iPad13,2"})
+        {
+            var device=models.Single(m=>m.Product==id);
+            iphone.SelectedItem=device;
+            var beta=ios.Items.Cast<IosChoice>().Single(x=>x.Build=="24D5036h");
+            ios.SelectedItem=beta;await wait(100);
+            var label=Descendant<TextBlock>(ios)!;
+            var text=new TextBlock{Text=label.Text,FontFamily=label.FontFamily,FontSize=label.FontSize,FontWeight=label.FontWeight};
+            text.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+            Lab.Require(label.Text==device.SystemName+" 27.4 beta 1 (24D5036h)"&&text.DesiredSize.Width<=label.ActualWidth+.5,
+                $"full release name in a narrow field {label.Text} · {text.DesiredSize.Width:F1}/{label.ActualWidth:F1}");
+            await shot(device.Tablet?"ipad-beta-small":"iphone-beta-small",1);
         }
     }
 }

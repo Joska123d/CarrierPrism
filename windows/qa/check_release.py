@@ -1,5 +1,5 @@
 """Opt-in live test for a new Apple release. No USB, writes only in tmp/.
-Example: python -B qa/check_release.py --product iPhone17,2 --build 24D5036h --bundle MTN_cy
+Example for iOS 27.4 beta 1 (24D5036h): python -B qa/check_release.py --product iPhone17,2 --build 24D5036h --bundle MTN_cy
 """
 import argparse
 import re

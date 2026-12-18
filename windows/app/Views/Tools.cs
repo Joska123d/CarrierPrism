@@ -355,7 +355,7 @@ internal sealed partial class ShellWindow
         var header=Cols(0,-1,0);
         header.Put(Brand(66).Pad(0,0,19));
         header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
-        header.Put(Pill("8.6.0","AccentInk","Tint").Pad(11),2);
+        header.Put(Pill("8.6.1","AccentInk","Tint").Pad(11),2);
         stack.Put(Card(header,24));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));
@@ -365,7 +365,7 @@ internal sealed partial class ShellWindow
         info.Put(Body("C# 15  ·  .NET 11.0.1  ·  Python 3.15.3  ·  pymobiledevice3 11.77.0").Pad(0,8));
         var quick=new WrapPanel();
         quick.Put(Btn("Совместимость",Compatibility,"device","Primary").Pad(0,0,9,7));
-        quick.Put(Btn("Тема на 4ПДА",()=>OpenProject("https://4pda.to/forum/index.php?showtopic=1131653"),"external").Pad(0,0,9,7));
+        quick.Put(Btn("Тема на 4PDA",()=>OpenProject("https://4pda.to/forum/index.php?showtopic=1131653"),"external").Pad(0,0,9,7));
         quick.Put(Btn("История версий",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/CHANGELOG.md"),"external").Pad(0,0,9,7));
         info.Put(quick.Pad(0,15));
         info.Put(Divider(13));

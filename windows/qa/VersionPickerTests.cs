@@ -19,7 +19,7 @@ internal sealed partial class Demo
     Initialization Hello(object? args)
     {
         var init=Read<Initialization>("hello");
-        if(ProtocolLab&&!init.Models.Any(m=>m.Product=="iPad13,2"))
+        if((ProtocolLab||Environment.GetEnvironmentVariable("TEST_MODE")=="pickerlayout")&&!init.Models.Any(m=>m.Product=="iPad13,2"))
             return init with{Models=[..init.Models,new PhoneModel("iPad13,2","J308AP","iPad Air 4")]};
         if(Environment.GetEnvironmentVariable("TEST_MODE")!="versionpicker")return init;
         Lab.Require(JsonSerializer.SerializeToElement(args,JsonFormat.Options).GetProperty("includeVersions").GetBoolean(),
@@ -167,8 +167,37 @@ internal sealed partial class ShellWindow
                         SelectedTarget.Hardware==m.Hardware,"instant choice "+m.Label+" "+choices.Length);
             counts.Add(choices.Length);
         }
+        // Display labels may change. The firmware identity sent to the
+        // engine, the local folder, version number and build ID must not.
+        foreach(var m in models)
+        {
+            foreach(var row in releases[m.Product])
+            {
+                var firmware=new Firmware(m.Product,m.Hardware,row.Version,row.Build);
+                if(SystemTitle(firmware)!=row.Describe(m.SystemName)||!SystemTitle(firmware).Contains(" ("+row.Build+")")||
+                   row.DisplayLabel.EndsWith(" beta",StringComparison.OrdinalIgnoreCase))
+                    throw new Exception("Invalid release title for "+m.Product+" "+row.Build);
+            }
+        }
+        var pad=models.Single(m=>m.Product=="iPad13,2");
+        iphone.SelectedItem=pad;
+        var betaPad=releases[pad.Product].Single(v=>v.Build=="24D5036h");
+        ios.SelectedItem=betaPad;
+        Lab.Require(PickerText(betaPad)=="iPadOS 27.4 beta 1 (24D5036h)"&&
+                    SystemTitle(new(pad.Product,pad.Hardware,"—","24D5036h"))==PickerText(betaPad)&&
+                    SelectedTarget?.Version=="27.4"&&SelectedTarget.Build=="24D5036h"&&
+                    SystemTitle(new(pad.Product,pad.Hardware,"—","99A123"))=="iPadOS · версия неизвестна (99A123)",
+                    "iPad beta and cache without index, unknown build not guessed");
         var main=models.Single(m=>m.Product=="iPhone18,1");iphone.SelectedItem=main;
         var embedded=releases[main.Product];
+        string Title(string id)=>PickerText(embedded.Single(v=>v.Build==id));
+        Lab.Require(Title("24D5036h")=="iOS 27.4 beta 1 (24D5036h)"&&
+                    Title("24C5049f")=="iOS 27.3 beta 2 (24C5049f)"&&Title("24C5049d")=="iOS 27.3 beta 2 (24C5049d)"&&
+                    Title("24C65")=="iOS 27.3 RC (24C65)"&&Title("24C69")=="iOS 27.3 (24C69)"&&
+                    new IosChoice("28.2 beta · OTA","28.2","25B5123c","beta").Describe("iPadOS")=="iPadOS 28.2 beta 1 (25B5123c) · OTA"&&
+                    new IosChoice("28.2 beta 11","28.2","25B5200z","beta").DisplayLabel=="28.2 beta 11"&&
+                    new IosChoice("28.2","28.2","25B5200z","local").DisplayLabel=="28.2",
+                    "friendly beta, reissues, RC, stable, future OTA and unclassified local builds");
         int count=embedded.Length;
         int stable=embedded.Count(x=>x.Channel=="stable"),rc=embedded.Count(x=>x.Channel=="rc"),beta=embedded.Count(x=>x.Channel=="beta");
         Lab.Require(counts.Distinct().Count()>5&&count>=75&&stable>=22&&rc>=10&&beta>=43&&

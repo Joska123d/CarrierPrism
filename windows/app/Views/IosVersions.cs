@@ -38,15 +38,20 @@ internal sealed partial class ShellWindow
         foreach(var model in models)
         {
             if(!lists.TryGetValue(model.Product,out var rows)||rows.Length==0)continue;
+            // A partial local index has only the numeric version. Do not lose a
+            // known beta or RC name when this cache is the only source left.
             IEnumerable<IosChoice> choices=rows;
-            if(retain&&releases.TryGetValue(model.Product,out var saved))
+            if(releases.TryGetValue(model.Product,out var saved)&&rows.Any(x=>x.Channel=="local"))
+                choices=rows.Select(x=>x.Channel!="local"?x:
+                    saved.FirstOrDefault(s=>s.Channel!="local"&&s.Version==x.Version&&s.Build==x.Build)??x);
+            if(retain&&saved!=null)
             {
                 var ids=rows.Select(v=>(v.Version,v.Build)).ToHashSet();
                 if(saved.Any(v=>!ids.Contains((v.Version,v.Build))))
                 {
                     // A partial offline source can know just the installed build.
                     // Prefer described releases to a bare local build number.
-                    choices=rows.Where(v=>v.Channel!="local").Concat(saved).Concat(rows.Where(v=>v.Channel=="local"))
+                    choices=choices.Where(v=>v.Channel!="local").Concat(saved).Concat(rows.Where(v=>v.Channel=="local"))
                         .DistinctBy(v=>(v.Version,v.Build))
                         .OrderByDescending(v=>Version.TryParse(v.Version,out var parsed)?parsed:null)
                         .ThenByDescending(v=>v.Channel switch{"stable" or "public" or "release"=>3,"rc"=>2,"beta"=>1,_=>0})
@@ -57,12 +62,26 @@ internal sealed partial class ShellWindow
         }
     }
 
+    // A cached folder may have no index, but it always has a product/build
+    // identity. Never borrow the channel from another model or a nearby OS.
+    string SystemTitle(Firmware target,bool compact=false)
+    {
+        bool missing=string.IsNullOrWhiteSpace(target.Version)||target.Version=="—";
+        var choice=releases.GetValueOrDefault(target.Product)?.FirstOrDefault(row=>
+            row.Build==target.Build&&(missing||row.Version==target.Version));
+        var version=choice?.DisplayLabel??(missing?"· версия неизвестна":target.Version);
+        var suffix=choice?.BuildSuffix??(string.IsNullOrEmpty(target.Build)?"":" ("+target.Build+")");
+        return target.SystemName+" "+version+(compact?"":suffix);
+    }
+
+    string PickerText(IosChoice pick)=>pick.Describe((iphone.SelectedItem as PhoneModel)?.SystemName??"iOS");
+
     void RememberBuild()
     {
         if(iphone.SelectedItem is PhoneModel m&&ios.SelectedItem is IosChoice pick)
         {
             pickedBuilds[m.Product]=pick;
-            ios.Hint(pick+"\n"+versionHint);
+            ios.Hint(PickerText(pick)+"\n"+versionHint);
         }
     }
 
@@ -85,6 +104,12 @@ internal sealed partial class ShellWindow
         loadingPickers=true;
         try
         {
+            string system=(iphone.SelectedItem as PhoneModel)?.SystemName??"iOS";
+            if(!Equals(ios.Tag,system))
+            {
+                ios.Tag=system;
+                ios.ItemTemplate=(System.Windows.DataTemplate)FindResource(system+"Choice");
+            }
             if(ios.ItemsSource is not IosChoice[] shown||!shown.SequenceEqual(list))ios.ItemsSource=list;
             if(ios.SelectedItem as IosChoice!=selected)ios.SelectedItem=selected;
             RememberBuild();
@@ -98,7 +123,7 @@ internal sealed partial class ShellWindow
         versionCount.Text=n==0?"":$"{n} {units}";
         versionHint=list.Length==0?"":$"Релизы — {stable}\nКандидаты в релиз (RC) — {rc}\nБета-версии — {beta}"+
             (other>0?$"\nДругие сборки на устройстве или в кеше — {other}":"");
-        ios.Hint(selected==null?"Список сборок":selected+"\n"+versionHint);
+        ios.Hint(selected==null?"Список сборок":PickerText(selected)+"\n"+versionHint);
         versionCount.Hint(versionHint);versionLabel.Hint(versionHint);
         ShowVersionCount();
     }
@@ -131,6 +156,8 @@ internal sealed partial class ShellWindow
         // Always snapshot the selection at commit time, never at request time.
         var prior=SelectedTarget;
         LoadReleaseChoices(prior);
+        if(Connected)PaintConnection();
+        if(current==Section.Storage&&sets.Length!=0)RenderStorage();
         if(prior==null)ChangedFirmware();
         else SetVersionAccess();
     }
