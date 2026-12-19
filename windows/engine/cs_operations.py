@@ -23,6 +23,18 @@ def slots(args):
             and len(set(chosen))==len(chosen),'Укажите, какие SIM нужно изменить.')
     return chosen
 
+class USBReadError(core.BuildError):
+    """Keep the disconnected, busy and service states separate from pairing."""
+    def __init__(self,state):
+        help_text={
+            'multiple':'Оставьте одно подключённое устройство.',
+            'service':'Недоступна служба Apple Mobile Device. Установите Apple Devices или iTunes.',
+            'busy':'Подключение по USB занято. Освободите USB и подключите устройство снова.',
+            'empty':'Устройство не найдено. Подключите iPhone или iPad по USB.'}
+        self.code=state if state in help_text else 'busy'
+        super().__init__(help_text[self.code])
+
+
 class SettingsUnreadable(ValueError):
     """Report a safe recovery action without exposing parser errors or overwriting data."""
 
@@ -71,7 +83,7 @@ def save_options(args):
 def safe_log():
     text=saved_tail(core.log_path())
     result=[]
-    for line in text.splitlines()[-900:]:
+    for line in text.split('\n')[-900:]:
         try:item=json.loads(line)
         except (ValueError,RecursionError):item=None
         if not isinstance(item,dict):continue
@@ -143,9 +155,8 @@ class Workspace:
     def read(self,req):
         observation,self.observation=self.observation,None
         connection=self.usb()
-        require(connection['state']=='one',{'multiple':'Оставьте одно подключённое устройство.',
-                    'service':'Недоступна служба Apple Mobile Device. Установите Apple Devices или iTunes.'}.get(connection['state'],
-                    'Подключите разблокированный iPhone или iPad по USB.'))
+        if connection['state']!='one':
+            raise USBReadError(connection['state'])
         old_handle,old_identity=self.handle,self.plan_identity
         self.forget(keep_context=True)
         with firmware_download(req.stopped,req.log), observe_ranges(req.received):

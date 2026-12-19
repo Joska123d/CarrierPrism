@@ -20,6 +20,7 @@ internal sealed partial class Demo(string dir) : IAdapter
     internal string Root=>Path.Combine(Path.GetDirectoryName(dir)!,Environment.GetEnvironmentVariable("CS_FIXTURE")??"virtual2");
     internal T Read<T>(string name)=>JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(Root,name+".json")),JsonFormat.Options)!;
     internal bool found=true,locked,one;
+    internal ArchiveLine[]? sampleHistory=[];
     internal bool preview,latest,networkDown,partialIndex;
     internal int reads;
     internal int newsCalls;
@@ -76,7 +77,7 @@ internal sealed partial class Demo(string dir) : IAdapter
             "catalog" or "disk" when latest&&FinalRelease=>Read<CatalogData>("../livepubnews/latest-catalog"),
             "catalog" or "disk" when latest=>Read<CatalogData>("../firstnews315/latest-catalog"),
             "catalog" or "disk"=>Read<CatalogData>("disk"),
-            "journal"=>Array.Empty<ArchiveLine>(),
+            "journal"=>sampleHistory??throw new AdapterException("access","Архив не прочитан."),
             _=>throw new InvalidOperationException("Unexpected lab call "+method)
         };
         return (T)obj;
@@ -200,6 +201,7 @@ internal sealed partial class ShellWindow
         if(mode=="archiveedges"){await ArchiveLayoutTests(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="wizard"){await WizardTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         Navigate(Section.Profiles);await Pause();
+        if(mode=="support"){await SupportTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="reconnect"){await ReconnectTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="interruption"){await InterruptedDownload(fake,Pause,Shot,Theme,Resize);return;}
         Lab.Log("Ready "+strip.Message+" · "+deviceTitle.Text+" · "+SelectedTarget+" · "+string.Join(",",totals.Select(t=>t.Text))+" · DPI "+VisualTreeHelper.GetDpi(stage).DpiScaleX);

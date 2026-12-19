@@ -1,5 +1,5 @@
 from pathlib import Path
-import sys,os,base64,hashlib
+import sys,os,base64,hashlib,re
 from urllib.parse import unquote
 sys.path.insert(0,str(Path(os.getenv('CP_QA_BROWSER','../qa-browser')).resolve()))
 os.environ.setdefault('PLAYWRIGHT_BROWSERS_PATH',str(Path('../qa-chromium').resolve()))
@@ -21,7 +21,9 @@ with sync_playwright() as pw:
   page.goto(pagepath.as_uri(),wait_until='load')
   assert page.locator('#text').input_value()==post, 'Raw source differs from post'
   assert page.locator('details').count()==6
-  assert page.locator('#preview a').count()==9
+  # Match every public link and its order, including per-release changes.
+  expected_links=re.findall(r'\[url=(https://[^\]]+)\]',post)
+  assert expected_links and page.locator('#preview a').evaluate_all("links=>links.map(a=>a.getAttribute('href'))")==expected_links
   def fits():
    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), ('overflow',w)
   fits()

@@ -15,7 +15,7 @@ internal sealed partial class ShellWindow
     readonly TextBlock releasePlaceholder=Text("Выберите модель",13.5,"Muted");
     readonly SlideSwitch autoRelease=new(),previewRelease=new(),betaRelease=new(),packageRelease=new();
     readonly DispatcherTimer releaseClock=new();
-    readonly HashSet<Firmware> checkedReleases=[],autoAttempts=[],archivedReleases=[];
+    readonly HashSet<Firmware> checkedReleases=[],completedTransfers=[],archivedReleases=[];
     readonly TextBlock releaseTrust=Body("",13.5,"Secondary"),releaseSaved=Body("",13.5,"Good");
     bool autoTransfer,firstReleaseRequest=true;
     ActionButton updatePrism=null!,viewSignatures=null!;
@@ -342,7 +342,7 @@ internal sealed partial class ShellWindow
             {
                 catalogStep=true;
                 releaseStep.Text="Получаем каталог пакетов…";
-                bool auto=preferences.AutoCheck&&preferences.AutoPackages&&!autoAttempts.Contains(active)
+                bool auto=preferences.AutoCheck&&preferences.AutoPackages&&!completedTransfers.Contains(active)
                         &&(result.Newer||newlyListed||archivedReleases.Contains(active));
                 var change=await worker.Call<ReleaseDiff>("changes",new{target=active,baseline=basis,force=manual,
                     autoPackages=auto,favorites=auto?favorites.ToArray():Array.Empty<string>()},progress,cts.Token);
@@ -358,19 +358,21 @@ internal sealed partial class ShellWindow
                 }
                 if(change.LargeSet)releaseIssue="Для большой подборки выберите пакеты вручную в «Загрузках».";
                 if(auto&&change.Sigcheck?.Confirmed==true&&change.AutoKeys is {Length:>0 and <=12} keys&&
-                    preferences.AutoPackages&&preferences.AutoCheck&&!busy&&!sheet.Active&&!waitingForClose&&
-                    autoAttempts.Add(active))
+                    preferences.AutoPackages&&preferences.AutoCheck&&!busy&&!sheet.Active&&!waitingForClose)
                 {
+                    // A release may only have been discovered through an earlier
+                    // reference ZIP. Keep it eligible until the worker confirms
+                    // the whole selection. No immediate loop on failure: the next
+                    // release check re-evaluates the cache and the user's choices.
+                    newlyFound.Add((p.Product,active.Build));
+                    releaseSaved.Text="";
                     RenderReleases();
-                    newlyFound.Remove((p.Product,active.Build));
                     autoTransfer=downloading=true;
                     releaseStep.Text="Загружаем ваши профили на компьютер…";
                     var stored=await worker.Call<DownloadResult>("download",
                         new{target=active,mode="selection",keys},progress,cts.Token);
                     if(!Live())return;
-                    if(!stored.Target.Same(active)||stored.Total!=keys.Length||stored.Saved!=stored.Items.Length||
-                        stored.Items.Any(x=>!keys.Contains(x.Key)||x.State!="saved")||
-                        stored.Items.Select(x=>x.Key).Distinct().Count()!=stored.Items.Length)
+                    if(!MatchesDownload(active,keys,stored))
                         throw new InvalidOperationException("Результат не соответствует запрошенным профилям.");
                     if(!busy)
                     {
@@ -379,11 +381,23 @@ internal sealed partial class ShellWindow
                         foreach(var item in stored.Items)issues.Remove(item.Key);
                         MarkerUpdate();SetDownloadAccess();
                     }
-                    releaseSaved.Ink("Good");
+                    bool complete=stored.Status=="verified";
+                    releaseSaved.Ink(complete?"Good":"Warning");
                     releaseSaved.Text=stored.Saved>0?$"Автозагрузка · сохранено и проверено {stored.Saved} из {stored.Total}.":"";
-                    if(stored.Status!="verified")
-                        releaseIssue="Автозагрузка не завершена. В «Загрузках» можно повторить проверку отдельных пакетов.";
-                    if(releaseSaved.Text.Length>0)Record(releaseSaved.Text);
+                    if(complete)
+                    {
+                        completedTransfers.Add(active);
+                        newlyFound.Remove((p.Product,active.Build));
+                    }
+                    else
+                    {
+                        releaseIssue="Автозагрузка не завершена. При следующей проверке программа снова проверит недостающие пакеты.";
+                        Record(releaseIssue,"warn");
+                        if(stored.Issues.Length>0)
+                            RememberProblem(SupportReport.Transfer(stored,key=>ForFirmware(active)
+                                .Select(view=>view.Model.Row(key)?.Data).FirstOrDefault(data=>data!=null)),!manual);
+                    }
+                    if(releaseSaved.Text.Length>0)Record(releaseSaved.Text,complete?"good":"warn");
                 }
                 else if(auto&&change.Sigcheck?.State is "format" or "unconfirmed"&&
                         change.ArchiveKeys is {Length:>0 and <=12} archive&&preferences.AutoPackages&&
@@ -420,6 +434,9 @@ internal sealed partial class ShellWindow
                 if(!catalogStep&&feed!=null)feed=feed with{Fresh=false,Newer=false,Warning=""};
                 releaseIssue=(downloading?"Автозагрузка прервана. ":catalogStep?"Сборка найдена. Каталог пока недоступен. ":"")+ExplainError(ex);
                 if(visible||catalogStep)Record(releaseIssue,"warn");
+                if(manual||visible&&current==Section.Releases)
+                    RememberProblem(SupportReport.Failure(downloading?"download":catalogStep?"changes":"news",
+                        catalogStep?feed?.Target:new(p.Product,"","",""),ex),!manual);
                 nextRelease=DateTime.UtcNow.AddMinutes(15);
             }
         }

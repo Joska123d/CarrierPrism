@@ -2,7 +2,7 @@
 import sys,json,time,os,re,threading,traceback
 import carrier_app as core
 import device_reconnect as reconnect
-from cs_operations import Workspace,ticket,WRITES,DEVICE,SettingsUnreadable
+from cs_operations import Workspace,ticket,WRITES,DEVICE,SettingsUnreadable,USBReadError
 from privacy import export_text
 from gui_backend import gui_message
 from gui_polish import confirmation_summary
@@ -153,12 +153,14 @@ class Request:
             return dict(success=True,renew=self.observer.retire,
                         data=dict(status='unconfirmed',message=message))
         except ReadStopped:
-            if self.method=='read':self.ws.forget()
+            if self.method=='read':
+                self.ws.forget()
+                return dict(success=False,code='cancelled',message='Чтение устройства по USB отменено.')
             return dict(success=False,code='cancelled',message='Отменено. Ранее сохранённые пакеты остаются в кеше.')
         except BaseException as exc:
             self.flush()
             if self.method=='read':self.ws.forget()
-            code=type(exc).__name__
+            code=exc.code if isinstance(exc,USBReadError) else type(exc).__name__
             problem=source_problem(exc) if self.method in ('catalog','download','compare_original','originals','archive_check','archive_import','news','changes','versions') else ''
             if problem:msg=problem
             elif isinstance(exc,(FirmwareUnavailable,SettingsUnreadable)):msg=str(exc)

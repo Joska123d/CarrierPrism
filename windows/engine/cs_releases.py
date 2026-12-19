@@ -292,7 +292,23 @@ def _suggest(provider,existing,latest,favorites):
         truncated=True
     else:
         truncated=len(saved)>limit
-    return [public_id(row) for _,_,row in sorted(pick) if not exists(latest,row['cdn'])],truncated
+    # A directory is only a fast pre-filter. A failed transfer or a broken
+    # metadata file can leave an empty or damaged entry. Only skip packages
+    # that still pass the ordinary cache read, including the board and hashes.
+    # This never materializes a file and is bounded by the selection limit.
+    missing=[]
+    for _,_,row in sorted(pick):
+        check_read()
+        entry=row['cdn']
+        if exists(latest,entry):
+            try:
+                cache.get(device,build,entry['version'],entry['bundle'],row['identifier'],hardware=board)
+            except (ValueError,OSError,KeyError,TypeError):
+                pass
+            else:
+                continue
+        missing.append(public_id(row))
+    return missing,truncated
 
 
 def changes(engine,args,req):

@@ -129,13 +129,13 @@ internal sealed partial class ShellWindow
         sheet.ShowContent("План установки",list,buttons,"sim",635);
     }
 
-    async Task ExecuteDevice(string op,string title,object parameters)
+    async Task ExecuteDevice(string op,string title,object parameters,string? action=null)
     {
         if(!CanChange||sheet.Active)return;
         var previous=connected;
         var oldPlan=new Dictionary<string,string>(plan);
         var priorSlot=slot;
-        var result=await Run<DeviceResult>(op,title,parameters);
+        var result=await Run<DeviceResult>(op,title,parameters,reportOperation:action);
         if(closing)return;
         var note=result?.Message??lastError;
         string status=result?.Status??"failed";
@@ -191,6 +191,14 @@ internal sealed partial class ShellWindow
         UpdateAccess();
         string color=matched?"Good":uncertain?"Warning":status is "unchanged" or "cancelled"?"Muted":"Danger";
         Say(note,color);
+        SupportReport? problem=null;
+        if(!cancelled&&!matched&&result!=null&&status!="unchanged")
+        {
+            problem=RememberProblem(uncertain
+                ?SupportReport.Unconfirmed(action??op,previous?.Target,lastReconnectPhase,stoppedObservation)
+                :SupportReport.Rejected(action??op,previous?.Target,note));
+            if(uncertain)deviceProblem=problem;
+        }
         if(!cancelled&&!sheet.Active)
         {
             if(matched||uncertain)
@@ -203,12 +211,13 @@ internal sealed partial class ShellWindow
                 else
                 {
                     content.Put(BoxedInfo("Сверьте название профиля для каждой SIM в «Настройки → Основные → Об этом устройстве». Чтение по USB не меняет профили.","info").Pad(0,14));
-                    sheet.ShowContent("Проверка пока не завершена",content,[
-                        Btn("Закрыть",sheet.Dismiss),
-                        Btn("Прочитать по USB",()=>{sheet.Hide();_=RefreshExplicit();},"refresh","Primary")
-                    ],"warning",615);
+                    var actions=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
+                    if(problem!=null)actions.Add(CopyReportButton(problem));
+                    actions.Add(Btn("Прочитать по USB",()=>{sheet.Hide();_=RefreshExplicit();},"refresh","Primary"));
+                    sheet.ShowContent("Проверка пока не завершена",content,actions,"warning",635);
                 }
             }
+            else if(problem!=null)ExplainProblem("Операция не завершена",note,problem);
             else sheet.Explain(status=="unchanged"?"Без изменений":"Операция не завершена",note,color=="Muted"?"info":"warning");
         }
     }
@@ -301,7 +310,7 @@ internal sealed partial class ShellWindow
             var slots=options.Where(k=>k.Value.IsChecked==true).Select(k=>k.Key).ToArray();
             if(slots.Length==0)return;
             sheet.Hide();
-            _=ExecuteDevice("apply",title,new{handle,ticket=update.Ticket,slots});
+            _=ExecuteDevice("apply",title,new{handle,ticket=update.Ticket,slots},task);
         },"verified","Primary");next.IsEnabled=false;
         void Enable()=>next.IsEnabled=options.Values.Any(v=>v.IsChecked==true);
         foreach(var pick in update.Choices)
@@ -314,6 +323,12 @@ internal sealed partial class ShellWindow
             if(pick.Resume)description.Put(Body("Нужно завершить ранее начатый сброс.",13.5,"Warning"));
             foreach(string delta in pick.Changes)description.Put(Body(delta,13).Pad(0,3));
             body.Put(Card(g,15,"Subtle",11,null).Pad(0,0,0,10));
+        }
+        if(update.Blockers.Length>0||options.Count==0||update.Notes.Any(SupportReport.MissingHistory))
+        {
+            var report=SupportReport.Plan(task,device.Target,update);
+            if(update.Blockers.Length>0||update.Notes.Any(SupportReport.MissingHistory))RememberProblem(report);
+            buttons.Add(CopyReportButton(report));
         }
         if(options.Count>0)buttons.Add(next);
         else body.Put(Text("Нет доступных изменений",16,"Ink",true).Pad(0,0,0,8));

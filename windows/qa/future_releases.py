@@ -219,7 +219,15 @@ class Future(unittest.TestCase):
                 row=next(r for r in self.p.profiles(t) if r['identifier']=='com.apple.ATT_US')
                 path=self.p.materialize(row,offline=True)
                 info=path/'carrier.loctable'
+                from cs_releases import _suggest
+                latest=self.p.index_for(t['product'],t['build'],t['hardware'])
+                self.assertEqual(_suggest(self.p,None,latest,['ATT_US']),([],False))
                 info.write_bytes(b'changed unsigned content')
+                # A nonempty .entry directory is not evidence that the cached
+                # package still passes validation. A repair must use the full
+                # normal download path and must never mutate at suggestion time.
+                self.assertEqual(_suggest(self.p,None,latest,['ATT_US']),(diff['autoKeys'],False))
+                self.assertEqual(info.read_bytes(),b'changed unsigned content')
                 check=self.workspace.execute('compare_original',dict(target=t,key=diff['autoKeys'][0]),self.req)
                 self.assertFalse(check['same'])
                 self.assertEqual(check['changed'],1)

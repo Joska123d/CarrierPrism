@@ -137,7 +137,7 @@ internal sealed partial class ShellWindow
         if(writing||busy||closing||pane.Model.Target is not {} target||row.Bundled||pane.Model.Row(row.Key)!=row)return;
         var known=row.Data;
         sheet.Hide();
-        var result=await Run<OriginalComparison>("compare_original","Сверяем файлы с прошивкой Apple",new{target,key=row.Key});
+        var result=await Run<OriginalComparison>("compare_original","Сверяем файлы с прошивкой Apple",new{target,key=row.Key},reportTarget:target);
         if(closing||result==null||!target.Same(pane.Model.Target))return;
         bool clean=result.Same&&result.Signed;
         foreach(var view in ForFirmware(target))
@@ -154,6 +154,7 @@ internal sealed partial class ShellWindow
         MarkerUpdate();SetDownloadAccess();
         var summary=result.Same?$"Все файлы совпали с оригиналом Apple ({result.Count}).":
             $"Различий в составе или содержимом файлов — {result.Changed}. Эту копию использовать нельзя.";
+        var problem=clean?null:RememberProblem(SupportReport.Issue("compare_original",target,result.Same?"signature":"integrity"));
         Say(summary,clean?"Good":"Warning");
         if(sheet.Active)return;
         var body=Stack(Text(row.Caption,16,"Ink",true,true));
@@ -169,7 +170,10 @@ internal sealed partial class ShellWindow
         }
         if(!clean||known.State=="error")
             body.Put(Body("Файлы на компьютере оставлены без изменений. Для повторной проверки кеша скачайте пакет заново.").Pad(0,11));
-        sheet.ShowContent("Сверка с Apple",body,[Btn("Готово",sheet.Dismiss,style:"Primary")],clean?"verified":"warning");
+        var buttons=new List<ActionButton>();
+        if(problem!=null)buttons.Add(CopyReportButton(problem));
+        buttons.Add(Btn("Готово",sheet.Dismiss,style:"Primary"));
+        sheet.ShowContent("Сверка с Apple",body,buttons,clean?"verified":"warning");
     }
 
     void ViewProfile(CatalogPane pane,ProfileRow row)

@@ -26,6 +26,26 @@ def save(file,content):
     if file.exists() and file.read_bytes()==content:return
     file.parent.mkdir(parents=True,exist_ok=True)
     file.write_bytes(content)
+def public_labels():
+    # Build the support vocabulary from shipped sources only. Importing the
+    # adapter here would also load its settings and network dependencies.
+    import ast, re
+    def constant(file,name):
+        tree=ast.parse((source/'lib'/file).read_bytes())
+        return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n,ast.Assign)
+                    and any(isinstance(t,ast.Name) and t.id==name for t in n.targets))
+    labels=constant('device_art.py','MODELS')
+    labels.update({key:data[1] for key,data in constant('carrier_cdn/tablets.py','TABLETS').items()})
+    labels['iPhone14,6']='iPhone SE (3-го поколения)'
+    public=json.loads((top/'app/Assets/Builds.json').read_bytes())
+    if not public.keys()<=labels.keys():raise ValueError('Missing public device names')
+    with zipfile.ZipFile(source/'AppleCatalogs.zip') as archive:
+        names=json.loads(archive.read('names.json'))
+    if not all(re.fullmatch(r'[A-Za-z0-9._+-]{1,100}\.bundle',n) and not re.search(r'[0-9]{7}',n) for n in names):
+        raise ValueError('Check the public package names')
+    data=dict(models=labels,packages=sorted({n.removesuffix('.bundle') for n in names}))
+    save(dist/'PublicLabels.json',json.dumps(data,ensure_ascii=False,sort_keys=True).encode())
+
 def standard():
     origin=Path(os.environ['CS_ORIGIN'])
     if sha(origin)!=origin_sha:raise ValueError('Different v7 archive')
@@ -123,6 +143,7 @@ def build():
     data=json.loads(analysis.read_bytes())
     runtime.mkdir(exist_ok=True,parents=True)
     standard()
+    public_labels()
     files=libraries(data,analysis)
     files['Adapter.zip']=pack(data)
     # Read-only reference data, verified by the same embedded runtime manifest.

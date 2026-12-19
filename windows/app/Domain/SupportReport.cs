@@ -1,0 +1,204 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace CarrierSelector;
+
+// Separate embedded public data from the live picker (USB, cached and online
+// labels). A display string is not a trusted source for a public report.
+internal static class BuiltInReleases
+{
+    internal static readonly Dictionary<string,IosChoice[]> All=Read();
+    static Dictionary<string,IosChoice[]> Read()
+    {
+        using var stream=typeof(BuiltInReleases).Assembly.GetManifestResourceStream("CarrierSelector.Builds.json");
+        return stream==null?[]:JsonSerializer.Deserialize<Dictionary<string,IosChoice[]>>(stream,JsonFormat.Options)??[];
+    }
+}
+
+// This is an allowlist, not a redactor. No log, raw exception, USB identity,
+// operator, profile from a SIM, local file name, or UI text is ever appended.
+// Only this type can produce the immutable preview and clipboard payload.
+internal sealed partial class SupportReport
+{
+    internal static readonly string AppVersion=typeof(SupportReport).Assembly.GetName().Version!.ToString(3);
+    internal bool NeedsUnlock {get;private init;}
+    internal string Stage {get;}
+    internal string Text {get;}
+    sealed record Labels(Dictionary<string,string> Models,HashSet<string> Packages);
+    static readonly Lazy<Labels> Catalog=new(()=>
+    {
+        try
+        {
+            using var stream=typeof(SupportReport).Assembly.GetManifestResourceStream("CarrierSelector.PublicLabels.json");
+            if(stream!=null&&JsonSerializer.Deserialize<Labels>(stream,JsonFormat.Options) is {Models:not null,Packages:not null} labels)
+                return labels;
+        }
+        catch(JsonException){}
+        // Missing optional labels should never mask the original failure.
+        return new([],[]);
+    });
+
+    [GeneratedRegex(@"\A[1-9][0-9]\.[0-9]{1,2}(?:\.[0-9]{1,2})?\z",RegexOptions.CultureInvariant)]
+    private static partial Regex NumericVersion();
+
+    static string Device(Firmware target)
+    {
+        var product=target.Product??"";
+        if(!Catalog.Value.Models.TryGetValue(product,out var model))return "Устройство Apple";
+        var known=BuiltInReleases.All.GetValueOrDefault(product)?.FirstOrDefault(v=>
+            v.Build==target.Build&&v.Version==target.Version);
+        if(known!=null)return model+" · "+known.Describe(target.SystemName);
+        // Keep a future dotted OS version, but never echo an unlisted build
+        // or a mutable beta/RC label, even if it looks like a serial number.
+        return target.Version is {Length:<=8} v&&NumericVersion().IsMatch(v)
+            ?model+" · "+target.SystemName+" "+v:model;
+    }
+    static string Package(PackageData? row)
+    {
+        if(row is not {Source:"apple",Name:{Length:>0 and <=100}}||
+            !Catalog.Value.Packages.TryGetValue(row.Name,out var name))return "Пакет";
+        return row.Version is {Length:<=8} v&&NumericVersion().IsMatch(v)?name+" "+v:name;
+    }
+    static string Operation(string op)=>op switch
+    {
+        "hello"=>"Запуск программы", "probe"=>"Подключение по USB", "read"=>"Чтение по USB",
+        "catalog"=>"Получение каталога Apple", "disk"=>"Проверка кеша",
+        "download"=>"Загрузка профилей", "originals"=>"Сохранение ZIP",
+        "archive_check"=>"Сверка ZIP с Apple", "archive_import"=>"Добавление в кеш",
+        "compare_original"=>"Сверка файлов с Apple", "inventory"=>"Чтение хранилища",
+        "delete"=>"Очистка кеша", "versions"=>"Получение списка выпусков",
+        "news"=>"Проверка выпусков ОС", "changes"=>"Сравнение каталогов",
+        "bind"=>"Установка профилей", "restore"=>"Возврат исходного профиля",
+        "reset"=>"Сброс привязки", "updates"=>"Проверка обновлений профилей",
+        "rollback"=>"Откат обновления", "apply"=>"Изменение привязок",
+        "journal"=>"Журнал", "settings"=>"Настройки",
+        ""=>"Сведения о программе", _=>"Работа программы"
+    };
+    static string? Reason(string? code)=>code switch
+    {
+        "PasswordRequiredError" or "PasscodeRequiredError" or "PairingDialogResponsePendingError" or
+        "UserDeniedPairingError" or "NotPairedError" or "InvalidHostIDError" or "FatalPairingError" or "PairingError"=>"locked",
+        "DeviceNotFoundError" or "empty"=>"disconnected",
+        "ConnectionFailedToUsbmuxdError"=>"service",
+        "ConnectionTerminatedError" or "ConnectionFailedError" or "MuxException"=>"link",
+        "SignatureError" or "BundleSignatureError"=>"signature",
+        _=>code
+    };
+    static string Category(string? code)=>Reason(code) switch
+    {
+        "space"=>"Недостаточно места на диске",
+        "path"=>"Слишком длинный путь",
+        "access" or "PermissionError"=>"Нет доступа для записи",
+        "redirect"=>"Перенаправление папки",
+        "folder" or "FileNotFoundError"=>"Папка или файл недоступны",
+        "disk" or "OSError"=>"Ошибка диска",
+        "extract"=>"Извлечение профиля",
+        "source" or "FirmwareUnavailable"=>"Чтение прошивки Apple",
+        "signature"=>"Проверка подписи Apple",
+        "integrity" or "IntegrityError"=>"Проверка целостности",
+        "readback"=>"Повторная проверка файлов",
+        "network" or "NetworkError" or "URLError" or "OfflineCacheMiss"=>"Сетевой источник недоступен",
+        "timeout" or "TimeoutError"=>"Истекло время ожидания",
+        "link"=>"Связь с устройством прервана",
+        "locked"=>"Нужна разблокировка устройства или подтверждение доверия",
+        "multiple"=>"Подключено несколько устройств",
+        "other"=>"Подключение изменилось",
+        "service"=>"Служба Apple Mobile Device недоступна",
+        "disconnected" or "absent"=>"Устройство не найдено по USB",
+        "busy"=>"Подключение занято",
+        "no-history"=>"Нет сохранённого пакета для возврата",
+        "ambiguous"=>"Несколько разных пакетов для одной версии",
+        "unavailable"=>"Линия недоступна",
+        "package"=>"Не удалось обработать пакет",
+        "no-match"=>"Нет подходящего пакета для этой версии",
+        "damaged"=>"Не удалось проверить сохранённые данные",
+        "blocked"=>"Проверка перед изменениями не пройдена",
+        "mismatch"=>"Результат не совпал с запросом",
+        "IndexError" or "catalog"=>"Каталог недоступен",
+        "unknown"=>"Результат операции не подтверждён",
+        "no-lines"=>"Нет доступных линий",
+        _=>"Операция не завершена"
+    };
+    static string Classify(string message)
+    {
+        bool Has(string x)=>message.Contains(x,StringComparison.OrdinalIgnoreCase);
+        if(Has("несколько устройств")||Has("одно подключённое"))return "multiple";
+        if(Has("служба Apple")||Has("службу Apple"))return "service";
+        if(Has("на другом iPhone")||Has("подключение изменилось"))return "other";
+        if(Has("не ответил вовремя")||Has("не ответило вовремя")||Has("время ожидания"))return "timeout";
+        if(Has("устройство не найдено")||Has("подключите разблокированный")||Has("нет подключения по USB"))return "disconnected";
+        if(Has("разблокируйте")||Has("заблокирован кодом")||Has("доверие")||Has("доверять"))return "locked";
+        if(Has("несколько разных")||Has("неоднозначен"))return "ambiguous";
+        if(Has("sim недоступна")||Has("линия недоступна"))return "unavailable";
+        if(Has("не найден каталог")||Has("каталог недоступен"))return "catalog";
+        if(Has("поврежд")||Has("не читаются")||Has("пакет восстановления не прошёл"))return "damaged";
+        if(Has("нет точки восстановления")||Has("нет исходного baseline")||Has("не сохранён исходный")||
+           Has("нет сохранённого")||Has("не сохранён пакет"))return "no-history";
+        if(Has("нет пакета")||Has("нет совместимого")||Has("нет подходящего")||
+           Has("пакет отката не подходит")||Has("найден только старый пакет"))return "no-match";
+        if(Has("подпис"))return "signature";
+        if(Has("соединение с сервером")||Has("связаться с сервером"))return "network";
+        return "blocked";
+    }
+
+    SupportReport(string op,Firmware? target,params IEnumerable<string> facts)
+    {
+        Stage=Operation(op);
+        var build=WindowsDesktop.Current.Build;
+        var lines=new List<string>{$"CarrierPrism {AppVersion} · Windows {(build>=22000?11:10)} (сборка {build})"};
+        if(target!=null)lines.Add(Device(target));
+        if(op!="")lines.Add(Stage);
+        lines.AddRange(facts);
+        Text=string.Join(Environment.NewLine,lines);
+    }
+
+    internal static SupportReport Session(Firmware? target)=>new("",target);
+    internal static SupportReport Issue(string op,Firmware? target,string? code)=>new(op,target,Category(code)){NeedsUnlock=Reason(code)=="locked"};
+    internal static SupportReport Failure(string op,Firmware? target,Exception error)
+    {
+        string code=error switch
+        {
+            AdapterException{Code:"BuildError" or "DynamicError" or "ValueError"} e=>Classify(e.Message),
+            AdapterException a=>a.Code,
+            TimeoutException=>"timeout", UnauthorizedAccessException=>"access",
+            IOException=>"disk", _=>""
+        };
+        return Issue(op,target,code);
+    }
+    internal static SupportReport Rejected(string op,Firmware? target,string message)=>Issue(op,target,Classify(message));
+    internal static bool MissingHistory(string note)=>Classify(note)=="no-history";
+    internal static SupportReport Plan(string op,Firmware? target,UpdatePlan plan)
+    {
+        var facts=plan.Blockers.Select(Classify).Distinct().Take(3).Select(Category).ToList();
+        if(op=="rollback"&&plan.Notes.Any(MissingHistory))
+            facts.Add(Category("no-history"));
+        if(facts.Count==0)facts.Add("Нет доступных изменений");
+        return new(op,target,facts.Distinct());
+    }
+    internal static SupportReport Unconfirmed(string op,Firmware? target,string? phase,bool stopped)
+    {
+        string last=phase switch
+        {
+            "locked" or "other" or "multiple" or "absent"=>Category(phase),
+            "lines"=>"Сверка профилей по USB", "down"=>"Ожидание начала перезагрузки",
+            "retry"=>"Восстановление соединения по USB", _=>"Повторное чтение по USB"
+        };
+        return new(op,target,stopped?"Ожидание остановлено вручную · результат не подтверждён":
+            "Результат не подтверждён после перезагрузки","Последний этап · "+last);
+    }
+    internal static SupportReport Transfer(DownloadResult result,Func<string,PackageData?> resolve)
+    {
+        var facts=new List<string>();
+        var issues=result.Issues;
+        if(result.Total is >0 and <=9999&&result.Saved>=0&&result.Saved<=result.Total&&issues.Length<=9999)
+            facts.Add($"Проверено {result.Saved} из {result.Total} · Ошибок {issues.Length}");
+        foreach(var issue in issues.Take(5))
+        {
+            var name=Package(string.IsNullOrEmpty(issue.Key)?null:resolve(issue.Key));
+            facts.Add(name+" · "+Category(issue.Kind));
+        }
+        if(issues.Length>5&&issues.Length<=9999)facts.Add($"Ещё ошибок — {issues.Length-5}");
+        return new("download",result.Target,facts);
+    }
+}

@@ -43,11 +43,28 @@ internal sealed partial class ShellWindow
             &&rows[2].CanFetch&&rows[3].CanFetch&&plan.Count==0,"partial batch handled without changing the plan");
         const string secret=@"C:\Users\Private\sim-card";
         var bad=new FailureItem(rows[1].Key,secret,secret,"access");
-        var summary=DownloadSummary(profiles,new("interrupted",secret,model.Target!,3,1,0,1,
-            [rows[0].Data],[bad,bad with{Kind=secret, Key=secret}],0,secret));
+        var summary=TransferReport(profiles,new("interrupted",secret,model.Target!,3,1,0,1,
+            [rows[0].Data],[bad,bad with{Kind=secret, Key=secret}],0,secret)).Text;
         Lab.Require(!summary.Contains("Private")&&!summary.Contains(rows[1].Key)&&summary.Contains(rows[1].Caption)
             &&summary.Contains("Нет доступа")&&summary.Contains("iPhone 17 Pro")&&summary.Contains("iOS 27.2.1 (24B156)"),
             "summary contains public facts only");
+        var requested=rows[..2].Select(r=>r.Key).ToArray();
+        var first=rows[0].Data with{State="saved"};
+        var second=rows[1].Data with{State="saved"};
+        var ok=new DownloadResult("verified","",model.Target!,2,2,0,2,[first,second],[],0,"");
+        Lab.Require(MatchesDownload(model.Target!,requested,ok)&&
+            !MatchesDownload(model.Target!,requested,ok with{Items=[first,first]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Saved=1,Items=[first]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Status="failed",Saved=1,Items=[first],Issues=[bad with{Key=first.Key}]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Issues=[bad]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Items=[first,second with{Key=secret}]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Status="other"})&&
+            !MatchesDownload(model.Target!,requested,ok with{Fetched=1})&&
+            !MatchesDownload(model.Target!,requested,ok with{Fetched=-1,Existing=3})&&
+            !MatchesDownload(model.Target!,requested,ok with{Fetched=int.MaxValue,Existing=int.MaxValue})&&
+            !MatchesDownload(model.Target!,requested,ok with{Existing=-1,Fetched=3})&&
+            MatchesDownload(model.Target!,requested,ok with{Status="failed",Saved=1,Items=[first],Issues=[bad]}),
+            "no duplicate, foreign, contradictory or incomplete successful result");
         foreach(var (width,height,tone) in new[]{(1200,805,"light"),(540,575,"dark")})
         {
             theme(tone,true,false);

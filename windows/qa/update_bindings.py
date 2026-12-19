@@ -18,6 +18,37 @@ from gui_backend import Engine
 import carrier_app as core
 
 
+class ReadStatus(unittest.TestCase):
+    def read(self, state):
+        from cs_service import Request
+        engine=Mock()
+        engine.callbacks.return_value=contextlib.nullcontext()
+        session=op.Workspace(engine=engine)
+        session.handle='stale'
+        session.verified=True
+        session.usb=Mock(return_value={'state':state})
+        engine.refresh.side_effect=op.ReadStopped('cancel')
+        with patch.object(core,'log'),patch.object(op,'device_session',return_value=contextlib.nullcontext()):
+            reply=Request('demo','read',session,lambda _:None).execute({})
+        self.assertFalse(reply['success'])
+        self.assertFalse(session.verified)
+        self.assertFalse(session.handle)
+        return reply
+
+    def test_device_connection_codes(self):
+        for state in ('empty','busy','multiple','service'):
+            with self.subTest(state=state):
+                reply=self.read(state)
+                self.assertEqual(reply['code'],state)
+                self.assertNotIn('разблокир',reply['message'].lower())
+
+    def test_cancellation_of_device_read(self):
+        reply=self.read('one')
+        self.assertEqual(reply['code'],'cancelled')
+        self.assertIn('USB',reply['message'])
+        self.assertNotIn('кеш',reply['message'])
+
+
 class BindingUpdates(unittest.TestCase):
     def setUp(self):
         stack = contextlib.ExitStack()
@@ -72,6 +103,30 @@ class BindingUpdates(unittest.TestCase):
     def stop(self, p, message):
         with self.assertRaisesRegex(core.BuildError, message):
             self.engine.update_binding_apply(p)
+
+    def test_missing_recovery_is_explained_per_line_without_blocking_a_valid_one(self):
+        c=self.c
+        c.recovery_bundle_state=Mock(return_value=('missing',None,''))
+        empty=self.engine.rollback_binding_plan()
+        self.assertEqual(len(empty['no_rollback']),2)
+        self.assertIn('нет точки восстановления',empty['no_rollback'][0])
+        self.assertFalse(empty['updates'] or empty['blockers'])
+        recovery=dict(identifier='com.apple.Test2_xy',version='72.0',path='test',
+                      device=self.device)
+        c.recovery_owner=Mock(return_value=('current',self.device,''))
+        c.recovery_bundle_state.side_effect=lambda line: (('missing',None,'') if line['slot']=='kOne'
+                                                           else ('active',recovery,''))
+        c.load_baseline=Mock(return_value={'version':'71.0'})
+        c.bundle_path=Mock(return_value='exact')
+        c.BINDING_BOUND=core.BINDING_BOUND
+        c.BINDING_UNBOUND=core.BINDING_UNBOUND
+        c.device_proof=core.device_proof
+        mixed=self.engine.rollback_binding_plan()
+        self.assertEqual([x['slot'] for x in mixed['updates']],['kTwo'],mixed)
+        self.assertEqual(len(mixed['no_rollback']),1)
+        self.assertFalse(mixed['blockers'])
+        self.assertTrue(all('0010100' not in s for s in mixed['no_rollback']))
+        c.build_plan.assert_not_called()
 
     def test_preview_offers_newer_profiles_without_writing(self):
         p = self.plan()

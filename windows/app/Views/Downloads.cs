@@ -314,7 +314,7 @@ internal sealed partial class ShellWindow
         if(target==null){if(!silent)await Versions();return;}
         pendingCatalog=null;
         var data=await Run<CatalogData>(local?"disk":"catalog",local?"Проверяем файлы на компьютере":"Получаем каталог Apple",
-                         new{target,previewRows=downloads.Model.Total==0},silent);
+                         new{target,previewRows=downloads.Model.Total==0},silent,target);
         FinishOutline(target,data);
         if(closing||data==null||!target.Same(SelectedTarget))return;
         if(!data.Ready||data.Summary==null)
@@ -322,6 +322,7 @@ internal sealed partial class ShellWindow
             unsupported.Show(false);
             if(HasIndex)downloads.Sync(downloads.Model.Clear,true);
             downloads.Empty("Нет локального каталога","Получите перечень пакетов для этой сборки. Полная прошивка не скачивается.","Открыть каталог");
+            RememberProblem(SupportReport.Issue(local?"disk":"catalog",target,"catalog"),silent);
             SetDownloadAccess();Say(data.Warning,"Warning");return;
         }
         AcceptDownloads(data);
@@ -337,6 +338,7 @@ internal sealed partial class ShellWindow
         }
         if(ArchiveOnly)
         {
+            RememberProblem(SupportReport.Issue("catalog",target,"signature"),silent);
             Say("Подписи пока не подтверждены. Доступна сверка с Apple для отдельного ZIP.","Warning");
             return;
         }

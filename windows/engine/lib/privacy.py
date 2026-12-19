@@ -8,30 +8,41 @@ import re
 HIDDEN = '<скрыто>'
 _DIGITS = re.compile(r'\d{10,}')
 _HEX = re.compile(r'\b[0-9a-f]{8}-?[0-9a-f]{16}\b|\b[0-9a-f]{40}\b',re.I)
-_PHONE = re.compile(r'(?<!\w)(?:\+\d{1,3}|[78])(?:[ ().\u00a0-]*\d){10,14}(?!\d)')
-_KEY_NAME = (r'serial(?:[ _-]?number)?|серийный[ ]номер|идентификатор[ ]устройства|'
-             r'udid|imsi|iccid|imei2?|eid|msisdn|phonenumber|phone[ _-]?number|номер[ ]телефона|'
+# Windows and iOS can insert narrow no-break spaces and non-breaking
+# hyphens when displaying numbers. Match within a line only.
+_GAP = r' \t().\u00a0\u2000-\u200d\u2010-\u2015\u202f\u2060-'
+_SURROGATE = re.compile(r'[\ud800-\udfff]')
+_PHONE = re.compile(r'(?<!\w)(?:\+\d{1,3}|[78])(?:['+_GAP+r']{0,4}\d){10,14}(?!\d)')
+_KEY_NAME = (r'serial(?:[ _-]?(?:number|no))?|s/?n|серийный[ ]номер|идентификатор[ ]устройства|'
+             r'udid|imsi|iccid|imei(?:[ _-]?[12])?|meid|eid|msisdn|sim[ _-]?id|phonenumber|phone[ _-]?number|номер[ ]телефона|'
              r'(?:device|host|root)?(?:private[ _-]?key|certificate)|escrowbag|'
              r'password|passcode|passphrase|authorization|(?:access[ _-]?|refresh[ _-]?)?token|'
              r'api[ _-]?key|client[ _-]?secret|secret|mac[ _-]?address|(?:wi[ _-]?fi|bluetooth)[ _-]?address|'
              r'(?:device|host|account|user)[ _-]?name|(?:unique[ _-]?)?chip[ _-]?id|'
              r'pair(?:ing)?[ _-]?(?:record|key|data)|hostid|systembuid|unique[ _-]?device[ _-]?id')
+# A field like "ICCID: 89 0123 ..." must be consumed before the
+# one-token fallback and any telephone matching. Never span a new line.
+_GROUPS = re.compile(
+    r'(?i)(?<!\w)((?:imsi|iccid|imei(?:[ _-]?[12])?|meid|eid|msisdn|sim[ _-]?id)'
+    r'["\x27]?(?:[ \t]*[:=][ \t]*|[ \t]+))'
+    r'\+?[0-9a-f](?:['+_GAP+r']{0,4}[0-9a-f]){5,39}(?!\w)')
 _PRIVATE_NAME = re.compile(r'^(?:'+_KEY_NAME+r')$',re.I)
 _FIELD = re.compile(r'''(?i)(?<!\w)((?:'''+_KEY_NAME+r''')["']?[ \t]*[:=][ \t]*)(?:["'][^"'\r\n]*["']|(?:bearer[ \t]+|basic[ \t]+)?[^\s,;{}\[\]"']+)''')
-_SERIAL = re.compile(r'(?i)(\b(?:серийный номер|serial[ _-]?number|udid|imsi|iccid|imei2?|eid)[ \t]+)[a-z0-9-]{6,}')
+_SERIAL = re.compile(r'(?i)(\b(?:серийный номер|serial[ _-]?(?:number|no)|serial(?![ _-]?(?:number|no)\b)|s/?n|udid|imsi|iccid|imei2?|eid|meid)[ \t]+)[a-z0-9-]{6,}')
 _PATH = re.compile(r'(?i)([a-z]:[\\/]+users[\\/]+)[^\\/\r\n"<>]+')
 _PEM = re.compile(r'-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----.*?(?:-----END [^-]*(?:PRIVATE KEY|CERTIFICATE)-----|\Z)', re.S)
 _URL_AUTH = re.compile(r'(?i)(https?://)[^\s/:@]+:[^\s/@]+@')
-_MOBILE = re.compile(r'(?i)(?<!\w)((?:телефон|mobile|phone|тел\.)[ \t]*[:=][ \t]*)(\+?\d[0-9 \u00a0().-]{6,}\d)')
+_MOBILE = re.compile(r'(?i)(?<!\w)((?:телефон|номер[ ]телефона|mobile|phone(?:[ _-]?number)?|тел\.)[ \t]*[:=][ \t]*)(\+?\d[0-9'+_GAP+r']{6,}\d)')
 _UUID = re.compile(r'(?i)\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b')
 _PAIR = re.compile(r'(?i)(\bpair(?:ing)?[ _-]?(?:record|data)\b["\x27]?[ \t]*[:=][ \t]*)[\[{].*')
 
 
 def scrub(text: object) -> str:
-    value=str(text)
+    value=_SURROGATE.sub("\ufffd",str(text))
     if '-----BEGIN ' in value:value=_PEM.sub(HIDDEN,value)
     if '://' in value:value=_URL_AUTH.sub(r'\1'+HIDDEN+'@',value)
     if 'pair' in value.lower():value=_PAIR.sub(r'\1'+HIDDEN,value)
+    value=_GROUPS.sub(r'\1'+HIDDEN,value)
     value=_MOBILE.sub(r'\1'+HIDDEN,value)
     value=_PHONE.sub(HIDDEN,value)
     value=_FIELD.sub(r'\1'+HIDDEN,value)
@@ -67,19 +78,25 @@ def saved_tail(path,limit=512000):
         tail=stream.read(limit)
     if start:tail=tail.partition(b'\n')[2]
     cleaned=[]
-    for line in tail.decode('utf-8','replace').splitlines():
+    # JSONL uses LF or CRLF. U+0085 and U+2028 are legal within JSON strings.
+    for line in tail.decode('utf-8','replace').split('\n'):
+        if not line:continue
+        line=line.removesuffix('\r')
         if line.lstrip().startswith(('{','[')):
             try:
                 entry=json.loads(line)
             except (ValueError,RecursionError):
-                if line.lstrip().startswith('{'):
-                    cleaned.append('Пропущена повреждённая запись журнала.')
-                    continue
+                cleaned.append('Пропущена повреждённая запись журнала.')
+                continue
             else:
                 if isinstance(entry,(dict,list)):
-                    line=json.dumps(clean_record(entry),ensure_ascii=False)
-        cleaned.append(line)
-    return export_text('\n'.join(cleaned)) if cleaned else 'В журнале нет полных записей.\n'
+                    # Redact values BEFORE encoding. Redacting the serialized
+                    # form again strips quotes from JSON fields and silently
+                    # drops diagnostic events in safe_log().
+                    cleaned.append(json.dumps(clean_record(entry),ensure_ascii=False))
+                    continue
+        cleaned.append(export_text(line))
+    return '\n'.join(cleaned) if cleaned else 'В журнале нет полных записей.\n'
 
 
 def clean_record(obj,depth=0):

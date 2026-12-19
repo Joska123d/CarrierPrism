@@ -7,15 +7,36 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    // Every returned key must belong to this exact request, and can appear
+    // only once, across successes and failures together. Never turn partial
+    // or duplicated responses into a green status or apply them to a plan.
+    static bool MatchesDownload(Firmware target,IEnumerable<string> expected,DownloadResult result)
+    {
+        if(!target.Same(result.Target)||result.Total<=0||result.Items==null||result.Issues==null||
+            result.Saved!=result.Items.Length||result.Saved>result.Total)return false;
+        var left=expected.ToHashSet(StringComparer.Ordinal);
+        if(left.Count!=result.Total||
+            result.Items.Any(i=>i is not {State:"saved",Source:"apple"}||!left.Remove(i.Key))||
+            result.Issues.Any(i=>i==null||!left.Remove(i.Key)))return false;
+        return result.Status switch
+        {
+            "verified"=>left.Count==0&&result.Issues.Length==0&&result.Fetched>=0&&result.Existing>=0&&
+                        result.Fetched==result.Saved-result.Existing,
+            "interrupted" or "failed"=>result.Issues.Length>0,
+            "cancelled"=>true,
+            _=>false
+        };
+    }
+
     void IndicateTransfer(ItemState[] items)
     {
         if(transferring is not {} target)return;
         foreach(var item in items)
         {
-            if(item.State!="saved"||!reported.Add(item.Key))continue;
+            if(item is not {State:"saved",Key:{Length:>0}}||!reported.Add(item.Key))continue;
             foreach(var pane in ForFirmware(target))
                 if(pane.Model.Row(item.Key) is {Busy:true} r)r.ReadBack=true;
-            if(target.Same(downloads.Model.Target)&&downloads.Model.Row(item.Key)?.State=="cloud")freshCount++;
+            if(target.Same(downloads.Model.Target)&&downloads.Model.Row(item.Key) is {Busy:true,State:"cloud"})freshCount++;
         }
         // While the operation is running keep the list view and its scroll anchor stable.
         // Never allow provisional readbacks in a phone plan.
@@ -35,10 +56,11 @@ internal sealed partial class ShellWindow
         body.Put(BoxedInfo("Проверить подпись пока не удалось. Архив останется в Data\\Originals отдельно от рабочего кеша. Повторить проверку и перенести подтверждённые профили в кеш можно через «Настройки → Проверить ZIP».","warning","Warning").Pad(0,12));
         if(!await sheet.Decide("Сохранить оригиналы отдельно?",body,"Сверить и сохранить ZIP",icon:"download"))return;
         if(!target.Same(SelectedTarget)||closing||busy||keys.Any(k=>downloads.Model.Row(k) is not {CanFetch:true} r||!NeedsZip(r)))return;
-        var result=await Run<OriginalArchive>("originals","Сверяем оригиналы с прошивкой Apple",new{target,keys});
+        var result=await Run<OriginalArchive>("originals","Сверяем оригиналы с прошивкой Apple",new{target,keys},reportTarget:target);
         if(closing||result==null)return;
         if(result.Count!=keys.Length)
         {
+            RememberProblem(SupportReport.Issue("originals",target,"mismatch"));
             Say("Число профилей в архиве не соответствует выбору.","Warning");return;
         }
         Say("Сверено с прошивкой Apple · "+result.Count+" · сохранено в Data\\Originals","Good");
@@ -106,6 +128,7 @@ internal sealed partial class ShellWindow
         }
         var keys=choices.Select(r=>r.Key).Distinct().ToArray();
         if(keys.Length!=choices.Count)return;
+        var expected=all?origin.Model.Rows.Where(x=>!x.Bundled).Select(x=>x.Key).ToArray():keys;
         var marked=all?origin.Model.Rows.Where(x=>x.CanFetch).Select(x=>x.Key).ToHashSet():keys.ToHashSet();
         void Mark(bool v)
         {
@@ -123,7 +146,7 @@ internal sealed partial class ShellWindow
         stopTransferRequested=false;
         try
         {
-            result=await Run<DownloadResult>("download",label,new{target,mode=all?"all":"selection",keys});
+            result=await Run<DownloadResult>("download",label,new{target,mode=all?"all":"selection",keys},reportTarget:target);
         }
         finally
         {
@@ -132,9 +155,13 @@ internal sealed partial class ShellWindow
             if(!closing){DisplayTotals();SelectedCount();}
         }
         if(closing||result==null)return;
-        if(!target.Same(result.Target)||n!=result.Total||result.Saved!=result.Items.Length||
-            result.Items.Any(d=>d.State!="saved"||!all&&!marked.Contains(d.Key)))
-        {ClearWaiting(target,true);Say("Результат не совпал с запросом. Проверьте кеш выбранной сборки.","Danger");return;}
+        if(!MatchesDownload(target,expected,result)||result.Items.Any(d=>
+            origin.Model.Row(d.Key) is not {} row||row.Name!=d.Name||row.Version!=d.Version))
+        {
+            RememberProblem(SupportReport.Issue("download",target,"mismatch"));
+            ClearWaiting(target,true);
+            Say("Результат не совпал с запросом. Проверьте кеш выбранной сборки.","Danger");return;
+        }
         foreach(var r in result.Items)issues.Remove(r.Key);
         foreach(var failed in result.Issues)issues[failed.Key]=failed;
         foreach(var pane in ForFirmware(target))
@@ -164,48 +191,15 @@ internal sealed partial class ShellWindow
             }
         }
         if(current==Section.Storage&&!waitingForClose)await LoadStorage(true);
-        if(result.Issues.Length>0&&!sheet.Active)
-            ShowTransferIssues(origin,result,keys,all);
-    }
-
-    static string FailureLabel(string kind)=>kind switch
-    {
-        "space"=>"Недостаточно места на диске",
-        "path"=>"Слишком длинный путь",
-        "access"=>"Нет доступа для записи",
-        "redirect"=>"Перенаправление папки",
-        "folder"=>"Папка недоступна",
-        "disk"=>"Ошибка диска",
-        "extract"=>"Извлечение профиля",
-        "source"=>"Чтение прошивки Apple",
-        "signature"=>"Проверка подписи Apple",
-        "integrity"=>"Проверка целостности",
-        "readback"=>"Повторная проверка файлов",
-        _=>"Обработка профиля"
-    };
-
-    // Build a short public summary from the release catalog only. Never
-    // include a raw exception, user path, SIM, phone label, USB ID or log.
-    string DownloadSummary(CatalogPane origin,DownloadResult result)
-    {
-        var build=Environment.OSVersion.Version.Build;
-        var appVersion=typeof(ShellWindow).Assembly.GetName().Version?.ToString(3);
-        var lines=new List<string>{
-            $"CarrierPrism {appVersion} · Windows {(build>=22000?11:10)} (сборка {build})",
-            TargetName(result.Target,models),
-            $"Проверено {result.Saved} из {result.Total} · Ошибок {result.Issues.Length}"};
-        foreach(var problem in result.Issues.Take(5))
+        if(result.Issues.Length>0)
         {
-            var row=origin.Model.Row(problem.Key);
-            string name=row is {Data.Source:"apple"}
-                &&System.Text.RegularExpressions.Regex.IsMatch(row.Name,@"\A[A-Za-z0-9_+.-]{1,100}\z")
-                &&System.Text.RegularExpressions.Regex.IsMatch(row.Version,@"\A[0-9]{1,4}(\.[0-9]{1,4}){0,4}\z")
-                ?row.Caption:"Пакет";
-            lines.Add(name+" · "+FailureLabel(problem.Kind));
+            if(!sheet.Active)ShowTransferIssues(origin,result,keys,all);
+            else RememberProblem(TransferReport(origin,result));
         }
-        if(result.Issues.Length>5)lines.Add($"Ещё ошибок — {result.Issues.Length-5}");
-        return string.Join(Environment.NewLine,lines);
     }
+
+    static SupportReport TransferReport(CatalogPane origin,DownloadResult result)=>
+        SupportReport.Transfer(result,key=>origin.Model.Row(key)?.Data);
 
     void ShowTransferIssues(CatalogPane origin,DownloadResult result,string[] keys,bool all)
     {
@@ -230,9 +224,8 @@ internal sealed partial class ShellWindow
             .Where(r=>r.CanFetch).ToArray();
         if(interrupted&&retry.Length>1)
             report.Put(Body($"Осталось скачать {retry.Length} {Files(retry.Length)}. Проверенные пакеты повторно не скачиваются.",13,"Secondary").Pad(0,14));
-        var summary=DownloadSummary(origin,result);
-        var copy=Btn("Скопировать сводку",()=>CopyText(summary),"copy").Hint(summary);
-        report.Put(Body("Сводку можно приложить к сообщению на 4PDA. В ней нет данных SIM, идентификаторов устройства и путей к файлам.",12.8,"Muted").Pad(0,15));
+        var copy=CopyReportButton(RememberProblem(TransferReport(origin,result)));
+        report.Put(Body(CopyHint,12.8,"Muted").Pad(0,15));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss),copy};
         if(retry.Length>0)
         {

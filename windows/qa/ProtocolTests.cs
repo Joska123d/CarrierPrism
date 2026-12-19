@@ -11,6 +11,7 @@ internal sealed partial class Demo
     internal bool ProtocolLab=>Environment.GetEnvironmentVariable("TEST_MODE")=="releaseproof";
     internal bool corrupt,peersAvailable;
     internal int referenceDownloads;
+    internal string failNext="";
     internal Firmware? verifiedTarget;
     internal static PackageData ApprovedRow(string key="one",string name="ATT_US")=>new()
     {Key=key,Name=name,Version="82.0",Source="apple",State="saved",Original=true};
@@ -22,6 +23,9 @@ internal sealed partial class Demo
         Lab.Require(peersAvailable&&target.Same(verifiedTarget)&&a.GetProperty("keys").GetArrayLength()==1&&
             a.GetProperty("mode").GetString()=="selection","retry only with renewed proof");
         referenceDownloads++;
+        string fail=failNext;failNext="";
+        if(fail=="network")throw new AdapterException("NetworkError","Сеть недоступна");
+        if(fail=="partial")return new("interrupted","",target,1,0,0,0,[],[new("one","","","space")],0,"");
         return new("verified","",target,1,1,0,1,[ApprovedRow()],[],123,"");
     }
     internal CatalogData SimulateImport(object? args)
@@ -92,6 +96,11 @@ internal sealed partial class ShellWindow
             await CheckReleases();
             int before=demo.referenceDownloads;
             demo.peersAvailable=true;
+            demo.failNext=id.StartsWith("iPad")?"partial":"network";
+            await CheckReleases();
+            Lab.Require(demo.referenceDownloads==before+1&&releaseIssue!=""&&releaseSaved.Text=="",
+                "failed auto transfer leaves an actionable warning");
+            before++;
             await CheckReleases();
             Lab.Require(demo.referenceDownloads==before+1&&diff?.Sigcheck?.Confirmed==true&&
                 releaseSaved.Text.Contains("Автозагрузка")&&plan.Count==0,"retry when reference images are available");

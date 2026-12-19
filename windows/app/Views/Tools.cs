@@ -158,6 +158,8 @@ internal sealed partial class ShellWindow
             $"Профили с проверенной подписью — {result.Signed} из {result.Count}.";
         body.Put(Body(summary,14,verified&&result.Signed==result.Count?"Secondary":"Warning").Pad(0,12));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss,style:verified?"Basic":"Primary")};
+        if(!verified||result.Signed!=result.Count)
+            buttons.Insert(0,CopyReportButton(RememberProblem(SupportReport.Issue("archive_check",result.Target,"signature"))));
         if(verified)
         {
             string[] labels=result.Approved!;
@@ -197,13 +199,14 @@ internal sealed partial class ShellWindow
     {
         if(!ready||closing||busy||sheet.Active||!CanImport(check))return;
         var data=await Run<CatalogData>("archive_import","Проверяем подписи и сохраняем на компьютере",
-            new{filename=check.Filename,stamp=check.Stamp});
+            new{filename=check.Filename,stamp=check.Stamp},reportTarget:check.Target);
         if(closing||data==null||sheet.Active)return;
         var present=data.Rows.Where(x=>x.Source=="apple"&&x.State=="saved"&&x.Original)
             .Select(x=>x.Name+" "+x.Version).ToHashSet(StringComparer.Ordinal);
         if(!data.Ready||data.Summary==null||!check.Target.Same(data.Target)||data.Sigcheck?.Confirmed!=true||
             !check.Approved!.All(present.Contains))
         {
+            RememberProblem(SupportReport.Issue("archive_import",check.Target,"mismatch"));
             Say("Проверьте кеш выбранной сборки. Результат отличается от запроса.","Warning");
             return;
         }
@@ -355,10 +358,11 @@ internal sealed partial class ShellWindow
         var header=Cols(0,-1,0);
         header.Put(Brand(66).Pad(0,0,19));
         header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
-        header.Put(Pill("8.6.4","AccentInk","Tint").Pad(11),2);
+        header.Put(Pill(SupportReport.AppVersion,"AccentInk","Tint").Pad(11),2);
         stack.Put(Card(header,24));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));
+        info.Put(Body("В «Журнале» нажмите «Скопировать сводку» и вставьте текст на 4PDA. Сводка не содержит номеров телефонов, идентификаторов SIM и устройства, путей и строк журнала.",14,"Secondary").Pad(0,8));
         info.Put(Body("После перезагрузки видно, чего ждёт программа и сколько осталось ждать. Кнопка «Не ждать» завершает только ожидание. Нажмите «Прочитать по USB», чтобы сверить профили без повторной записи.",14,"Secondary").Pad(0,11));
         info.Put(Body("В мастере можно выбрать SIM, сравнить профили и проверить план. Скачивание пакетов на компьютер не меняет настройки устройства.",14,"Secondary").Pad(0,8));
         info.Put(Body("Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18 и новее. Каталоги и проверка совместимости разделены по устройствам. Запись и возврат на физических iPad не проверялись.",14,"Secondary").Pad(0,8));

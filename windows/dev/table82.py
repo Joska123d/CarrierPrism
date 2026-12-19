@@ -34,9 +34,9 @@ doc=f"""<!doctype html>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.6.4</title>
+<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.6.5</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.6.4</b></div><div class="day">18 декабря 2026 г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.6.5</b></div><div class="day">18 декабря 2026 г.</div></div></header>
 <main class="wrap">
 <h1>Профили для SIM России и Беларуси</h1>
 <p class="lead">Выберите свою сеть, чтобы увидеть альтернативы, отзывы и отличия от штатного профиля. Выберите один из девяти каталогов для сравнения настроек. Отзывы относятся к конкретным версиям и могут не совпасть с результатом на вашем телефоне.</p>

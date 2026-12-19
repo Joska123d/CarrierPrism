@@ -13,6 +13,9 @@ namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
     bool pendingSettings,saving,waitingForClose,adapterUncertain,observingRestart;
+    SupportReport? deviceProblem;
+    string lastReconnectPhase="";
+    bool stoppedObservation;
     string lastError="",lastAttempt="",operation="",decision="";
     Task? pendingSave;
     DateTime retryAfter=DateTime.MinValue;
@@ -36,7 +39,8 @@ internal sealed partial class ShellWindow
         {
             Record(message,"error");
             if(!busy)strip.Idle(message,"Danger");
-            if(!sheet.Active)sheet.Explain("Не удалось выполнить действие",message,"warning");
+            var report=RememberProblem(SupportReport.Failure(operation==""?"app":operation,connected?.Target,e));
+            if(!sheet.Active)ExplainProblem("Не удалось выполнить действие",message,report);
         }
     }
     void Say(string text,string tone="Good")
@@ -83,9 +87,10 @@ internal sealed partial class ShellWindow
             fallbackDevice="Нет доступа";
             deviceInfo=lastError;
             Say(lastError,"Danger");PaintConnection();
+            var report=RememberProblem(SupportReport.Failure("hello",null,ex));
             if(!closing&&!sheet.Active)
                 sheet.ShowContent("Модуль недоступен",Body(lastError,14,"Secondary"),[
-                    Btn("Закрыть",sheet.Dismiss),
+                    Btn("Закрыть",sheet.Dismiss),CopyReportButton(report),
                     Btn("Повторить",()=>{sheet.Hide();_=Initialize();},"refresh","Primary")],"warning");
         }
         finally {busy=false;UpdateAccess();}
@@ -145,14 +150,16 @@ internal sealed partial class ShellWindow
                 _=>"Подключите iPhone или iPad по USB, разблокируйте устройство и подтвердите доверие к компьютеру."
             };
             Disconnect(label,help);
+            if(p.State=="empty")deviceProblem=null;
             if(p.State=="empty")strip.Idle(initial?"Готово к работе без USB":"Устройство отключено. Файлы на компьютере доступны.");
-            else Say(help,"Warning");
+            else {deviceProblem=RememberProblem(SupportReport.Issue("probe",null,p.State),true);Say(help,"Warning");}
         }
         catch(Exception e)
         {
             if(lastState!="error"&&!closing&&!busy)
             {
                 lastState="error";lastUsb="";
+                deviceProblem=RememberProblem(SupportReport.Failure("probe",null,e),true);
                 Disconnect("Нет связи",ExplainError(e));
                 Say(deviceInfo,"Danger");
             }
@@ -196,18 +203,19 @@ internal sealed partial class ShellWindow
     async Task ReadPhone(bool automatic,bool afterOperation=false)
     {
         if(filesOnly||!ready||busy||closing)return;
-        var view=await Run<CatalogData>("read","Читаем устройство и SIM",quiet:automatic||Connected);
+        deviceProblem=null;
+        var view=await Run<CatalogData>("read","Читаем устройство и SIM",quiet:automatic);
         if(closing)return;
         if(view?.Target==null)
         {
             var cause=lastError;
-            bool locked=cause.Contains("разблокир",StringComparison.OrdinalIgnoreCase)||cause.Contains("довер",StringComparison.OrdinalIgnoreCase);
+            bool locked=deviceProblem?.NeedsUnlock==true;
             Disconnect(locked?"Разблокируйте":"Не прочитан",cause);
             canRetry=locked&&retries<5;
             retryAfter=DateTime.UtcNow.AddSeconds(Math.Min(25,3+retries*4));
             return;
         }
-        canRetry=false;retries=0;
+        canRetry=false;retries=0;deviceProblem=null;
         lastState="one";lastUsb=view.Session;
         lastError="";
         if(!afterOperation&&SamePhoneView(view))
@@ -240,6 +248,8 @@ internal sealed partial class ShellWindow
     }
     void ReportPhone(CatalogData view)
     {
+        if(!view.Ready||view.Summary==null)deviceProblem=RememberProblem(SupportReport.Issue("read",view.Target,"catalog"),true);
+        else if(!view.Lines.Values.Any(x=>x.Usable))deviceProblem=RememberProblem(SupportReport.Issue("read",view.Target,"no-lines"),true);
         if(view.Warning!="")Say(view.Warning,"Warning");
         else Say($"{deviceTitle.Text} · {view.Lines.Count(s=>s.Value.Usable)} SIM · {view.Rows.Length} {Files(view.Rows.Length)} в каталоге");
     }
@@ -258,6 +268,7 @@ internal sealed partial class ShellWindow
         phonePicture.Show(phonePicture.Source!=null);phonePlaceholder.Show(phonePicture.Source==null);
         deviceBox.Hint(ok?deviceTitle.Text+" · "+SystemTitle(target!)+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
         RefreshWelcome();
+        if(current==Section.Journal)UpdateSupport();
     }
     void DeviceDetails()
     {
@@ -285,16 +296,19 @@ internal sealed partial class ShellWindow
         if(deviceInfo!="" && connected?.Target!=null || deviceInfo!=""&&lastState!="empty")
             b.Put(Body(deviceInfo,13.5,"Warning").Pad(0,12));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
+        if(!busy&&!filesOnly)buttons.Add(CopyReportButton(deviceProblem??SupportReport.Session(connected?.Target)));
         if(!busy&&!filesOnly)buttons.Add(Btn("Обновить",()=>{sheet.Hide();_=RefreshExplicit();},"refresh","Primary"));
         sheet.ShowContent("Сведения об устройстве",b,buttons,"device");
     }
 
-    async Task<T?> Run<T>(string op,string title,object? args=null,bool quiet=false) where T:class
+    async Task<T?> Run<T>(string op,string title,object? args=null,bool quiet=false,Firmware? reportTarget=null,string? reportOperation=null) where T:class
     {
         if(closing||!ready||busy)return null;
         bool cancellable=op is "read" or "catalog" or "disk" or "download" or "originals" or "archive_check" or "archive_import" or "compare_original";
         bool change=op is "bind" or "reset" or "restore" or "apply" or "delete";
         operation=op;
+        if(change){lastReconnectPhase="";stoppedObservation=false;}
+        if(op is "restore" or "reset" or "bind" or "apply" or "updates" or "rollback")reportTarget??=connected?.Target;
         busy=true;writing=change;lastAttempt=title;lastError="";
         long rev=++turn;
         using var cts=new CancellationTokenSource();
@@ -307,6 +321,7 @@ internal sealed partial class ShellWindow
                 case "log":Record(msg.Text);break;
                 case "reconnect" when change&&op!="delete":
                     observingRestart=msg.Phase!="end";
+                    if(observingRestart)lastReconnectPhase=msg.Phase;
                     activeCancel=observingRestart?cts:null;
                     strip.ObserveRestart(msg);
                     if(observingRestart)
@@ -345,8 +360,13 @@ internal sealed partial class ShellWindow
             if(!closing)
             {
                 Say(lastError,stopped?"Muted":"Danger");
-                if(!stopped&&!sheet.Active&&(!quiet||change))
-                    sheet.Explain(title,lastError,"warning");
+                if(!stopped)
+                {
+                    var report=RememberProblem(SupportReport.Failure(reportOperation??op,reportTarget,e),quiet&&!change);
+                    if(op=="read")deviceProblem=report;
+                    if(!sheet.Active&&(!quiet||change))
+                        ExplainProblem(title,lastError,report);
+                }
             }
             return null;
         }
@@ -381,6 +401,7 @@ internal sealed partial class ShellWindow
     {
         if(!busy || activeCancel==null || activeCancel.IsCancellationRequested)return;
         strip.StopRequested();
+        if(observingRestart)stoppedObservation=true;
         activeCancel.Cancel();
         if(transferring!=null){stopTransferRequested=true;ClearWaiting(transferring,true);}
         SetDownloadAccess();SetProfileAccess();
@@ -397,6 +418,7 @@ internal sealed partial class ShellWindow
         SetDownloadAccess();
         SetStorageAccess();
         SetRepairAccess();
+        if(current==Section.Journal)UpdateJournalStatus();
         ShowSetup();
         SetReleaseAccess();
         UpdateSettingsView();
@@ -444,6 +466,7 @@ internal sealed partial class ShellWindow
             try{await bridge.Call<Preferences>("settings",copy);}
             catch(Exception e)
             {
+                RememberProblem(SupportReport.Failure("settings",null,e),true);
                 var msg="Параметры не сохранены. "+ExplainError(e);
                 if(!busy&&!closing)Say(msg,"Warning");else Record(msg,"warn");
             }

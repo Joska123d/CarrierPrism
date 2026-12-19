@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)][string]$BaseZip,
     [string]$PythonPackage="",
     [string]$WheelDirectory="",
+    [switch]$VerifySource,
     [switch]$SkipPortableCheck
 )
 $ErrorActionPreference='Stop'
@@ -24,6 +25,25 @@ Push-Location -LiteralPath $here
 try {
     foreach ($relative in @('artifacts/rebuilt','artifacts/package','tmp/kit315','app/bin','app/obj')) {
         if(Test-Path -LiteralPath $relative) {throw "Expected a new source folder. Already exists $relative"}
+    }
+    if ($VerifySource) {
+        # Verify the exact clean release tree. Manifest entries are never used as paths.
+        $digests=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        foreach($line in Get-Content -LiteralPath 'Source.sha256' -Encoding utf8) {
+            if($line -cnotmatch '^([a-f0-9]{64})  (.+)$'){throw 'Invalid Source.sha256 record.'}
+            $digests.Add($Matches[2],$Matches[1])
+        }
+        foreach($file in Get-ChildItem -LiteralPath $here -Recurse -File -Force) {
+            $name=[IO.Path]::GetRelativePath($here,$file.FullName).Replace('\','/')
+            if($name -ceq 'Source.sha256'){continue}
+            if(-not $digests.ContainsKey($name)){throw "Unexpected file in source tree $name"}
+            if((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $digests[$name]){
+                throw "Source hash mismatch $name"
+            }
+            [void]$digests.Remove($name)
+        }
+        if($digests.Count){throw "Missing source files $($digests.Keys -join ', ')"}
+        Write-Output 'Source.sha256 verified'
     }
     $work=Join-Path $here 'tmp'
     foreach ($dir in @('tmp','tmp/run','tmp/dotnet-home','tmp/pyinstaller','tmp/bundles')) {
@@ -83,6 +103,7 @@ try {
     Invoke-VerifiedTool $py $pip
     Invoke-VerifiedTool $py @('-B','-m','pip','--isolated','check')
     Invoke-VerifiedTool $py @('-B','-u','qa/edge81.py')
+    Invoke-VerifiedTool $py @('-B','-u','qa/privacy_checks.py')
     Invoke-VerifiedTool $py @('-B','-u','qa/bundle_paths.py')
     Invoke-VerifiedTool $py @('-B','-u','qa/reconnect.py')
     Invoke-VerifiedTool $py @('-B','-u','qa/signatures.py')
@@ -99,7 +120,7 @@ try {
     Invoke-VerifiedTool $sdk @('publish','app/CarrierSelector.csproj','-c','Release','-r','win-x64','--no-restore','-o','artifacts/rebuilt')
     Invoke-VerifiedTool $py @('-B','-u','dev/portable82.py','artifacts/rebuilt/CarrierPrism.exe','artifacts/package')
     if(-not $SkipPortableCheck){
-        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.6.4-Portable-Windows-x64.zip')
+        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.6.5-Portable-Windows-x64.zip')
     }
     Write-Output 'Ready in artifacts\package'
 } finally {Pop-Location}

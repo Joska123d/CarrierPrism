@@ -37,7 +37,8 @@ internal sealed partial class ShellWindow
     }
     UIElement MakeJournal()
     {
-        exportLog=Btn("Сохранить",ExportJournal,"download","Basic");
+        exportLog=Btn("Сохранить журнал",ExportJournal,"download","Basic")
+            .Hint("Сохранить видимые события в файл для себя. Для отправки на 4PDA используйте «Скопировать сводку».");
         pageButtons[Section.Journal]=exportLog;
         var body=Rows(0,-1,0);
         var bar=body.Put(Cols(-1,0).Pad(14,14,16,12));
@@ -63,26 +64,37 @@ internal sealed partial class ShellWindow
         var baseRow=body.Put(Cols(-1,0).Pad(18,8,15,8),0,2);
         baseRow.Put(logNote);
         baseRow.Put(toLatest=Btn("К последним",()=>logView.ScrollToEnd(),"down","QuietButton").Ink("AccentInk"),1);
+        toLatest.IsEnabled=false;
         logView.ScrollChanged+=(_,_)=>toLatest.IsEnabled=logView.ScrollableHeight-logView.VerticalOffset>3;
         body.Put(Divider(),0,2).VerticalAlignment=VerticalAlignment.Top;
-        return Card(body);
+        var page=Rows(0,-1);
+        page.Put(SupportBar().Pad(0,0,0,12));
+        page.Put(Card(body),0,1);
+        return page;
     }
     async Task FetchHistory()
     {
         archiveDeferred=busy||!ready;
         if(!ready||busy||closing||logPending)
         {
-            if(busy)logError="Архив обновится после завершения операции.";
+            if(!ready)logError="Архив будет доступен после запуска модуля.";
+            else if(busy)logError="Архив обновится после завершения операции.";
             UpdateJournalStatus();return;
         }
         logPending=true;logError="";UpdateJournalStatus();
         try{history=await bridge.Call<ArchiveLine[]>("journal");}
-        catch(Exception e){logError=ExplainError(e);}
+        catch(Exception e)
+        {
+            history=[];
+            logError=ExplainError(e);
+            RememberProblem(SupportReport.Failure("journal",null,e));
+        }
         finally{logPending=false;}
         if(!closing&&logPage==2)RenderLog();
     }
     void JournalOpened()
     {
+        UpdateSupport();
         if(!logStarted)RenderLog();
         else if(logPage==2)_=FetchHistory();
         else AppendLog();
@@ -106,13 +118,14 @@ internal sealed partial class ShellWindow
         {
             var e=records[i];
             if(logPage==1&&e.Kind is not ("error" or "warn"))continue;
-            if(search!=""&&!e.Text.Contains(search,StringComparison.OrdinalIgnoreCase)&&!e.Time.Contains(search))continue;
+            string time=e.Time;
+            if(time.Length>9&&DateTimeOffset.TryParse(time,out var date))time=date.LocalDateTime.ToString("dd.MM.yyyy HH:mm");
+            if(search!=""&&!e.Text.Contains(search,StringComparison.OrdinalIgnoreCase)&&
+                !time.Contains(search)&&!e.Time.Contains(search))continue;
             visible.Add(e);
             var row=Cols(logPage==2?135:80,29,-1);
             string tone=e.Kind switch{"error"=>"Danger","warn"=>"Warning","good"=>"Good",_=>"Secondary"};
             string icon=e.Kind switch{"error" or "warn"=>"warning","good"=>"verified",_=>"info"};
-            string time=e.Time;
-            if(time.Length>9&&DateTimeOffset.TryParse(time,out var date))time=date.LocalDateTime.ToString("dd.MM.yyyy HH:mm");
             row.Put(Text(time,12.5,"Muted").Pad(0,10,5,10));
             row.Put(Glyph(icon,16,tone=="Secondary"?"Muted":tone),1);
             row.Put(Body(e.Text,13.4,tone).Pad(0,10,9,10),2);
@@ -149,13 +162,13 @@ internal sealed partial class ShellWindow
         if(writing||visible.Count==0)return;
         var text=string.Join(Environment.NewLine,visible.Select(record=>$"{record.Time}   {record.Text}"));
         var dialog=new SaveFileDialog {DefaultExt="txt",Filter="Текстовый документ (*.txt)|*.txt",
-            Title="Сохранить видимые события",FileName=$"CarrierPrism-{DateTime.Now:yyyyMMdd-HHmmss}.txt",OverwritePrompt=true,AddExtension=true};
+            Title="Сохранить журнал для себя · для 4PDA используйте сводку",FileName=$"CarrierPrism-{DateTime.Now:yyyyMMdd-HHmmss}.txt",OverwritePrompt=true,AddExtension=true};
         if(dialog.ShowDialog(this)!=true)return;
         try
         {
             File.WriteAllText(dialog.FileName,text,new UTF8Encoding(true));
             if(!busy)strip.Idle("Видимые события сохранены","Good");
         }
-        catch(Exception ex){sheet.Explain("Не удалось сохранить журнал",ExplainError(ex),"warning");}
+        catch(Exception ex){ExplainProblem("Не удалось сохранить журнал",ExplainError(ex),RememberProblem(SupportReport.Failure("journal",null,ex)));}
     }
 }

@@ -898,14 +898,15 @@ class Engine:
                 recovery = pending or active
                 if recovery is None:
                     # A SIM without a recovery point must not block another SIM's
-                    # rollback.
+                    # rollback. Explain the missing item for each line.
+                    no_rollback.append(f"{slot}: нет точки восстановления. Для отката нужна сохранённая копия профиля до обновления.")
                     continue
                 if not self._recovery_belongs_to_device(c, recovery, overview):
                     blockers.append(f"{slot}: пакет восстановления сохранён на другом iPhone; откат на этом устройстве запрещён")
                     continue
                 baseline = c.load_baseline(line)
                 if baseline is None:
-                    blockers.append(f"{slot}: нет исходного baseline; откат запрещён")
+                    blockers.append(f"{slot}: нет сохранённого исходного профиля. Откат недоступен")
                     continue
                 try:
                     from carrier_cdn.cache import validate_bundle

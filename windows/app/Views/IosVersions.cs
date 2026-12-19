@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Windows.Media;
 using static CarrierSelector.Ui;
 
@@ -24,12 +23,7 @@ internal sealed partial class ShellWindow
     {
         // A new portable copy has never downloaded an index. Ship only public
         // menu text, never URLs, claims of availability or device state.
-        using var snapshot=typeof(ShellWindow).Assembly.GetManifestResourceStream("CarrierSelector.Builds.json");
-        if(snapshot!=null)
-        {
-            var builtIn=JsonSerializer.Deserialize<Dictionary<string,IosChoice[]>>(snapshot,JsonFormat.Options);
-            if(builtIn!=null)StoreVersionLists(builtIn,false);
-        }
+        StoreVersionLists(BuiltInReleases.All,false);
         if(cached!=null)StoreVersionLists(cached,true);
     }
 
@@ -232,7 +226,11 @@ internal sealed partial class ShellWindow
         }
         catch(Exception ex)
         {
-            if(Live())Notice("Список сборок не обновлён. "+ExplainError(ex),true);
+            if(Live())
+            {
+                if(manual)RememberProblem(SupportReport.Failure("versions",new(model.Product,"","",""),ex));
+                Notice("Список сборок не обновлён. "+ExplainError(ex),true);
+            }
         }
         finally
         {
