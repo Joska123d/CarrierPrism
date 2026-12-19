@@ -101,6 +101,12 @@ async def read_states() -> dict[str, object]:
         )
     if len(usb) > 1:
         raise RuntimeError("Подключено несколько устройств по USB. Оставьте одно.")
+    # During a post-restart observation do not even start pairing a different
+    # device. The complete firmware and SIM identity are checked again later.
+    from device_reconnect import expected_device
+    expected = expected_device()
+    if expected and str(usb[0].serial) != expected:
+        raise RuntimeError("Подключено другое устройство.")
     device = await asyncio.wait_for(
         create_using_usbmux(
             serial=usb[0].serial,

@@ -44,7 +44,7 @@ internal sealed partial class ShellWindow
         var stop=(ActionButton)panel.Children[3];
         static string Title(ActionButton b)=>AutomationProperties.GetName(b) is string s&&s!=""?s:b.Tag?.ToString()??b.Content?.ToString()??"";
         static bool Overlap(Rect a,Rect b)=>Rect.Intersect(a,b) is {Width:>1.3,Height:>1.3};
-        async Task Examine(string where,FrameworkElement? scope=null,bool capture=false)
+        async Task Examine(string where,FrameworkElement? scope=null,bool capture=false,int retry=0)
         {
             var root=scope??stage;
             var buttons=RenderedItems<ActionButton>(root).Select(b=>(b,r:AtStage(b))).Where(x=>x.r.Height>1&&x.r.Width>1).ToArray();
@@ -56,6 +56,22 @@ internal sealed partial class ShellWindow
             int before=problems.Count;
             foreach(var (button,_) in buttons)if(button.IsEnabled)button.NonClientHover(true);
             await wait(Palette.Animate?46:10);
+            // Navigation and a completed background read may replace the entire
+            // list while hovering. Never compare two different visual trees.
+            var next=RenderedItems<ActionButton>(root).Where(b=>{
+                var rect=AtStage(b);
+                return rect.Height>1&&rect.Width>1;
+            }).ToHashSet();
+            if(!next.SetEquals(positions.Keys))
+            {
+                foreach(var (button,_) in buttons)button.NonClientHover(false);
+                var labels=string.Join(",",positions.Keys.Where(b=>!next.Contains(b)).Select(Title).Take(4));
+                Lab.Log($"Rechecking refreshed controls in {where}: {labels}");
+                if(retry>=3)throw new InvalidOperationException("Visual tree did not settle in "+where);
+                await wait(210);
+                await Examine(where,scope,capture,retry+1);
+                return;
+            }
             foreach(var (button,r) in buttons)
             {
                 var name=Title(button);

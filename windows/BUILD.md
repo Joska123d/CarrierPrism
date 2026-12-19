@@ -1,6 +1,6 @@
-# Как собрать CarrierPrism 8.6.3 для Windows
+# Как собрать CarrierPrism 8.6.4 для Windows
 
-Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.6.3). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
+Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/latest). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
 
 ## Сборка
 
@@ -48,12 +48,26 @@ $py = '.\tmp\kit315\python.exe'
 
 Эти сценарии используют режим работы с файлами без доступа к USB. Клиенту нужны работающий интернет и доступ к соответствующим серверам Apple.
 
+## Проверка подключения после перезагрузки
+
+При сборке автоматически запускается тест qa/reconnect.py. Он имитирует потерю USB, блокировку устройства, подмену телефона, конфликт SIM и зависший ответ. Сокращённые тайм-ауты действуют только в тестах. Рабочие лимиты составляют 60 секунд для обнаружения отключения и 120 секунд для возврата устройства с проверкой профилей. Команда «Не ждать» доступна только после завершения передачи и команды перезагрузки.
+
+Для дополнительной проверки на виртуальном телефоне нужны исходная папка проекта с legacy_fixtures/fake_phone.py и отдельный тестовый кеш. В нём должны быть индекс iPhone18,1 для iOS 27.2.1 (24B156) и пакеты Tele2_ru, MegaFon_ru и MobiCom_mn версии 73.0 для V53. Сценарий использует копию кеша и две вымышленные SIM. Передача на физическое устройство исключена.
+
+    & $py -B qa/reconnect_virtual.py --original .. --cache tmp/virtual2/fs/cdn
+
+Для связи проверок между собой можно использовать чистый кеш qa/check_release.py для iPhone 17 Pro с iOS 27.3 (24C69) или iPhone 16 Pro Max с iOS 27.4 beta 1 (24D5036h). Запросите Tele2_ru, MegaFon_ru, MTN_cy и MobiCom_mn. Укажите соответствующую папку тестового кеша и код сборки.
+
+    & $py -B qa/reconnect_virtual.py --original .. --cache tmp/current17pro/Data/cdn --build 24C69
+    & $py -B qa/reconnect_virtual.py --original .. --cache tmp/same16pm/Data/cdn --build 24D5036h
+
 ## Обновление предыдущих версий
 
 После штатной сборки укажите путь к одному из официальных для этого проекта ZIP. `qa/upgrade.py` сверит SHA-256 старого архива и EXE. Он использует отдельную папку, тестовые настройки и искусственные данные, проверяет переход на новую версию, запуск предыдущей и повторное обновление.
 
 ```powershell
-$zip = 'artifacts/package/CarrierPrism-8.6.3-Portable-Windows-x64.zip'
+$zip = 'artifacts/package/CarrierPrism-8.6.4-Portable-Windows-x64.zip'
+& $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.3-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.2-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.1-Portable-Windows-x64-r2.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.1-Portable-Windows-x64.zip' $zip
@@ -75,6 +89,7 @@ python -B qa/desktop.py supported actualcompat
 python -B qa/desktop.py setup wizard
 python -B qa/desktop.py verification releaseproof
 python -B qa/desktop.py zipframe archiveedges
+python -B qa/desktop.py afterboot reconnect
 ```
 
 Сценарий `archiveedges` проверяет нижнюю рамку «Проверить ZIP», соседнюю кнопку и окна проверки архива. На отдельном дереве WPF он отрисовывает настоящую карточку настроек в двух темах, на двух ширинах и при повторных сменах масштаба от 100 до 400%. Проверяются обрезка родительскими элементами и цвет пикселей по четырём сторонам кнопки. Масштаб Windows не меняется.

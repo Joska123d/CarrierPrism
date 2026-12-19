@@ -104,7 +104,7 @@ def selftest(path,home,cwd,good=True):
         return
     assert check.returncode==0
     data=json.loads(check.stdout)
-    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.6.3'
+    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.6.4'
     assert data['python']=='3.15.3' and data['transport']=='11.77.0' and data['cryptography']=='51.0.1'
     return data
 

@@ -171,16 +171,23 @@ internal sealed partial class ShellWindow
                 if(correlated)note+="\n\n"+proof!.Details;
                 else note+="\n\nСверить устройство и SIM не удалось. Обновите сведения об устройстве.";
                 if(op=="restore")note+="\n\nВозврат пакета не удаляет привязку автоматически.";
-                note+="\n\nСверьте каждую SIM на устройстве в «Настройки → Основные → Об этом устройстве». Если отображается другой профиль, сохраните папку Data и журнал. Запись старой привязки может иметь приоритет.";
+                if(matched)note+="\n\nСверьте каждую SIM в «Настройки → Основные → Об этом устройстве». Если отображается другой профиль, сохраните папку Data и журнал.";
             }
             else if(!Connected)note+=" Состояние устройства не удалось прочитать повторно. Нажмите «Обновить».";
         }
         else
         {
-            Disconnect("Нужно обновить","Операция завершена. Обновите данные устройства.");
+            Disconnect("Проверьте USB","Операция завершена. Прочитайте устройство по USB.");
             if(status=="verified")note="Отсутствует результат повторной проверки. Сверьте данные на устройстве.";
         }
-        if(uncertain)adapterUncertain=true;
+        if(uncertain)
+        {
+            adapterUncertain=true;
+            plan.Clear();
+            // The token for the attempted write is spent. On dismissal the
+            // next watch cycle must read again even if the USB id is unchanged.
+            lastState="recheck";lastUsb="";
+        }
         UpdateAccess();
         string color=matched?"Good":uncertain?"Warning":status is "unchanged" or "cancelled"?"Muted":"Danger";
         Say(note,color);
@@ -190,8 +197,17 @@ internal sealed partial class ShellWindow
             {
                 var content=Stack(Body(note,14,"Secondary"));
                 if(matched)content.Put(ServiceCheck(ConnectedTablet).Pad(0,14));
-                sheet.ShowContent(matched?"Профили сверены по USB":"Проверьте устройство",content,
-                    [Btn("Закрыть",sheet.Dismiss,style:"Primary")],matched?"verified":"warning",640);
+                if(matched)
+                    sheet.ShowContent("Профили сверены по USB",content,
+                        [Btn("Закрыть",sheet.Dismiss,style:"Primary")],"verified",640);
+                else
+                {
+                    content.Put(BoxedInfo("Сверьте название профиля для каждой SIM в «Настройки → Основные → Об этом устройстве». Чтение по USB не меняет профили.","info").Pad(0,14));
+                    sheet.ShowContent("Проверка пока не завершена",content,[
+                        Btn("Закрыть",sheet.Dismiss),
+                        Btn("Прочитать по USB",()=>{sheet.Hide();_=RefreshExplicit();},"refresh","Primary")
+                    ],"warning",615);
+                }
             }
             else sheet.Explain(status=="unchanged"?"Без изменений":"Операция не завершена",note,color=="Muted"?"info":"warning");
         }

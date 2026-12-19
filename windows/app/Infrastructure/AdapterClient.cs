@@ -91,6 +91,25 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         catch(Exception ex) when(ex is IOException or InvalidOperationException) { }
     }
 
+    // A USB driver may not return from a read, even after the coroutine has
+    // been cancelled. Keep a hard inactivity limit outside the worker. No
+    // write operation is ever subject to this rule.
+    internal static async Task<string?> Reader(Task<string?> line, string method,
+        CancellationToken cancel, int readSeconds=90, int stopMilliseconds=2500)
+    {
+        if(method is not ("probe" or "read"))return await line.ConfigureAwait(false);
+        using var deadline=new CancellationTokenSource();
+        deadline.CancelAfter(TimeSpan.FromSeconds(method=="probe"?15:readSeconds));
+        using var reg=cancel.Register(()=>deadline.CancelAfter(stopMilliseconds));
+        try {return await line.WaitAsync(deadline.Token).ConfigureAwait(false);}
+        catch(OperationCanceledException) when(deadline.IsCancellationRequested)
+        {
+            // Closing the specific worker will release its outstanding pipe read.
+            _=line.ContinueWith(t=>{_=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+            throw new TimeoutException();
+        }
+    }
+
     public async Task<T> Call<T>(string method,object? args=null,IProgress<Notification>? stream=null,CancellationToken cancel=default)
     {
         await activity.WaitAsync(cancel).ConfigureAwait(false);
@@ -104,18 +123,29 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
             using var registration=cancel.Register(()=>_ = Stop(p,id));
             for(;;)
             {
-                string? line=await p.StandardOutput.ReadLineAsync().ConfigureAwait(false);
+                string? line=await Reader(p.StandardOutput.ReadLineAsync(),method,cancel).ConfigureAwait(false);
                 if(line is null || line.Length>32*1024*1024)throw new EndOfStreamException();
                 var msg=JsonSerializer.Deserialize<Notification>(line,JsonFormat.Options)??throw new InvalidDataException();
                 if(msg.Id!=id)throw new InvalidDataException();
                 if(msg.Type=="final")
                 {
+                    // Only a completed command can relinquish an unresponsive
+                    // observation thread. All receipts and locks are settled.
+                    if(msg.Renew && changing && Detach() is {} spent)
+                        await Close(spent,false).ConfigureAwait(false);
                     if(!msg.Success) throw new AdapterException(msg.Code,msg.Message);
                     return msg.Data.Deserialize<T>(JsonFormat.Options)??throw new InvalidDataException();
                 }
                 if(msg.Type=="confirm" && stream is null)await Answer(id,msg.Nonce,false).ConfigureAwait(false);
                 else stream?.Report(msg);
             }
+        }
+        catch(TimeoutException) when(method is "probe" or "read")
+        {
+            if(Detach() is {} spent)await Close(spent,false).ConfigureAwait(false);
+            if(cancel.IsCancellationRequested)throw new OperationCanceledException(cancel);
+            throw new AdapterException("usb_timeout",
+                "Служба USB не ответила вовремя. Разблокируйте устройство и обновите данные. Сеанс USB будет открыт заново.");
         }
         catch(AdapterException){throw;}
         catch(OperationCanceledException){throw;}

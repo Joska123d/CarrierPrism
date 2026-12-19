@@ -84,6 +84,7 @@ from tools.install_prepared_pair import (
     safe_state, send_once, version_tuple, write_receipt,
 )
 from tools.read_phone_carrier_state import read_states
+import device_reconnect as reconnect
 
 def _cdn_integration():
     """Lazy adapter: importing the dynamic provider is not required for legacy tests."""
@@ -96,7 +97,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.6.3"
+APP_VERSION = "8.6.4"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -128,7 +129,7 @@ POLL_ERRORS = (BuildError, OSError, RuntimeError, asyncio.TimeoutError,
                PyMobileDevice3Exception)
 RECONNECT_TIMEOUT = 60
 AFTER_SEND_TIMEOUT = 90
-VERIFY_TIMEOUT = 240
+VERIFY_TIMEOUT = 120
 REBOOT_DOWN_TIMEOUT = 60   # the phone must leave USB this soon after the restart command
 
 PHASE_RU = {
@@ -2971,27 +2972,90 @@ async def _read_states_waiting(timeout: float = 25) -> dict[str, object]:
         await asyncio.sleep(POLL_INTERVAL)
 
 
+async def _observe_restart(items, *, reset=False):
+    """Start the cancellable phase only once the last USB command has returned.
+
+    Polling cannot submit a package. All receipt changes and any subsequent
+    rollback stage stay on the operation thread after successful verification.
+    """
+    serials = _expected_serials(items)
+    if len(serials) != 1 or any(not item["state"].get("udid") for item in items):
+        raise reconnect.WaitEnded("identity")
+    with reconnect.observation_window():
+        rebooted = await reconnect.observe(
+            lambda: wait_for_reboot(serials), REBOOT_DOWN_TIMEOUT, "down")
+        log("restart", result="observed" if rebooted else "not_observed")
+        if rebooted:
+            print("Устройство перезагружается. После включения разблокируйте его кодом.")
+        else:
+            print("Отключение по USB не замечено. Проверяю текущее состояние устройства.")
+        limit = VERIFY_TIMEOUT if rebooted else POLL_INTERVAL * 3
+        read_result = wait_for_reset if reset else wait_for_plan
+        async def same_device():
+            with reconnect.only_device(next(iter(serials))):
+                return await read_result(items, timeout=limit)
+
+        matched, seen = await reconnect.observe(
+            same_device, limit, "boot" if rebooted else "uncertain")
+    return rebooted, matched, seen
+
+
+def _same_after_restart(overview, items):
+    # An expected SIM alone cannot authorize a different device or OS.
+    for item in items:
+        original = item["state"]
+        for field in ("udid", "product", "hardware", "version", "build"):
+            if original.get(field) and original[field] != overview.get(field):
+                return False
+    return True
+
+
+def _restart_line(overview, digest):
+    # Never merge stale polls or choose arbitrarily between duplicate SIM rows.
+    rows = []
+    for line in overview.get("lines", []):
+        if not isinstance(line, dict):
+            continue
+        try:
+            if selector_digest(line) == digest:
+                rows.append(line)
+        except BuildError:
+            continue
+    if len(rows) == 1 and valid_line(rows[0]):
+        return rows[0]
+    return None
+
+
 async def wait_for_plan(
     items: list[dict[str, object]], timeout: float | None = None,
 ) -> tuple[dict[str, dict[str, object]], dict[str, dict[str, object]]]:
     """Poll after the restart.  Returns (verified, last_seen) keyed by selector hash."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + (VERIFY_TIMEOUT if timeout is None else timeout)
-    serials = _expected_serials(items)
     verified: dict[str, dict[str, object]] = {}
     last_seen: dict[str, dict[str, object]] = {}
     while loop.time() < deadline:
-        await asyncio.sleep(POLL_INTERVAL)
+        await asyncio.sleep(min(POLL_INTERVAL, max(0, deadline - loop.time())))
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
         try:
-            overview = await _read_states_once(25)
-        except POLL_ERRORS:
+            overview = await _read_states_once(min(25, remaining))
+        except POLL_ERRORS as exc:
+            reconnect.progress(reconnect.error_state(exc))
             continue
-        if serials and str(overview.get("udid", "")) not in serials:
+        if loop.time() > deadline:
+            break
+        if not _same_after_restart(overview, items):
+            reconnect.progress("other")
             continue  # another phone is attached; keep waiting for ours
         verified = {}
+        reconnect.progress("lines")
         for item in items:
             key = str(item["manifest"]["selector_sha256"])
-            line = _line_for(overview, item["manifest"])
+            line = _restart_line(overview, key)
+            if line is not None and not _state_matches_manifest(line, item["manifest"]):
+                line = None
             if line is not None:
                 last_seen[key] = line
             if _is_active(line, item["entry"], exact=bool(item.get("exact"))):
@@ -3015,6 +3079,7 @@ async def wait_for_reboot(serials: set[str], timeout: float | None = None) -> bo
         try:
             devices = await asyncio.wait_for(list_devices(), max(0.001, min(10, deadline - loop.time())))
         except (OSError, asyncio.TimeoutError, PyMobileDevice3Exception):
+            reconnect.progress("retry")
             # A failed query says nothing about whether the phone disconnected.
             await asyncio.sleep(min(1.0, POLL_INTERVAL, max(0, deadline - loop.time())))
             continue
@@ -3023,7 +3088,7 @@ async def wait_for_reboot(serials: set[str], timeout: float | None = None) -> bo
             and (not serials or str(getattr(device, "serial", "")) in serials)
         ]
         if not present:
-            return True
+            return loop.time() <= deadline
         await asyncio.sleep(min(1.0, POLL_INTERVAL, max(0, deadline - loop.time())))
     return False
 
@@ -3494,13 +3559,11 @@ async def execute_plan(
         print("Пакеты повторно отправлять не нужно.")
         return 3
     _save_safely("restart_requested")
-    rebooted = await wait_for_reboot(_expected_serials(sent))
-    log("restart", result="observed" if rebooted else "not_observed")
-    if rebooted:
-        print("iPhone перезагружается. Разблокируйте его, когда он включится...")
-    else:
-        print("iPhone не отключился после команды перезагрузки; проверяю текущее состояние...")
-    verified, last_seen = await wait_for_plan(sent, timeout=None if rebooted else POLL_INTERVAL * 3)
+    try:
+        rebooted, verified, last_seen = await _observe_restart(sent)
+    except reconnect.WaitEnded:
+        _save_after_send("unconfirmed_after_restart")
+        raise
     receipt["after"] = [safe_state(state) for state in verified.values()]
     missing = [item for item in sent if str(item["manifest"]["selector_sha256"]) not in verified]
     log("verify", verified=len(verified), expected=len(sent),
@@ -4448,20 +4511,27 @@ async def wait_for_reset(items: list[dict[str, object]], timeout: float | None =
                          ) -> tuple[set[str], dict[str, dict[str, object]]]:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + (VERIFY_TIMEOUT if timeout is None else timeout)
-    serials = _expected_serials(items)
     done: set[str] = set()
     seen: dict[str, dict[str, object]] = {}
     while loop.time() < deadline:
-        await asyncio.sleep(POLL_INTERVAL)
+        await asyncio.sleep(min(POLL_INTERVAL, max(0, deadline - loop.time())))
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            break
         try:
-            overview = await _read_states_once(25)
-        except POLL_ERRORS:
+            overview = await _read_states_once(min(25, remaining))
+        except POLL_ERRORS as exc:
+            reconnect.progress(reconnect.error_state(exc))
             continue
-        if serials and str(overview.get("udid", "")) not in serials:
+        if loop.time() > deadline:
+            break
+        if not _same_after_restart(overview, items):
+            reconnect.progress("other")
             continue
         done = set()
+        reconnect.progress("lines")
         for item in items:
-            line = _reset_line(overview, item["digest"])
+            line = _restart_line(overview, item["digest"])
             if line is not None:
                 seen[item["digest"]] = line
             if _reset_done(line, item):
@@ -4624,13 +4694,7 @@ async def execute_reset(items: list[dict[str, object]]) -> int:
         print("Перезагрузите его вручную один раз, разблокируйте и проверьте пунктом 4.")
         print("Повторно отправлять пакет сброса не нужно.")
         return 3
-    rebooted = await wait_for_reboot(_expected_serials(sent))
-    log("restart", result="observed" if rebooted else "not_observed")
-    if rebooted:
-        print("iPhone перезагружается. Разблокируйте его, когда он включится...")
-    else:
-        print("iPhone не отключился после команды перезагрузки; проверяю текущее состояние...")
-    done, seen = await wait_for_reset(sent, timeout=None if rebooted else POLL_INTERVAL * 3)
+    rebooted, done, seen = await _observe_restart(sent, reset=True)
     problems = 0
     print("\nРезультат:")
     for item in sent:

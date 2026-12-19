@@ -63,6 +63,8 @@ internal sealed partial class Demo(string dir) : IAdapter
             "read" when !found=>throw new AdapterException("disconnected","Нет подключения"),
             "read" when locked=>throw new AdapterException("locked","iPhone заблокирован. Разблокируйте его, не отключая кабель."),
             "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="perfasync"=>await Task.Run(PhoneRead,cancel),
+            "bind" when Environment.GetEnvironmentVariable("TEST_MODE")=="reconnect"=>await FakeReconnect(stream,cancel),
+            "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="reconnect"=>FollowUpRead(),
             "read"=>PhoneRead(),
             "news" when pendingVersionReply!=null=>await VersionReply(args,cancel),
             "news" when FlowTest=>await FlowNews(args),
@@ -198,6 +200,7 @@ internal sealed partial class ShellWindow
         if(mode=="archiveedges"){await ArchiveLayoutTests(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="wizard"){await WizardTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         Navigate(Section.Profiles);await Pause();
+        if(mode=="reconnect"){await ReconnectTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="interruption"){await InterruptedDownload(fake,Pause,Shot,Theme,Resize);return;}
         Lab.Log("Ready "+strip.Message+" · "+deviceTitle.Text+" · "+SelectedTarget+" · "+string.Join(",",totals.Select(t=>t.Text))+" · DPI "+VisualTreeHelper.GetDpi(stage).DpiScaleX);
         if(mode.StartsWith("perf"))

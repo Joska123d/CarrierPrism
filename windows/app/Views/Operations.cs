@@ -12,7 +12,7 @@ namespace CarrierSelector;
 // Probe, preferences and log reads share the same adapter queue but never replace this state.
 internal sealed partial class ShellWindow
 {
-    bool pendingSettings,saving,waitingForClose,adapterUncertain;
+    bool pendingSettings,saving,waitingForClose,adapterUncertain,observingRestart;
     string lastError="",lastAttempt="",operation="",decision="";
     Task? pendingSave;
     DateTime retryAfter=DateTime.MinValue;
@@ -305,6 +305,19 @@ internal sealed partial class ShellWindow
             switch(msg.Type)
             {
                 case "log":Record(msg.Text);break;
+                case "reconnect" when change&&op!="delete":
+                    observingRestart=msg.Phase!="end";
+                    activeCancel=observingRestart?cts:null;
+                    strip.ObserveRestart(msg);
+                    if(observingRestart)
+                    {
+                        deviceStatus.Text=msg.Phase switch {
+                            "down"=>"Перезапуск…", "locked"=>"Разблокируйте", "lines"=>"Сверка SIM…",
+                            "other" or "multiple"=>"Проверка USB", _=>"Ожидаем USB"};
+                        deviceStatus.Ink("Accent");
+                        deviceLamp.Paint(Border.BackgroundProperty,"Accent");
+                    }
+                    break;
                 case "progress":strip.Report(msg);break;
                 case "confirm":_=Confirm(msg,rev);break;
                 case "items":IndicateTransfer(msg.Items);break;
@@ -340,7 +353,7 @@ internal sealed partial class ShellWindow
         finally
         {
             if(decision!=""&&sheet.Critical)sheet.Dismiss();
-            decision="";turn++;activeCancel=null;operation="";
+            decision="";turn++;activeCancel=null;observingRestart=false;operation="";
             busy=false;writing=false;
             if(!closing)
             {
@@ -446,7 +459,13 @@ internal sealed partial class ShellWindow
         if(closing||waitingForClose)return;
         if(writing)
         {
-            if(!sheet.Active)sheet.Explain("Идёт операция","Дождитесь результата. Прерывание может оставить операцию незавершённой.","shield");
+            if(observingRestart&&activeCancel!=null)
+            {
+                // The adapter accepts stop only for observation. Even if a
+                // transition wins this race we still await the real command.
+                waitingForClose=true;CancelNow();return;
+            }
+            if(!sheet.Active)strip.KeepOpen();
             return;
         }
         if(busy && activeCancel!=null)

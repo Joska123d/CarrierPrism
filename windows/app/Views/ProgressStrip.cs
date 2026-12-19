@@ -24,7 +24,7 @@ internal sealed class ProgressStrip:Grid
     readonly Stopwatch clock=new();
     bool enabled,stopping;
     long bytes;
-    int total,done,queued;
+    int total,done,queued,remaining;
     double target;
     string phase="",caption="";
     bool indeterminate;
@@ -72,7 +72,7 @@ internal sealed class ProgressStrip:Grid
     }
     public void Idle(string message,string tone="Muted")
     {
-        timer.Stop();clock.Stop();enabled=false;
+        timer.Stop();clock.Stop();enabled=false;remaining=0;
         Label(message,tone);
         rail.Show(false);cancel.Show(false);counter.Text="";
         Motion.To(scale,ScaleTransform.ScaleXProperty,0,0);
@@ -84,9 +84,33 @@ internal sealed class ProgressStrip:Grid
     {
         Idle(label,"Accent");enabled=true;stopping=false;caption=label;phase="";
         total=done=queued=0;bytes=0;clock.Restart();cancel.Show(allowCancel);cancel.IsEnabled=true;
-        SetButton(cancel,"Отменить","close");show.Show(false);
+        SetButton(cancel,"Отменить","close");cancel.Hint("Отменить");show.Show(false);
         rail.Show(true);indeterminate=true;Sweep();Tick();timer.Start();
         Motion.Fade(rail,false,true,Motion.Hover);
+    }
+    internal void KeepOpen()
+    {
+        if(enabled)Label("Идёт операция. Дождитесь окончания записи.","Warning");
+    }
+    internal void ObserveRestart(Notification n)
+    {
+        if(!enabled)return;
+        if(n.Phase=="end")
+        {
+            remaining=0;phase="";cancel.Show(false);stopping=false;
+            Label("Завершаем проверку…","Accent");Tick();
+            return;
+        }
+        if(phase!="reconnect")
+        {
+            phase="reconnect";bytes=total=done=queued=0;
+            SetButton(cancel,"Не ждать","close");
+            cancel.Hint("Завершить только ожидание. Отправленный профиль мог уже вступить в силу.");
+            cancel.IsEnabled=true;cancel.Show(true);
+        }
+        remaining=Math.Clamp(n.Remaining,0,600);
+        if(!stopping)Label(n.Label,n.Phase is "other" or "multiple" or "locked"?"Warning":"Accent");
+        Tick();
     }
     public void Waiting(int count)
     {
@@ -99,7 +123,8 @@ internal sealed class ProgressStrip:Grid
     public void StopRequested()
     {
         stopping=true;cancel.IsEnabled=false;
-        Label(phase=="download"?"Завершаем текущий пакет…":"Останавливаем операцию…","Warning");
+        Label(phase switch {"download"=>"Завершаем текущий пакет…","reconnect"=>"Завершаем ожидание…",
+            _=>"Останавливаем операцию…"},"Warning");
     }
     void Tick()
     {
@@ -109,7 +134,7 @@ internal sealed class ProgressStrip:Grid
         if(queued>0)parts.Add(compact?$"+{queued}":$"В очереди {queued}");
         if(total>0)parts.Add(compact?$"{done}/{total}":$"{done} из {total}");
         if(bytes>0 && !compact)parts.Add(SizeString(bytes));
-        parts.Add(Clock(clock.Elapsed));
+        parts.Add(phase=="reconnect"?(compact?"":"Осталось ")+Clock(TimeSpan.FromSeconds(remaining)):Clock(clock.Elapsed));
         counter.Text=string.Join(compact?"  ·  ":"   ·   ",parts);
         if(compact&&queued>0)counter.Hint($"В очереди — {queued}");
         else if(counter.ToolTip!=null)counter.Hint("");

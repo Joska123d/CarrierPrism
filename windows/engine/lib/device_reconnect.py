@@ -1,0 +1,200 @@
+"""Bound the read-only part of a device operation after its restart request.
+
+Only the two USB observation coroutines run in the isolated event loop. The
+operation thread owns all writes, receipts, callbacks and follow-up decisions.
+A bad driver can stall even the cleanup of a cancelled asyncio task. In this
+case the parent receives an unconfirmed result and retires the adapter *after*
+the command has unwound. There is no automatic resend.
+"""
+import asyncio
+import contextlib
+import contextvars
+import math
+import threading
+import time
+
+_serial = contextvars.ContextVar("expected_usb_device", default="")
+_current = contextvars.ContextVar("reconnect_request", default=None)
+_state = contextvars.ContextVar("reconnect_state", default=None)
+LABELS = {
+    "down": "Ждём начала перезагрузки",
+    "boot": "После включения разблокируйте устройство",
+    "absent": "Ждём возврата устройства по USB",
+    "locked": "Разблокируйте устройство кодом и подтвердите доверие",
+    "multiple": "Оставьте подключённым только исходное устройство",
+    "other": "Подключите то же устройство, что до перезагрузки",
+    "retry": "Проверяем USB повторно. Не отключайте кабель",
+    "lines": "Устройство на связи. Сверяем профили SIM",
+    "uncertain": "Перезагрузка не обнаружена. Сверяем данные",
+}
+
+
+class WaitEnded(Exception):
+    """Neither failure of the installation nor evidence of its success."""
+
+
+@contextlib.contextmanager
+def monitor(observer):
+    token = _current.set(observer)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
+@contextlib.contextmanager
+def only_device(serial):
+    token = _serial.set(serial)
+    try:
+        yield
+    finally:
+        _serial.reset(token)
+
+
+def expected_device():
+    return _serial.get()
+
+
+def progress(state):
+    # Fixed codes only. Never pass a device identity or exception text to the UI.
+    update = _state.get()
+    if update and state in LABELS:
+        update(state)
+
+
+def error_state(exc):
+    text = (type(exc).__name__ + ' ' + str(exc)).lower()
+    if any(x in text for x in ("passwordprotected", "pairingdialog", "userdeniedpairing",
+                               "invalidhostid", "locked", "заблокирован")):
+        return "locked"
+    if "другое устройство" in text:
+        return "other"
+    if "несколько устройств" in text:
+        return "multiple"
+    if "не найдено устройство usb" in text or "devicenotfound" in text:
+        return "absent"
+    return "retry"
+
+
+@contextlib.contextmanager
+def observation_window():
+    """One cancellation window covers disconnect and return, even between polls."""
+    observer = _current.get()
+    if observer is None:
+        yield
+    else:
+        with observer.window():
+            yield
+
+
+async def observe(reader, seconds, stage):
+    observer = _current.get()
+    if observer is None:  # Original command line or a standalone functional test.
+        return await reader()
+    return await observer.run(reader, seconds, stage)
+
+
+class Observer:
+    def __init__(self, notify):
+        self.notify = notify
+        self._gate = threading.Lock()
+        self._active = False
+        self._cancelled = threading.Event()
+        self.retire = False
+        self.used = False
+        self.last = ""
+
+    def cancel(self):
+        with self._gate:
+            if self._active:
+                self._cancelled.set()
+                return True
+        return False
+
+    @property
+    def active(self):
+        with self._gate:
+            return self._active
+
+    @contextlib.contextmanager
+    def window(self):
+        with self._gate:
+            if self._active or self.retire or self._cancelled.is_set():
+                raise WaitEnded("stopped")
+            self._active = self.used = True
+        try:
+            yield
+            # The last result is committed only after we atomically leave
+            # the cancellable phase. A late stop cannot cancel another write.
+            with self._gate:
+                self._active = False
+                if self._cancelled.is_set():
+                    raise WaitEnded("stopped")
+        finally:
+            with self._gate:
+                self._active = False
+            self.notify("end", 0)
+
+    async def run(self, reader, seconds, stage):
+        started = time.monotonic()
+        deadline = started + seconds
+        finished = threading.Event()
+        channel = {}
+        label = stage
+
+        def update(code):
+            nonlocal label
+            label = code
+
+        async def query():
+            token = _state.set(update)
+            try:
+                channel["task"] = asyncio.current_task()
+                return await reader()
+            finally:
+                _state.reset(token)
+
+        def watch_usb():
+            try:
+                channel["value"] = asyncio.run(query())
+            except BaseException as exc:
+                channel["error"] = exc
+            finally:
+                finished.set()
+
+        if not self.active or self._cancelled.is_set():
+            raise WaitEnded("stopped")
+        try:
+            self.last = stage
+            self.notify(stage, math.ceil(seconds))
+            if self._cancelled.is_set():
+                finished.set()
+                raise WaitEnded("stopped")
+            threading.Thread(target=watch_usb, name="UsbObservation", daemon=True).start()
+            previous = (stage, math.ceil(seconds))
+            # Allow a short grace for orderly event-loop shutdown at the poll deadline.
+            while not finished.is_set() and not self._cancelled.is_set():
+                now = time.monotonic()
+                if now >= deadline + 0.7:
+                    break
+                self.last = label
+                tick = (label, max(0, math.ceil(deadline - now)))
+                if tick != previous:
+                    previous = tick
+                    self.notify(*tick)
+                await asyncio.sleep(0.12)
+            self.last = label
+            if self._cancelled.is_set() or not finished.is_set():
+                raise WaitEnded("stopped" if self._cancelled.is_set() else "timeout")
+            if "error" in channel:
+                raise channel["error"]
+            return channel["value"]
+        finally:
+            if not finished.is_set():
+                task = channel.get("task")
+                if task is not None:
+                    with contextlib.suppress(RuntimeError):
+                        task.get_loop().call_soon_threadsafe(task.cancel)
+                # This worker can only read. Never reuse a transport that refused cancellation.
+                if not finished.wait(0.55):
+                    self.retire = True

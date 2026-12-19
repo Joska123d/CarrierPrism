@@ -13,7 +13,7 @@ hidden=['carrier_cdn.snapshot','carrier_cdn.snapshot_id','carrier_cdn.reference'
         'pymobiledevice3.services.installation_proxy','pymobiledevice3.services.os_trace',
         'pymobiledevice3.services.diagnostics','pymobiledevice3.exceptions','pyhpke',
         'tools.read_phone_carrier_state','tools.install_prepared_pair','carrier_app','cs_service',
-        'cs_packages','cs_verification','cs_releases','cs_status','cs_operations','gui_backend','gui_polish','device_art',
+        'cs_packages','cs_verification','cs_releases','cs_status','cs_operations','device_reconnect','gui_backend','gui_polish','device_art',
         'cryptography.hazmat.primitives.asymmetric.ec','cryptography.hazmat.primitives.asymmetric.utils']
 sys.setrecursionlimit(5500)
 a=Analysis([str(root/'engine/adapter_start.py')],pathex=[str(root/'engine'),str(root/'engine/lib')],

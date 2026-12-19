@@ -1,4 +1,4 @@
-"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 / 8.6.1 / 8.6.2 portable archives.
+"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 / 8.6.1 / 8.6.2 / 8.6.3 portable archives.
 No device access, downloaded code or real settings. Both ZIPs are supplied by the tester.
 """
 import argparse
@@ -11,6 +11,8 @@ from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    '96dfce0f34025b592c9461b9b32e34274734b73d6bc9bfb9444245311b2dd389':
+        ('8.6.3','CarrierPrism.exe','75cd4a046e274a7caca6056cd4bdf520d7b731229336241d76ef6ce79fa7a6d2'),
     '1b939354118ba06f46b5813961b59af89bb7a09a9df440851079608819d228df':
         ('8.6.2','CarrierPrism.exe','4dba55ecab91a8cddbcfcb974b95f9f407b33936bca77225f4a29a90bbfc5b36'),
     'ab089fada16f028da115cffe9d1d2211adae1af0665046629805fad5cb3e595b':
@@ -48,7 +50,7 @@ def replace_test_exe(src, dest):
 def upgrade(old, new):
     reference=KNOWN.get(sha(old))
     if not __debug__ or not reference:
-        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0/v8.6.1/v8.6.2 Windows ZIP and enabled assertions')
+        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0/v8.6.1/v8.6.2/v8.6.3 Windows ZIP and enabled assertions')
     version,filename,digest=reference
     if not new.resolve(strict=True).is_relative_to(ROOT/'artifacts'):
         raise ValueError('Use this build from artifacts/package')
@@ -89,13 +91,13 @@ def upgrade(old, new):
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.6.3 -> {version} -> 8.6.3, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.6.4 -> {version} -> 8.6.4, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the two new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
     extra=new_settings | dict(betas=True, autoPackages=False)
     with Client(home,False,home/current.name) as app:
         assert app.command('settings',**extra)==extra
-    for exe,options in ((kept,extra if version in ('8.6.0','8.6.1','8.6.1 r2','8.6.2') else config),(current,extra)):
+    for exe,options in ((kept,extra if version in ('8.6.0','8.6.1','8.6.1 r2','8.6.2','8.6.3') else config),(current,extra)):
         replace_test_exe(exe,home/exe.name)
         with Client(home,False,home/exe.name) as app:
             assert app.command('hello')['settings']==options

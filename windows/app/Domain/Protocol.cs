@@ -180,6 +180,8 @@ public sealed class Notification
     public int Total {get;init;}
     public int Verified {get;init;}
     public int Failures {get;init;}
+    public int Remaining {get;init;}
+    public bool Renew {get;init;}
     public long Bytes {get;init;}
     public string Key {get;init;}="";
     public string Label {get;init;}="";
