@@ -10,6 +10,7 @@ namespace CarrierSelector;
 // directory. Never use a DLL or Python module from the writable data folder.
 internal sealed class AdapterFiles:IDisposable
 {
+    internal sealed class RedirectedPath():IOException("Путь к данным перенаправлен.");
     internal static string LocalRoot
     {
         get
@@ -42,7 +43,7 @@ internal sealed class AdapterFiles:IDisposable
         while(item!=null)
         {
             if(item.LinkTarget!=null||(item.Exists&&(item.Attributes&FileAttributes.ReparsePoint)!=0))
-                throw new IOException("Путь к данным перенаправлен.");
+                throw new RedirectedPath();
             item=item is FileInfo f?f.Directory:((DirectoryInfo)item).Parent;
         }
     }
@@ -65,9 +66,15 @@ internal sealed class AdapterFiles:IDisposable
         return result;
     }
 
+    // .NET can open long paths even when the native Windows DLL loader
+    // refuses the same path. Use the extended spelling only for a fully
+    // qualified local drive after verifying every file at its original path.
+    internal string NativeRoot { get; private set; } = "";
+
     void LockComponents()
     {
         var folder=EngineRoot;
+        bool extended=false;
         RequireLocal(folder,true);
         using var s=Resource("engine.json");
         var pinned=JsonSerializer.Deserialize<Dictionary<string,string>>(s)??throw new InvalidDataException();
@@ -84,9 +91,13 @@ internal sealed class AdapterFiles:IDisposable
                 var name=Path.GetRelativePath(folder,item.FullName).Replace('\\','/');
                 if(!seen.Add(name)||!pinned.TryGetValue(name,out var expected))throw new InvalidDataException();
                 held.Add(PythonHost.OpenVerified(item.FullName,expected));
+                extended |= item.FullName.Length >= 260;
             }
         }
         if(seen.Count!=pinned.Count)throw new InvalidDataException("Неполный комплект библиотек.");
+        NativeRoot = extended && Path.IsPathFullyQualified(folder) &&
+                     char.IsAsciiLetter(folder[0]) && folder[1] == ':' && folder[2] == '\\'
+            ? @"\\?\" + folder : folder;
     }
 
     static void Seed(ZipArchiveEntry entry,string path)

@@ -42,7 +42,7 @@ def main():
  check_forum_name(manual)
  data=asset('GuideExamples.json')
  fields=data['fields'];entries=manual['entries'];notes=manual['notes'];ss=data['snapshots']
- assert len(fields)==len(set(fields))==30
+ assert len(fields)==len(set(fields))==31
  assert [len(s['files']) for s in ss]==[681,684,684,315]
  assert [s['target']['build'] for s in ss]==['24B156','24C69','22H124','24C69']
  assert ss[-1]['target']['product']=='iPad17,2' and all(not row['bundled'] for row in ss[-1]['files'])
@@ -83,16 +83,23 @@ def main():
  for s in ss:
   assert set(s['target'])=={'product','hardware','version','build'}
   for f in s['files']:
-   assert len(f['values'])==30 and set(f)=={'name','version','international','bundled','values'}
+   assert len(f['values'])==31 and set(f)=={'name','version','international','bundled','values'}
    assert not re.search(r'(?i)https?://|\\users\\|.{0,1}\d{13,}|BEGIN .*PRIVATE KEY',json.dumps(f,ensure_ascii=False))
   assert len({(f['name'],f['version']) for f in s['files']})==len(s['files'])
  base=ss[0]['files']
  def get(name,ver="73.0"):
   return next(f['values'] for f in base if (f['name'],f['version'])==(name,ver))
  def compare(a,b):return sum(i!=j for i,j in zip(get(a),get(b)))
- pairs={('MTS_ru','Vodafone_tr'):15,('VimpelCom_ru','MobiCom_mn'):13,('Tele2_ru','MTN_cy'):9,('MegaFon_ru','MTN_cy'):16,
-        ('MegaFon_Yota_ru','MTN_cy'):11,('Tele2_Sberbank_ru','MTN_cy'):11,('MTS_by','Telia_dk'):18,('life_by','MTS_ua'):8,('mobilkom_by','MTN_cy'):8}
+ pairs={('MTS_ru','Vodafone_tr'):16,('VimpelCom_ru','MobiCom_mn'):13,('Tele2_ru','MTN_cy'):9,('MegaFon_ru','MTN_cy'):16,
+        ('MegaFon_Yota_ru','MTN_cy'):11,('Tele2_Sberbank_ru','MTN_cy'):11,('MTS_by','Telia_dk'):19,('life_by','MTS_ua'):8,('mobilkom_by','MTN_cy'):8}
  assert all(compare(x,y)==v for (x,y),v in pairs.items())
+ hosts=[r['values'][-1] for cat in ss for r in cat['files']]
+ assert fields[-1]=='Сервер проверки услуг'
+ assert hosts.count('Не указан')==3816 and hosts.count('Адрес скрыт')==2
+ assert all(h in ('Не указан','Адрес скрыт') or re.fullmatch(r'[a-z0-9.-]+\.[a-z]+',h) for h in hosts)
+ assert get('MTN_cy')[-1]=='Не указан'
+ assert next(x for x in ss[1]['files']if x['name']=='MTN_cy'and x['version']=='74.0')['values'][-1]=='es.epic.com.cy'
+ assert get('Vodafone_tr')[-1]=='es-tr.vodafone.com.tr'
  rows=[f['values'] for f in base]
  for i,ans,n in [(3,['Wi-Fi'],58),(6,['До SWB','Есть'],36),(14,[],22),(15,[],20),(1,['Включено'],3),(11,['Включено'],0)]:
   rows=[r for r in rows if (r[i] in ans if ans else r[i].endswith(' · редактируется'))]
@@ -112,5 +119,5 @@ def main():
  assert label_text('  A\r\n B   ')=='A B'
  assert dict(describe({'IMSConfig':None,'TechSettings':[],'apns':[False,{}]}))['EVS']=='Нет данных'
  assert dict(describe({'TechSettings':{'iRatPolicies':{'PreferredTechnology':'wifi','PreferredTechnologyInRoaming':'cellular'}}}))['Приоритет в роуминге']=='Сотовая сеть'
- print('PASS 11 reference catalogs, 6143 iPhone rows, 715 iPhone names, 623 iPad rows, 30 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
+ print('PASS 11 reference catalogs, 6143 iPhone rows, 715 iPhone names, 623 iPad rows, 31 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
 if __name__=='__main__':main()

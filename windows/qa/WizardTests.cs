@@ -12,8 +12,8 @@ internal sealed partial class Demo
     internal bool refusedDownload;
     internal DownloadResult SetupDownload(object? args)
     {
-        if(Environment.GetEnvironmentVariable("TEST_MODE")!="wizard"||setupView==null)
-            throw new InvalidOperationException("No transfer outside the wizard fixture");
+        if(Environment.GetEnvironmentVariable("TEST_MODE") is not ("wizard" or "handbook")||setupView==null)
+            throw new InvalidOperationException("No transfer outside the catalog fixture");
         var input=JsonSerializer.SerializeToElement(args,JsonFormat.Options);
         string key=input.GetProperty("keys").EnumerateArray().Single().GetString()!;
         var target=setupView.Target!;

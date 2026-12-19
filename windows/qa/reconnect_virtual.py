@@ -41,9 +41,15 @@ def exercise(home, test_cache, profiles, phone, mode, target_version):
         assert integration.provider().offline and integration.provider().index_root == cache / "indexes"
         ws = op.Workspace()
         notices = []
+        picked_names = ["MTN_cy" if mode == "split" else "MobiCom_mn", "MobiCom_mn"]
+        first_host = "es.epic.com.cy" if mode == "split" and target_version != "73.0" else "Не указан"
         def call(name, **kwargs):
             def out(event):
                 if event["type"] == "confirm":
+                    if event["kindName"] == "INSTALL":
+                        assert event["servers"] == {"kOne": first_host, "kTwo": "Не указан"}, event["servers"]
+                    if event["kindName"] == "RESET":
+                        assert not event["servers"]
                     req.reply(event["nonce"], True)
                 if event["type"] == "reconnect":
                     notices.append(event["phase"])
@@ -56,27 +62,48 @@ def exercise(home, test_cache, profiles, phone, mode, target_version):
         phone.absent_after_restart = 2
         pre = call("read")
         assert pre["ready"] and len(pre["lines"]) == 2, pre.get("warning")
-        target = next(row for row in pre["rows"] if row["name"] == "MobiCom_mn" and row["version"] == target_version)
-        assert target["eligible"] and target["state"] == "saved"
+        targets = [next(row for row in pre["rows"] if row["name"] == name and row["version"] == target_version)
+                   for name in picked_names]
+        assert all(t["eligible"] and t["state"] == "saved" for t in targets)
+        choice = {slot: row["key"] for slot, row in zip(("kOne", "kTwo"), targets, strict=True)}
         if mode == "timeout":
             phone.absent_after_restart = 400
         if mode == "silent":
             phone.restart_mode = "silent"
         if mode == "delayed":
             phone.restart_delay = 2
-        answer = call("bind", handle=pre["handle"], choices=dict.fromkeys(("kOne", "kTwo"), target["key"]))
+        if mode in ("higher", "partial", "alias"):
+            go_down = phone._go_down
+            def disagree():
+                go_down()
+                for sim in phone.sims:
+                    if mode == "partial" and sim.slot == "kOne":
+                        continue
+                    sim.version = target_version + ".0" if mode == "alias" else "99.1"
+            phone._go_down = disagree
+        answer = call("bind", handle=pre["handle"], choices=choice)
         assert len(phone.sent_selectors) == 2 and len(set(phone.sent_selectors)) == 2
         assert not ws.handle and not ws.selection
         assert notices[0] == "down" and notices[-1] == "end"
-        success = mode in ("normal", "delayed", "reset")
+        success = mode in ("normal", "delayed", "reset", "split")
         assert answer["status"] == ("reported" if success else "unconfirmed"), answer
         if not success:
             assert "Прочитать по USB" in answer["message"] and not ws.observation
+        if mode in ("higher", "partial", "alias"):
+            assert "Версия профиля не совпала" in answer["message"], answer
+            assert ("SIM 1" in answer["message"]) == (mode != "partial")
+            assert "SIM 2" in answer["message"] and target_version in answer["message"]
+            assert phone.restarts == 1
         phone.absent_now = 0
         fresh = call("read")
         names = [row["profile"] for row in fresh["lines"].values()]
-        assert names == (["Tele2_ru", "MegaFon_ru"] if mode == "silent" else ["MobiCom_mn"] * 2), names
+        assert names == (["Tele2_ru", "MegaFon_ru"] if mode == "silent" else picked_names), names
         assert fresh["handle"] and fresh["handle"] != pre["handle"]
+        if mode in ("higher", "partial", "alias"):
+            for row in ws.engine.snapshot["lines"]:
+                binding = core.load_binding(row)
+                wanted = core.BINDING_BOUND if mode == "partial" and row["slot"] == "kOne" else core.BINDING_PENDING
+                assert binding and binding["status"] == wanted
         if success:
             assert fresh["observation"]["token"] == answer["token"] and fresh["observation"]["matched"]
         assert "observation" not in call("read")
@@ -97,7 +124,7 @@ def main():
     parser.add_argument("--original", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--profiles", type=Path, default=ROOT/"artifacts/portable/profiles.zip")
-    parser.add_argument("--modes", nargs="+", default=["normal","delayed","stop","timeout","silent","reset"])
+    parser.add_argument("--modes", nargs="+", default=["normal","delayed","stop","timeout","silent","reset","higher","partial","alias","split"])
     systems = {
         # Synthetic device, board, OS, initial carrier version and target version.
         "24B156": ("iPhone18,1", "V53AP", "27.2.1", "73.0", "73.0"),

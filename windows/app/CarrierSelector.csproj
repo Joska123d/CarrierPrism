@@ -20,11 +20,11 @@
   <Nullable>enable</Nullable>
   <ImplicitUsings>enable</ImplicitUsings>
   <UseAppHost>true</UseAppHost>
-  <Version>8.6.5</Version>
+  <Version>8.7.0</Version>
   <ApplicationManifest>app.manifest</ApplicationManifest>
   <ApplicationIcon>Assets\Brand.ico</ApplicationIcon>
-  <AssemblyVersion>8.6.5.0</AssemblyVersion>
-  <FileVersion>8.6.5.0</FileVersion>
+  <AssemblyVersion>8.7.0.0</AssemblyVersion>
+  <FileVersion>8.7.0.0</FileVersion>
   <RootNamespace>CarrierSelector</RootNamespace>
   <AssemblyName>CarrierPrism</AssemblyName>
   <AssemblyTitle>CarrierPrism</AssemblyTitle>
@@ -39,6 +39,7 @@
   <DefineConstants Condition="'$(Lab)'=='true'">$(DefineConstants);QA</DefineConstants>
  </PropertyGroup>
  <ItemGroup>
+  <PackageReference Include="System.ServiceProcess.ServiceController" Version="[11.0.1]" />
   <Content Include="../artifacts/portable/CarrierEngine/**/*"
            Link="CarrierEngine/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
            CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="false" />

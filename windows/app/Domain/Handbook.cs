@@ -84,6 +84,7 @@ internal static class Handbook
     public static GuideSet? Exact(Firmware? target)=>target==null?null:Examples.Snapshots.FirstOrDefault(x=>x.Target.Same(target));
     public static readonly (string Title,int[] Index)[] Groups=
     [
+        ("Проверка услуг оператором",[30]),
         ("Звонки и звук",[0,1,6,18,19]),
         ("Звонки по Wi-Fi",[2,3,4,5,16,17]),
         ("Сеть и меню устройства",[7,8,9,10,20,21,22]),
@@ -91,8 +92,20 @@ internal static class Handbook
         ("Интернет и раздача",[14,15,25,26]),
         ("Голосовая почта",[28,29])
     ];
+    public const string Server="Сервер проверки услуг";
+    public const string Absent="Не указан";
+    public const string Hidden="Адрес скрыт";
+    public static bool HasServer(string value)=>value==Hidden||value.Contains('.');
+    public static string ServerNotice(string value)=>value switch
+    {
+        Absent=>"В разделе CarrierEntitlements этого пакета нет адреса. Устройство может использовать другие службы.",
+        Hidden=>"В файле есть настройка сервера, но безопасно показать домен не удалось.",
+        "" or "Нет данных"=>"Не удалось прочитать адрес для этой модели. Наличие сервера неизвестно.",
+        _=>"Устройство может обращаться к этому серверу для проверки услуг. Домен в файле не доказывает отправку данных."
+    };
     public static string Tip(string key)=>key switch
     {
+        Server=>"Домен из CarrierEntitlements → ServerAddress. Это отдельная проверка услуг, независимо от APN. CarrierPrism к этому серверу не подключается. Отсутствие адреса не исключает других запросов.",
         "VoLTE по умолчанию"=>"Голос в LTE. Значение пакета не подтверждает регистрацию номера в сети IMS.",
         "Переключатель VoLTE"=>"Скрытый переключатель не означает, что голос в LTE отключён.",
         "VoWiFi без проверки услуги"=>"Параметр проверки со стороны iPhone. Сам оператор должен разрешить звонки по Wi-Fi.",

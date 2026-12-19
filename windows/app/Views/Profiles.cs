@@ -148,6 +148,7 @@ internal sealed partial class ShellWindow
         var line=view.Lines.GetValueOrDefault(slot);
         var active=view.Rows.FirstOrDefault(r=>r.Recommended.Contains(slot))??view.Rows.FirstOrDefault(r=>r.Name==line?.Profile&&r.Version==line.Version);
         profiles.Accept(view,active?.Key);
+        if(view.Target is {} target)BookRefresh(target);
         if(view.Target?.Tablet==true&&profiles.Model.Filter==ProfileFilter.Suggested)profiles.Filter(ProfileFilter.All);
         foreach(var key in plan.Keys.ToArray())
             if(profiles.Model.Row(plan[key]) is not {Data.Eligible:true,Available:true}||view.Lines.GetValueOrDefault(key)?.Usable!=true)plan.Remove(key);

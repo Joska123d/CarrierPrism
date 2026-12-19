@@ -295,10 +295,11 @@ internal sealed partial class ShellWindow
                 "Разблокируйте iPhone или iPad, подключите устройство по USB и подтвердите доверие к этому компьютеру. Для связи нужна служба Apple Mobile Device.",14,"Secondary"));
         if(deviceInfo!="" && connected?.Target!=null || deviceInfo!=""&&lastState!="empty")
             b.Put(Body(deviceInfo,13.5,"Warning").Pad(0,12));
+        if(!filesOnly)AddServiceCheck(b);
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
         if(!busy&&!filesOnly)buttons.Add(CopyReportButton(deviceProblem??SupportReport.Session(connected?.Target)));
         if(!busy&&!filesOnly)buttons.Add(Btn("Обновить",()=>{sheet.Hide();_=RefreshExplicit();},"refresh","Primary"));
-        sheet.ShowContent("Сведения об устройстве",b,buttons,"device");
+        sheet.ShowContent(!filesOnly&&!Connected?"Диагностика USB":"Сведения об устройстве",b,buttons,"device",626);
     }
 
     async Task<T?> Run<T>(string op,string title,object? args=null,bool quiet=false,Firmware? reportTarget=null,string? reportOperation=null) where T:class
@@ -327,7 +328,7 @@ internal sealed partial class ShellWindow
                     if(observingRestart)
                     {
                         deviceStatus.Text=msg.Phase switch {
-                            "down"=>"Перезапуск…", "locked"=>"Разблокируйте", "lines"=>"Сверка SIM…",
+                            "down"=>"Перезапуск…", "locked"=>"Разблокируйте", "lines" or "version"=>"Сверка SIM…",
                             "other" or "multiple"=>"Проверка USB", _=>"Ожидаем USB"};
                         deviceStatus.Ink("Accent");
                         deviceLamp.Paint(Border.BackgroundProperty,"Accent");
@@ -419,6 +420,7 @@ internal sealed partial class ShellWindow
         SetStorageAccess();
         SetRepairAccess();
         if(current==Section.Journal)UpdateJournalStatus();
+        if(current==Section.Library)syncBookButton?.Invoke();
         ShowSetup();
         SetReleaseAccess();
         UpdateSettingsView();

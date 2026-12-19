@@ -98,6 +98,8 @@ internal sealed partial class ShellWindow
                 }
             }
         }
+        if(entry.CanCompare&&entry.Data.Features.TryGetValue(Handbook.Server,out var server))
+            content.Put(ServiceNotice(server,compact:true).Pad(0,9,0,1));
         if(entry.Explanation.Length>0)
         {
             var shortNote=string.Join(" · ",entry.Explanation.Split(" · ").Where(x=>x!=entry.Data.Compatibility)).Trim();
@@ -151,7 +153,7 @@ internal sealed partial class ShellWindow
         if(!clean)
             foreach(var id in plan.Keys.ToArray())
                 if(plan[id]==known.Key)plan.Remove(id);
-        MarkerUpdate();SetDownloadAccess();
+        MarkerUpdate();SetDownloadAccess();BookRefresh(target);
         var summary=result.Same?$"Все файлы совпали с оригиналом Apple ({result.Count}).":
             $"Различий в составе или содержимом файлов — {result.Changed}. Эту копию использовать нельзя.";
         var problem=clean?null:RememberProblem(SupportReport.Issue("compare_original",target,result.Same?"signature":"integrity"));
@@ -197,6 +199,8 @@ internal sealed partial class ShellWindow
                 "Копия в кеше не прошла проверку.",13.4,full?"Good":"Secondary").Pad(0,0,14)).VerticalAlignment=VerticalAlignment.Center;
             match.Put(Btn("Сверить с Apple",()=>_=VerifyOriginal(pane,row),"verified","Basic"),1).IsEnabled=!busy;
         }
+        if(row.CanCompare&&row.Data.Features.TryGetValue(Handbook.Server,out var host))
+            body.Put(ServiceNotice(host).Pad(0,7,0,8));
         if(row.Data.Compatibility!="")body.Put(Fact("Совместимость",row.Data.Compatibility));
         if(!row.Data.Eligible)body.Put(Body("Эта версия доступна для изучения. Добавление в план недоступно.",13.5,"Warning").Pad(0,12));
         var tablet=pane.Model.Target?.Tablet==true;
@@ -226,7 +230,7 @@ internal sealed partial class ShellWindow
                            "Чтобы прочитать параметры, скачайте один пакет на компьютер. Это действие не изменит устройство.","cloud").Pad(0,16));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
         if(row.CanCompare)buttons.Add(Btn("Сравнить",()=>{sheet.Hide();Compare(pane,row);},"compare"));
-        if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":CanQueue(pane)?"В очередь":pane==downloads&&ArchiveOnly?"В ZIP":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));
+        if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":CanQueue(pane)?"В очередь":pane==downloads&&NeedsZip(row)?"В ZIP":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));
         else if(pane==profiles&&PlanPermitted(row))
             buttons.Add(Btn(ActionTitle(row),()=>{sheet.Hide();Place(row);},row.InPlan?"minus":"plus","Primary"));
         sheet.ShowContent("Сведения о профиле",body,buttons,"package",660);

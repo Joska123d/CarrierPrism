@@ -191,6 +191,7 @@ public sealed class Notification
     public string Summary {get;init;}="";
     public string Details {get;init;}="";
     public Dictionary<string,string[]> Targets {get;init;}=[];
+    public Dictionary<string,string> Servers {get;init;}=[];
     public CatalogData? Outline {get;init;}
     public ItemState[] Items {get;init;}=[];
     public JsonElement Data {get;init;}

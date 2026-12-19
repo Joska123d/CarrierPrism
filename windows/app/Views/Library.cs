@@ -7,7 +7,7 @@ using static CarrierSelector.Ui;
 
 namespace CarrierSelector;
 
-// Independent, read-only navigation. None of the controls here starts a transfer or changes the SIM plan.
+// Examples are read-only. Only a selected live catalog can save a verified file, never change the SIM plan.
 internal sealed partial class ShellWindow
 {
     sealed record BookSource(GuideSet Set,CatalogPane? Pane,string Label)
@@ -72,6 +72,7 @@ internal sealed partial class ShellWindow
         bookFilter=searchRow.Put(Icon("sliders","Подбор по параметрам",BookFilterDialog,17).Pad(6),1);
         bookClear=searchAndFilter.Put(Btn("Сбросить фильтры",BookClearFilter,"close","QuietButton").Pad(0,6));
         bookClear.Ink("AccentInk");
+        bookQuery.Hint("Поиск по названию. Для профилей также можно ввести регион или домен сервера проверки услуг.");
         bookQuery.PreviewKeyDown+=(_,e)=>{
             if(e.Key!=Key.Enter||bookRows.Count==0)return;
             e.Handled=true;
@@ -132,6 +133,30 @@ internal sealed partial class ShellWindow
         if(previous!=null&&previous.Set.Target.Tablet!=chosen.Set.Target.Tablet)bookSelected.Clear();
         bookSource.SelectedItem=bookActive=chosen;
         bookSuppress=false;
+    }
+    Action? syncBookButton;
+    void BookRefresh(Firmware target)
+    {
+        if(current!=Section.Library||bookActive==null)return;
+        // Never navigate away from an example or silently change the target on a passive update.
+        bool repaint=bookActive.Pane!=null&&BookSet.Target.Same(target);
+        var pane=bookActive.Pane;
+        if(pane!=null&&!BookSet.Target.Same(pane.Model.Target))return;
+        double listOffset=bookScroll.VerticalOffset,detailOffset=bookCards.VerticalOffset;
+        int limit=bookLimit;
+        BookSources(pane);
+        if(!repaint)return;
+        BookList(false,limit);
+        BookDraw(false);
+        // Keep the user's place. A later selection/gesture always wins.
+        var captured=bookActive;
+        string key=bookKey,id=bookId,query=bookQuery.Text;
+        long listGesture=SmoothScroll.Epoch(bookScroll),detailGesture=SmoothScroll.Epoch(bookCards);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{
+            if(current!=Section.Library||bookActive!=captured||bookKey!=key||bookId!=id||bookQuery.Text!=query)return;
+            if(listGesture==SmoothScroll.Epoch(bookScroll))bookScroll.ScrollToVerticalOffset(listOffset);
+            if(detailGesture==SmoothScroll.Epoch(bookCards))bookCards.ScrollToVerticalOffset(detailOffset);
+        });
     }
     void BookOpened(bool refresh=false)
     {
@@ -220,6 +245,7 @@ internal sealed partial class ShellWindow
     static void BookTop(ScrollViewer view){SmoothScroll.Cancel(view);view.ScrollToTop();}
     void BookDraw(bool reveal=true)
     {
+        syncBookButton=null;
         if(reveal)bookHasDetails=true;
         BookLayout();
         BookTop(bookCards);

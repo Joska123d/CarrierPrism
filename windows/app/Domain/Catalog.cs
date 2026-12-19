@@ -132,7 +132,9 @@ public sealed class ProfileRow:Observable
     public static string SearchName(string name)=>Normalize(name+" "+aliases.GetValueOrDefault(name,""));
     static string VersionKey(string version)=>string.Join(".",version.Split('.').Select(n=>n.PadLeft(8,'0')));
     static string SearchIndex(PackageData data,Location location)=>Normalize(string.Join(' ',data.Name,data.Version,location.Code,
-           location.Name,location.Also,aliases.GetValueOrDefault(data.Name,""),location.International?"global worldwide международный":""));
+           location.Name,location.Also,aliases.GetValueOrDefault(data.Name,""),location.International?"global worldwide международный":"",
+           ServerIndex(data.Features.GetValueOrDefault(Handbook.Server,""))));
+    public static string ServerIndex(string value)=>Handbook.HasServer(value)?"сервер "+value:"";
     public static string Normalize(string s)
     {
         var b=new StringBuilder(s.Length);
@@ -149,7 +151,8 @@ public sealed class ProfileRow:Observable
     public bool Replace(PackageData d,bool merge=false)
     {
         if(d.Key!=Key || d.Name!=Name || d.Version!=Version)throw new InvalidOperationException("Пакет изменился.");
-        bool changed=State!=d.State||Data.GlobalFlag!=d.GlobalFlag||Data.Original!=d.Original||Data.PreviewFacts!=d.PreviewFacts;
+        bool changed=State!=d.State||Data.GlobalFlag!=d.GlobalFlag||Data.Original!=d.Original||Data.PreviewFacts!=d.PreviewFacts||
+            Data.Features.GetValueOrDefault(Handbook.Server)!=d.Features.GetValueOrDefault(Handbook.Server);
         Data=merge?Data with{State=d.State,Original=d.Original,PreviewFacts=d.PreviewFacts,GlobalFlag=d.GlobalFlag??Data.GlobalFlag,Features=d.Features}:d;
         if(changed)
         {

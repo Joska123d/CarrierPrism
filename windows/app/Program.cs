@@ -26,7 +26,14 @@ internal static class Program
 #if QA
                 Console.Error.WriteLine(ex.ToString());
 #endif
-                var cause=ex switch{UnauthorizedAccessException=>"access",InvalidDataException or FileNotFoundException=>"integrity",_=>"worker"};
+                var cause=ex switch
+                {
+                    UnauthorizedAccessException=>"access",
+                    AdapterFiles.RedirectedPath=>"redirect",
+                    PathTooLongException=>"path",
+                    InvalidDataException or FileNotFoundException=>"integrity",
+                    _=>"worker"
+                };
                 Console.Error.WriteLine("ADAPTER:"+cause);
                 return 2;
             }
@@ -45,7 +52,12 @@ internal static class Program
 #if QA
             Console.Error.WriteLine(ex.ToString());return 2;
 #else
-            if(args.Length>0)Console.Error.WriteLine(ex.GetType().Name);
+            if(args.Length>0)
+            {
+                if(args is ["--self-test"]&&ex is AdapterException failure)
+                    Console.Error.WriteLine("CarrierPrism/"+AdapterClient.TestCode(failure.Code));
+                else Console.Error.WriteLine(ex.GetType().Name);
+            }
             else Startup.ShowError(ex.GetType().Name);
             return 2;
 #endif

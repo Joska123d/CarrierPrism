@@ -24,7 +24,11 @@ internal sealed partial class ShellWindow
     ActionButton exportLog=null!,toLatest=null!;
     ArchiveLine[] history=[];
     int logPage,shown;
-    bool logPending,logStarted,tailScheduled;
+    bool logPending,logStarted,tailScheduled,followLog=true;
+    int logEvicted;
+    const int LogViewLimit=1000;
+    double pendingTrim;
+    int trimGeneration;
     string logError="";
     static string Now()=>DateTime.Now.ToString("HH:mm:ss");
     void Record(string text,string kind="info")
@@ -32,7 +36,17 @@ internal sealed partial class ShellWindow
         if(string.IsNullOrWhiteSpace(text))return;
         if(recent.Count>0 && recent[^1].Text==text&&recent[^1].Kind==kind&&recent[^1].Time==Now())return;
         recent.Add(new ArchiveLine(Now(),text.Trim(),kind));
-        if(recent.Count>1600){recent.RemoveRange(0,200);shown=Math.Max(0,shown-200);}
+        if(recent.Count>1600)
+        {
+            // Eviction in the live buffer must never modify the archive cursor.
+            if(logPage!=2&&shown>0)
+            {
+                var old=new HashSet<ArchiveLine>(recent.Take(200),ReferenceEqualityComparer.Instance);
+                while(logEvicted<visible.Count&&old.Contains(visible[logEvicted]))logEvicted++;
+                shown=Math.Max(0,shown-200);
+            }
+            recent.RemoveRange(0,200);
+        }
         if(current==Section.Journal&&logPage!=2)AppendLog();
     }
     UIElement MakeJournal()
@@ -63,14 +77,62 @@ internal sealed partial class ShellWindow
         body.Put(logEmpty.Pad(20,15,20,20),0,1);
         var baseRow=body.Put(Cols(-1,0).Pad(18,8,15,8),0,2);
         baseRow.Put(logNote);
-        baseRow.Put(toLatest=Btn("К последним",()=>logView.ScrollToEnd(),"down","QuietButton").Ink("AccentInk"),1);
+        baseRow.Put(toLatest=Btn("К последним",FollowLog,"down","QuietButton").Ink("AccentInk"),1);
         toLatest.IsEnabled=false;
-        logView.ScrollChanged+=(_,_)=>toLatest.IsEnabled=logView.ScrollableHeight-logView.VerticalOffset>3;
+        logView.ScrollChanged+=(_,e)=>{
+            if(e.OriginalSource!=logView)return;
+            bool end=logView.ScrollableHeight-logView.VerticalOffset<=3;
+            toLatest.IsEnabled=!end;
+            bool layout=e.ExtentHeightChange!=0||e.ViewportHeightChange!=0||e.ViewportWidthChange!=0;
+            if(end||(!layout&&e.VerticalChange!=0)||SmoothScroll.Running(logView)||logView.IsMouseCaptureWithin)
+                followLog=end;
+            else if(layout&&followLog)ScheduleLogEnd();
+        };
         body.Put(Divider(),0,2).VerticalAlignment=VerticalAlignment.Top;
         var page=Rows(0,-1);
         page.Put(SupportBar().Pad(0,0,0,12));
         page.Put(Card(body),0,1);
         return page;
+    }
+    void FollowLog()
+    {
+        SmoothScroll.Cancel(logView);
+        ++trimGeneration;pendingTrim=0;
+        followLog=true;
+        logView.ScrollToEnd();
+        ScheduleLogEnd();
+    }
+    void ScheduleLogEnd()
+    {
+        if(tailScheduled||current!=Section.Journal||SmoothScroll.Running(logView)||logView.IsMouseCaptureWithin)return;
+        long movement=SmoothScroll.Epoch(logView);
+        tailScheduled=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{
+            tailScheduled=false;
+            if(current==Section.Journal&&followLog&&movement==SmoothScroll.Epoch(logView)&&
+                !SmoothScroll.Running(logView)&&!logView.IsMouseCaptureWithin)logView.ScrollToEnd();
+        });
+    }
+    void TrimJournal(int amount)
+    {
+        if(amount<=0)return;
+        // Keep the same line on screen even when the oldest rows expire.
+        // Batch removals before the next layout and never compete with user input.
+        if(!followLog&&!SmoothScroll.Running(logView)&&!logView.IsMouseCaptureWithin)
+        {
+            for(int i=0;i<amount;i++)
+                pendingTrim+=((FrameworkElement)logLines.Children[i]).ActualHeight;
+            var epoch=SmoothScroll.Epoch(logView);
+            var stamp=++trimGeneration;
+            double offset=Math.Max(0,logView.VerticalOffset-pendingTrim);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{
+                if(stamp!=trimGeneration)return;
+                pendingTrim=0;
+                if(current==Section.Journal&&!followLog&&epoch==SmoothScroll.Epoch(logView)&&
+                    !SmoothScroll.Running(logView)&&!logView.IsMouseCaptureWithin)logView.ScrollToVerticalOffset(offset);
+            });
+        }
+        visible.RemoveRange(0,amount);logLines.Children.RemoveRange(0,amount);
     }
     async Task FetchHistory()
     {
@@ -101,7 +163,8 @@ internal sealed partial class ShellWindow
     }
     void RenderLog()
     {
-        logStarted=true;shown=0;
+        logStarted=true;shown=logEvicted=0;
+        followLog=true;pendingTrim=0;++trimGeneration;SmoothScroll.Cancel(logView);
         for(int i=0;i<3;i++)OnOff(logTabs[i],i==logPage);
         logLines.Children.Clear();visible.Clear();
         AppendLog(true);
@@ -111,9 +174,10 @@ internal sealed partial class ShellWindow
         if(logView==null)return;
         IReadOnlyList<ArchiveLine> records=logPage==2?history:recent;
         string search=findLog.Text.Trim();
-        bool follow=fresh || logView.ScrollableHeight-logView.VerticalOffset<3;
+        if(!fresh&&logEvicted>0){TrimJournal(logEvicted);logEvicted=0;}
         int from=Math.Min(shown,records.Count);
-        if(fresh||shown==0)from=Math.Max(0,records.Count-900);
+        // A search must also see older matching records in the buffer.
+        if((fresh||shown==0)&&search.Length==0&&logPage!=1)from=Math.Max(0,records.Count-LogViewLimit);
         for(int i=from;i<records.Count;i++)
         {
             var e=records[i];
@@ -133,20 +197,8 @@ internal sealed partial class ShellWindow
             logLines.Put(row);
         }
         shown=records.Count;
-        if(visible.Count>1000&&follow)
-        {
-            int amount=visible.Count-900;
-            visible.RemoveRange(0,amount);logLines.Children.RemoveRange(0,amount);
-        }
-        if(follow&&!tailScheduled)
-        {
-            long movement=SmoothScroll.Epoch(logView);
-            tailScheduled=true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{
-                tailScheduled=false;
-                if(current==Section.Journal&&movement==SmoothScroll.Epoch(logView)&&!SmoothScroll.Running(logView))logView.ScrollToEnd();
-            });
-        }
+        if(visible.Count>LogViewLimit)TrimJournal(visible.Count-(fresh?LogViewLimit:900));
+        if(followLog)ScheduleLogEnd();
         UpdateJournalStatus();
     }
     void UpdateJournalStatus()

@@ -97,7 +97,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.6.5"
+APP_VERSION = "8.7.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -3010,7 +3010,7 @@ def _same_after_restart(overview, items):
     return True
 
 
-def _restart_line(overview, digest):
+def _restart_line(overview, digest, original=None):
     # Never merge stale polls or choose arbitrarily between duplicate SIM rows.
     rows = []
     for line in overview.get("lines", []):
@@ -3021,9 +3021,31 @@ def _restart_line(overview, digest):
                 rows.append(line)
         except BuildError:
             continue
-    if len(rows) == 1 and valid_line(rows[0]):
-        return rows[0]
-    return None
+    if len(rows) != 1 or not valid_line(rows[0]):
+        return None
+    line = rows[0]
+    slot = line.get("slot")
+    if slot not in ("kOne", "kTwo") or sum(
+            isinstance(row, dict) and row.get("slot") == slot
+            for row in overview.get("lines", [])) != 1:
+        return None
+    if original and any(original.get(k) and original[k] != line.get(k) for k in ("slot", "mcc", "mnc")):
+        return None
+    return line
+
+
+def _confirmed_package(line, entry):
+    """Receipt for an installation, never a version-order or downgrade test.
+
+    The legacy sort key intentionally discards suffixes and trailing zeroes.
+    It is not proof of the particular version named in a signed package.
+    """
+    version = str(entry.get("bundle_version") or "")
+    return bool(line and entry.get("bundle_identifier") and
+                line.get("bundle_identifier") == entry.get("bundle_identifier") and
+                re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){0,6}", version) and
+                version_tuple(version) != (0,) and
+                str(line.get("bundle_version") or "") == version)
 
 
 async def wait_for_plan(
@@ -3050,16 +3072,20 @@ async def wait_for_plan(
             reconnect.progress("other")
             continue  # another phone is attached; keep waiting for ours
         verified = {}
-        reconnect.progress("lines")
+        mismatches = []
         for item in items:
             key = str(item["manifest"]["selector_sha256"])
-            line = _restart_line(overview, key)
+            line = _restart_line(overview, key, item["state"])
             if line is not None and not _state_matches_manifest(line, item["manifest"]):
                 line = None
             if line is not None:
                 last_seen[key] = line
-            if _is_active(line, item["entry"], exact=bool(item.get("exact"))):
-                verified[key] = line  # type: ignore[assignment]
+                entry = item["entry"]
+                if _confirmed_package(line, entry):
+                    verified[key] = line  # type: ignore[assignment]
+                elif line.get("bundle_identifier") == entry.get("bundle_identifier"):
+                    mismatches.append((line.get("slot"), entry.get("bundle_version"), line.get("bundle_version")))
+        reconnect.progress("version" if mismatches else "lines", mismatches)
         if len(verified) == len(items):
             break
     return verified, last_seen
@@ -3262,10 +3288,12 @@ async def execute_plan(
                 "установка не выполнялась"
             )
         state = matches[0]
-        if operation in ('update-bindings', 'rollback-bindings') and any(state.get(k) != original.get(k) for k in ('bundle_identifier','bundle_version','mcc','mnc')):
+        if _restart_line(fresh, manifest.get("selector_sha256"), original) is not state:
+            raise BuildError("состав SIM изменился после подтверждения. Обновите данные устройства")
+        if any(state.get(k) != original.get(k) for k in ('bundle_identifier','bundle_version','mcc','mnc')):
             if operation == 'update-bindings':
                 raise BuildError("текущий профиль SIM изменился после подтверждения UPDATE; телефон не изменён")
-            raise BuildError("текущий профиль SIM изменился после подготовки восстановления; пакет не отправлялся")
+            raise BuildError("текущий профиль SIM изменился после подтверждения. Пакет не отправлен")
         _require_manifest_target(manifest, state, required=True)
         if remember_original:
             # Installation (not a return to the original): re-check the package
@@ -3278,6 +3306,7 @@ async def execute_plan(
         from carrier_cdn.origin import for_preparation
         payload = inspect_package(package_dir, "forward", manifest,original=for_preparation(profile))
         entry = package_entry_for(manifest, "forward")
+        _require_version_identity(state, entry)
         exact_active = operation in ("update-bindings", "rollback-bindings")
         if _is_active(state, entry, exact=exact_active) and not profile.get("content_update"):
             current_version = str(state.get("bundle_version", ""))
@@ -3294,7 +3323,7 @@ async def execute_plan(
             refuse_downgrade_over_own_package(state, entry.get("bundle_identifier"),
                                               entry.get("bundle_version"), profile.get("label"))
         items.append({"state": state, "profile": profile, "manifest": manifest,
-                      "payload": payload, "entry": entry, "exact": exact_active})
+                      "payload": payload, "entry": entry})
     if not items:
         print("Все выбранные профили уже активны; телефон не изменён.")
         return 0
@@ -3461,10 +3490,12 @@ async def execute_plan(
                         f"{label}: точный селектор SIM больше не найден перед отправкой; "
                         "пакет не отправлялся"
                     )
-                if operation in ('update-bindings', 'rollback-bindings') and any(current_matches[0].get(k) != item['state'].get(k) for k in ('bundle_identifier','bundle_version','mcc','mnc')):
+                if _restart_line(current, item["manifest"].get("selector_sha256"), item["state"]) is not current_matches[0]:
+                    raise BuildError("состав SIM изменился перед отправкой. Пакет не отправлен")
+                if any(current_matches[0].get(k) != item['state'].get(k) for k in ('bundle_identifier','bundle_version','mcc','mnc')):
                     if operation == 'update-bindings':
                         raise BuildError("текущий профиль SIM изменился перед отправкой UPDATE; пакет не отправлялся")
-                    raise BuildError("текущий профиль SIM изменился перед восстановлением; пакет не отправлялся")
+                    raise BuildError("текущий профиль SIM изменился перед отправкой. Пакет не отправлен")
                 _require_manifest_target(item["manifest"], current_matches[0], required=True)
             try:
                 await recheck()
@@ -3693,10 +3724,22 @@ def audit_catalog(catalog: dict[str, object]) -> None:
     print(f"Проверено профилей: {len(seen)}, все подписи Apple в порядке. Телефон не изменён.")
 
 
+def _require_version_identity(line, entry):
+    # A sorting key removes suffixes and trailing zeroes. If there is no
+    # ordering and the strings differ, neither "current" nor a write is safe.
+    if not line or line.get("bundle_identifier") != entry.get("bundle_identifier"):
+        return
+    current = str(line.get("bundle_version") or "")
+    target = str(entry.get("bundle_version") or "")
+    if current != target and _version_key(current) == _version_key(target):
+        raise BuildError("Номер версии на SIM неоднозначен. Прочитайте данные ещё раз. Пакет не отправлен.")
+
+
 def already_active(line: dict[str, object], profile: dict[str, object], *,
                    restore: bool = False, exact: bool = False) -> bool:
     """Say so at once (before any confirmation) when nothing has to be sent."""
     desired = {"bundle_identifier": profile.get("identifier"), "bundle_version": profile.get("version")}
+    _require_version_identity(line, desired)
     if not _is_active(line, desired, exact=exact):
         return False
     slot = slot_label(line.get("slot"))
@@ -4435,13 +4478,7 @@ async def watch_reset_answer(serial: str | None, selector: str, started: asyncio
 
 
 def _reset_line(overview: dict[str, object], digest: str) -> dict[str, object] | None:
-    for line in overview.get("lines", []):
-        try:
-            if isinstance(line, dict) and selector_digest(line) == digest:
-                return line
-        except BuildError:
-            continue
-    return None
+    return _restart_line(overview, digest)
 
 
 def _observed_return(line: dict[str, object] | None, item: dict[str, object]) -> bool:
@@ -4531,7 +4568,7 @@ async def wait_for_reset(items: list[dict[str, object]], timeout: float | None =
         done = set()
         reconnect.progress("lines")
         for item in items:
-            line = _restart_line(overview, item["digest"])
+            line = _restart_line(overview, item["digest"], item["state"])
             if line is not None:
                 seen[item["digest"]] = line
             if _reset_done(line, item):
@@ -4550,7 +4587,7 @@ async def execute_reset(items: list[dict[str, object]]) -> int:
         if (item["state"].get("udid") and fresh.get("udid")
                 and str(item["state"].get("udid")) != str(fresh.get("udid"))):
             raise BuildError("после подтверждения подключён другой iPhone; телефон не изменён")
-        if _reset_line(fresh, item["digest"]) is None:
+        if _restart_line(fresh, item["digest"], item["state"]) is None:
             raise BuildError(f"{slot_label(item['state'].get('slot'))} не найдена по точному "
                              "селектору SIM; телефон не изменён")
     sent: list[dict[str, object]] = []
@@ -4594,7 +4631,7 @@ async def execute_reset(items: list[dict[str, object]]) -> int:
             current = await _read_states_waiting(25)
             _require_same_device(item["state"], current)
             require_supported_ios(current)
-            live_line = _reset_line(current, item["digest"])
+            live_line = _restart_line(current, item["digest"], item["state"])
             expected_live = item.get("expected_live") or {}
             if (live_line is not None and expected_live
                     and (str(live_line.get("bundle_identifier", "")) != str(expected_live.get("bundle_identifier", ""))

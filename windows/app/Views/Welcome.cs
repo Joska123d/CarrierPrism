@@ -123,7 +123,7 @@ internal sealed partial class ShellWindow
             "Открыть хранилище","Purple","PurpleTint",()=>Navigate(Section.Storage));
         var note=Cols(0,-1);
         note.Put(Glyph("info",20,"Accent").Pad(0,0,12));
-        note.Put(welcomeNote,1);
+        note.Put<FrameworkElement>(!filesOnly?Stack(welcomeNote,UsbHelpButton(DeviceDetails).Pad(0,8)):welcomeNote,1);
         infoNote.Child=note;
         g.Put(infoNote.Pad(0,16,0,8),0,2);
         var scroll=Scroll(g);

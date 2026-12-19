@@ -27,7 +27,7 @@ internal sealed partial class ShellWindow
         bookRows.Add((b,id));
         return b;
     }
-    void BookList(bool choose)
+    void BookList(bool choose,int keep=0)
     {
         OnOff(bookNetworks,!bookPackages,"Surface");OnOff(bookFiles,bookPackages,"Surface");
         BookUpdateFilter();
@@ -64,7 +64,8 @@ internal sealed partial class ShellWindow
                 if(words.Length==0)return true;
                 var region=f.Region;
                 string index=ProfileRow.SearchName(f.Name)+ProfileRow.Normalize(" "+f.Version+" "+region.Name+" "+
-                    region.Also+" "+(f.Bundled?"комплект":"")+" "+manual.ByNative(f.Name)?.Aliases);
+                    region.Also+" "+(f.Bundled?"комплект":"")+" "+manual.ByNative(f.Name)?.Aliases+" "+
+                    ProfileRow.ServerIndex(f.Field(Handbook.Server)));
                 return Match(index);
             }
             var order=new[]{"MTN_cy","MobiCom_mn","Vodafone_tr","Telia_dk","Ncell_np","Vodafone_hu","MTS_ua"};
@@ -83,7 +84,7 @@ internal sealed partial class ShellWindow
             bookLimit=0;
             void More()
             {
-                int next=Math.Min(bookLimit+32,matches.Length);
+                int next=Math.Min(Math.Max(keep,bookLimit+32),matches.Length);
                 for(;bookLimit<next;bookLimit++)
                 {
                     var item=matches[bookLimit];

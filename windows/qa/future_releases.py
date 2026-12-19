@@ -201,7 +201,7 @@ class Future(unittest.TestCase):
                 self.assertTrue(preview['previewFacts'])
                 self.assertEqual(preview['state'],'cloud')
                 self.assertFalse(preview['original'])
-                self.assertEqual(len(preview['features']),30)
+                self.assertEqual(len(preview['features']),31)
                 self.assertIsNone(self.p.cached_bundle(preview_row['path']))
                 self.assertFalse(cs_packages.display(preview_row,'Ошибка проверки')['previewFacts'])
                 self.assertIsNone(catalog_facts.get(dict(preview_row,version='0.1')))

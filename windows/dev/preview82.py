@@ -10,13 +10,13 @@ permitted={escape(entry['url']) for entry in book['sources'].values()}
 permitted.update("https://4pda.to/forum/index.php?showtopic=1055886&amp;view=findpost&amp;p="+p for p in ('146503987','146502270','146504131','146504089'))
 permitted.add('https://4pda.to/forum/index.php?showtopic=1131653&amp;view=findpost&amp;p=146578638')
 project='https://github.com/Joska123d/CarrierPrism'
-permitted.add('https://github.com/carrierselector/CarrierSelector/releases/tag/v7.0.1')
-permitted.update(project+tail for tail in ('','/tree/v8.6.5/windows','/releases/tag/v8.6.5',
-    '/releases/download/v8.6.5/CarrierPrism-8.6.5-Portable-Windows-x64.zip',
-    '/releases/download/v8.6.5/CarrierPrism-8.6.5-Guide.html','/blob/v8.6.5/CHANGELOG.md',
-    '/blob/v8.6.5/docs/portable/Compatibility.md','/blob/v8.6.5/docs/portable/Signatures.md'))
+permitted.add('https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1')
+permitted.update(project+tail for tail in ('','/tree/v8.7.0/windows','/releases/tag/v8.7.0',
+    '/releases/download/v8.7.0/CarrierPrism-8.7.0-Portable-Windows-x64.zip',
+    '/releases/download/v8.7.0/CarrierPrism-8.7.0-Guide.html','/blob/v8.7.0/CHANGELOG.md',
+    '/blob/v8.7.0/docs/portable/Compatibility.md','/blob/v8.7.0/docs/portable/Signatures.md'))
 post=(out/'4PDA-post.txt').read_text('utf-8-sig')
-zipname='CarrierPrism-8.6.5-Portable-Windows-x64.zip'
+zipname='CarrierPrism-8.7.0-Portable-Windows-x64.zip'
 folder='Вложения'
 attach=out/folder
 size=(attach/zipname).stat().st_size/1048576
@@ -68,10 +68,10 @@ def render(body):
     prose(body[pos:])
     return '\n'.join(parts)
 gallery=[]
-specs=[('01-Journal.png','Журнал','Как скопировать сводку после закрытия окна ошибки'),
-       ('02-Download.png','Загрузка','Сводка и повторная загрузка при нехватке места'),
-       ('03-Dark.png','Тёмная тема','Как выглядит журнал в узком окне'),
-       ('04-USB.png','Чтение по USB','Повторное чтение устройства после перезагрузки')]
+specs=[('01-Versions.png','Два выпуска iOS','Сравнение версий MTN_cy для одной модели iPhone'),
+       ('02-Server.png','Поиск по домену','Домен из профиля и пояснение в гиде'),
+       ('03-USB.png','Диагностика USB','Состояние службы Apple и помощь с подключением'),
+       ('04-Narrow.png','Узкое окно','Сравнение выпусков в узком окне')]
 jump='<option value="">Перейти к разделу…</option>'
 for n,name in enumerate(re.findall(r'\[spoiler=([^\]]+)\]',post)):
     jump+=f'<option value="{n}">{escape(name)}</option>'
@@ -239,10 +239,10 @@ page=f"""<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
 <meta name="referrer" content="no-referrer">
-<title>CarrierPrism 8.6.5 — пост для 4PDA</title>
+<title>CarrierPrism 8.7.0 — пост для 4PDA</title>
 <style>{css}</style></head>
 <body>
-<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Черновик для 4PDA<small>CarrierPrism 8.6.5 · 19.12.2026</small></div></div>
+<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Черновик для 4PDA<small>CarrierPrism 8.7.0 · 20.12.2026</small></div></div>
 <button type="button" class="action" id="copy">{clip}Скопировать BBCode</button></header></div>
 <main class="wrap">
 <section class="card" aria-label="Сообщение для форума">
@@ -253,12 +253,12 @@ page=f"""<!doctype html>
 </section>
 <aside class="card">
 <h2>Вложения к посту</h2>
-<p>Вставьте BBCode в редактор 4PDA и прикрепите четыре снимка из папки «Вложения».</p>
-<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.6.5</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
+<p>Готовый BBCode, проверенный архив и четыре снимка из папки «Вложения».</p>
+<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.7.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МБ</small></span></a>
 <div class="grid">{''.join(gallery)}</div>
 <a class="folder" href="{quote(folder)}/">Открыть папку вложений ↗</a>
 <p class="foot">Перед отправкой соберите снимки под спойлером. Архив доступен по ссылке на выпуск. <a href="https://4pda.to/forum/index.php?showtopic=1073338" rel="noopener noreferrer" target="_blank">Справка 4PDA</a></p>
-<p class="foot">Это черновик. Ссылки на выпуск 8.6.5 заработают после публикации на GitHub. Локальный ZIP доступен в «Вложениях». В буфер копируется только текст сообщения с разметкой.</p>
+<p class="foot">Локальный ZIP доступен в «Вложениях». В буфер копируется только текст сообщения с разметкой.</p>
 </aside>
 </main>
 <div id="status" role="status" aria-live="polite"></div>

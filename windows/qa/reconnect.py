@@ -1,6 +1,7 @@
 """Offline regressions for a restart, blocked USB reads and post-write stop."""
 import asyncio
 import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -125,6 +126,61 @@ class Reconnect(unittest.TestCase):
             self.read.return_value = view(*rows)
             self.assertFalse(asyncio.run(c.wait_for_plan([ONE], .045))[0])
             self.assertFalse(asyncio.run(c.wait_for_reset([ONE], .045))[0])
+
+    def test_install_requires_exact_version_for_every_sim(self):
+        # A regular install used the early "already active" comparison after
+        # sending. Never convert a higher, truncated or malformed version to OK.
+        for value in ("75.0", "74.5.1.0", "74.5.1b", "74.5.1.invalid", "", None):
+            with self.subTest(version=value):
+                self.read.return_value = view(A, dict(B, bundle_version=value))
+                matches, _ = asyncio.run(c.wait_for_plan(
+                    [dict(ONE, exact=False), dict(TWO, exact=False)], .10))
+                self.assertEqual(list(matches), [ONE["digest"]])
+
+    def test_do_not_call_an_alias_current_or_schedule_a_rollback(self):
+        from gui_backend import Engine
+        entry = dict(identifier=A["bundle_identifier"], version="74.5.1", label="test")
+        binding = dict(identity=A,status=c.BINDING_BOUND,reason="install-verified")
+        with patch.object(c, "load_binding", return_value=binding):
+            self.assertTrue(Engine._recovery_already_active(c, A, entry))
+            for version in ("74.5.1.0", "74.5.1b"):
+                alias = dict(A,bundle_version=version)
+                with self.assertRaises(c.BuildError):
+                    c.already_active(alias, entry)
+                with self.assertRaises(c.BuildError):
+                    Engine._recovery_already_active(c, alias, entry)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(c.already_active(dict(A,bundle_version="75.0"),entry))
+            self.assertFalse(c.already_active(dict(A,bundle_version="73.0"),entry))
+
+    def test_reissued_or_ambiguous_line_is_not_confirmation(self):
+        for rows in ([dict(A, slot="kTwo")], [dict(A, mnc="02")], [dict(A, mcc="")],
+                     [A, dict(B, slot="kOne")]):
+            with self.subTest(kind=len(rows)):
+                self.read.return_value = view(*rows)
+                for poll in (c.wait_for_plan, c.wait_for_reset):
+                    self.assertFalse(asyncio.run(poll([ONE], .08))[0])
+
+    def test_newer_then_selected_version_is_repolled_without_a_second_send(self):
+        self.read.side_effect = [view(dict(A, bundle_version="75.0")), view(A)]
+        rebooted, confirmed, _ = self.observe([dict(ONE, exact=False)])
+        self.assertTrue(rebooted)
+        self.assertEqual(confirmed, {ONE["digest"]: A})
+        self.assertEqual(self.read.await_count, 2)
+
+    def test_mismatch_message_only_contains_short_versions(self):
+        for value in ("75.0", "74.1" + PHONE["udid"], A["iccid"]):
+            self.guard = rc.Observer(lambda *args: self.events.append(args))
+            self.read.return_value = view(A, dict(B, bundle_version=value))
+            _, confirmed, _ = self.observe([ONE, TWO])
+            self.assertEqual(list(confirmed), [ONE["digest"]])
+            self.assertEqual(self.guard.last, "version")
+            self.assertEqual(self.guard.detail, "SIM 2 · ожидалась 74.5.1, прочитана 75.0." if value == "75.0" else "")
+
+    def test_newer_system_profile_remains_a_valid_reset_candidate_only(self):
+        # RESET removes the binding. It does not send the requested version.
+        self.read.return_value = view(dict(A, bundle_version="75.0"))
+        self.assertTrue(asyncio.run(c.wait_for_reset([ONE], .10))[0])
 
     def test_no_merge_of_two_incomplete_snapshots(self):
         import itertools

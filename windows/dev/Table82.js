@@ -8,7 +8,11 @@ function textcell(c,t){return tag("span",c,t)}
 function button(c,t,call){const el=tag("button",c,t);el.type="button";el.onclick=call;return el}
 function press(b,on){b.setAttribute("aria-pressed",String(on))}
 function query(t){return (t||"").toLocaleLowerCase("ru").replace(/ё/g,"е").replace(/[^a-z0-9а-я]/gi,"")}
-function found(n){const data=[n.name,n.country,n.aliases,n.apn,n.native,n.goal,...n.choices.map(c=>c.key+" "+c.title),...db.brief[n.id]].map(query).join(" ");
+const service=db.fields.indexOf("Сервер проверки услуг");
+function hosts(n){
+ return [n.native,...n.choices.map(c=>c.key)].map(k=>file(k)?.values?.[service]).filter(v=>v?.includes("."))
+}
+function found(n){const data=[n.name,n.country,n.aliases,n.apn,n.native,n.goal,...hosts(n),...n.choices.map(c=>c.key+" "+c.title),...db.brief[n.id]].map(query).join(" ");
  return (mode==="Все"||mode===n.country)&&$("q").value.split(/\s+/).every(t=>data.includes(query(t)))}
 function ref(key){let src=db.sources[key],x=tag("a",null,src.label);x.href=src.url;x.target="_blank";x.rel="noopener noreferrer";return x}
 function file(key){
@@ -45,7 +49,7 @@ function details(op,d){
  if(!b&&current.key){d.append(tag("p","tips warn note","В этой сборке нет "+current.key.replace("@"," ")+". Варианты других версий автоматически не подставляются."));return}
  if(!a&&!b){d.append(tag("p","note","Проверьте имя и версию на своей SIM. В примерах нет отдельного пакета под названием этого оператора."));return}
  const bar=tag("div","diffbar"),tbl=tag("table"),both=!!(a&&b);
- const title=tag("h3",null,both?"Различий в файлах — "+count(a,b)+" из 30":"Настройки файла · "+caption(a||b));
+ const title=tag("h3",null,both?"Различий в файлах — "+count(a,b)+" из "+db.fields.length:"Настройки файла · "+caption(a||b));
  bar.append(title);
  if(both){
   const check=tag("input");check.type="checkbox";check.checked=only;
@@ -54,6 +58,10 @@ function details(op,d){
  }
  d.append(bar);
  const firmware=tag("p","note",db.s[$("build").selectedIndex].title+" · Значения прочитаны из файлов этой сборки. Сравнение не подтверждает доступность услуги у оператора.");d.append(firmware);
+ d.append(firmware);
+ if(service>=0&&[a,b].some(f=>f?.values?.[service]?.includes("."))){
+  d.append(tag("p","note","Адрес сервера проверки услуг указан в файле. Из этого нельзя заключить, что устройство подключалось к нему или передало данные."))
+ }
  function populate(){
   tbl.replaceChildren();
   const head=tag("thead"),tr=tag("tr");
@@ -94,7 +102,7 @@ function render(){
   const native=textcell("native"),start=textcell("start");
   native.append(textcell("compactlabel","Штатный пакет"),document.createTextNode(base?caption(base):op.native||"Уточнить на SIM"),tag("small",null,op.apn));
   start.append(textcell("compactlabel","С чего начать"),textcell(rec?"pill":"pill stay",!rec?"Оставить свой":alt?caption(alt):"Нет в сборке"));
-  if(qty!==null)start.append(textcell("second","Различий  "+qty+" из 30"));
+  if(qty!==null)start.append(textcell("second","Различий  "+qty+" из "+db.fields.length));
   const benefit=textcell("benefit"),risk=textcell("risk");
   benefit.append(textcell("compactlabel","Зачем"),document.createTextNode(why));
   risk.append(textcell("compactlabel","Что учесть"),document.createTextNode(caution));

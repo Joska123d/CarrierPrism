@@ -11,11 +11,13 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
 {
     readonly SemaphoreSlim activity=new(1,1);
     readonly SemaphoreSlim output=new(1,1);
-    readonly object sync=new();
+    // A previous process may finish reporting after the replacement starts.
+    // Keep diagnostics scoped to a single worker. Never echo arbitrary stderr.
+    private sealed class BootStatus { public volatile string? Code; }
+    private BootStatus boot=new();
     Process? process;
     long sequence;
     volatile bool closing;
-    string lastCode="";
     volatile bool inWrite;
     readonly object lifetime=new();
     private Process? Detach()
@@ -50,7 +52,7 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
                k.StartsWith("CARRIER_CDN_",StringComparison.OrdinalIgnoreCase)||k.StartsWith("_PYI_",StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);
         if(filesOnly)start.Environment["USBMUXD_SOCKET_ADDRESS"]="127.0.0.1:0";
-        lastCode="";
+        var current=boot=new BootStatus();
 #if QA
         if(filesOnly&&Environment.GetEnvironmentVariable("TEST_MODE") is "actualversions" or "actualclean" or "actualreleaseoffline")
             start.Environment["CARRIER_CDN_OFFLINE"]="1";
@@ -59,7 +61,7 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         var child=Process.Start(start)??throw new IOException();
         child.ErrorDataReceived+=(_,e)=>{
             if(e.Data?.StartsWith("ADAPTER:",StringComparison.Ordinal)==true)
-                 lock(sync)lastCode=e.Data[8..].Trim();
+                 current.Code=TestCode(e.Data[8..].Trim());
         };
         process=child;
         child.BeginErrorReadLine();
@@ -153,26 +155,40 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
                 or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             var p=Detach();
-            if(p!=null)await Close(p,changing).ConfigureAwait(false);
-            string msg=lastCode switch
-            {
-                "access"=>"Нет доступа к папке Data. Перенесите распакованную программу в папку, где можно сохранять файлы.",
-                "integrity"=>"Не прошла проверка файлов. Заново распакуйте исходный ZIP в чистую папку. Сохраните прежнюю Data отдельно.",
-                _=>"Не удалось открыть встроенный модуль. Проверьте доступ к папке Data и перезапустите приложение."
-            };
-            throw new AdapterException(changing?"unknown":"runtime",changing?
-                "Связь прервана. Результат неизвестен. Проверьте устройство и журнал, прежде чем продолжать.":msg);
+            int? exit=p==null?null:await Close(p,changing).ConfigureAwait(false);
+            throw Failure(changing,boot.Code,exit);
         }
         finally{inWrite=false;activity.Release();}
     }
 
-    private static async Task Close(Process p,bool changing)
+    internal static string TestCode(string? code)=>code switch
+    {
+        "access" or "integrity" or "redirect" or "path" or "runtime-clr"=>code,
+        _=>"runtime"
+    };
+    internal static AdapterException Failure(bool changing,string? cause,int? exit)
+    {
+        if(changing)return new("unknown",
+            "Связь прервана. Результат неизвестен. Проверьте устройство и журнал, прежде чем продолжать.");
+        string code=exit==unchecked((int)0x80131506)?"runtime-clr":TestCode(cause);
+        return new(code,code switch
+        {
+            "access"=>"Нет доступа к файлам программы. Перенесите распакованную папку в место, где можно сохранять файлы.",
+            "integrity"=>"Не прошла проверка файлов. Заново распакуйте исходный ZIP в чистую папку. Сохраните прежнюю Data отдельно.",
+            "redirect"=>"Папка Data или часть пути перенаправлена. Распакуйте ZIP в обычную локальную папку без ссылок.",
+            "path"=>"Путь к файлам слишком длинный. Распакуйте ZIP ближе к корню локального диска.",
+            "runtime-clr"=>"Встроенный модуль завершился с кодом 0x80131506. Сохраните Data. Проверьте запуск из новой папки и укажите код в сообщении на 4PDA.",
+            _=>"Не удалось открыть встроенный модуль. Проверьте доступ к папке Data и перезапустите приложение."
+        });
+    }
+
+    private static async Task<int?> Close(Process p,bool changing)
     {
         try
         {
             try {p.StandardInput.Close();} catch (Exception ex) when(ex is IOException or InvalidOperationException) { }
             using var wait=new CancellationTokenSource(changing?2000:1600);
-            try{await p.WaitForExitAsync(wait.Token).ConfigureAwait(false);}
+            try{await p.WaitForExitAsync(wait.Token).ConfigureAwait(false);return p.ExitCode;}
             catch(OperationCanceledException) when(!changing)
             {
                 if(!p.HasExited)p.Kill(false);
@@ -181,6 +197,7 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         }
         catch(Exception ex) when(ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         finally{p.Dispose();}
+        return null;
     }
 
     public async ValueTask DisposeAsync()

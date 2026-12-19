@@ -64,6 +64,36 @@ internal sealed partial class ShellWindow
                 if(w==1010)await shot($"downloads-{scheme}",1);
             }
         }
+        // The screen sizes here are logical work areas. No changes to the host monitor.
+        var seen=0;
+        var transitions=0;
+        foreach(var (w,h) in new[]{(1294d,654d),(1294d,662d),(1366d,720d),(1400d,750d),(1280d,672d),(1097d,569d),(1092d,566d),(800d,550d)})
+        {
+            resize(w,h);
+            await wait(140);
+            Lab.Log($"Work test requested {w} {h} observed {stage.ActualWidth:F1} {stage.ActualHeight:F1}");
+            Lab.Require(Math.Abs(ActualHeight-h)<=2&&Math.Abs(ActualWidth-w)<=2, "requested logical window bounds");
+            foreach(string scheme in new[]{"light","dark"})
+            {
+                theme(scheme,false,false);
+                await wait(60);
+                foreach(var section in Enum.GetValues<Section>())
+                {
+                    Navigate(section);
+                    await wait(95);
+                    Lab.Require(current==section,"navigated to "+section);
+                    CheckHeader();
+                    var buttons=RenderedItems<ActionButton>(topbar).Where(b=>b.Content is Vector v&&v.Symbol.StartsWith("win")).Prepend(quickTheme).ToList();
+                    Lab.Require(buttons.All(b=>b.IsVisible&&b.IsEnabled&&b.IsHitTestVisible&&AtStage(b).Left>=-0.1&&AtStage(b).Bottom<stage.ActualHeight&&b.Opacity>0.95),
+                        $"caption buttons at {w}x{h} {scheme} {section}");
+                    if((w==1294&&h==654&&(section is Section.Wizard or Section.Profiles or Section.Settings))||(w==1092&&section==Section.Downloads))
+                        await shot($"window-{w}-{section}-{scheme}",1);
+                    seen++;
+                }
+                transitions++;
+            }
+        }
+        Lab.Log($"RESULT {seen} cases {transitions} layouts");
         resize(1050,740);
         await wait(170);
         foreach(var target in new[]{WindowState.Maximized,WindowState.Normal})

@@ -104,6 +104,7 @@ try {
     Invoke-VerifiedTool $py @('-B','-m','pip','--isolated','check')
     Invoke-VerifiedTool $py @('-B','-u','qa/edge81.py')
     Invoke-VerifiedTool $py @('-B','-u','qa/privacy_checks.py')
+    Invoke-VerifiedTool $py @('-B','-u','qa/service_host.py')
     Invoke-VerifiedTool $py @('-B','-u','qa/bundle_paths.py')
     Invoke-VerifiedTool $py @('-B','-u','qa/reconnect.py')
     Invoke-VerifiedTool $py @('-B','-u','qa/signatures.py')
@@ -120,7 +121,7 @@ try {
     Invoke-VerifiedTool $sdk @('publish','app/CarrierSelector.csproj','-c','Release','-r','win-x64','--no-restore','-o','artifacts/rebuilt')
     Invoke-VerifiedTool $py @('-B','-u','dev/portable82.py','artifacts/rebuilt/CarrierPrism.exe','artifacts/package')
     if(-not $SkipPortableCheck){
-        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.6.5-Portable-Windows-x64.zip')
+        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.7.0-Portable-Windows-x64.zip')
     }
     Write-Output 'Ready in artifacts\package'
 } finally {Pop-Location}

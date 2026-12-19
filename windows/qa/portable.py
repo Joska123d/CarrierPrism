@@ -92,7 +92,7 @@ def window(folder,exe,home,wd,early):
                     if Path(child.exe()).samefile(exe):child.kill()
                 p.kill();p.wait(15)
 
-def selftest(path,home,cwd,good=True):
+def selftest(path,home,cwd,good=True,expected="integrity"):
     env=launch_env(home)
     env.update(PYTHONHOME=str(cwd/'no such python'),PYTHONPATH=str(cwd/'no such path'),PYTHONUSERBASE=str(cwd/'user'))
     t0=time.perf_counter()
@@ -100,11 +100,13 @@ def selftest(path,home,cwd,good=True):
     print('self',good,check.returncode,round(time.perf_counter()-t0,2),'s',check.stdout.decode(errors='replace')[:320],
           check.stderr.decode(errors='replace')[:150],flush=True)
     if not good:
-        assert check.returncode!=0
+        assert check.returncode==2
+        assert check.stderr.strip()==("CarrierPrism/"+expected).encode("ascii")
+        assert not check.stdout.strip()
         return
     assert check.returncode==0
     data=json.loads(check.stdout)
-    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.6.5'
+    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.7.0'
     assert data['python']=='3.15.3' and data['transport']=='11.77.0' and data['cryptography']=='51.0.1'
     return data
 
@@ -117,6 +119,13 @@ def child(path):
     home=path/'Другой пользователь'
     expected={'CarrierPrism.exe','Data'}|({'README.txt'} if (base/'README.txt').is_file() else set())
     data=selftest(exe,home,work)
+    # Force the bundled CPython runtime past MAX_PATH, without changing
+    # machine policy or the location of the user-facing portable EXE.
+    prefix=path/'Проверка длинного пути'
+    deep=prefix/('x'*max(1,220-len(str(prefix))-1))
+    assert len(str(deep/'bundles'/'CarrierPrism'/'CarrierEngine'/'python315.dll'))>=260
+    assert selftest(exe,deep,work)==data
+    print('PASS native libraries loaded past MAX_PATH')
     assert not list(work.iterdir())
     assert {p.name for p in base.iterdir()}==expected
     assert not any((home/name).exists() for name in ('CarrierSelector','CarrierPrism'))
@@ -137,6 +146,7 @@ def child(path):
     clean=profile.read_bytes()
     profile.write_bytes(clean+b' ')
     selftest(exe,home,work,False)
+    selftest(exe,deep,work,False)
     assert profile.read_bytes()==clean+b' '
     profile.write_bytes(clean)
     missing=next((base/'Data/Profiles').rglob('Info.plist'))
@@ -172,7 +182,7 @@ def child(path):
     _winapi.CreateJunction(str(rabbit),str(link/'Data'))
     assert (link/'Data').is_junction()
     try:
-        selftest(guard,home,work,False)
+        selftest(guard,home,work,False,"redirect")
         assert not list(rabbit.iterdir())
     finally:
         (link/'Data').rmdir()

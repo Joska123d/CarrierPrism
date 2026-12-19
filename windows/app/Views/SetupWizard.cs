@@ -137,6 +137,7 @@ internal sealed partial class ShellWindow
         Float(Card(Line(Glyph("signal",17,"Good"),Text("5G",15,"Good",true).Pad(7)),10,"Surface",13,null),135,157);
         if(!filesOnly&&deviceInfo!=""&&lastState!="empty")
             host.Put(BoxedInfo(deviceInfo,"warning","Warning","WarningTint").Pad(0,12));
+        if(!filesOnly)host.Put(UsbHelpButton(DeviceDetails).Pad(0,12,0,1));
         BookPair(host,
             SetupTile("Как выбрать профиль","Прочитайте о доступных функциях и ограничениях для вашей сети.","book",()=>Navigate(Section.Library)),
             SetupTile("Скачать без USB","Выберите модель и сборку. Файлы сохранятся на компьютере.","download",()=>Navigate(Section.Downloads)));
@@ -369,7 +370,7 @@ internal sealed partial class ShellWindow
         names.Put(Text(Slot(ctx.Slot),14.3,"Ink",true,true));
         names.Put(Text(line.Now!=""?line.Now:"Неизвестно",14.3,"Ink",true,true).Pad(7,0,7),1);
         names.Put(Text(row.Caption,14.3,"AccentInk",true,true).Pad(7),2);
-        foreach(var field in GuidedSetup.Fields(goal))
+        foreach(var field in GuidedSetup.Fields(goal).Append(Handbook.Server))
         {
             string a=GuidedSetup.Value(before,field),b=GuidedSetup.Value(after,field);
             table.Put(Divider());
@@ -383,6 +384,8 @@ internal sealed partial class ShellWindow
             baseline?.Available==true&&baseline.Data.Features.Count!=0?"Сравниваются файлы на компьютере.":
             baseline?.Preview==true?"Для текущей версии взяты параметры этой модели из проверенной прошивки Apple.":"Текущая версия показана по примеру той же модели и сборки.";
         table.Put(Body(source+" Это настройки пакетов. Доступность услуг зависит от сети.",12.9).Pad(0,5));
+        if(after.Values.Length>0)
+            table.Put(Body(Handbook.ServerNotice(after.Field(Handbook.Server)),12.9,"Secondary").Pad(0,5));
         host.Put(BoxedInfo(option.Risk,"warning","Warning","WarningTint").Pad(0,12));
         var confirm=Stack();
         host.Put(Card(confirm,17).Pad(0,11));

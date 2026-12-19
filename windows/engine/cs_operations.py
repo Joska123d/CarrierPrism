@@ -223,6 +223,8 @@ class Workspace:
             name='UPDATE' if which=='updates' else 'ROLLBACK'
             req.proposed={i["slot"]:(str(i["profile"].get("identifier","")).removeprefix("com.apple."),
                                      str(i["profile"].get("version",""))) for i in chosen}
+            from profile_info import review_host
+            req.servers={i["slot"]:review_host(core,i["profile"],i["line"]) for i in chosen}
             text=[]
             for item in chosen:
                 line,profile=item['line'],item['profile']

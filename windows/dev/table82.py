@@ -24,8 +24,8 @@ for net in ops:
 for s in data['snapshots']:
  s['files']=[f for f in s['files'] if f['name'] in names]
 sourced={key:book['sources'][key] for key in set(ref for op in ops for ref in op['refs'])}
-d=dict(ops=ops,brief=brief,logos=images,sources=sourced,s=data['snapshots'],fields=data['fields'],order=[0,1,6,18,19,2,3,4,5,16,17,7,8,9,10,20,21,22,11,12,23,24,13,27,14,15,25,26,28,29])
-assert len(d['ops'])==13 and sorted(d['order'])==list(range(30))
+d=dict(ops=ops,brief=brief,logos=images,sources=sourced,s=data['snapshots'],fields=data['fields'],order=[0,1,6,18,19,2,3,4,5,16,17,7,8,9,10,20,21,22,11,12,23,24,13,27,14,15,25,26,28,29,30])
+assert len(d['ops'])==13 and len(d['fields'])==31 and sorted(d['order'])==list(range(len(d['fields'])))
 payload=json.dumps(d,ensure_ascii=False,separators=(',',':'),sort_keys=True).replace('<',r'\u003c')
 js=(root/'dev/Table82.js').read_text('utf8');style=(root/'dev/Table82.css').read_text('utf8')
 policy="default-src 'none'; script-src "+integrity(js)+"; style-src "+integrity(style)+"; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'"
@@ -34,14 +34,14 @@ doc=f"""<!doctype html>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.6.5</title>
+<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.7.0</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.6.5</b></div><div class="day">18 декабря 2026 г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.7.0</b></div><div class="day">20 декабря 2026 г.</div></div></header>
 <main class="wrap">
 <h1>Профили для SIM России и Беларуси</h1>
 <p class="lead">Выберите свою сеть, чтобы увидеть альтернативы, отзывы и отличия от штатного профиля. Выберите один из девяти каталогов для сравнения настроек. Отзывы относятся к конкретным версиям и могут не совпасть с результатом на вашем телефоне.</p>
 <div class="bar"><div class="flagset" role="group" aria-label="Страна"><button aria-pressed="true">Все</button><button aria-pressed="false">Россия</button><button aria-pressed="false">Беларусь</button></div>
-<input type="search" id="q" placeholder="Оператор, APN или профиль" aria-label="Поиск по названию, APN и профилю">
+<input type="search" id="q" placeholder="Оператор, профиль, домен или APN" aria-label="Поиск по оператору, профилю, домену сервера или APN">
 <select id="build" aria-label="Модель iPhone и сборка iOS"></select></div>
 <section class="panel" aria-label="Операторы">
 <div class="grid head"><span>Оператор · <span id="count" aria-live="polite"></span></span><span>Штатный и APN</span><span>С чего начать</span><span>Зачем</span><span>Что учесть</span><span></span></div>
@@ -49,9 +49,9 @@ doc=f"""<!doctype html>
 <div id="nothing" hidden>Совпадений нет. <button id="reset">Сбросить поиск</button></div>
 </section>
 <div class="foot">
-<p><b>Как читать таблицу.</b> В каждой паре сравниваются 30 параметров из одного каталога. Число отличий не показывает качество связи. «Нет данных» означает, что приложение не нашло явное значение. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
+<p><b>Как читать таблицу.</b> В каждой паре сравнивается 31 параметр из одного каталога. Число отличий не показывает качество связи. «Нет данных» означает, что приложение не нашло явное значение. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
 <p>Для четырёх сетей отдельного профиля по названию в этих каталогах нет. Посмотрите, какой пакет использует ваша SIM. Если связь устраивает, можно оставить текущий. Перед сменой сохраните параметры интернета и раздачи.</p>
-<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Данные профилей проверены в CarrierPrism 8.6.3. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
+<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Данные профилей проверены в CarrierPrism 8.7.0. Отзывы собраны к 18 декабря 2026 года. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
 </div></main>
 <script type="application/json" id="records">{payload}</script><script>{js}</script></body></html>"""
 out=Path(sys.argv[1]);out.write_bytes(doc.encode('utf8'))

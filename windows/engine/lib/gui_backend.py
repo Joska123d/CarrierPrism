@@ -103,12 +103,30 @@ def catalog_message(value):
     return value
 
 
+def _local_clock(match):
+    """Format just the known retry timestamp. Stored events stay in UTC."""
+    from datetime import datetime, timezone
+    try:
+        stamp = datetime.strptime(match[1], '%Y-%m-%d %H:%M').replace(tzinfo=timezone.utc)
+        return stamp.astimezone().strftime('%d.%m.%Y %H:%M') + ' по времени компьютера'
+    except (ValueError, OverflowError, OSError):
+        return match[0]
+
+
 def gui_message(value):
-    """Translate old console navigation in display text only, not commands."""
-    names = {3: 'Сброс привязок', 4: 'Пакеты'}
+    """Translate console navigation in display text only. Keep command tokens intact."""
+    actions = {'3': '«Восстановление → Сбросить привязку»',
+               '4': '«Профили → Обновить» (F5)',
+               '7': '«Восстановление → Вернуть исходный профиль»'}
     value = catalog_message(value).replace('ответьте Q', 'нажмите «Отмена»')
-    return re.sub(r'\bпункт(?:ом|а|е|у)?\s+([347])\b',
-                  lambda m: ('резервный механизм восстановления (через поддержку)' if m[1]=='7' else ('главный экран, кнопка «Обновить устройство»' if m[1]=='4' else f'раздел «{names[int(m[1])]}»')), value, flags=re.IGNORECASE)
+    value = value.replace('Пункт 4 только читает телефон и показывает профили: он ничего не записывает и запрет не снимает.',
+                          'Клавиша F5 перечитывает профили без записи на устройство. Ограничение при этом сохраняется.')
+    value = value.replace('RETRY разрешает повтор только тогда, когда запись этой попытки уже разрешена.',
+                          'Кнопка «Повторить» доступна только для разрешённой попытки.')
+    value = value.replace(' (повтор RETRY)', ' повторно')
+    value = re.sub(r'\bпунктом\s+([347])\b', lambda m: 'через ' + actions[m[1]], value, flags=re.IGNORECASE)
+    value = re.sub(r'\bпункт(?:а|е|у)?\s+([347])\b', lambda m: actions[m[1]], value, flags=re.IGNORECASE)
+    return re.sub(r'(?<!\d)(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC\b', _local_clock, value)
 
 
 def _version_parts(row):
@@ -979,10 +997,14 @@ class Engine:
                 or str(identity.get('bundle_version')) != target_version
                 or str(line.get('bundle_identifier')) != target_identifier):
             return False
-        try:
-            return c.version_tuple(line.get('bundle_version')) == c.version_tuple(target_version)
-        except Exception:
+        reported = str(line.get('bundle_version') or '')
+        if c.version_tuple(reported) != c.version_tuple(target_version):
             return False
+        # A numeric alias is not confirmation. Do not silently schedule
+        # a RESET either; surface the conflict for this SIM only.
+        if reported != target_version:
+            raise c.BuildError('Версия на SIM не совпадает с точной версией точки восстановления.')
+        return True
 
     def rollback_binding_apply(self, plan):
         """Confirmed RESET, then reinstall the exact saved recovery package."""
@@ -1147,10 +1169,16 @@ class Engine:
                                       str(profile.get('version','')), str(profile.get('label','')))
             for line,profile,_ in plan
         }
+        from profile_info import review_host
         try:
+            self.confirm_servers = {
+                line["slot"]: review_host(self.core, profile, line)
+                for line, profile, _ in plan
+            }
             return self.core.confirm_plan(plan,word,**options)
         finally:
             self.confirm_targets = None
+            self.confirm_servers = {}
 
     def bind(self, choices):
         c = self.core

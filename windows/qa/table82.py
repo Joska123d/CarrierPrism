@@ -32,20 +32,26 @@ with sync_playwright() as pw:
   page.locator('.flagset button').nth(0).click()
   page.locator('#q').fill('тинькофф')
   assert page.locator('.net').count()==1
+  page.locator('#q').fill('es.epic.com.cy')
+  assert page.locator('.net[data-id=t2]').count()==1 and page.locator('.net[data-id=mega]').count()==1
+  page.locator('#build').select_option('0')
+  assert page.locator('.net[data-id=t2]').count()==0
+  page.locator('#build').select_option('1')
   page.locator('#q').fill('нетсовпадений')
   page.locator('#reset').click()
   assert page.locator('.net').count()==13
   page.locator('[data-id="t2"] button.selectnet').click()
-  assert page.locator('tbody tr').count()==9
+  assert page.locator('tbody tr').count()==10
+  assert 'es.epic.com.cy' in page.locator('tbody').inner_text() and 'Сервер проверки услуг' in page.locator('tbody').inner_text()
   if w==1280:page.screenshot(path=test/'open-t2.png')
   page.locator('.detail input').uncheck()
-  assert page.locator('tbody tr').count()==30
+  assert page.locator('tbody tr').count()==31
   page.locator('.detail input').check()
   page.locator('.net[data-id=mega] .selectnet').click()
-  assert page.locator('tbody tr').count()==16
+  assert page.locator('tbody tr').count()==17
   page.locator(".net[data-id=mts] .selectnet").click()
   page.locator(".opt").nth(1).click()
-  assert page.locator('tbody tr').count()==16
+  assert page.locator('tbody tr').count()==17
   page.locator('#build').select_option('2')
   assert page.locator('table').count()==0 and '68.0' in page.locator('.detail:visible').inner_text()
   check()

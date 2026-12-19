@@ -384,6 +384,7 @@ internal sealed partial class ShellWindow
         issues.Clear();
         downloads.Sync(()=>downloads.Model.SetLine(slot,ActiveSim(downloads),connected?.Target?.Same(data.Target)==true?plan.GetValueOrDefault(slot):null));
         SetDownloadAccess();
+        BookRefresh(data.Target);
     }
     void SetDownloadAccess()
     {

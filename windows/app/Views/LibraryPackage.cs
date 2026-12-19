@@ -88,6 +88,7 @@ internal sealed partial class ShellWindow
                     .Hint(Handbook.Tip(k));
             }
         }
+        if(f.Values.Length>0)panel.Put(ServiceNotice(f.Field(Handbook.Server)).Pad(0,10,0,2));
         if(f.Region.Note!="")panel.Put(Body(f.Region.Note,12.7,"International").Pad(0,6));
         if(tablet)panel.Put(Body("Данные из пакета iPadOS. Голосовые флаги в файле не означают, что iPad умеет звонить через собственную SIM.",13.5).Pad(0,11));
         else if(note!=null)
@@ -126,14 +127,31 @@ internal sealed partial class ShellWindow
                     .ThenByDescending(x=>x.Name=="MTN_cy"||x.Name=="MobiCom_mn")
                     .ThenBy(x=>x.Bundled).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).FirstOrDefault();
             if(alternate!=null)BookAction(buttons,"Сравнить",()=>BookCompare(alternate,f),"compare",true);
+            if(BookHistory(f).Length>1)
+                BookAction(buttons,"Сравнить выпуски",()=>BookCompareVersions(f),"calendar");
             BookAction(buttons,"Скопировать",()=>BookCopy(f),"copy");
         }
         if((note?.Refs??own?.Refs) is {} refs)BookAction(buttons,"Источники",()=>BookReferences(refs),"external");
         if(bookActive.Pane is {} pane)
         {
             var target=BookSet.Target;
+            ProfileRow? ExactRow()=>target.Same(pane.Model.Target)?
+                pane.Model.Rows.FirstOrDefault(r=>r.Name==f.Name&&r.Version==f.Version&&r.Bundled==f.Bundled):null;
+            bool Allowed(ProfileRow row)=>!busy&&CanRequest(pane,row)&&!row.Queued&&
+                !(downloads.Model.Target?.Same(target)==true&&NeedsZip(row));
+            if(ExactRow() is {CanFetch:true} item&&!(downloads.Model.Target?.Same(target)==true&&NeedsZip(item)))
+            {
+                var get=BookAction(buttons,"Скачать пакет",()=>{
+                    if(current!=Section.Library||bookActive.Pane!=pane||bookKey!=f.Id||
+                        ExactRow() is not {} actual||!Allowed(actual))return;
+                    _=Fetch(pane,[actual],guided:true);
+                },"download",f.Values.Length==0);
+                get.Hint("Скачать и проверить только "+f.Caption+" на компьютере. План SIM не изменится.");
+                syncBookButton=()=>get.IsEnabled=ExactRow() is {} r&&Allowed(r);
+                syncBookButton();
+            }
             BookAction(buttons,"К пакету",()=>{
-                if(!target.Same(pane.Model.Target)||pane.Model.Rows.FirstOrDefault(r=>r.Name==f.Name&&r.Version==f.Version) is not {} actual)
+                if(ExactRow() is not {} actual)
                 {
                     sheet.Explain("Каталог изменился","Нажмите F5 в гиде, чтобы перечитать список доступных пакетов.");return;
                 }
@@ -146,7 +164,7 @@ internal sealed partial class ShellWindow
         if(f.Values.Length>0)BookFacts(facts,f);
         else
         {
-            BookInfo(facts,"cloud","Параметры пока не прочитаны","Откройте пакет в каталоге и проверьте, загружен ли он. После загрузки нажмите F5 в гиде. Сведения из других прошивок сюда не подставляются.");
+            BookInfo(facts,"cloud","Параметры пока не прочитаны","После загрузки и проверки пакета карточка обновится автоматически. Значения из других прошивок сюда не подставляются.");
             if(Handbook.Exact(BookSet.Target) is {} exact&&exact.Find(f.Id) is {} example&&example.Bundled==f.Bundled)
                 BookAction(facts,"Пример той же сборки",()=>{
                     if(bookSource.Items.OfType<BookSource>().FirstOrDefault(s=>s.Set==exact) is {} s)bookSource.SelectedItem=s;

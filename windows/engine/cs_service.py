@@ -27,6 +27,7 @@ class Request:
         self.confirmed=False
         self.targets={}
         self.proposed={}
+        self.servers={}
         self.refused=False
         self.observer=reconnect.Observer(self.reconnect)
     def reconnect(self,phase,remaining):
@@ -82,12 +83,16 @@ class Request:
         action=what[0]
         if (self.method=='delete')!=(action in ('DELETE_CACHE','CLEAR')):return False
         destinations=self.ws.engine.confirm_targets or self.proposed or {}
+        hosts=getattr(self.ws.engine,"confirm_servers",None) or self.servers
+        if not isinstance(hosts,dict) or action not in ("INSTALL","RESTORE","UPDATE","ROLLBACK"):
+            hosts={}
         with self.lock:
             self.pending=ticket()
             self.allowed=False
             self.answer.clear()
         self.send('confirm',nonce=self.pending,kindName=action,prompt=export_text(prompt)[:900],
                   summary=export_text(confirmation_summary(transcript))[:8000],details=export_text(transcript)[-12000:],
+                  servers={k:hosts[k] for k in destinations if k in ('kOne','kTwo') and k in hosts},
                   targets={k:list(v[:2]) for k,v in destinations.items() if k in ('kOne','kTwo')})
         until=time.monotonic()+300
         try:
@@ -124,6 +129,7 @@ class Request:
                   reason,'Автоматическая проверка завершена.')
         if reason=='unconfirmed':
             note={'lines':'Не удалось подтвердить изменения для всех выбранных SIM.',
+                  'version':('Версия профиля не совпала. '+self.observer.detail).strip(),
                   'locked':'Устройство осталось заблокированным.',
                   'absent':'Устройство пока не вернулось по USB.',
                   'retry':'Соединение по USB не восстановилось.'}.get(

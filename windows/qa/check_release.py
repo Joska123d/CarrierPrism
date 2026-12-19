@@ -40,7 +40,7 @@ def run(args):
         rows = [r for r in catalog['rows'] if r['source']=='apple']
         selected = [next(r for r in rows if r['name']==name) for name in args.bundle]
         assert selected and all(r['state']=='cloud' for r in selected)
-        assert all(r.get('previewFacts') and len(r.get('features',{}))==30 and not r['original'] for r in selected)
+        assert all(r.get('previewFacts') and len(r.get('features',{}))==31 and not r['original'] for r in selected)
         preview={r['key']:r['features'] for r in selected}
         assert not list(folder.rglob('*.bundle.entry'))
         assert set(diff['autoKeys'])=={r['key'] for r in selected}
@@ -49,7 +49,7 @@ def run(args):
         result = app.command('download', **request)
         assert result['status']=='verified' and not result['issues'], result['issues'][:1]
         assert result['saved']==result['fetched']==len(selected) and result['existing']==0
-        assert all(r['state']=='saved' and len(r['features'])==30 for r in result['items'])
+        assert all(r['state']=='saved' and len(r['features'])==31 for r in result['items'])
         assert all(not r.get('previewFacts') and preview[r['key']]==r['features'] for r in result['items'])
         original=app.command('compare_original',target=target,key=selected[0]['key'])
         assert original['same'] and original['signed'] and not original['changed'] and original['count']>=3

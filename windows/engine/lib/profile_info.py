@@ -4,6 +4,69 @@ No active-device probing or network calls here. An absent key is not a
 negative answer. The engine is the sole authority on package eligibility.
 """
 from __future__ import annotations
+import re
+from urllib.parse import urlsplit
+
+
+SERVICE_FIELD = "Сервер проверки услуг"
+NO_SERVER = "Не указан"
+HIDDEN_SERVER = "Адрес скрыт"
+
+
+def service_host(settings):
+    """Report only a short DNS name from the selected board's entitlement URL.
+
+    This is metadata, never a request, a link, or evidence of any traffic.
+    Missing settings, an absent address and a redacted address are different.
+    """
+    if not isinstance(settings, dict) or not settings:
+        return "Нет данных"
+    if "CarrierEntitlements" not in settings:
+        return NO_SERVER
+    group = settings["CarrierEntitlements"]
+    if not isinstance(group, dict):
+        return HIDDEN_SERVER
+    if "ServerAddress" not in group:
+        return NO_SERVER
+    value = group["ServerAddress"]
+    if (not isinstance(value, str) or not 1 <= len(value) <= 2048 or
+            any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value) or "\\" in value):
+        return HIDDEN_SERVER
+    try:
+        parts = urlsplit(value)
+        host = (parts.hostname or "").removesuffix(".")
+        if (parts.scheme not in ("https", "http") or "@" in parts.netloc or
+                parts.netloc.endswith(":") or parts.port == 0 or
+                not host.isascii() or not 3 < len(host) <= 110):
+            return HIDDEN_SERVER
+    except (ValueError, UnicodeError):
+        return HIDDEN_SERVER
+    labels = host.split(".")
+    if (len(labels) < 2 or not re.fullmatch("[a-z]{2,24}", labels[-1]) or
+            re.search("[0-9]{7,}", host) or
+            any(not re.fullmatch("[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", label)
+                or label.startswith("xn--") or re.fullmatch("[0-9a-f]{16,}", label)
+                for label in labels)):
+        return HIDDEN_SERVER
+    return host
+
+
+def review_host(core, row, line):
+    """Reload a local package for a confirmation. Never infer from an example."""
+    try:
+        path = row.get("path")
+        hardware = line.get("hardware")
+        if not path or not isinstance(hardware, str) or not hardware:
+            return "Нет данных"
+        board = re.sub("AP$", "", hardware, flags=re.I)
+        load = core.bundle_settings
+        clear = getattr(load, "cache_clear", None)
+        if callable(clear):
+            clear()
+        return service_host(load(str(path), board))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, core.BuildError):
+        return "Нет данных"
+
 
 def nested(obj, *parts):
     for part in parts:
@@ -162,4 +225,5 @@ def describe(s):
         ('APN интернета',point(internet,data_edit)),
         ('Режим модема',point(tether,share_edit)),
         *extras(s, ims),
+        (SERVICE_FIELD, service_host(s)),
     )

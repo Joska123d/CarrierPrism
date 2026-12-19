@@ -7,7 +7,7 @@ root=Path(__file__).resolve().parents[1]
 def main(path,tablet):
     runs=json.loads(path.read_bytes())
     columns=list(next(iter(runs["24B156"]["rows"].values()))['features'])
-    assert len(columns)==len(set(columns))==30
+    assert len(columns)==len(set(columns))==31
     snapshots=[]
     names=set()
     for build,phone,label,total in [

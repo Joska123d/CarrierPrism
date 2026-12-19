@@ -25,13 +25,15 @@ internal sealed partial class ShellWindow
         new("Правка APN интернета","APN интернета",v=>v.EndsWith(" · редактируется",StringComparison.Ordinal)),
         new("Правка APN раздачи","Режим модема",v=>v.EndsWith(" · редактируется",StringComparison.Ordinal)),
         new("Конференции по коду SIM","Сервер конференций",v=>v=="По коду сети SIM"),
-        new("Настройки визуальной почты","Визуальная почта · настройки IMAP",v=>v=="Есть")
+        new("Настройки визуальной почты","Визуальная почта · настройки IMAP",v=>v=="Есть"),
+        new("Указан сервер проверки услуг",Handbook.Server,Handbook.HasServer),
+        new("Сервер услуг не указан",Handbook.Server,v=>v==Handbook.Absent)
     ];
     static readonly BookCriterion[] tabletCriteria=[
         new("Фиксированный APN раздачи","Режим модема",v=>v.EndsWith(" · фиксирован",StringComparison.Ordinal)),
         new("Автовыбор 5G","5G Авто по умолчанию",v=>v=="Включено"),
         new("Выбор 4G при 5G","Выбор 4G при 5G",v=>v=="Включено"),
-        ..bookCriteria.Where(c=>c.Field is "Выбор 5G в меню" or "APN интернета" or "Режим модема")
+        ..bookCriteria.Where(c=>c.Field is "Выбор 5G в меню" or "APN интернета" or "Режим модема" or Handbook.Server)
     ];
     readonly HashSet<BookCriterion> bookSelected=[];
     ActionButton bookFilter=null!,bookClear=null!;
@@ -54,7 +56,7 @@ internal sealed partial class ShellWindow
         var active=bookSelected.ToHashSet();
         var body=Stack();
         body.Put(Body(BookSet.Title,13.8,"Secondary"));
-        body.Put(Body("Отбираются пакеты, в которых явно указаны все отмеченные значения. Фильтры не проверяют доступность услуг на SIM.",13.5).Pad(0,6,0,8));
+        body.Put(Body("Должны выполняться все выбранные условия. Для фильтров по серверу учитываются только прочитанные файлы. Услуги на SIM не проверяются.",13.5).Pad(0,6,0,8));
         var count=body.Put(Text("",15,"AccentInk",true,true).Pad(0,3,0,10));
         var items=body.Put(Cols(-1,-1));
         var checks=new List<CheckBox>();
@@ -65,7 +67,8 @@ internal sealed partial class ShellWindow
             count.Text=$"Подходит по параметрам   {n} из {BookSet.Files.Length}";
             if(bookActive.Pane!=null)count.Text+=$"   ·   Прочитано {BookSet.Files.Count(f=>f.Values.Length>0)}";
         }
-        foreach(var c in BookSet.Target.Tablet?tabletCriteria:bookCriteria)
+        var criteria=BookSet.Target.Tablet?tabletCriteria:bookCriteria;
+        foreach(var c in criteria)
         {
             var g=Cols(0,-1);
             var check=g.Put(new CheckBox{IsChecked=active.Contains(c),VerticalAlignment=VerticalAlignment.Center}.NameAs(c.Label));
@@ -73,7 +76,12 @@ internal sealed partial class ShellWindow
             var label=g.Put(Text(c.Label,13.6,"Ink",false,true).Pad(10,4,0,4),1);
             label.Cursor=System.Windows.Input.Cursors.Hand;
             label.MouseLeftButtonUp+=(_,_)=>check.IsChecked=check.IsChecked!=true;
-            check.Checked+=(_,_)=>{active.Add(c);Recount();};
+            check.Checked+=(_,_)=>{
+                if(c.Field==Handbook.Server)
+                    for(int i=0;i<checks.Count;i++)
+                        if(criteria[i].Field==c.Field&&criteria[i]!=c)checks[i].IsChecked=false;
+                active.Add(c);Recount();
+            };
             check.Unchecked+=(_,_)=>{active.Remove(c);Recount();};
             var cell=Card(g,8,"Field",9,null).Pad(0,0,6,6);
             cell.Hint(Handbook.Tip(c.Field));items.Put(cell);

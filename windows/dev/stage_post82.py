@@ -14,15 +14,15 @@ assert '{{' not in doc and '}}' not in doc and '8.1.0' not in doc and '8.0.0' no
 assert doc.count('[spoiler=')==doc.count('[/spoiler]')==6
 for a in ['url','code','b','size']:
  assert doc.count('['+a+('=' if a in ('url','size') else ']'))==doc.count('[/'+a+']')
-assert doc.count('[url=')==9
+assert doc.count('[url=')==8
 assert 'iOS 27.4 beta 1 (24D5036h)' in doc and 'Мастер' in doc and 'iPadOS 27.4 beta 1 (24D5036h)' in doc and 'Добавить в кеш' in doc
 assert 'C:\\Users' not in doc and 'C:\\Carrier' not in doc
 att=out/'Вложения'
 att.mkdir(parents=True,exist_ok=False)
 (out/'4PDA-post.txt').write_bytes((doc+'\n').replace('\n','\r\n').encode('utf-8-sig'))
 shutil.copyfile(bundle,att/bundle.name)
-for folder,key,name in [('interruption','failure-light','01-Download'),('interruption','failure-dark','02-Dark'),
-     ('zipframe','zip-empty-light','03-Empty'),('wizard','01-start','04-Wizard')]:
+for folder,key,name in [('handbook','version-light','01-Versions'),('handbook','service-search','02-Server'),
+     ('support','usb-help','03-USB'),('handbook','version-narrow','04-Narrow')]:
  folder=root/'tmp'/(tag+folder)
  assert 'PASS ' in (folder/'lab.log').read_text('utf-8') and (folder/'trace.log').stat().st_size==0
  img=folder/(key+'.png')

@@ -59,8 +59,8 @@ internal static class PythonHost
     {
         if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 94;
         string host = Environment.ProcessPath!;
-        string directory = AdapterFiles.EngineRoot;
         using var inputs = AdapterFiles.Prepare();
+        string directory = inputs.NativeRoot;
         string archive = Path.Combine(directory,"Adapter.zip");
         string python = Path.Combine(directory,Lib);
         string library = Path.Combine(directory, "base_library.zip");

@@ -11,6 +11,20 @@ from privacy import HIDDEN,clean_record,export_text,saved_tail
 import cs_operations as op
 
 class PrivateFields(unittest.TestCase):
+    def test_ui_actions_match_the_actual_windows_client(self):
+        from gui_backend import gui_message
+        from datetime import datetime, timezone
+        raw = 'Пункт 4, пункт 3, пунктом 7, пункта 3 (2026-01-31 23:59 UTC)'
+        text = gui_message(raw)
+        self.assertIn('F5', text)
+        self.assertIn('Сбросить привязку', text)
+        self.assertIn('Вернуть исходный профиль', text)
+        self.assertNotIn('пункт', text.lower())
+        self.assertIn(datetime(2026,1,31,23,59,tzinfo=timezone.utc).astimezone().strftime('%d.%m.%Y %H:%M'),text)
+        self.assertEqual(gui_message(text),text)
+        self.assertEqual(gui_message('2026-17-35 42:65 UTC'),'2026-17-35 42:65 UTC')
+        self.assertEqual(gui_message('Введите RETRY (или Q)'), 'Введите RETRY (или Q)')
+
     def test_grouped_numbers_and_serial_labels(self):
         for kind,number in (
             ('IMEI2','00 111111 222222 3'), ('ICCID','89 0100 0000 0000 0000 3'),

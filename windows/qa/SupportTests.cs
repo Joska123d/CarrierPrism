@@ -30,6 +30,13 @@ internal sealed partial class ShellWindow
         var pad=new Firmware("iPad13,2",secret,"27.4","24D5036h");
         string[] banned=[privateText,serial,phone,imsi,key,"IMEI","Private","8901","8900","0000000","tok_0123","C:\\","@","TEST","555"];
         bool Safe(string value)=>!banned.Any(s=>value.Contains(s,StringComparison.OrdinalIgnoreCase));
+        var internalError=AdapterClient.Failure(false,secret,-2146233082);
+        var codeReport=SupportReport.Failure("hello",null,internalError).Text;
+        Lab.Require(Safe(codeReport)&&codeReport.Contains("0x80131506")&&Safe(internalError.Message),"fixed worker exit code survives startup failure");
+        var unknown=AdapterClient.Failure(false,secret,-7);
+        Lab.Require(unknown.Code=="runtime"&&Safe(unknown.Message)&&AdapterClient.TestCode(secret)=="runtime","no arbitrary worker text or unknown code");
+        Lab.Require(AdapterClient.Failure(true,"access",-2146233082).Code=="unknown","no optimistic error during a write");
+        Lab.Require(SupportReport.Unconfirmed("bind",target,"version",false).Text.Contains("Версия профиля на SIM отличается"),"safe summary for version mismatch");
         var ios=SupportReport.Session(target).Text;
         var ipad=SupportReport.Session(pad).Text;
         Lab.Require(Safe(ios)&&Safe(ipad)&&ios.Contains("iPhone 17 Pro · iOS 27.4 beta 1 (24D5036h)")&&
@@ -143,6 +150,15 @@ internal sealed partial class ShellWindow
         click(RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle));
         Lab.Require(copies==6&&copied==lastProblem!.Text&&Safe(copied)&&!copied.Contains("iPhone 17 Pro"),
             "no stale model after USB failure");
+        sheet.Dismiss();
+        Lab.Require(AppleService.Decode(1)==AppleService.State.Stopped&&AppleService.Decode(4)==AppleService.State.Running&&
+            AppleService.Decode(99)==AppleService.State.Unknown,"service state cannot imply a phone connection");
+        Lab.Require(Enum.GetValues<AppleService.State>().All(s=>AppleService.Explain(s).Detail.Length>20),"all Windows service states have guidance");
+        int readsBeforeCheck=demo.reads;
+        DeviceDetails();await wait(230);
+        Lab.Require(sheet.Active&&!Connected&&demo.reads==readsBeforeCheck&&RenderedItems<TextBlock>(sheet).Any(t=>t.Text=="Apple Mobile Device Service"),
+            "USB help opens independently without sending a command");
+        await shot("usb-help",1);
         sheet.Dismiss();demo.locked=false;await ReadPhone(false);await wait(200);
         Lab.Require(Connected&&lastError==""&&deviceProblem==null&&!sheet.Active,"USB success clears active error");
         Navigate(Section.Journal);
@@ -165,6 +181,28 @@ internal sealed partial class ShellWindow
         }
         Lab.Require(copies==9&&plan.Count==0&&demo.answer=="","no automatic copy or device action");
         Lab.Log("PREVIEW "+copied);
+        resize(1050,740);
+        for(int i=0;i<950;i++)Record($"Событие {i:D4}");
+        await wait(400);
+        Lab.Require(logView.ScrollableHeight>500&&logView.ScrollableHeight-logView.VerticalOffset<=3,"live journal at end");
+        resize(850,625);await wait(300);
+        Lab.Require(logView.ScrollableHeight-logView.VerticalOffset<=3,"tail follows a smaller viewport");
+        logView.ScrollToVerticalOffset(logView.ScrollableHeight*0.68);await wait(200);
+        Lab.Require(!followLog&&toLatest.IsEnabled,"leaving the tail pauses follow");
+        int anchor=visible.FindIndex(e=>e.Text=="Событие 0720");
+        var firstLine=(FrameworkElement)logLines.Children[anchor];
+        var y=firstLine.TranslatePoint(new Point(),logView).Y;
+        for(int i=950;i<1220;i++)Record($"Событие {i:D4}");
+        await wait(400);
+        Lab.Require(visible.Count<=LogViewLimit&&logLines.Children.Count==visible.Count&&
+            !followLog&&Math.Abs(firstLine.TranslatePoint(new Point(),logView).Y-y)<2,"bounded journal keeps reader anchor through multiple trims");
+        click(toLatest);Record("Новая запись");await wait(200);
+        Lab.Require(followLog&&logView.ScrollableHeight-logView.VerticalOffset<=3,"resume tail during append");
+        findLog.Text="Событие 0146";await wait(250);
+        Lab.Require(visible.Count==1&&visible[0].Text=="Событие 0146","search includes earlier rows in the session buffer");
+        for(int i=1220;i<1850;i++)Record($"Событие {i:D4}");
+        await wait(150);
+        Lab.Require(visible.Count==0&&logLines.Children.Count==0&&recent.Count<=1600,"filtered evicted rows removed");
     }
 }
 #endif

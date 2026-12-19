@@ -52,6 +52,8 @@ internal sealed partial class ShellWindow
                     var to=string.Join(" ",t).Trim();
                     if(msg.KindName=="RESET")to=to==""?"Штатный профиль не определён":line.Native==""?to:line.Native;
                     content.Put(ReviewLine(id,line,to,backup:msg.KindName is "INSTALL" or "UPDATE"));
+                    if(msg.KindName is "INSTALL" or "RESTORE" or "UPDATE" or "ROLLBACK")
+                        content.Put(ServiceNotice(msg.Servers.GetValueOrDefault(id,"Нет данных"),Slot(id)).Pad(0,0,0,12));
                 }
             }
             if(ConnectedTablet&&operation!="delete")
@@ -104,6 +106,10 @@ internal sealed partial class ShellWindow
                 sheet.Hide();MarkerUpdate();ReviewPlan();
             }));
             if(package==null)continue;
+            if(package.CanCompare&&package.Data.Features.TryGetValue(Handbook.Server,out var server))
+                list.Put(ServiceNotice(server,Slot(id)).Pad(0,0,0,12));
+            else
+                list.Put(Body("Адрес сервера проверки услуг станет доступен после чтения пакета.",13).Pad(0,0,0,12));
             var network=Handbook.Manual.ById(OperatorIdentity.Line(l));
             if(network==null)continue;
             if(network.Id=="beeline"&&package.Name is "Ufone_pk" or "Algar_br")

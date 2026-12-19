@@ -43,6 +43,7 @@ internal sealed partial class ShellWindow
             ("EVS и SWB",Handbook.Tip("EVS")),("Приоритет связи",Handbook.Tip("Приоритет звонков")),
             ("APN","Точка доступа. Интернет, MMS и режим модема могут требовать отдельных значений. «Нет флага правки» не доказывает блокировку на устройстве."),
             ("Смена сети",Handbook.Tip("Передача звонка между сетями")),
+            (Handbook.Server,Handbook.Tip(Handbook.Server)+" В поиске по профилям можно ввести домен или слово «сервер»."),
             ("5G","Выбор в меню не гарантирует 5G на нужной частоте. Важны модель, модем, покрытие и услуги SIM.")})
         {
             s.Put(Text(label,14,"Ink",true,true).Pad(0,9));
@@ -53,30 +54,94 @@ internal sealed partial class ShellWindow
     }
     static int BookDifferences(GuideFile a,GuideFile b)
         =>a.Values.Zip(b.Values).Count(pair=>pair.First!=pair.Second);
+    sealed record BookRevision(GuideFile File,BookSource? Source=null)
+    {
+        public string Title=>Source is null?File.Caption:Source.Set.Title.Split(" · ").Last()+" · профиль "+File.Version;
+        public string Header=>Source is null?File.Caption:Source.Set.Title.Split(" · ").Last().Split(" (")[0];
+        public string Origin=>Source?.Pane==null?"пример из гида":"открытый каталог";
+        public override string ToString()=>Source is null?File.LongTitle:Title;
+    }
+
+    // Only the same product and board, with an exact package in each catalog.
+    // A built-in alternative from the app is not a release of that OS.
+    BookRevision[] BookHistory(GuideFile file)
+    {
+        if(file.Bundled||file.Values.Length==0)return [];
+        var here=BookSet.Target;
+        var choices=new List<BookRevision>{new(file,bookActive)};
+        foreach(var source in bookSource.Items.OfType<BookSource>().OrderBy(x=>x.Pane==null))
+        {
+            var target=source.Set.Target;
+            if(target.Product!=here.Product||!StringComparer.OrdinalIgnoreCase.Equals(target.Hardware,here.Hardware)||
+                choices.Any(x=>x.Source!.Set.Target.Build==target.Build))continue;
+            var files=source.Set.Files.Where(f=>!f.Bundled&&f.Name==file.Name&&f.Values.Length>0).Take(2).ToArray();
+            if(files.Length==1)choices.Add(new(files[0],source));
+        }
+        return choices.OrderBy(x=>System.Version.TryParse(x.Source!.Set.Target.Version,out var parsed)?parsed:null)
+            .ThenBy(x=>x.Source!.Set.Target.Build,StringComparer.Ordinal).ToArray();
+    }
+
     void BookCompare(GuideFile first,GuideFile second)
     {
         var collection=BookSet.Files.Where(f=>f.Values.Length>0).OrderBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)
-            .ThenByDescending(f=>f.SortKey,StringComparer.Ordinal).ToArray();
-        if(!collection.Contains(first)||!collection.Contains(second))return;
+            .ThenByDescending(f=>f.SortKey,StringComparer.Ordinal).Select(f=>new BookRevision(f)).ToArray();
+        var a=Array.FindIndex(collection,x=>x.File==first);
+        var b=Array.FindIndex(collection,x=>x.File==second);
+        if(a>=0&&b>=0)ShowComparison(collection,a,b,false);
+    }
+
+    void BookCompareVersions(GuideFile file)
+    {
+        var versions=BookHistory(file);
+        int i=Array.FindIndex(versions,x=>x.Source==bookActive);
+        if(i<0||versions.Length<2)return;
+        // Start on the adjacent pair which includes the user's explicit choice.
+        int pos=Math.Max(0,i-1);
+        ShowComparison(versions,pos,pos+1,true);
+    }
+
+    void ShowComparison(BookRevision[] collection,int first,int second,bool history)
+    {
         var body=Stack();
-        body.Put(Body(bookActive.Label,13.7,"Secondary").Pad(0,0,0,12));
+        var headline=history?collection[0].File.Name+" · "+BookSet.Title.Split(" · ").First():bookActive.Label;
+        body.Put(Body(headline,13.7,"Secondary").Pad(0,0,0,12));
         var controls=body.Put(Cols(-1,12,-1));
-        var left=controls.Put(Picker("Первый профиль"));
-        var right=controls.Put(Picker("Второй профиль"),2);
+        var left=controls.Put(Picker(history?"Первый выпуск":"Первый профиль"));
+        var right=controls.Put(Picker(history?"Второй выпуск":"Второй профиль"),2);
         left.IsSynchronizedWithCurrentItem=false;right.IsSynchronizedWithCurrentItem=false;
         left.ItemsSource=right.ItemsSource=collection;
-        left.SelectedItem=first;right.SelectedItem=second;
+        left.SelectedIndex=first;right.SelectedIndex=second;
+        if(history)
+        {
+            void Fit(double width)
+            {
+                bool stacked=width<662;
+                Grid.SetColumn(right,stacked?0:2);Grid.SetRow(right,stacked?1:0);
+                Grid.SetColumnSpan(left,stacked?3:1);Grid.SetColumnSpan(right,stacked?3:1);
+                right.Margin=new Thickness(0,stacked?9:0,0,0);
+            }
+            controls.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            controls.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+            Fit(ActualWidth-80);controls.SizeChanged+=(_,e)=>Fit(e.NewSize.Width);
+        }
+        var context=body.Put(Body("",12.8,"Secondary").Pad(0,8,0,0));context.Show(history);
         var options=body.Put(new WrapPanel().Pad(0,11,0,6));
         bool diff=true,describe=false;
         var summary=body.Put(Text("",14,"AccentInk",true,true).Pad(0,4,0,5));
         body.Put(Body("Различия в файлах не доказывают, что функция включится или пропадёт. Если значения нет, состояние услуги неизвестно.",12.9).Pad(0,0,0,10));
         var rows=body.Put(Stack());
         var names=Handbook.Examples.Fields;
+        ActionButton? copy=null;
         void Render()
         {
-            if(left.SelectedItem is not GuideFile a||right.SelectedItem is not GuideFile b)return;
+            if(left.SelectedItem is not BookRevision l||right.SelectedItem is not BookRevision r)return;
             rows.Children.Clear();
-            if(a.Id==b.Id){summary.Text="Выберите разные профили.";return;}
+            var a=l.File;var b=r.File;
+            if(history)context.Text=l.Origin!=r.Origin?$"Слева — {l.Origin}. Справа — {r.Origin}.":
+                l.Source!.Pane==null?"Оба выпуска из примеров в гиде.":"Оба выпуска из открытых каталогов.";
+            if(copy!=null)copy.IsEnabled=l!=r;
+            bool sameHeader=l.Header==r.Header;
+            if(l==r){summary.Text=history?"Выберите разные выпуски системы.":"Выберите разные профили.";return;}
             int d=BookDifferences(a,b);
             summary.Text=$"Различий   {d} из {names.Length}";
             if(diff&&d==0){rows.Put(Body("Явные значения совпадают. Снимите отметку «Только отличия», чтобы посмотреть все строки."));return;}
@@ -86,8 +151,8 @@ internal sealed partial class ShellWindow
                 if(idx.Length==0)continue;
                 var top=rows.Put(Cols(-1.22,-1,-1).Pad(0,6,0,4));
                 top.Put(Text(group.Title,13.8,"AccentInk",true,true).Pad(7,3,7,3));
-                top.Put(Text(a.Caption,12.6,"Muted",true,true).Pad(7,3,7,3),1);
-                top.Put(Text(b.Caption,12.6,"Muted",true,true).Pad(7,3,7,3),2);
+                top.Put(Text(sameHeader?l.Title:l.Header,12.6,"Muted",true,true).Pad(7,3,7,3),1);
+                top.Put(Text(sameHeader?r.Title:r.Header,12.6,"Muted",true,true).Pad(7,3,7,3),2);
                 foreach(int i in idx)
                 {
                     bool changed=a.Values[i]!=b.Values[i];
@@ -105,14 +170,18 @@ internal sealed partial class ShellWindow
         BookToggle(options,"Пояснения",describe,v=>{describe=v;Render();});
         left.SelectionChanged+=(_,_)=>Render();right.SelectionChanged+=(_,_)=>Render();
         Render();
-        var copy=Btn("Скопировать",()=>{
-            if(left.SelectedItem is not GuideFile a||right.SelectedItem is not GuideFile b||a.Id==b.Id)return;
-            var lines=new List<string>{bookActive.Label,"Параметр\t"+a.Caption+"\t"+b.Caption};
+        copy=Btn("Скопировать",()=>{
+            if(left.SelectedItem is not BookRevision l||right.SelectedItem is not BookRevision r||l==r)return;
+            var a=l.File;var b=r.File;
+            var lines=new List<string>{headline};
+            if(history)lines.Add(context.Text);
+            lines.Add($"Различий   {BookDifferences(a,b)} из {names.Length}");
+            lines.Add("Параметр\t"+l.Title+"\t"+r.Title);
             foreach(var group in Handbook.Groups)
                 foreach(int i in group.Index)
                     if(!diff||a.Values[i]!=b.Values[i])lines.Add(names[i]+"\t"+a.Values[i]+"\t"+b.Values[i]);
             lines.Add(Caveat);CopyText(string.Join(Environment.NewLine,lines));
         },"copy");
-        sheet.ShowContent("Сравнение профилей",body,[copy,Btn("Закрыть",sheet.Dismiss,style:"Primary")],"compare",875);
+        sheet.ShowContent(history?"Профиль в разных выпусках":"Сравнение профилей",body,[copy,Btn("Закрыть",sheet.Dismiss,style:"Primary")],"compare",875);
     }
 }

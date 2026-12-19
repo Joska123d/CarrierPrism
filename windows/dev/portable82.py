@@ -2,8 +2,8 @@
 import argparse,hashlib,zipfile,sys,json,shutil,os
 from pathlib import Path,PurePosixPath
 ROOT=Path(__file__).resolve().parents[1]
-NAME='CarrierPrism-8.6.5-Portable-Windows-x64.zip'
-STAMP=(2026,12,19,0,0,0)
+NAME='CarrierPrism-8.7.0-Portable-Windows-x64.zip'
+STAMP=(2026,12,20,0,0,0)
 BINARY='CarrierPrism.exe'
 ORIGIN='7fbae4b4428484866701b15244394f0056943c43825158255731bafe60efb880'
 def digest(path):
@@ -19,9 +19,9 @@ def put(out,key,raw):
     info=zipfile.ZipInfo(member(key),STAMP)
     info.create_system=0
     info.external_attr=0x20
-    # Compress the ordinary profile files. WPF has already compressed the .exe,
-    # and this avoids an expensive second decompression on extraction.
-    out.writestr(info,raw,compress_type=zipfile.ZIP_STORED if key==BINARY else zipfile.ZIP_DEFLATED,compresslevel=9)
+    # Standard Deflate also saves space on the single-file app. Keep the
+    # identical archive on the forum and in GitHub releases.
+    out.writestr(info,raw,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
 def prepare(exe,destination):
     exe=exe.resolve(strict=True)
     if exe.name!=BINARY or not exe.is_relative_to(ROOT/'artifacts') or any(p!=exe for p in exe.parent.iterdir()):

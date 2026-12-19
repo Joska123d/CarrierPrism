@@ -33,11 +33,11 @@ internal sealed partial class ShellWindow
         Lab.Require(current==Section.Library&&BookSet.Target.Tablet&&BookSet.Files.Length==315,"tablet guide isolated");
         await shot("ipad-facts",1);
         bookSource.SelectedIndex=3;await wait(100);
-        Lab.Require(BookSet.Target.Tablet&&BookSet.Files.Length==315&&BookSet.Files.All(f=>f.Values.Length==30),"offline tablet reference");
-        Lab.Require(tabletCriteria.All(criterion=>BookSet.Files.Any(criterion.Accept)),"all six filters have matches");
+        Lab.Require(BookSet.Target.Tablet&&BookSet.Files.Length==315&&BookSet.Files.All(f=>f.Values.Length==31),"offline tablet reference");
+        Lab.Require(tabletCriteria.All(criterion=>BookSet.Files.Any(criterion.Accept)),"all eight filters have matches");
         BookFilterDialog();await wait(90);
         var filters=BookVisual<CheckBox>(sheet).ToArray();
-        Lab.Require(filters.Length==6,"six tablet-specific criteria");
+        Lab.Require(filters.Length==8,"eight tablet-specific criteria");
         filters[1].IsChecked=true;await shot("ipad-filter",1);sheet.Dismiss();await wait(90);
         bookSelected.Add(tabletCriteria[1]);
         bookSource.SelectedIndex=1;await wait(90);

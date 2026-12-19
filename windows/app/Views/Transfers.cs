@@ -105,7 +105,10 @@ internal sealed partial class ShellWindow
         if(n==0)return;
         // In the wizard one explicitly named row is visible independently of
         // the catalog's filters. Bulk/hidden selections still require review.
-        int hidden=guided&&choices.Count==1&&!all&&origin==profiles&&current==Section.Wizard
+        int hidden=guided&&choices.Count==1&&!all&&
+            ((origin==profiles&&current==Section.Wizard)||
+             (current==Section.Library&&bookActive?.Pane==origin&&BookSet.Target.Same(target)&&
+              bookKey==choices[0].Name+"@"+choices[0].Version))
             ?0:choices.Count(r=>!origin.Model.View.Contains(r));
         if(!queued&&(all||hidden>0||choices.Count>=15))
         {
@@ -172,7 +175,7 @@ internal sealed partial class ShellWindow
         }
         foreach(var key in plan.Keys.ToArray())
             if(profiles.Model.Row(plan[key]) is not {Available:true})plan.Remove(key);
-        MarkerUpdate();SetDownloadAccess();
+        MarkerUpdate();SetDownloadAccess();BookRefresh(target);
         var note=result.Status switch
         {
             "verified" when !all&&n==1=>choices[0].Caption+(result.Fetched>0?" · скачан и проверен":" · уже на компьютере, проверка пройдена"),

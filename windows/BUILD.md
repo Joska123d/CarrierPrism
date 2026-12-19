@@ -1,4 +1,4 @@
-# Как собрать CarrierPrism 8.6.5 для Windows
+# Как собрать CarrierPrism 8.7.0 для Windows
 
 Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/latest). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
 
@@ -12,11 +12,16 @@ pwsh -NoProfile -File .\dev\build82.ps1 -VerifySource -BaseZip "D:\Downloads\Car
 
 Используйте новую папку при каждом запуске. С параметром `-VerifySource` сценарий сначала проверяет полный состав чистой папки и контрольные суммы по `Source.sha256`. Если вы меняли исходники, опустите этот параметр. Затем сценарий загружает CPython 3.15.3 из проверяемого пакета NuGet и устанавливает зависимости из `dev/requirements-315.lock` по зафиксированным хешам. Для сборки со своим локальным набором есть параметры `-PythonPackage` и `-WheelDirectory`. Для .NET нужен источник NuGet или подготовленный локальный кеш. Готовый ZIP появится в `artifacts/package`. Внутренние имена ресурсов, файла проекта и блокировки доступа к устройству сохранены для совместимости с предыдущими версиями.
 
+Статус службы Apple в Windows читается через [System.ServiceProcess.ServiceController 11.0.1](https://www.nuget.org/packages/System.ServiceProcess.ServiceController/11.0.1) от Microsoft, лицензия MIT. Версия зафиксирована, список сторонних компонентов совпадает с `app/Assets/Notices/DotNetThirdParty.txt`. В CarrierPrism этот компонент только читает статус службы.
+
+При публикации SDK выдаёт NETSDK1244. Извлечение управляемых сборок оставлено для работы DirectWriteForwarder и чтения проверяемых библиотек рядом с основным модулем. Файлы распаковывает среда .NET во временный каталог. Папка Data для кода не используется.
+
 ## Что проверяет сборка
 
 В штатный прогон входят проверки подписей и справочных данных, обнаружения выпусков, обновления привязок, фильтров, справочника, iPad, списка прошивок и готового ZIP. Подключать устройство для этих сценариев не нужно.
 
 - `qa/bundle_paths.py` проверяет чтение файлов при полном, относительном и сокращённом пути к временной папке. На томах без имён 8.3 пропускается только тест с настоящим коротким именем. Отдельные тесты проверяют отказ при перенаправлении, очистку временных файлов, остановку очереди при запрете записи и сохранение уже загруженного.
+- `qa/service_host.py` проверяет извлечение только домена из настроек нужной платы, скрытие параметров запроса и отсутствие сетевого запроса. `qa/portable.py` проверяет загрузку библиотек из временной папки с путями длиннее 260 символов.
 - `qa/signatures.py` сверяет контрольные примеры из настоящих каталогов Apple. В `qa/future_releases.py` новые версии iOS и iPadOS, включая 28.0, **смоделированы**. Там проверяются смена ключа, другие варианты подписи, неподдерживаемые форматы, изоляция ZIP, повторная проверка и отказ при изменении файлов.
 - `qa/reference_checks.py` проверяет ограничения сетевого источника и целостность встроенной таблицы. В `engine/AppleCatalogs.zip` хранятся открытые адреса прошивок, названия и отпечатки файлов. Там нет пакетов операторов, ключей издателя или данных пользователей.
 - `qa/update_bindings.py` проверяет в том числе исправление, перенесённое из исходной [CarrierSelector 7.0.1](https://github.com/carrierselector/CarrierSelector/commit/3125d49bda9a59d1161e07de72cd7e62846f8e26). Перед записью должны быть проверены все выбранные линии и подготовлены данные возврата. Повреждённую запись или запись другой SIM нельзя принимать за отсутствие истории.
@@ -52,21 +57,25 @@ $py = '.\tmp\kit315\python.exe'
 
 При сборке автоматически запускается тест qa/reconnect.py. Он имитирует потерю USB, блокировку устройства, подмену телефона, конфликт SIM и зависший ответ. Сокращённые тайм-ауты действуют только в тестах. Рабочие лимиты составляют 60 секунд для обнаружения отключения и 120 секунд для возврата устройства с проверкой профилей. Команда «Не ждать» доступна только после завершения передачи и команды перезагрузки.
 
-Для дополнительной проверки на виртуальном телефоне нужны исходная папка проекта с legacy_fixtures/fake_phone.py и отдельный тестовый кеш. В нём должны быть индекс iPhone18,1 для iOS 27.2.1 (24B156) и пакеты Tele2_ru, MegaFon_ru и MobiCom_mn версии 73.0 для V53. Сценарий использует копию кеша и две вымышленные SIM. Передача на физическое устройство исключена.
+Для дополнительной проверки на виртуальном телефоне нужны исходная папка проекта с legacy_fixtures/fake_phone.py и отдельный тестовый кеш. В нём должны быть индекс iPhone18,1 для iOS 27.2.1 (24B156) и пакеты Tele2_ru, MegaFon_ru, MTN_cy и MobiCom_mn версии 73.0 для V53. Сценарий использует копию кеша и две вымышленные SIM. Передача на физическое устройство исключена.
 
-    & $py -B qa/reconnect_virtual.py --original .. --cache tmp/virtual2/fs/cdn
+    & $py -B qa/check_release.py --tag native17pro --product iPhone18,1 --build 24B156 --bundle Tele2_ru MegaFon_ru MTN_cy MobiCom_mn
+    & $py -B qa/reconnect_virtual.py --original .. --cache tmp/native17pro/Data/cdn
 
 Для связи проверок между собой можно использовать чистый кеш qa/check_release.py для iPhone 17 Pro с iOS 27.3 (24C69) или iPhone 16 Pro Max с iOS 27.4 beta 1 (24D5036h). Запросите Tele2_ru, MegaFon_ru, MTN_cy и MobiCom_mn. Укажите соответствующую папку тестового кеша и код сборки.
 
     & $py -B qa/reconnect_virtual.py --original .. --cache tmp/current17pro/Data/cdn --build 24C69
     & $py -B qa/reconnect_virtual.py --original .. --cache tmp/same16pm/Data/cdn --build 24D5036h
 
+Тест `split` проверяет разные домены для двух выбранных SIM. В `higher`, `partial` и `alias` проверяются более новая версия, частичное совпадение и похожий номер версии. Для каждой сборки действуют свои исходные профили.
+
 ## Обновление предыдущих версий
 
 После штатной сборки укажите путь к одному из официальных для этого проекта ZIP. `qa/upgrade.py` сверит SHA-256 старого архива и EXE. Он использует отдельную папку, тестовые настройки и искусственные данные, проверяет переход на новую версию, запуск предыдущей и повторное обновление.
 
 ```powershell
-$zip = 'artifacts/package/CarrierPrism-8.6.5-Portable-Windows-x64.zip'
+$zip = 'artifacts/package/CarrierPrism-8.7.0-Portable-Windows-x64.zip'
+& $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.5-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.4-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.3-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.2-Portable-Windows-x64.zip' $zip
@@ -92,6 +101,7 @@ python -B qa/desktop.py verification releaseproof
 python -B qa/desktop.py zipframe archiveedges
 python -B qa/desktop.py afterboot reconnect
 python -B qa/desktop.py report support
+python -B qa/desktop.py profiles handbook
 python -B qa/desktop.py transfer interruption
 ```
 

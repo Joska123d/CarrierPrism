@@ -116,6 +116,8 @@ internal sealed partial class SupportReport
         "blocked"=>"Проверка перед изменениями не пройдена",
         "mismatch"=>"Результат не совпал с запросом",
         "IndexError" or "catalog"=>"Каталог недоступен",
+        "runtime"=>"Не удалось запустить встроенный модуль",
+        "runtime-clr"=>"Встроенный модуль завершился с кодом 0x80131506",
         "unknown"=>"Результат операции не подтверждён",
         "no-lines"=>"Нет доступных линий",
         _=>"Операция не завершена"
@@ -181,6 +183,7 @@ internal sealed partial class SupportReport
         string last=phase switch
         {
             "locked" or "other" or "multiple" or "absent"=>Category(phase),
+            "version"=>"Версия профиля на SIM отличается от выбранной",
             "lines"=>"Сверка профилей по USB", "down"=>"Ожидание начала перезагрузки",
             "retry"=>"Восстановление соединения по USB", _=>"Повторное чтение по USB"
         };

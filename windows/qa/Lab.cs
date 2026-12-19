@@ -60,7 +60,7 @@ internal sealed partial class Demo(string dir) : IAdapter
             "archive_import" when ProtocolLab=>SimulateImport(args),
             "inventory" when FlowTest||ProtocolLab=>Array.Empty<DiskSet>(),
             "inventory"=>Read<DiskSet[]>("sets"),
-            "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="wizard"=>SetupDownload(args),
+            "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "wizard" or "handbook"=>SetupDownload(args),
             "read" when !found=>throw new AdapterException("disconnected","Нет подключения"),
             "read" when locked=>throw new AdapterException("locked","iPhone заблокирован. Разблокируйте его, не отключая кабель."),
             "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="perfasync"=>await Task.Run(PhoneRead,cancel),
@@ -348,7 +348,7 @@ internal sealed partial class ShellWindow
             if(mode=="actualguide")
             {
                 Lab.Require(downloads.Model.Saved==679&&downloads.Model.Included==2,"all actual 24B156 packages present");
-                Lab.Require(downloads.Model.Rows.All(r=>r.Data.Features.Count==30),"all 681 packages have 30 values");
+                Lab.Require(downloads.Model.Rows.All(r=>r.Data.Features.Count==31),"all 681 packages have 31 values");
                 var package=downloads.Model.Rows.Single(r=>r.Name=="MobiCom_mn"&&r.Version=="73.0");
                 BookForFile(downloads,package);await Pause(125);
                 Lab.Require(bookActive.Pane==downloads&&current==Section.Library&&bookKey=="MobiCom_mn@73.0","actual downloaded package opened in guide");

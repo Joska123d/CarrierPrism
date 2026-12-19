@@ -37,7 +37,7 @@ internal sealed partial class ShellWindow
             plan.Add(text);
         }
         if(plan.Count>0)content.Put(Body(string.Join("\n",plan),13.5,"Secondary").Pad(0,3,0,6));
-        bool classic=msg.KindName is "INSTALL" or "RESTORE" or "FOREIGN" or "RESET" or "DELETE_CACHE" or "CLEAR" or "UPDATE" or "ROLLBACK";
+        bool classic=msg.KindName is "INSTALL" or "RESTORE" or "FOREIGN" or "RESET" or "DELETE_CACHE" or "CLEAR" or "UPDATE" or "ROLLBACK" or "RETRY";
         if(!classic && msg.Prompt!=msg.KindName && msg.Prompt!="")content.Put(Body(msg.Prompt,13,"Muted").Pad(0,8));
         if(msg.Details=="")return;
         var more=Body(msg.Details,13.1,"Secondary").Pad(0,8).Show(false);

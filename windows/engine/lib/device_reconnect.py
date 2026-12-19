@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import contextvars
 import math
+import re
 import threading
 import time
 
@@ -25,6 +26,7 @@ LABELS = {
     "other": "Подключите то же устройство, что до перезагрузки",
     "retry": "Проверяем USB повторно. Не отключайте кабель",
     "lines": "Устройство на связи. Сверяем профили SIM",
+    "version": "Версия пока отличается. Ждём обновления данных SIM",
     "uncertain": "Перезагрузка не обнаружена. Сверяем данные",
 }
 
@@ -55,11 +57,20 @@ def expected_device():
     return _serial.get()
 
 
-def progress(state):
-    # Fixed codes only. Never pass a device identity or exception text to the UI.
+def progress(state, mismatches=()):
+    # The progress feed only carries fixed states. On a version mismatch
+    # retain at most two short numeric comparisons for the final notice.
     update = _state.get()
     if update and state in LABELS:
-        update(state)
+        detail = []
+        if state == "version":
+            for slot, expected, actual in mismatches[:2]:
+                if slot in ("kOne", "kTwo") and all(
+                        isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}", value)
+                        for value in (expected, actual)):
+                    label = "SIM 1" if slot == "kOne" else "SIM 2"
+                    detail.append(f"{label} · ожидалась {expected}, прочитана {actual}.")
+        update(state, " ".join(detail))
 
 
 def error_state(exc):
@@ -103,6 +114,7 @@ class Observer:
         self.retire = False
         self.used = False
         self.last = ""
+        self.detail = ""
 
     def cancel(self):
         with self._gate:
@@ -142,9 +154,12 @@ class Observer:
         channel = {}
         label = stage
 
-        def update(code):
+        self.detail = ""
+
+        def update(code, comparison):
             nonlocal label
             label = code
+            self.detail = comparison
 
         async def query():
             token = _state.set(update)
