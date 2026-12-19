@@ -1,15 +1,18 @@
-"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 / 8.6.1 portable archives.
+"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 / 8.6.1 / 8.6.2 portable archives.
 No device access, downloaded code or real settings. Both ZIPs are supplied by the tester.
 """
 import argparse
 from pathlib import Path
 import shutil
+import time
 import uuid
 import zipfile
 from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    '1b939354118ba06f46b5813961b59af89bb7a09a9df440851079608819d228df':
+        ('8.6.2','CarrierPrism.exe','4dba55ecab91a8cddbcfcb974b95f9f407b33936bca77225f4a29a90bbfc5b36'),
     'ab089fada16f028da115cffe9d1d2211adae1af0665046629805fad5cb3e595b':
         ('8.6.1','CarrierPrism.exe','0cf12c585256ed6e369c268af608c0ad40ca9816b9fc90346a84a13b28a8bdbf'),
     'ec6969c3defce0dd81cfe5fa416a4817c9188eaca07e1e41f384dcf0330a67ef':
@@ -25,10 +28,27 @@ KNOWN = {
 def inventory(root):
     return {f.relative_to(root).as_posix():sha(f) for f in root.rglob('*') if f.is_file()}
 
+def replace_test_exe(src, dest):
+    # The previous process has exited, but Windows may briefly keep the
+    # executable mapped. Stage the next test copy before the atomic exchange.
+    temporary=dest.with_suffix('.next')
+    shutil.copyfile(src,temporary)
+    assert sha(temporary)==sha(src)
+    deadline=time.monotonic()+6
+    while True:
+        try:
+            temporary.replace(dest)
+            return
+        except PermissionError:
+            if time.monotonic()>=deadline:
+                raise
+            time.sleep(.2)
+
+
 def upgrade(old, new):
     reference=KNOWN.get(sha(old))
     if not __debug__ or not reference:
-        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0/v8.6.1 Windows ZIP and enabled assertions')
+        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0/v8.6.1/v8.6.2 Windows ZIP and enabled assertions')
     version,filename,digest=reference
     if not new.resolve(strict=True).is_relative_to(ROOT/'artifacts'):
         raise ValueError('Use this build from artifacts/package')
@@ -61,7 +81,7 @@ def upgrade(old, new):
     new_settings=config | dict(betas=False,autoPackages=True)
     for exe in (current,kept,current):
         target=home/exe.name
-        shutil.copyfile(exe,target)
+        replace_test_exe(exe,target)
         if exe==current:
             shutil.copyfile(other/'README.txt',home/'README.txt')
         assert sha(target)==sha(exe)
@@ -69,14 +89,14 @@ def upgrade(old, new):
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.6.2 -> {version} -> 8.6.2, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.6.3 -> {version} -> 8.6.3, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the two new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
     extra=new_settings | dict(betas=True, autoPackages=False)
     with Client(home,False,home/current.name) as app:
         assert app.command('settings',**extra)==extra
-    for exe,options in ((kept,extra if version in ('8.6.0','8.6.1','8.6.1 r2') else config),(current,extra)):
-        shutil.copyfile(exe,home/exe.name)
+    for exe,options in ((kept,extra if version in ('8.6.0','8.6.1','8.6.1 r2','8.6.2') else config),(current,extra)):
+        replace_test_exe(exe,home/exe.name)
         with Client(home,False,home/exe.name) as app:
             assert app.command('hello')['settings']==options
             assert app.command('settings',**options)==options

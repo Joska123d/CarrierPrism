@@ -55,6 +55,7 @@ internal sealed partial class Demo(string dir) : IAdapter
             "changes" when ProtocolLab=>FutureCompare(args),
             "originals" when ProtocolLab=>SimulateArchive(args),
             "download" when ProtocolLab=>SimulateRetry(args),
+            "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="interruption"=>SimulateInterruption(args),
             "archive_import" when ProtocolLab=>SimulateImport(args),
             "inventory" when FlowTest||ProtocolLab=>Array.Empty<DiskSet>(),
             "inventory"=>Read<DiskSet[]>("sets"),
@@ -197,6 +198,7 @@ internal sealed partial class ShellWindow
         if(mode=="archiveedges"){await ArchiveLayoutTests(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="wizard"){await WizardTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         Navigate(Section.Profiles);await Pause();
+        if(mode=="interruption"){await InterruptedDownload(fake,Pause,Shot,Theme,Resize);return;}
         Lab.Log("Ready "+strip.Message+" · "+deviceTitle.Text+" · "+SelectedTarget+" · "+string.Join(",",totals.Select(t=>t.Text))+" · DPI "+VisualTreeHelper.GetDpi(stage).DpiScaleX);
         if(mode.StartsWith("perf"))
         {

@@ -140,7 +140,7 @@ internal sealed partial class ShellWindow
         foreach(var pane in ForFirmware(target))
         {
             var errors=result.Issues.Select(f=>pane.Model.Row(f.Key))
-                .OfType<ProfileRow>().Select(r=>r.Data with {State="error",Features=[]});
+                .OfType<ProfileRow>().Select(r=>r.Data with {State="error",Features=[],Original=false,PreviewFacts=false});
             pane.Sync(()=>pane.Model.Apply([..result.Items,..errors]));
         }
         foreach(var key in plan.Keys.ToArray())
@@ -165,23 +165,85 @@ internal sealed partial class ShellWindow
         }
         if(current==Section.Storage&&!waitingForClose)await LoadStorage(true);
         if(result.Issues.Length>0&&!sheet.Active)
+            ShowTransferIssues(origin,result,keys,all);
+    }
+
+    static string FailureLabel(string kind)=>kind switch
+    {
+        "space"=>"Недостаточно места на диске",
+        "path"=>"Слишком длинный путь",
+        "access"=>"Нет доступа для записи",
+        "redirect"=>"Перенаправление папки",
+        "folder"=>"Папка недоступна",
+        "disk"=>"Ошибка диска",
+        "extract"=>"Извлечение профиля",
+        "source"=>"Чтение прошивки Apple",
+        "signature"=>"Проверка подписи Apple",
+        "integrity"=>"Проверка целостности",
+        "readback"=>"Повторная проверка файлов",
+        _=>"Обработка профиля"
+    };
+
+    // Build a short public summary from the release catalog only. Never
+    // include a raw exception, user path, SIM, phone label, USB ID or log.
+    string DownloadSummary(CatalogPane origin,DownloadResult result)
+    {
+        var build=Environment.OSVersion.Version.Build;
+        var appVersion=typeof(ShellWindow).Assembly.GetName().Version?.ToString(3);
+        var lines=new List<string>{
+            $"CarrierPrism {appVersion} · Windows {(build>=22000?11:10)} (сборка {build})",
+            TargetName(result.Target,models),
+            $"Проверено {result.Saved} из {result.Total} · Ошибок {result.Issues.Length}"};
+        foreach(var problem in result.Issues.Take(5))
         {
-            var report=Stack(Body(note,14,"Secondary"));
-            foreach(var x in result.Issues.Take(14))
-            {
-                report.Put(Text(x.Title,14,"Ink",true,true).Pad(0,12));
-                report.Put(Body(x.Reason,13).Pad(0,3));
-                Record(x.Title+" · "+x.Reason,"error");
-            }
-            if(result.Issues.Length>14)report.Put(Body("Остальные ошибки — в журнале.").Pad(0,12));
-            var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
-            if(result.Issues.Length>0)
-            {
-                var retry=result.Issues.Select(f=>origin.Model.Row(f.Key)).OfType<ProfileRow>().Where(r=>r.CanFetch).ToList();
-                if(retry.Count>0)buttons.Add(Btn($"Повторить ({retry.Count})",()=>{sheet.Hide();_=Fetch(origin,retry);},"refresh","Primary"));
-            }
-            sheet.ShowContent("Загрузка не завершена",report,buttons,"warning");
+            var row=origin.Model.Row(problem.Key);
+            string name=row is {Data.Source:"apple"}
+                &&System.Text.RegularExpressions.Regex.IsMatch(row.Name,@"\A[A-Za-z0-9_+.-]{1,100}\z")
+                &&System.Text.RegularExpressions.Regex.IsMatch(row.Version,@"\A[0-9]{1,4}(\.[0-9]{1,4}){0,4}\z")
+                ?row.Caption:"Пакет";
+            lines.Add(name+" · "+FailureLabel(problem.Kind));
         }
+        if(result.Issues.Length>5)lines.Add($"Ещё ошибок — {result.Issues.Length-5}");
+        return string.Join(Environment.NewLine,lines);
+    }
+
+    void ShowTransferIssues(CatalogPane origin,DownloadResult result,string[] keys,bool all)
+    {
+        var target=result.Target;
+        var report=Stack(Body(TargetName(target,models),14,"Secondary"));
+        if(result.Total>1)
+            report.Put(Body($"Проверено {result.Saved} из {result.Total}   ·   Ошибок — {result.Issues.Length}",13,"Secondary").Pad(0,4));
+        foreach(var problem in result.Issues.Take(14))
+        {
+            report.Put(Text(problem.Title,14,"Ink",true,true).Pad(0,14));
+            report.Put(Body(problem.Reason,13.5).Pad(0,4));
+            Record(problem.Title+" · "+problem.Reason,"error");
+        }
+        if(result.Issues.Length>14)report.Put(Body("Остальные ошибки — в журнале.").Pad(0,12));
+        // Only a shared interruption (e.g. disk full) leaves a resumable,
+        // unprocessed tail. Never add other choices to a manual retry.
+        bool interrupted=result.Status=="interrupted";
+        var requested=interrupted
+            ? all ? origin.Model.Rows.Select(r=>r.Key) : keys.AsEnumerable()
+            : result.Issues.Select(f=>f.Key);
+        var retry=requested.Distinct().Select(origin.Model.Row).OfType<ProfileRow>()
+            .Where(r=>r.CanFetch).ToArray();
+        if(interrupted&&retry.Length>1)
+            report.Put(Body($"Осталось скачать {retry.Length} {Files(retry.Length)}. Проверенные пакеты повторно не скачиваются.",13,"Secondary").Pad(0,14));
+        var summary=DownloadSummary(origin,result);
+        var copy=Btn("Скопировать сводку",()=>CopyText(summary),"copy").Hint(summary);
+        report.Put(Body("Сводку можно приложить к сообщению на 4PDA. В ней нет данных SIM, идентификаторов устройства и путей к файлам.",12.8,"Muted").Pad(0,15));
+        var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss),copy};
+        if(retry.Length>0)
+        {
+            var caption=retry.Length==1?"Повторить":(interrupted?"Продолжить":"Повторить")+$" ({retry.Length})";
+            buttons.Add(Btn(caption,()=>{
+                sheet.Hide();
+                if(target.Same(origin.Model.Target))_=Fetch(origin,retry);
+            },"refresh","Primary"));
+        }
+        string heading=result.Total==1?"Не удалось скачать пакет":interrupted?"Загрузка прервана":"Загрузка не завершена";
+        sheet.ShowContent(heading,report,buttons,"warning",600);
     }
 
     DiskSet[] sets=[];

@@ -10,7 +10,6 @@ import os
 import re
 from pathlib import Path
 import shutil
-import tempfile
 
 
 @dataclass(frozen=True)
@@ -177,8 +176,8 @@ class BatchBundleFetcher:
             except (ipsw.ReadStopped,ipsw.FirmwareUnavailable):
                 raise
             except (OSError,ValueError) as exc:
+                ipsw.check_bundle_failure(exc)
                 raise BatchSourceProblem(str(exc)) from exc
-        errors = []
         urls = list(self.urls)
         if self.url in urls:
             urls.remove(self.url)
@@ -196,7 +195,7 @@ class BatchBundleFetcher:
                             apple_image(url, device, hardware, build, version))
                         self.url = url
                     opening=False
-                    directory = Path(tempfile.mkdtemp(prefix='cs-cdn-'))
+                    directory = ipsw.staging_directory(bundle)
                     # extract_bundle retains the original path, file-size and
                     # authenticated AEA/APFS checks.
                     return self.image.extract_bundle(bundle, directory / bundle)
@@ -204,18 +203,18 @@ class BatchBundleFetcher:
                     if directory is not None:
                         shutil.rmtree(directory, ignore_errors=True)
                     self.close()
-                    if isinstance(exc, ipsw.ReadStopped):
-                        raise
+                    ipsw.check_bundle_failure(exc)
                     if isinstance(exc, ipsw.FirmwareUnavailable) and url == urls[-1]:
                         raise
                     if opening and url == urls[-1]:
                         raise BatchSourceProblem(str(exc)) from exc
-                    errors.append(str(exc))
                     # A batch may use its per-reader transfer budget. Reopen a
                     # fresh verified image, without increasing the budget.
                     if not (reused and attempt == 0 and str(exc) == 'IPSW transfer budget exceeded'):
+                        if url == urls[-1]:
+                            raise ipsw.PackageReadError() from exc
                         break
-        raise ipsw.DynamicError('All firmware URLs failed: ' + ' | '.join(errors))
+        raise BatchSourceProblem('Для этой сборки нет доступного архива Apple.')
 
 
 @contextlib.contextmanager

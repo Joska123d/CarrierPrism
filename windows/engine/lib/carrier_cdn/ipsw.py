@@ -33,9 +33,11 @@ try:
 except ImportError:  # fail closed only when an AEA image is actually opened
     AEADId = CipherSuite = KDFId = KEMId = KEMKey = None
 
+from storage_safety import local_tree
 from .tablets import TABLETS
 from .discovery import Discovery, valid_ipsw_url, valid_ota_url
-from .errors import DynamicError, IntegrityError
+from .errors import (DynamicError, IntegrityError, PackageReadError, PackageStorageError,
+                     storage_problem)
 from .download_retry import read_firmware, ReadStopped, FirmwareUnavailable, ShortRange
 from .http import _validate, apple_open, apple_read
 from .lzfse import decode as lzfse_decode
@@ -547,24 +549,29 @@ class AEAImage:
                 "Bundle not found")
         memory: dict[str, bytes] = {}
         if destination is not None:
+            require(local_tree(destination), "Redirected extraction directory")
             require(not destination.exists(), "Destination exists")
             destination.mkdir(parents=True, mode=0o700)
         files = total = 0
 
-        def copy(item, target: Path, depth: int = 0):
+        # APFS names are the source of truth for the original-file map. On
+        # Windows safe_child expands 8.3 aliases, so its resolved path need
+        # not have the same spelling as TEMP (or a relative staging root).
+        def copy(item, target: Path | None, parts: tuple[str, ...] = ()):
             nonlocal files, total
-            require(depth <= 16, "Bundle tree too deep")
+            require(len(parts) <= 16, "Bundle tree too deep")
             mode = item.get_file_mode()
             if stat.S_ISDIR(mode):
-                if destination is not None:
-                    target.mkdir(mode=0o700, exist_ok=True)
+                if target is not None and parts:
+                    target.mkdir(mode=0o700)
                 for index in range(item.get_number_of_sub_file_entries()):
                     child = item.get_sub_file_entry(index)
                     name = child.get_name()
                     require(name not in ("", ".", "..") and "/" not in name
                             and "\\" not in name and ":" not in name
                             and "\x00" not in name, "Unsafe bundle entry")
-                    copy(child, safe_child(target, name) if destination is not None else target/name, depth + 1)
+                    output = safe_child(target, name) if target is not None else None
+                    copy(child, output, (*parts, name))
             elif stat.S_ISREG(mode):
                 size = item.get_size()
                 require(0 <= size <= 8 << 20, "Bundle file too large")
@@ -573,16 +580,16 @@ class AEAImage:
                 require(files <= 4096 and total <= 16 << 20, "Bundle too large")
                 data = item.read_buffer(size) if size else b""
                 require(len(data) == size, "Short bundle file")
-                relative = (target.relative_to(destination) if destination is not None else target).as_posix()
+                relative = "/".join(parts)
                 require(relative not in memory, "Duplicate file in Apple archive")
                 memory[relative] = data
-                if destination is not None:
+                if target is not None:
                     with target.open("xb") as handle:
                         handle.write(data)
             else:
                 raise DynamicError("Unsupported bundle file type")
 
-        copy(entry, destination if destination is not None else Path(), 0)
+        copy(entry, destination)
         return memory
 
 
@@ -644,6 +651,25 @@ def _remote_and_manifest(url: str, device: str, hardware: str, build: str, versi
         raise
 
 
+def staging_directory(bundle: str) -> Path:
+    # Check the name and the parent before creating anything. Do not resolve
+    # redirected directories to work around an unsupported TEMP configuration.
+    from .util import bundle_component
+    bundle_component(bundle)
+    parent = Path(tempfile.gettempdir())
+    require(local_tree(parent), "Redirected extraction directory")
+    return Path(tempfile.mkdtemp(prefix="cs-cdn-", dir=parent))
+
+
+def check_bundle_failure(exc):
+    """Keep cancellation and verification failures intact across all mirrors."""
+    if isinstance(exc, (ReadStopped, IntegrityError, PackageStorageError)):
+        raise exc
+    problem = storage_problem(exc)
+    if problem is not None:
+        raise problem from exc
+
+
 def fetch_bundle(*, device: str, build: str, version: str, bundle: str,
                  identifier: str, hardware: str = "", offline: bool = False,
                  metadata_offline: bool | None = None) -> Path:
@@ -655,25 +681,26 @@ def fetch_bundle(*, device: str, build: str, version: str, bundle: str,
         device, build, version,
         offline=offline if metadata_offline is None else metadata_offline,
     )
-    errors = []
     for url in firmware["urls"]:
         directory = None
         try:
             from .origin import apple_image
             with apple_image(url, device, hardware, build, version) as (image, _):
-                directory = Path(tempfile.mkdtemp(prefix="cs-cdn-"))
+                directory = staging_directory(bundle)
                 image.extract_bundle(bundle, directory / bundle)
             return directory / bundle
         except Exception as exc:
             if directory is not None:
                 import shutil
                 shutil.rmtree(directory, ignore_errors=True)
-            if isinstance(exc, ReadStopped):
-                raise
-            if isinstance(exc, FirmwareUnavailable) and url == firmware["urls"][-1]:
-                raise
-            errors.append(str(exc))
-    raise DynamicError("All firmware URLs failed: " + " | ".join(errors))
+            check_bundle_failure(exc)
+            if url == firmware["urls"][-1]:
+                if isinstance(exc, FirmwareUnavailable):
+                    raise
+                if directory is None:
+                    raise DynamicError("Не удалось открыть прошивку Apple. Проверьте подключение и повторите запрос.") from exc
+                raise PackageReadError() from exc
+    raise DynamicError("Для этой сборки нет доступного архива Apple.")
 
 
 def fetch_index(*, device: str, hardware: str, build: str, version: str,

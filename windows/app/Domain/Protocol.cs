@@ -154,7 +154,7 @@ public sealed record DiskSet(string Product,string Hardware,string Build,string 
 {
     [JsonIgnore]public Firmware Target=>new(Product,Hardware,Ios,Build);
 }
-public sealed record FailureItem(string Key,string Title,string Reason);
+public sealed record FailureItem(string Key,string Title,string Reason,string Kind="package");
 public sealed record UsbObservation(string Token,bool Matched,string Details);
 public sealed record DeviceResult(string Status,string Message,string Token="");
 public sealed record OriginalComparison(bool Same,bool Signed,int Changed,int Count,string Fingerprint);

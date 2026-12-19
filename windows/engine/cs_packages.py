@@ -5,7 +5,7 @@ import contextlib,hashlib,json,re
 import carrier_app as core
 from carrier_cdn import integration
 from carrier_cdn.provider import DynamicProvider
-from carrier_cdn.errors import SignatureError
+from carrier_cdn.errors import SignatureError, IntegrityError, PackageReadError, storage_problem
 from carrier_cdn.ipsw import observe_ranges,fetch_bundle
 from carrier_cdn.download_retry import firmware_download,ReadStopped,FirmwareUnavailable
 from gui_backend import batch_bundle_fetcher, identity, BatchSourceProblem
@@ -202,7 +202,7 @@ def download(engine,t,args,req):
             'Проверьте выбор пакетов.')
     require(len(set(keys))==len(keys),'В запросе есть повторяющиеся пакеты.')
     require(mode=='all' and not keys or mode=='selection' and len(keys)>0,'Для скачивания выберите хотя бы один пакет.')
-    report=[];issues=[];stopped=False;network=''
+    report=[];issues=[];stopped=False;interruption=''
     verified=hits=fetched=signature_streak=0
     unsupported=False
     with core.device_operation_lock(), firmware_download(req.stopped,req.log) as policy, observe_ranges(req.received):
@@ -246,14 +246,26 @@ def download(engine,t,args,req):
                     except ReadStopped:
                         stopped=True;break
                     except (FirmwareUnavailable,BatchSourceProblem) as exc:
-                        network=source_problem(exc) or (export_text(exc) if isinstance(exc,FirmwareUnavailable)
+                        interruption=source_problem(exc) or (export_text(exc) if isinstance(exc,FirmwareUnavailable)
                             else 'Не удалось прочитать архив для выбранной сборки. Обновите список выпусков и повторите.')
-                        issues.append(dict(key=key,title=title,reason=network))
-                        req.log(network)
+                        issues.append(dict(key=key,title=title,reason=interruption,kind='source'))
+                        req.log(interruption)
                         break
                     except Exception as exc:
+                        problem=storage_problem(exc)
+                        if problem is not None:
+                            interruption=str(problem)
+                            issues.append(dict(key=key,title=title,reason=interruption,kind=problem.kind))
+                            req.log(title+' · '+interruption)
+                            break
                         signature_streak = signature_streak+1 if isinstance(exc, SignatureError) else 0
-                        why=export_text(core.explain_error(exc))[:500]
+                        kind=('signature' if signature_streak else 'integrity' if isinstance(exc,IntegrityError)
+                              else 'extract' if isinstance(exc,PackageReadError) else 'package')
+                        if kind=='extract' and (detail:=source_problem(exc.__cause__)):
+                            why=detail
+                            kind='source'
+                        else:
+                            why=export_text(core.explain_error(exc))[:500]
                         if signature_streak:
                             from carrier_cdn.os_labels import os_title
                             why=f"{t['product']} · {os_title(t['product'],t['build'],t['version'])} · {why}"
@@ -261,10 +273,10 @@ def download(engine,t,args,req):
                             unsupported=True
                             why=f'Три ошибки подписи подряд. Осталось без проверки {total-i-1} пакетов. '+why
                         req.log(title+' · '+why)
-                        issues.append(dict(key=key,title=title,reason=why))
+                        issues.append(dict(key=key,title=title,reason=why,kind=kind))
                         if unsupported:break
                     req.meter('download',i+1,total,title,key=key,verified=verified,failures=len(issues))
-                if len(report)+len(issues)<total and not network and not unsupported:stopped=True
+                if len(report)+len(issues)<total and not interruption and not unsupported:stopped=True
             if total>1 and report:
                 req.meter('disk',0,len(report),'Сверяем файлы на диске',force=True)
                 retained=[]
@@ -273,15 +285,16 @@ def download(engine,t,args,req):
                     if engine.cache_status(row)=='Проверен':
                         retained.append(data)
                     else:
-                        issues.append(dict(key=data['key'],title=str(row['label']),reason='Файлы изменились после проверки.'))
+                        issues.append(dict(key=data['key'],title=str(row['label']),reason='Файлы изменились после проверки.',kind='readback'))
                     req.meter('disk',i+1,len(report),'Сверяем файлы на диске')
                 req.meter('disk',len(report),len(report),'Файлы проверены',force=True)
                 report=retained
         finally:core.bundle_settings.cache_clear()
-    state='interrupted' if network else 'cancelled' if stopped else 'failed' if issues else 'verified'
+    state='interrupted' if interruption else 'cancelled' if stopped else 'failed' if issues else 'verified'
     if state=='verified':require(len(report)==total,'Сверка пакетов не завершена.')
-    message={'verified':'Загрузка завершена','cancelled':'Загрузка отменена','failed':'Есть ошибки проверки','interrupted':'Загрузка прервана'}[state]
+    message={'verified':'Загрузка завершена','cancelled':'Загрузка отменена','failed':'Не все пакеты загружены','interrupted':'Загрузка прервана'}[state]
+    if state=='failed' and total==1:message='Пакет не загружен'
     if unsupported:message='Загрузка остановлена после трёх ошибок подписи Apple'
     req.log(f'{message} · проверено {len(report)} из {total} · получено {fetched} · уже в кеше {hits} · ошибок {len(issues)}')
     return dict(status=state,message=message,target=t,total=total,saved=len(report),existing=hits,fetched=fetched,
-                items=report,issues=issues,bytes=req.amount,interruption=network)
+                items=report,issues=issues,bytes=req.amount,interruption=interruption)

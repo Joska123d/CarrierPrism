@@ -21,13 +21,13 @@ with sync_playwright() as pw:
   page.goto(pagepath.as_uri(),wait_until='load')
   assert page.locator('#text').input_value()==post, 'Raw source differs from post'
   assert page.locator('details').count()==6
-  assert page.locator('#preview a').count()==8
+  assert page.locator('#preview a').count()==9
   def fits():
    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'), ('overflow',w)
   fits()
   if w in (1280,390,320):page.screenshot(path=test/f'preview-{w}.png',full_page=False)
   assert page.locator('#jump option').count()==7
-  for i,name in enumerate(['МТС','Что происходит','Совместимость','Как установить','История','Контрольные суммы']):
+  for i,name in enumerate(['Для чего нужна программа','Как проверить архив','Совместимость','Первый запуск и обновление','История','Контрольные суммы']):
    page.locator('#jump').select_option(str(i))
    det=page.locator('details').nth(i)
    assert det.evaluate("d=>d.open")

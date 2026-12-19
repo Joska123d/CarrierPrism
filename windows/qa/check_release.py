@@ -91,4 +91,20 @@ if __name__ == '__main__':
     parser.add_argument('--build')
     parser.add_argument('--beta',action='store_true')
     parser.add_argument('--preview',action='store_true')
-    run(parser.parse_args())
+    parser.add_argument('--short-temp', action='store_true',
+                        help='Require a real NTFS 8.3 TEMP alias for both online and offline passes')
+    options = parser.parse_args()
+    if not options.short_temp:
+        run(options)
+    else:
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from temp_alias import short_name
+        with tempfile.TemporaryDirectory(dir=ROOT/'tmp', prefix='Временные файлы Windows ') as base:
+            alias=short_name(Path(base))
+            assert alias is not None, 'The volume has no short NTFS alias'
+            with patch.dict(os.environ, {k:str(alias) for k in ('TEMP','TMP','TMPDIR')}):
+                run(options)
+            assert not list(Path(base).glob('cs-cdn-*')), 'Leftover extraction directory'
+            print('PASS NTFS alias, no leftover download directories', flush=True)
