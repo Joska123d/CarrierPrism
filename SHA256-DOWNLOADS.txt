@@ -1,0 +1,8 @@
+2b69b47ddf9814d261f96f01c0fc85d8eab5531198a7894fb6511d46a34a79c9  01-Get-ZIP.html
+f9a2a67c1ea1e5646fd471ce5d5c182ec447ba6851dd68734f1d0747834272c2  CarrierPrism-8.9.0-Get-ZIP.zip
+649a154f9aa14c7530a34a714e603596dbdfad545f8905fe27d575f015aee602  CarrierPrism-8.9.0-Guides.zip
+0426d60716aeab7287c4ce0f77a7cc9f2c299c1a8a1fad1cc53abade934d9b0c  CarrierPrism-8.9.0-Portable-Windows-x64.zip.001
+9fa1073024fcbf4552e9e06af5ef0fec7a545cd12996dfc1a6fd812bcc4a87f1  CarrierPrism-8.9.0-Portable-Windows-x64.zip.002
+1d65215c4dd9931d2e3ea5aaf21d75f6d598e3fd0fd61111b2462d1dc3bdd3b8  CarrierPrism-8.9.0-Portable-Windows-x64.zip.003
+b60512667705136e23d0dbddbc58590b336acbe0ee8a8417bd5bacf41678bfd9  CarrierPrism-8.9.0-Portable-Windows-x64.zip.004
+f1860cc3b314acc6a56880bcb37349ae523e7696b2487738bb410d2fe6407a31  CarrierPrism-8.9.0.html

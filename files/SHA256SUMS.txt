@@ -1,0 +1,7 @@
+7ba52ca12406d8e9466086dcc5f5b52de422f93f13e5ea89deb4a8c58d6159ae  CarrierPrism-8.9.0-Compatibility.html
+f2aec742bd41badceca8004464beefb2db105beadaed9f8faeb8ef33fe2338a5  CarrierPrism-8.9.0-Guide.html
+9a7df16c486aca352a9cf521fe540318b0b43a47e25fa1ba6a99bc0f78cac1d2  CarrierPrism-8.9.0-Portable-Windows-x64.zip
+4379c4495420b77c56442e215a10eb98cc72722392bf9fbddeb7b82f88eb3aa9  CarrierPrism-8.9.0-Signature-Report.zip
+2c67b79e599a07ffbd2806ef563199268b6e4cbe96c85bb266a969bf72286c7c  CarrierPrism-8.9.0-source-and-tests.zip
+1d5fb70e18032fd1b47ba3f8c3286f7b206b7ea73337820e88bb4d38bcefc249  CarrierPrism-8.9.0-StartCheck-x64.zip
+d7686388a541f87aeb1ddd3bb8abf2a6d346713013f7dbb7dffde800831d8af1  README.txt
