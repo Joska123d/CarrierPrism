@@ -13,22 +13,23 @@ internal sealed partial class ShellWindow
 
     // Route events only to our WPF controls on a private test desktop. No
     // SendInput. The transient Control modifier belongs only to this UI thread.
+    static void Press(UIElement target, Key key, bool ctrl=false)
+    {
+        byte[] keep=new byte[256];
+        if(!GetKeyboardState(keep))throw new InvalidOperationException("thread");
+        try
+        {
+            var state=new byte[256];
+            if(ctrl)state[0x11]=state[0xA2]=0x80;
+            if(!SetKeyboardState(state))throw new InvalidOperationException("modifiers");
+            var k=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(target)!,Environment.TickCount,key){RoutedEvent=Keyboard.PreviewKeyDownEvent};
+            target.RaiseEvent(k);
+        }
+        finally{SetKeyboardState(keep);}
+    }
+
     async Task KeyboardChecks(Func<int,Task> pause,Func<string,double,Task> shot)
     {
-        void Press(UIElement target, Key key, bool ctrl=false)
-        {
-            byte[] keep=new byte[256];
-            if(!GetKeyboardState(keep))throw new InvalidOperationException("thread");
-            try
-            {
-                var state=new byte[256];
-                if(ctrl)state[0x11]=state[0xA2]=0x80;
-                if(!SetKeyboardState(state))throw new InvalidOperationException("modifiers");
-                var k=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(target)!,Environment.TickCount,key){RoutedEvent=Keyboard.PreviewKeyDownEvent};
-                target.RaiseEvent(k);
-            }
-            finally{SetKeyboardState(keep);}
-        }
         Activate();
         await pause(120);
         for(int i=0;i<8;i++)

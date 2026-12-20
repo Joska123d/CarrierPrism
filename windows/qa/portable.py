@@ -38,10 +38,10 @@ def windows(pid):
     win32gui.EnumWindows(visit,None)
     return result
 
-def window(folder,exe,home,wd,early):
+def window(folder,exe,home,wd,early,software=False):
     assert home.is_relative_to(folder) and exe.is_relative_to(folder)
     t0=time.perf_counter()
-    p=subprocess.Popen([exe,'--no-device-window'],cwd=wd,env=launch_env(home),stdin=subprocess.DEVNULL,
+    p=subprocess.Popen([exe,'--no-device-window']+(['--software'] if software else []),cwd=wd,env=launch_env(home),stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
     try:
         until=time.monotonic()+42
@@ -62,7 +62,7 @@ def window(folder,exe,home,wd,early):
         app=psutil.Process(p.pid)
         group=[app]+app.children(recursive=True)
         assert all(Path(c.exe()).samefile(exe) for c in group)
-        result=dict(visible_ms=ms,early=early,processes=len(group),dpi=ctypes.windll.user32.GetDpiForWindow(h))
+        result=dict(visible_ms=ms,early=early,software=software,processes=len(group),dpi=ctypes.windll.user32.GetDpiForWindow(h))
         if not early:
             win32gui.SendMessageTimeout(h,win32con.WM_NULL,0,0,win32con.SMTO_ABORTIFHUNG,3000)
             assert len(group)==2 and group[1].cmdline()[1:]==['--adapter-files']
@@ -106,7 +106,7 @@ def selftest(path,home,cwd,good=True,expected="integrity"):
         return
     assert check.returncode==0
     data=json.loads(check.stdout)
-    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.7.0'
+    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.8.0'
     assert data['python']=='3.15.3' and data['transport']=='11.77.0' and data['cryptography']=='51.0.1'
     return data
 
@@ -169,9 +169,12 @@ def child(path):
     print('PASS both memory preferences persist across restarts')
     print('PASS copied preferences and favorites without registry settings')
     starts=[]
-    for early in (False,True,False):
-        starts.append(window(path,moved,home,work,early))
+    for early,software in ((False,False),(True,False),(False,True),(False,False)):
+        starts.append(window(path,moved,home,work,early,software))
         print('GUI',starts[-1])
+    with Client(other,False,moved) as app:
+        assert app.command('hello')['settings']['conserve'] is False
+    print('PASS one-shot software rendering left preferences unchanged')
     assert not any((home/name).exists() for name in ('CarrierSelector','CarrierPrism')) and not list(work.iterdir())
     assert {p.name for p in other.iterdir()}==expected
     # NTFS junctions require no privilege changes. No files outside the fixture are used.

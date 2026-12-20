@@ -346,6 +346,13 @@ internal sealed partial class ShellWindow
         try
         {
             var result=await bridge.Call<T>(op,args,replies,cts.Token);
+            if(result is CatalogData feed)
+            {
+                if(reportTarget!=null&&!reportTarget.Same(feed.Target))
+                    throw new InvalidDataException("Каталог относится к другой сборке.");
+                downloads.Model.Validate(feed);
+                if(profiles.Model.Target?.Same(feed.Target)==true)profiles.Model.Validate(feed);
+            }
             if(!closing)
             {
                 if(change||op=="read")strip.Idle("Проверяем результат…");
@@ -414,6 +421,7 @@ internal sealed partial class ShellWindow
         if(!ready&&!busy&&!closing)refresh.IsEnabled=menu.IsEnabled=true;
         if(Descendant<Vector>(menu) is {} a)Motion.Spin(a,busy&&operation=="read");
         if(refresh.Content is Vector icon)Motion.Spin(icon,busy&&operation=="read");
+        if(appCheck!=null)appCheck.IsEnabled=allow;
         quickTheme.IsEnabled=ready&&!writing;
         SetProfileAccess();
         SetDownloadAccess();

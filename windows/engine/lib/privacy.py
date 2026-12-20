@@ -7,23 +7,28 @@ import re
 
 HIDDEN = '<скрыто>'
 _DIGITS = re.compile(r'\d{10,}')
-_HEX = re.compile(r'\b[0-9a-f]{8}-?[0-9a-f]{16}\b|\b[0-9a-f]{40}\b',re.I)
+_HEX = re.compile(r'\b[0-9a-f]{8}-?[0-9a-f]{16}\b|\b[0-9a-f]{32}\b|\b[0-9a-f]{40}\b',re.I)
 # Windows and iOS can insert narrow no-break spaces and non-breaking
 # hyphens when displaying numbers. Match within a line only.
 _GAP = r' \t().\u00a0\u2000-\u200d\u2010-\u2015\u202f\u2060-'
 _SURROGATE = re.compile(r'[\ud800-\udfff]')
 _PHONE = re.compile(r'(?<!\w)(?:\+\d{1,3}|[78])(?:['+_GAP+r']{0,4}\d){10,14}(?!\d)')
+_SIM_NUMBER = re.compile(r'(?<!\w)89(?:['+_GAP+r']{0,4}\d){16,20}(?!\w)')
+_LOCAL_MOBILE = re.compile(r'(?<!\w)9(?:['+_GAP+r']{0,4}\d){9}(?!\w)')
+_MAC = re.compile(r'(?i)(?<!\w)[a-f0-9]{2}([:-])(?:[a-f0-9]{2}\1){4}[a-f0-9]{2}(?!\w)')
+_EMAIL = re.compile(r'(?i)(?<![\w.+%-])[\w.+%-]{1,128}@[\w.-]{1,253}\.[a-z]{2,63}\b')
 _KEY_NAME = (r'serial(?:[ _-]?(?:number|no))?|s/?n|серийный[ ]номер|идентификатор[ ]устройства|'
-             r'udid|imsi|iccid|imei(?:[ _-]?[12])?|meid|eid|msisdn|sim[ _-]?id|phonenumber|phone[ _-]?number|номер[ ]телефона|'
+             r'udid|(?:imsi|iccid|imei|meid|eid|msisdn)(?:[ _-]?[12])?|sim[ _-]?id|phonenumber|phone[ _-]?number|номер[ ]телефона|'
              r'(?:device|host|root)?(?:private[ _-]?key|certificate)|escrowbag|'
              r'password|passcode|passphrase|authorization|(?:access[ _-]?|refresh[ _-]?)?token|'
              r'api[ _-]?key|client[ _-]?secret|secret|mac[ _-]?address|(?:wi[ _-]?fi|bluetooth)[ _-]?address|'
              r'(?:device|host|account|user)[ _-]?name|(?:unique[ _-]?)?chip[ _-]?id|'
+             r'(?:apple|device)[ _-]?id|e[ _-]?mail|(?:wi[ _-]?fi[ _-]?)?ssid|'
              r'pair(?:ing)?[ _-]?(?:record|key|data)|hostid|systembuid|unique[ _-]?device[ _-]?id')
 # A field like "ICCID: 89 0123 ..." must be consumed before the
 # one-token fallback and any telephone matching. Never span a new line.
 _GROUPS = re.compile(
-    r'(?i)(?<!\w)((?:imsi|iccid|imei(?:[ _-]?[12])?|meid|eid|msisdn|sim[ _-]?id)'
+    r'(?i)(?<!\w)((?:imsi|iccid|imei|meid|eid|msisdn|sim[ _-]?id)(?:[ _-]?[12])?'
     r'["\x27]?(?:[ \t]*[:=][ \t]*|[ \t]+))'
     r'\+?[0-9a-f](?:['+_GAP+r']{0,4}[0-9a-f]){5,39}(?!\w)')
 _PRIVATE_NAME = re.compile(r'^(?:'+_KEY_NAME+r')$',re.I)
@@ -44,7 +49,11 @@ def scrub(text: object) -> str:
     if 'pair' in value.lower():value=_PAIR.sub(r'\1'+HIDDEN,value)
     value=_GROUPS.sub(r'\1'+HIDDEN,value)
     value=_MOBILE.sub(r'\1'+HIDDEN,value)
+    value=_SIM_NUMBER.sub(HIDDEN,value)
     value=_PHONE.sub(HIDDEN,value)
+    value=_LOCAL_MOBILE.sub(HIDDEN,value)
+    if '@' in value:value=_EMAIL.sub(HIDDEN,value)
+    value=_MAC.sub(HIDDEN,value)
     value=_FIELD.sub(r'\1'+HIDDEN,value)
     value=_SERIAL.sub(r'\1'+HIDDEN,value)
     value=_HEX.sub(HIDDEN,value)

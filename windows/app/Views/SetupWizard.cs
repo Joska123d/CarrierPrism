@@ -297,15 +297,16 @@ internal sealed partial class ShellWindow
                 var head=panel.Put(Cols(-1,0));
                 var caption=head.Put(Stack().Pad(0,0,10));
                 caption.Put(Text(row.Caption,16.3,"Ink",true,true));
-                string source=row.State=="error"?"Проверка не пройдена":row.Bundled?"Из комплекта":row.Available?"Файл проверен":
+                bool zip=RequiresArchive(profiles,row);
+                string source=zip?"Подпись не подтверждена. В «Профилях» можно сохранить ZIP.":row.State=="error"?"Проверка не пройдена":row.Bundled?"Из комплекта":row.Available?"Файл проверен":
                     row.Preview?"Из прошивки Apple · файл не сохранён":option.Reference?"Пример этой сборки · файл не загружен":"Из каталога Apple · файл не загружен";
-                caption.Put(Body(source,12.7,row.State=="error"?"Warning":row.Available?"Good":"Muted").Pad(0,3));
-                var action=head.Put(Btn(row.Available?"Сравнить":row.State=="error"?"Повторить":"Скачать и сравнить",
+                caption.Put(Body(source,12.7,zip||row.State=="error"?"Warning":row.Available?"Good":"Muted").Pad(0,3));
+                var action=head.Put(Btn(zip?"Только ZIP":row.Available?"Сравнить":row.State=="error"?"Повторить":"Скачать и сравнить",
                     ()=>_=SelectSetupOption(ctx,goal,row.Key),row.Available?"compare":"download",
                     option==options[0]?"Primary":"Basic"),1);
                 action.VerticalAlignment=VerticalAlignment.Center;
-                action.IsEnabled=CanChange&&!setupFetching&&!row.Busy&&!row.Queued;
-                action.NameAs((row.Available?"Сравнить ":"Скачать и сравнить ")+row.Caption);
+                action.IsEnabled=!zip&&CanChange&&!setupFetching&&!row.Busy&&!row.Queued;
+                action.NameAs((zip?"Только ZIP ":row.Available?"Сравнить ":"Скачать и сравнить ")+row.Caption);
                 setupActions[row.Key]=action;
                 string detail=option.Why;
                 if(goal is SetupGoal.Tether or SetupGoal.Data)detail=option.Evidence!=null?
@@ -333,6 +334,10 @@ internal sealed partial class ShellWindow
         SetupOption? Pick()=>GuidedSetup.Options(ctx,goal,profiles.Model.Rows).FirstOrDefault(o=>o.Row.Key==key);
         if(setupFetching||!Current()||Pick() is not {} choice)return;
         setupProblem="";
+        if(RequiresArchive(profiles,choice.Row))
+        {
+            setupProblem="Для этого профиля пока доступен только архив. Выберите другой профиль.";ShowSetup();return;
+        }
         if(choice.Row.CanFetch)
         {
             setupFetching=true;ShowSetup();

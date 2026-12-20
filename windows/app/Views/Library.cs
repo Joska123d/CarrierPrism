@@ -72,7 +72,7 @@ internal sealed partial class ShellWindow
         bookFilter=searchRow.Put(Icon("sliders","Подбор по параметрам",BookFilterDialog,17).Pad(6),1);
         bookClear=searchAndFilter.Put(Btn("Сбросить фильтры",BookClearFilter,"close","QuietButton").Pad(0,6));
         bookClear.Ink("AccentInk");
-        bookQuery.Hint("Поиск по названию. Для профилей также можно ввести регион или домен сервера проверки услуг.");
+        bookQuery.Hint("Название, регион или домен сервера проверки услуг. Можно искать в русской и английской раскладках.");
         bookQuery.PreviewKeyDown+=(_,e)=>{
             if(e.Key!=Key.Enter||bookRows.Count==0)return;
             e.Handled=true;

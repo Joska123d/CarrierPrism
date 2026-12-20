@@ -3,6 +3,22 @@ using System.Text.Json.Serialization;
 
 namespace CarrierSelector;
 
+public sealed record AppRelease(string State,string Version)
+{
+    internal (string Message,string Tone,bool Download) Describe(string local)
+    {
+        if(State=="offline")return ("Проверка отключена в автономном режиме.","Secondary",false);
+        if(State is not ("pending" or "ready")||!System.Version.TryParse(Version,out var remote)||
+           remote.Build<0||remote.Revision>=0||remote.ToString(3)!=Version||
+           !System.Version.TryParse(local,out var current))
+            return ("Не удалось проверить версию. Попробуйте позже или откройте GitHub.","Warning",false);
+        if(remote<current)return ($"Ваша версия новее опубликованной на GitHub ({Version}).","Secondary",false);
+        if(remote==current)return ("У вас последняя версия CarrierPrism.","Good",false);
+        if(State=="pending")return ($"Версия {Version} опубликована. Архив для Windows ещё загружается.","Secondary",false);
+        return ($"Доступна версия {Version} для Windows. Скачайте ZIP со страницы выпуска.","AccentInk",true);
+    }
+}
+
 public sealed record PhoneModel(string Product,string Hardware,string Name)
 {
     [JsonIgnore] public bool Tablet=>Product.StartsWith("iPad",StringComparison.Ordinal);
@@ -150,7 +166,8 @@ public sealed record CatalogData
     public string[] Excluded {get;init;}=[];
     public UsbObservation? Observation {get;init;}
 }
-public sealed record DiskSet(string Product,string Hardware,string Build,string Ios,int Count,int? Total,int? Matched,string Note)
+public sealed record DiskSet(string Product,string Hardware,string Build,string Ios,int Count,int? Total,int? Matched,string Note,
+                             long? Bytes=null,int Incomplete=0,int Outside=0)
 {
     [JsonIgnore]public Firmware Target=>new(Product,Hardware,Ios,Build);
 }

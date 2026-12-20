@@ -16,7 +16,7 @@ APPLE_HOSTS = {
     "fcs-keys-pub-prod.cdn-apple.com",
 }
 METADATA_HOSTS = {"raw.githubusercontent.com"}
-USER_AGENT = "CarrierPrism/8.7.0"
+USER_AGENT = "CarrierPrism/8.8.0"
 
 
 def _validate(url: str, hosts: set[str], *, query: bool = False) -> None:

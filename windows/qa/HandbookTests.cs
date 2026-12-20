@@ -77,6 +77,16 @@ internal sealed partial class ShellWindow
         var toggles=BookVisual<CheckBox>(sheet).ToArray();
         Lab.Require(toggles.Length>=2,"compare controls available");
         toggles[0].IsChecked=false;toggles[1].IsChecked=true;await shot("tips",1);sheet.Dismiss();
+        BookCompare(a.Find("MegaFon_ru")!,a.Find("MobiCom_mn")!);await wait(130);
+        var parameters=BookVisual<TextBox>(sheet).Single(b=>b.Name=="SearchBox");
+        parameters.Text="VoWiFi";
+        BookVisual<CheckBox>(sheet).First().IsChecked=false;
+        await wait(125);
+        Lab.Require(BookVisual<TextBlock>(sheet).Any(t=>t.Text=="Приоритет звонков")&&
+            BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("По запросу   6 из 6")),"real comparison by VoWiFi");
+        await shot("calls-dark",1);
+        theme("light",false,false);await shot("calls-light",1);
+        theme("dark",false,false);sheet.Dismiss();
         BookFile("MobiCom_mn");await shot("package",1);
         bookSource.SelectedIndex=1;await wait(60);
         Lab.Require(bookKey==""&&BookSet==examples.Snapshots[1],"no silent swap after changing iOS");
@@ -102,11 +112,15 @@ internal sealed partial class ShellWindow
         bookQuery.Text="es-tr.vodafone.com.tr";await wait(95);
         Lab.Require(bookRows.Any(x=>x.Id=="Vodafone_tr@73.0"),"search by public server");
         await shot("service-search",1);
+        bookQuery.Text="ьщишсщь";await wait(70);
+        Lab.Require(bookRows.Any(x=>x.Id=="MobiCom_mn@73.0"),"package search in alternate layout");
         bookQuery.Text="Кипр";await wait(60);
         Lab.Require(bookRows.Any(x=>x.Id=="MTN_cy@73.0"),"search by country");
         bookQuery.Text="no such profile zzz";await wait(40);
         Lab.Require(bookRows.Count==0,"no false search matches");
         BookTab(false);
+        bookQuery.Text="vtufajy";await wait(30);
+        Lab.Require(bookRows.Any(x=>x.Id=="mega"),"operator search in alternate layout");
         bookQuery.Text="Тинькофф";await wait(30);
         Lab.Require(bookRows.Count==1&&bookId=="tm","alias search");
         BookForOperator("life");

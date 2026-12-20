@@ -1,4 +1,4 @@
-# Как собрать CarrierPrism 8.7.0 для Windows
+# Как собрать CarrierPrism 8.8.0 для Windows
 
 Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/latest). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
 
@@ -69,12 +69,25 @@ $py = '.\tmp\kit315\python.exe'
 
 Тест `split` проверяет разные домены для двух выбранных SIM. В `higher`, `partial` и `alias` проверяются более новая версия, частичное совпадение и похожий номер версии. Для каждой сборки действуют свои исходные профили.
 
+## Проверка кеша и устойчивости к сбоям
+
+В обычную сборку входят `qa/pipeline.py` и `qa/release_info.py`. Первый сценарий создаёт временные папки и проверяет чтение профилей, отмену, очистку, отказы диска и прерывания между шагами сохранения копии. Второй сверяет номер версии, имена ZIP и ссылки до упаковки. Доступ к устройству для этих тестов не требуется.
+
+Для повторения замера подготовьте отдельную копию полного кеша iPhone 17 Pro с iOS 27.2.1 (24B156). В ней должны находиться 679 пакетов Apple и индекс этой сборки. Запускайте после создания `artifacts/portable/profiles.zip`.
+
+~~~powershell
+& $py -B qa/inventory_cost.py --cache 'D:\Test\Data\cdn' --repeat 5 --output tmp/inventory.json
+~~~
+
+Замер включает чтение файлов, проверку подписей, вычисление параметров, построение 681 строки и работу счётчиков. Время сети и отрисовки окна в него не входит. Для сравнения версий используйте один компьютер и одинаковые данные. В отчёт попадают длительность, число операций и контрольная сумма результата.
+
 ## Обновление предыдущих версий
 
 После штатной сборки укажите путь к одному из официальных для этого проекта ZIP. `qa/upgrade.py` сверит SHA-256 старого архива и EXE. Он использует отдельную папку, тестовые настройки и искусственные данные, проверяет переход на новую версию, запуск предыдущей и повторное обновление.
 
 ```powershell
-$zip = 'artifacts/package/CarrierPrism-8.7.0-Portable-Windows-x64.zip'
+$zip = 'artifacts/package/CarrierPrism-8.8.0-Portable-Windows-x64.zip'
+& $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.7.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.5-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.4-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.3-Portable-Windows-x64.zip' $zip
@@ -103,6 +116,15 @@ python -B qa/desktop.py afterboot reconnect
 python -B qa/desktop.py report support
 python -B qa/desktop.py profiles handbook
 python -B qa/desktop.py transfer interruption
+python -B qa/desktop.py resume resume
+python -B qa/desktop.py split splitbatch
+python -B qa/desktop.py review reviewchanges
+python -B qa/desktop.py ziponly profilezip
+python -B qa/desktop.py compare compareprofiles
+python -B qa/desktop.py storage storagechecks
+python -B qa/desktop.py catalog catalogchecks
+python -B qa/desktop.py project projectcheck
+python -B qa/desktop.py software softwarecheck
 ```
 
 Сценарий `archiveedges` проверяет нижнюю рамку «Проверить ZIP», соседнюю кнопку и окна проверки архива. На отдельном дереве WPF он отрисовывает настоящую карточку настроек в двух темах, на двух ширинах и при повторных сменах масштаба от 100 до 400%. Проверяются обрезка родительскими элементами и цвет пикселей по четырём сторонам кнопки. Масштаб Windows не меняется.

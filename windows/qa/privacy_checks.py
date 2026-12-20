@@ -62,6 +62,27 @@ class PrivateFields(unittest.TestCase):
                 json.dumps(archive,ensure_ascii=False).encode('utf-8')
                 self.assertEqual([x['text'] for x in archive],[s.replace('\ud800','\ufffd') for s in events])
 
+    def test_more_identifiers_in_an_archived_message(self):
+        for sample in ('900 001-23-45','900‑001‑23‑45','89 0101 0000 0000 0000 3',
+                       '+375 (29) 111-22-33','02:be:ee:09:10:b0','02-BE-EE-09-10-B0',
+                       'test.guest+name@example.test','A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4'):
+            with self.subTest(sample=sample):
+                self.assertEqual(export_text('USB · '+sample+' · iOS 27.3 (24C69)'),
+                                 'USB · '+HIDDEN+' · iOS 27.3 (24C69)')
+        for label in ('ICCID2','EID 1','Apple ID','DeviceID','WiFi SSID','E-mail'):
+            with self.subTest(key=label):
+                self.assertEqual(clean_record({label:'private'}),{label:HIDDEN})
+                self.assertEqual(export_text(label+': secret-value'),label+': '+HIDDEN)
+
+    def test_archive_time_must_be_only_a_timestamp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log=Path(folder)/'archive.jsonl'
+            values=['2026-12-19T13:15:12+00:00','2026-12-19T13:15:12Z','13:15:12',
+                    'private-test','2026-12-19T13:15:12Z\nprivate-test',{'name':'sensitive'},None]
+            log.write_text('\n'.join(json.dumps(dict(time=v,message='USB')) for v in values),'utf-8')
+            with patch.object(op.core,'log_path',return_value=log):
+                self.assertEqual([x['time'] for x in op.safe_log()],values[:3]+['']*4)
+
     def test_known_safe_information_stays_readable(self):
         for label in ('SIM 1 · Телефон подключён','MTN_cy 74.5.1 · iOS 27.4 beta 1 (24D5036h)',
                       '2026-12-19 15:10:22 · SIM 2 · 2 из 679','Cеть 250 20','850 МБ · 15 ошибок'):

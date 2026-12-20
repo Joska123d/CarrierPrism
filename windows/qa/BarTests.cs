@@ -15,6 +15,22 @@ internal sealed partial class ShellWindow
         ApplyPalette();
         Navigate(Section.Downloads);
         await wait(410);
+        var catalog=downloads.Model;
+        var samples=catalog.Rows.Where(r=>!r.Bundled).Take(2).ToArray();
+        var original=samples.Select(x=>x.Data).ToArray();
+        catalog.Apply([original[0] with{State="error"},original[1] with{State="cloud"}]);
+        var old=(catalog.Saved,catalog.Cloud,catalog.Errors);
+        transferring=catalog.Target;
+        foreach(var row in samples)row.Busy=true;
+        IndicateTransfer([new(samples[0].Key,"saved"),new(samples[0].Key,"saved"),new(samples[1].Key,"saved"),new("unknown","saved")]);
+        Lab.Require(totals.Select(x=>x.Text).SequenceEqual(new[]{catalog.Total,old.Saved+2,catalog.Included,
+            old.Cloud-1,old.Errors-1}.Select(i=>i.ToString()))&&samples.All(x=>!x.Available),
+            "cloud and repair counted once without offering unverified rows");
+        foreach(var row in samples){row.ReadBack=false;row.Busy=false;}
+        reported.Clear();transferring=null;DisplayTotals();
+        Lab.Require(totals[4].Text==old.Errors.ToString(),"failed final check restores original totals");
+        catalog.Apply(original);DisplayTotals();
+        await wait(110);
         var viewer=downloads.Viewport!;
         viewer.ScrollToVerticalOffset(8703);
         await wait(155);

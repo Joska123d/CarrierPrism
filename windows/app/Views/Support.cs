@@ -52,10 +52,7 @@ internal sealed partial class ShellWindow
             var attempt=++sequence;
             // Keep the footer stable while the feedback is shorter than the label.
             if(b.ActualWidth>0)b.MinWidth=b.ActualWidth;
-            bool copied;
-            try{publishToClipboard(snapshot.Text);copied=true;}
-            catch(Exception e) when(e is ExternalException or InvalidOperationException or System.Security.SecurityException)
-            {copied=false;}
+            bool copied=TryCopy(snapshot.Text);
             SetButton(b,copied?"Скопировано":"Не скопировано",copied?"verified":"warning");
             b.Hint(copied?snapshot.Text:"Буфер обмена недоступен. Повторите копирование перед вставкой.");
             await Task.Delay(copied?2200:4000);

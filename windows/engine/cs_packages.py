@@ -203,7 +203,8 @@ def download(engine,t,args,req):
     require(len(set(keys))==len(keys),'В запросе есть повторяющиеся пакеты.')
     require(mode=='all' and not keys or mode=='selection' and len(keys)>0,'Для скачивания выберите хотя бы один пакет.')
     report=[];issues=[];stopped=False;interruption=''
-    verified=hits=fetched=signature_streak=0
+    verified=signature_streak=0
+    from_network=set()
     unsupported=False
     with core.device_operation_lock(), firmware_download(req.stopped,req.log) as policy, observe_ranges(req.received):
         req.meter('catalog',0,0,'Проверяем сборку системы',force=True)
@@ -237,8 +238,7 @@ def download(engine,t,args,req):
                         # that read. Final verification does not share the snapshot.
                         with provider.display_snapshot():
                             data=single_status(engine,t,row)
-                        if fetches[0]==previous:hits+=1
-                        else:fetched+=1
+                        if fetches[0]!=previous:from_network.add(key)
                         report.append(data)
                         verified+=1
                         req.item(data)
@@ -290,6 +290,10 @@ def download(engine,t,args,req):
                 req.meter('disk',len(report),len(report),'Файлы проверены',force=True)
                 report=retained
         finally:core.bundle_settings.cache_clear()
+    # A row that failed the independent readback is no longer a saved
+    # package. Keep transfer bytes for diagnostics, count only usable rows.
+    fetched=sum(item['key'] in from_network for item in report)
+    hits=len(report)-fetched
     state='interrupted' if interruption else 'cancelled' if stopped else 'failed' if issues else 'verified'
     if state=='verified':require(len(report)==total,'Сверка пакетов не завершена.')
     message={'verified':'Загрузка завершена','cancelled':'Загрузка отменена','failed':'Не все пакеты загружены','interrupted':'Загрузка прервана'}[state]

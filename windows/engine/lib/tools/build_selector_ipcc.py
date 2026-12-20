@@ -115,6 +115,11 @@ def read_bundle(directory: Path) -> tuple[dict[str, bytes], dict[str, object]]:
             raise BuildError(f"unsafe bundle path: {relative}")
         files[relative] = path.read_bytes()
 
+    return inspect_bundle(files)
+
+
+def inspect_bundle(files: dict[str, bytes]) -> tuple[dict[str, bytes], dict[str, object]]:
+    """Parse the same canonical bytes that will be verified, without reopening the tree."""
     required = {"Info.plist", "carrier.plist", "signatures/common.plist"}
     missing = required - files.keys()
     if missing:

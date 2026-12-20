@@ -35,7 +35,7 @@ internal sealed partial class ShellWindow : Window
     };
     readonly IAdapter bridge;
     Task<Initialization>? firstRun;
-    readonly bool filesOnly;
+    readonly bool filesOnly,softwareOnly;
     readonly Border windowEdge=new();
     readonly Grid stage=new(), frame=Rows(48,-1), region=Cols(234,-1), main=Rows(0,-1,0), host=new();
     readonly Dictionary<Section,UIElement> pages=[];
@@ -83,9 +83,9 @@ internal sealed partial class ShellWindow : Window
     int orient=-1;
     [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
 
-    public ShellWindow(IAdapter adapter,bool noUsb,Task<Initialization>? coldStart=null)
+    public ShellWindow(IAdapter adapter,bool noUsb,Task<Initialization>? coldStart=null,bool software=false)
     {
-        bridge=adapter;filesOnly=noUsb;firstRun=coldStart;
+        bridge=adapter;filesOnly=noUsb;firstRun=coldStart;softwareOnly=software;
         Title="CarrierPrism";
         Icon=Brand().Source;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;

@@ -44,7 +44,7 @@ class Session(unittest.TestCase):
         with patch.object(op,'device_session',side_effect=lambda core:contextlib.nullcontext()) as guard,patch.object(w,'_execute') as run:
             for m in op.DEVICE:w.execute(m,{},None)
             self.assertEqual(guard.call_count,len(op.DEVICE))
-            for m in ('inventory','hello','journal','news','versions','changes','download','catalog','settings','disk','probe'):
+            for m in ('inventory','hello','journal','news','versions','changes','download','catalog','settings','disk','probe','app_release'):
                 w.execute(m,{},None)
             self.assertEqual(guard.call_count,len(op.DEVICE))
 
@@ -234,7 +234,7 @@ class CatalogInventory(unittest.TestCase):
         p._rows = {r['path']:r for r in self.rows}
         p.fetcher = Mock(side_effect=AssertionError('unexpected network'))
         self.calls = []
-        def read(k, *, strict=False):
+        def read(k, *, strict=False, display=None):
             self.calls.append((k,strict))
             return Path(k)
         p._cached_bundle = read
@@ -261,7 +261,7 @@ class CatalogInventory(unittest.TestCase):
         p = self.provider
         key = self.rows[0]['path']
         other = self.rows[1]['path']
-        def damaged(k, *, strict=False):
+        def damaged(k, *, strict=False, display=None):
             if k == key: raise IntegrityError('bad')
             return None
         p._cached_bundle = damaged
@@ -269,21 +269,21 @@ class CatalogInventory(unittest.TestCase):
             list(checked)
             with self.assertRaises(IntegrityError):p.cached_bundle(key,strict=True)
             self.assertIsNone(p.cached_bundle(other))
-            p._cached_bundle = lambda k,strict=False: Path('repaired')
+            p._cached_bundle = lambda k,strict=False, display=None: Path('repaired')
             self.assertEqual(p.cached_bundle(other),Path('repaired'))
             self.assertEqual(p.cached_bundle(key),Path('repaired'))
 
     def test_catalog_row_replaced_while_running_is_reverified(self):
         p = self.provider
         key = self.rows[0]['path']
-        def replace(k, *, strict=False):
+        def replace(k, *, strict=False, display=None):
             if k == key:
                 p._rows[k] = dict(p._rows[k])
             return Path('previous-entry')
         p._cached_bundle = replace
         with p.display_snapshot(self.rows) as checked:
             list(checked)
-            p._cached_bundle = lambda k,strict=False: Path('current-entry')
+            p._cached_bundle = lambda k,strict=False, display=None: Path('current-entry')
             self.assertEqual(p.cached_bundle(key),Path('current-entry'))
 
     def test_cancel_stops_scheduling_and_cleans_up(self):

@@ -1396,20 +1396,21 @@ class Engine:
             if not path.is_dir():return OperationOutcome('unchanged','Комплект уже отсутствует в кеше.')
             from carrier_cdn.os_labels import os_title
             title=os_title(product,build,target.get('version',''))
-            if not self.ask('DELETE_CACHE',f'Модель: {product} · {hardware}\n{title}\nУдаляются только скачанные полные пакеты этого комплекта. Индекс сохраняется.'):
+            from device_art import model_name
+            from storage_safety import cache_selection, selection_summary, remove_selection
+            listing=cache_selection(root,self.device_models(),path)
+            if not listing:return OperationOutcome('unchanged','Пакетов для удаления нет.')
+            notice=f'{model_name(product)} · {title}\n{selection_summary(listing)}'
+            if not self.ask('DELETE_CACHE',notice):
                 return OperationOutcome('cancelled','Удаление отменено. Кеш не изменён.')
-            path=cache_set_path(root,product,hardware,build,self.device_models())
-            if not path.is_dir():return OperationOutcome('unchanged','Комплект уже отсутствует в кеше.')
-            from storage_safety import check_subtree
-            check_subtree(path)
             # Invalidate references even if filesystem removal is interrupted.
             try:
-                shutil.rmtree(path)
+                remove_selection(root,self.device_models(),listing,path)
             finally:
                 c.bundle_settings.cache_clear()
                 integration.reset_provider()
                 self.snapshot=None;self.rows=[];self.dynamic_rows=[]
-            return OperationOutcome('verified',f'Комплект {product} · {hardware} · {title} удалён из кеша.')
+            return OperationOutcome('verified',f'{model_name(product)} · {title} · пакеты удалены из кеша.')
 
     def clear_cache_after_prompt(self):
         """Keep the original zero-argument command for embedded front ends."""
@@ -1426,16 +1427,18 @@ class Engine:
         from carrier_cdn.paths import cdn_cache_root
         c=self.core
         with c.device_operation_lock():
-            from storage_safety import local_tree, discard_packages
+            from storage_safety import local_tree, cache_selection, selection_summary, remove_selection
             root=cdn_cache_root()
             if any(os.environ.get(k) for k in ('CARRIER_CDN_CACHE_ROOT','CARRIER_CDN_METADATA_ROOT','CARRIER_CDN_INDEX_ROOT')):
                 raise c.BuildError('Нестандартные пути кеша. Автоматическая очистка запрещена.')
             if not local_tree(root) or integration.provider().cache.root.resolve()!=root.resolve():
                 raise c.BuildError('Путь кеша перенаправлен. Очистка запрещена.')
-            if not confirmed and c.input('Очистить кеш полных пакетов? Данные восстановления сохраняются. CLEAR')!='CLEAR':
+            listing=cache_selection(root,self.device_models())
+            if not listing:return OperationOutcome('unchanged','Пакетов для удаления нет.')
+            if not confirmed and not self.ask('CLEAR',selection_summary(listing)):
                 return OperationOutcome('cancelled','Очистка отменена. Кеш не изменён.')
             try:
-                discard_packages(root)
+                remove_selection(root,self.device_models(),listing)
             finally:
                 c.bundle_settings.cache_clear()
                 integration.reset_provider()

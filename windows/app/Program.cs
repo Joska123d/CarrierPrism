@@ -44,21 +44,21 @@ internal static class Program
 #if QA
             if(args is ["--lab",var path])return Lab.Run(path);
 #endif
-            if(args is not ([] or ["--no-device-window"]))return 64;
-            return Startup.Open(args.Length>0);
+            if(!Startup.LaunchOptions(args,out bool filesOnly,out bool software))return 64;
+            return Startup.Open(filesOnly,software);
         }
         catch(Exception ex)
         {
 #if QA
             Console.Error.WriteLine(ex.ToString());return 2;
 #else
-            if(args.Length>0)
+            if(args.Length>0&&args is not ["--software"])
             {
                 if(args is ["--self-test"]&&ex is AdapterException failure)
                     Console.Error.WriteLine("CarrierPrism/"+AdapterClient.TestCode(failure.Code));
                 else Console.Error.WriteLine(ex.GetType().Name);
             }
-            else Startup.ShowError(ex.GetType().Name);
+            else Startup.ShowError(ex,args is ["--software"]);
             return 2;
 #endif
         }

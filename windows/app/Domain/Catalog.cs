@@ -193,14 +193,14 @@ public sealed class ProfileRow:Observable
         if(previous!=Marker){Changed(nameof(Marker));Changed(nameof(Description));}
     }
 }
-public enum ProfileFilter { All, Suggested, Saved, Starred, Global, Pending, Included, Problems, Cached, Remote }
+public enum ProfileFilter { All, Suggested, Saved, Starred, Global, Pending, Included, Problems, Cached, Remote, Marked }
 public enum OrderByProfile { Name, Region, Version, Status, Smart }
 public sealed class CatalogModel
 {
     readonly List<ProfileRow> rows=[];
     readonly Dictionary<string,ProfileRow> byKey=[];
     readonly HashSet<string> favorites;
-    private string[] tokens=[];
+    private ProfileSearch tokens=new("");
     public string Search {get;private set;}="";
     public ProfileFilter Filter {get;private set;}
     public OrderByProfile Sort {get;private set;}
@@ -232,16 +232,15 @@ public sealed class CatalogModel
         bool keep=Filter switch{
             ProfileFilter.Suggested=>r.Recommended,ProfileFilter.Saved=>r.Available,
             ProfileFilter.Starred=>r.Favorite,ProfileFilter.Global=>r.Region.International,
-            ProfileFilter.Pending=>r.CanFetch,ProfileFilter.Cached=>r.State=="saved",ProfileFilter.Remote=>r.State=="cloud",ProfileFilter.Included=>r.Bundled,ProfileFilter.Problems=>r.State=="error",_=>true};
-        return keep && tokens.All(t=>r.Index.Contains(t,StringComparison.Ordinal));
+            ProfileFilter.Marked=>r.Marked&&r.CanFetch,ProfileFilter.Pending=>r.CanFetch,ProfileFilter.Cached=>r.State=="saved",ProfileFilter.Remote=>r.State=="cloud",ProfileFilter.Included=>r.Bundled,ProfileFilter.Problems=>r.State=="error",_=>true};
+        return keep&&tokens.Match(r.Index);
     }
     public bool Query(string text,ProfileFilter filter)
     {
         if(Search==text && filter==Filter)return false;
         Search=text;
         Filter=filter;
-        tokens=text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries).Select(ProfileRow.Normalize)
-              .Where(t=>t.Length!=0).ToArray();
+        tokens=new(text);
         View.Refresh();
         return true;
     }
@@ -275,12 +274,39 @@ public sealed class CatalogModel
         }
         return true;
     }
+    // Validate the entire batch before touching Target, row objects, marks
+    // or the active CollectionView. A bad last row must not leave a hybrid.
+    void ValidateRows(PackageData[] source,bool reuse)
+    {
+        if(source==null)throw new InvalidDataException("Пустой ответ каталога.");
+        var keys=new HashSet<string>(source.Length,StringComparer.Ordinal);
+        foreach(var d in source)
+        {
+            if(d is null||string.IsNullOrWhiteSpace(d.Key)||string.IsNullOrWhiteSpace(d.Name)||
+               string.IsNullOrWhiteSpace(d.Version)||d.Source is not ("apple" or "app")||
+               d.State is not ("saved" or "checking" or "cloud" or "error" or "included")||
+               d.State!="checking"&&((d.State=="included")!=(d.Source=="app"))||
+               d.Recommended==null||d.Notes==null||d.Features==null||
+               d.Notes.ContainsValue(null!)||d.Features.ContainsValue(null!))
+                throw new InvalidDataException("Неполные сведения о профиле. Обновите каталог.");
+            if(!keys.Add(d.Key))throw new InvalidDataException("Профили дублируются в каталоге.");
+            if(reuse&&byKey.TryGetValue(d.Key,out var old)&&
+               (old.Name!=d.Name||old.Version!=d.Version||old.Data.Source!=d.Source))
+                throw new InvalidDataException("Состав профиля изменился. Обновите каталог.");
+        }
+    }
+    internal void Validate(CatalogData feed)
+    {
+        if(feed.Lines==null||feed.Lines.ContainsValue(null!)||feed.Excluded==null)
+            throw new InvalidDataException("Неполные данные о линиях. Обновите устройство.");
+        ValidateRows(feed.Rows,Target?.Same(feed.Target)==true);
+    }
     public bool Update(CatalogData feed)
     {
+        Validate(feed);
         bool same=Target!=null&&Target.Same(feed.Target);
         Target=feed.Target;
         var source=feed.Rows;
-        if(source.Select(r=>r.Key).Distinct().Count()!=source.Length)throw new InvalidDataException("Профили дублируются в каталоге.");
         bool changed=same && (rows.Count!=source.Length || source.Any(r=>!byKey.ContainsKey(r.Key)));
         bool refresh=false;
         if(!same||changed)
@@ -291,6 +317,7 @@ public sealed class CatalogModel
             {
                 if(!old.TryGetValue(data.Key,out var row))row=new ProfileRow(data);
                 else row.Replace(data);
+                if(!row.CanFetch)row.Marked=false;
                 row.Rank(feed);
                 row.Favorite=favorites.Contains(row.Name);
                 byKey.Add(data.Key,row);
@@ -316,6 +343,7 @@ public sealed class CatalogModel
     }
     public void Apply(PackageData[] items)
     {
+        ValidateRows(items,true);
         bool refresh=false;
         foreach(var item in items)
         {

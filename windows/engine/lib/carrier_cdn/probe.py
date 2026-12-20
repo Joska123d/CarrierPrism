@@ -4,6 +4,8 @@ Keep evidence in memory only. Verification of a sample never replaces validation
 each individual requested bundle. Errors on a new build leave earlier ones usable.
 """
 import json
+import os
+import http.client
 import plistlib
 import re
 import ssl
@@ -23,13 +25,28 @@ _UPDATE = 'https://api.github.com/repos/Joska123d/CarrierPrism/releases/latest'
 _last_update = None
 
 
-def _version_hint():
-    """Only show a version number. Never consume a URL or run code from the response."""
+def _public_release(value):
+    """A stable release is useful to Windows users once the portable ZIP is ready."""
+    version = value.get('tag_name')
+    if (value.get('prerelease') is not False or value.get('draft') is not False or
+            not value.get('published_at') or not isinstance(version, str) or
+            not re.fullmatch(r'v(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}', version)):
+        raise ValueError('Unexpected public release')
+    name = f'CarrierPrism-{version[1:]}-Portable-Windows-x64.zip'
+    ready = any(isinstance(asset, dict) and asset.get('name') == name and
+                asset.get('state') == 'uploaded' and type(asset.get('size')) is int
+                and asset['size'] > 0 for asset in value['assets'])
+    return dict(state='ready' if ready else 'pending', version=version[1:])
+
+
+def check_app_release(*, fresh=True):
+    """Send no model, firmware, logs, tokens or local paths. Never use links from the reply."""
     global _last_update
+    if os.environ.get('CARRIER_CDN_OFFLINE') == '1':
+        return dict(state='offline', version='')
     now = time.monotonic()
-    if _last_update and now - _last_update[0] < 3600:
-        return _last_update[1]
-    result = ''
+    if not fresh and _last_update and now - _last_update[0] < 3600:
+        return dict(_last_update[1])
     try:
         from .http import _NoRedirect, _bounded_response
         opener = urllib.request.build_opener(_NoRedirect(),
@@ -37,15 +54,16 @@ def _version_hint():
         req = urllib.request.Request(_UPDATE, headers={'User-Agent':'CarrierPrism',
                                                      'Accept':'application/vnd.github+json'})
         with opener.open(req, timeout=6) as response:
-            value = json.loads(_bounded_response(response, 192 << 10, 'Release'))
-        version = value.get('tag_name','')
-        if (value.get('prerelease') is False and value.get('draft') is False
-                and re.fullmatch(r'v[0-9]{1,3}(?:\.[0-9]{1,3}){2}', version)):
-            result = version[1:]
-    except (OSError,ValueError,TypeError,AttributeError,RecursionError):
-        pass
-    _last_update = (now,result)
+            result = _public_release(json.loads(_bounded_response(response, 192 << 10, 'Release')))
+    except (OSError,ValueError,TypeError,AttributeError,RecursionError,KeyError,http.client.HTTPException):
+        result = dict(state='unavailable', version='')
+    _last_update = (now, dict(result))
     return result
+
+
+def _version_hint():
+    info = check_app_release(fresh=False)
+    return info['version'] if info['state'] == 'ready' else ''
 
 
 def _identity(data):

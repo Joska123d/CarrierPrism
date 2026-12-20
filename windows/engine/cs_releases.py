@@ -171,6 +171,9 @@ def _is_new(candidate,base,options,*,official_live=False):
     # A reissue can have the same marketing version. Use actual dates or
     # a confirmed channel transition, never lexicographic build ordering.
     old=next((x for x in options if x["build"]==base["build"]),None)
+    ranks={"stable":3,"rc":2,"beta":1}
+    if old and ranks.get(candidate["channel"],0)<ranks.get(old["channel"],0):
+        return False
     if official_live and old and candidate["channel"]=="stable" and old["channel"]=="stable":
         if not (old["released"] and candidate["released"]):return True
     return bool(old and ((candidate["released"] and old["released"] and candidate["released"]>old["released"])
@@ -212,8 +215,9 @@ def bulletin(engine,args,req):
                     directory=d.records(db,model)
                 except (ValueError,OSError,KeyError,TypeError):pass
         check_read()
-        # A stale Apple copy must not outrank a newer, live AppleDB reissue.
-        stale_apple=apple_state=="offline" and db_state=="live"
+        # Use the same rule for a fresh directory and its one-hour copy. A
+        # failed Apple request must not revert a known reissue on a second launch.
+        stale_apple=apple_state=="offline" and db_state in ("live","recent")
         if stale_apple and official and _reissued(official,directory):
             official=None
         choices=_merged(directory,official)

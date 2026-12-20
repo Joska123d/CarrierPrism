@@ -90,7 +90,12 @@ def safe_log():
         event=str(item.get('event') or '')
         msg=item.get('message') or item.get('error')
         if not msg:continue
-        result.append(dict(time=str(item.get('time',''))[:40],text=export_text(msg)[:1800],
+        stamp=item.get('time')
+        if not isinstance(stamp,str) or not re.fullmatch(
+                r'(?:[0-9]{4}-[0-9]{2}-[0-9]{2}[T ])?[0-9]{2}:[0-9]{2}:[0-9]{2}'
+                r'(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})?',stamp):
+            stamp=''
+        result.append(dict(time=stamp,text=export_text(msg)[:1800],
                            kind='error' if item.get('error') or 'error' in event else 'info'))
     return result
 
@@ -253,6 +258,9 @@ class Workspace:
     def _execute(self,method,args,req):
         eng=self.engine
         if method=='hello':return self.intro(args.get('includeVersions') is True)
+        if method=='app_release':
+            from carrier_cdn.probe import check_app_release
+            return check_app_release()
         if method=='probe':return self.usb()
         if method=='health':
             from carrier_cdn import ipsw

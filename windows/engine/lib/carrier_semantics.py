@@ -175,13 +175,39 @@ def compare_bundles(current: Path, candidate: Path, hardware: str) -> dict[str, 
 
 
 def bundle_digest(bundle: Path) -> str:
+    """Keep the original path order and byte format of saved recovery digests."""
     import hashlib
-    from storage_safety import check_subtree
-    check_subtree(Path(bundle))
-    digest = hashlib.sha256()
-    for path in sorted(Path(bundle).rglob("*")):
-        if path.is_file():
-            digest.update(path.relative_to(bundle).as_posix().encode())
-            digest.update(b"\0")
-            digest.update(path.read_bytes())
+    from storage_safety import local_tree, regular_files
+    bundle=Path(bundle)
+
+    def snapshot():
+        if not local_tree(bundle):
+            raise OSError("Путь к резервной копии перенаправлен.")
+        files={}
+        for path,info in regular_files(bundle,max_dirs=4096):
+            if len(files)>=4096 or path in files:
+                raise OSError("Неверный список файлов резервной копии.")
+            files[path]=(info.st_size,info.st_mtime_ns)
+        if not files:
+            raise OSError("Папка пакета пуста.")
+        return files
+
+    files=snapshot()
+    digest=hashlib.sha256()
+    changed="Состав резервной копии изменился во время проверки."
+    for path in sorted(files):
+        digest.update(path.relative_to(bundle).as_posix().encode())
+        digest.update(b"\0")
+        remaining=files[path][0]
+        with path.open('rb') as stream:
+            while remaining:
+                data=stream.read(min(128<<10,remaining))
+                if not data:
+                    raise OSError(changed)
+                digest.update(data)
+                remaining-=len(data)
+            if stream.read(1):
+                raise OSError(changed)
+    if snapshot()!=files:
+        raise OSError(changed)
     return digest.hexdigest()

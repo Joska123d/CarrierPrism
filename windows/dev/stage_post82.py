@@ -21,8 +21,8 @@ att=out/'Вложения'
 att.mkdir(parents=True,exist_ok=False)
 (out/'4PDA-post.txt').write_bytes((doc+'\n').replace('\n','\r\n').encode('utf-8-sig'))
 shutil.copyfile(bundle,att/bundle.name)
-for folder,key,name in [('handbook','version-light','01-Versions'),('handbook','service-search','02-Server'),
-     ('support','usb-help','03-USB'),('handbook','version-narrow','04-Narrow')]:
+for folder,key,name in [('handbook','calls-dark','01-Compare'),('resume','resume-light','02-Resume'),
+     ('handbook','version-light','03-Versions'),('resume','resume-dark','04-Narrow')]:
  folder=root/'tmp'/(tag+folder)
  assert 'PASS ' in (folder/'lab.log').read_text('utf-8') and (folder/'trace.log').stat().st_size==0
  img=folder/(key+'.png')

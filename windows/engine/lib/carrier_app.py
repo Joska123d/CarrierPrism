@@ -97,7 +97,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.7.0"
+APP_VERSION = "8.8.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -914,26 +914,28 @@ class BindingRecordError(BuildError):
 
 
 def _evidence_unreadable_message(reason: str) -> str:
-    return (
-        f"файл подтверждённого наблюдения этой SIM {reason}. В нём лежит профиль, "
-        "который iPhone показал после установки, и именно он защищает от установки более "
-        "старой версии. Пока файл не прочитан, такая установка запрещена. Телефон не "
-        "изменён. Порядок: сначала выполните сброс (пункт 3); если это невозможно, "
-        "переименуйте в .bak только файл этой SIM с окончанием "
-        f"{VERIFIED_SUFFIX} в папке {BINDING_FILE} и повторите."
-    )
+    return (f"Файл проверки профиля этой SIM {reason}. "
+            "Проверьте доступ к Data и сохраните её копию. "
+            "До выяснения результата предыдущей установки не меняйте профиль. "
+            "Чтобы обратиться за помощью, в журнале нажмите «Скопировать сводку».")
 
 
 def _binding_unreadable_message(reason: str) -> str:
-    return (
-        f"файл состояния привязки этой SIM {reason}. Проверить, примет ли iOS новый пакет "
-        "поверх неизвестного состояния, нельзя: он может удалить его и вернуть встроенный "
-        "профиль. Телефон не изменён. Порядок: сначала выполните сброс (пункт 3); если это "
-        "невозможно, уберите из папки bindings в папке состояния только файл этой SIM "
-        "(переименуйте его в .bak) и повторите. Остальные записи удалять не нужно: они "
-        "защищают другие SIM. После удаления записи программа не знает, какой пакет стоит "
-        "на этой SIM, но установка снова станет возможной."
-    )
+    return (f"Файл состояния привязки этой SIM {reason}. "
+            "Проверьте доступ к папке Data и сохраните её копию. "
+            "Оставьте записи на месте. Для обращения за помощью "
+            "в журнале нажмите «Скопировать сводку».")
+
+
+def _binding_json(path, message):
+    try:
+        return read_private_receipt(path)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise BindingRecordError(message("не читается")) from None
+    except (ValueError,RecursionError):
+        raise BindingRecordError(message("повреждён")) from None
 
 
 def load_binding(state: dict[str, object]) -> dict[str, object] | None:
@@ -949,22 +951,17 @@ def load_binding(state: dict[str, object]) -> dict[str, object] | None:
     The selector digest is part of the file name, so a record carrying another
     digest is corruption, not information about a different SIM.
     """
-    path = binding_path(state)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
+    data = _binding_json(binding_path(state),_binding_unreadable_message)
+    if data is None:
         return None
-    except OSError:
-        raise BindingRecordError(_binding_unreadable_message("не читается")) from None
-    except UnicodeDecodeError:
-        # Не UTF-8 — тоже нечитаемая авторитетная запись, а не повод разрешать.
-        raise BindingRecordError(_binding_unreadable_message("повреждён")) from None
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        raise BindingRecordError(_binding_unreadable_message("повреждён")) from None
-    if not isinstance(data, dict) or data.get("selector_sha256") != selector_digest(state):
+    if data.get("selector_sha256") != selector_digest(state):
         raise BindingRecordError(_binding_unreadable_message("не соответствует этой SIM"))
+    # Older receipts can lack a schema or attempt. An explicitly malformed
+    # value must never have the same meaning as a missing legacy field.
+    if (type(data.get("format",1)) is not int or data.get("format",1)!=1 or
+            ("attempt" in data and (not isinstance(data["attempt"],str) or not data["attempt"].strip())) or
+            any(key in data and not _identity_ok(data[key]) for key in ("identity","live_before"))):
+        raise BindingRecordError(_binding_unreadable_message("повреждён"))
     if data.get("status") not in (BINDING_PENDING, BINDING_BOUND, BINDING_UNBOUND):
         raise BindingRecordError(_binding_unreadable_message("содержит неизвестное состояние"))
     return data
@@ -972,6 +969,8 @@ def load_binding(state: dict[str, object]) -> dict[str, object] | None:
 
 def _write_binding_record(state: dict[str, object], record: dict[str, object]) -> bool:
     path = binding_path(state)
+    if not private_file(path):
+        return False
     try:
         make_private_dir(path.parent)
         write_receipt(path, record)
@@ -982,7 +981,9 @@ def _write_binding_record(state: dict[str, object], record: dict[str, object]) -
 
 def clear_binding(state: dict[str, object]) -> None:
     with contextlib.suppress(OSError):
-        binding_path(state).unlink(missing_ok=True)
+        path=binding_path(state)
+        if private_file(path):
+            path.unlink(missing_ok=True)
 
 
 def _new_attempt() -> str:
@@ -999,7 +1000,7 @@ def _identity_ok(value: object) -> bool:
     """Идентификатор и упорядочиваемая версия — минимальный корректный профиль."""
     if not isinstance(value, dict):
         return False
-    if not str(value.get("bundle_identifier", "")):
+    if not isinstance(value.get("bundle_identifier"),str) or not value["bundle_identifier"].strip():
         return False
     try:
         version_tuple(value.get("bundle_version"))
@@ -1100,22 +1101,12 @@ def load_verified_evidence(state: dict[str, object]) -> dict[str, object] | None
     в нём записан наблюдённый профиль, который защищает от более старой версии,
     поэтому он не может молча превратиться в «квитанции нет».
     """
-    path = evidence_path(state)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
+    data = _binding_json(evidence_path(state),_evidence_unreadable_message)
+    if data is None:
         return None
-    except OSError:
-        raise BindingRecordError(_evidence_unreadable_message("не читается")) from None
-    except UnicodeDecodeError:
-        raise BindingRecordError(_evidence_unreadable_message("повреждён")) from None
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError:
-        raise BindingRecordError(_evidence_unreadable_message("повреждён")) from None
-    valid = (isinstance(data, dict) and data.get("format") == 1
+    valid = (type(data.get("format")) is int and data["format"]==1
              and data.get("selector_sha256") == selector_digest(state)
-             and isinstance(data.get("attempt"), str) and bool(data.get("attempt"))
+             and isinstance(data.get("attempt"), str) and bool(data["attempt"].strip())
              and str(data.get("phase")) == VERIFIED_PHASE
              and _identity_ok(data.get("observed")))
     if not valid:
@@ -1141,6 +1132,8 @@ def record_verified_evidence(state: dict[str, object], observed: dict[str, objec
     if not attempt:
         raise BuildError("для наблюдённого профиля SIM нет записи попытки установки")
     path = evidence_path(state)
+    if not private_file(path):
+        raise BuildError(_evidence_unreadable_message("недоступен для записи"))
     record = {"format": 1, "selector_sha256": selector_digest(state),
               "attempt": attempt, "observed": _identity(observed),
               "phase": VERIFIED_PHASE, "observed_utc": _now()}
@@ -1173,7 +1166,9 @@ def record_verified_evidence(state: dict[str, object], observed: dict[str, objec
 def discard_verified_evidence(state: dict[str, object]) -> None:
     """Квитанция израсходована: bound сохранён или привязка подтверждённо снята."""
     with contextlib.suppress(OSError):
-        evidence_path(state).unlink(missing_ok=True)
+        path=evidence_path(state)
+        if private_file(path):
+            path.unlink(missing_ok=True)
 
 
 def _verified_threshold(previous: dict[str, object] | None,
@@ -1595,14 +1590,16 @@ def recover_legacy_baseline(state: dict[str, object], *, exact_only: bool = Fals
     evidence: dict[tuple[str, str], list[tuple[float, dict[str, object]]]] = {}
     for manifest_path in state_root().rglob("manifest.json"):
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            manifest = read_private_receipt(manifest_path)
+        except (OSError, ValueError, RecursionError):
             continue
         if manifest.get("selector_sha256") != digest:
             continue
         prepared = manifest.get("prepared_from")
         prepared = prepared if isinstance(prepared, dict) else {}
-        for package in manifest.get("packages", []):
+        if not isinstance(manifest.get("packages"),list):
+            continue
+        for package in manifest["packages"]:
             if not isinstance(package, dict) or package.get("role") != "forward":
                 continue
             key = (str(package.get("bundle_identifier", "")), str(package.get("bundle_version", "")))
@@ -1614,8 +1611,8 @@ def recover_legacy_baseline(state: dict[str, object], *, exact_only: bool = Fals
     loaded = []
     for path in set(receipt_paths):
         try:
-            receipt = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            receipt = read_private_receipt(path)
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(receipt, dict):
             loaded.append((_receipt_started(path, receipt), path, receipt))
@@ -1772,10 +1769,10 @@ def recover_private_state_baseline(state: dict[str, object]) -> dict[str, object
     digest = selector_digest(state)
     path = state_root() / f"phone-state-{digest[:16]}.json"
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        saved = read_private_receipt(path)
         if selector_digest(saved) != digest:
             return None
-    except (OSError, json.JSONDecodeError, BuildError):
+    except (OSError, ValueError, RecursionError, BuildError):
         return None
     identifier = saved.get("bundle_identifier")
     version = saved.get("bundle_version")
@@ -1941,34 +1938,34 @@ def _write_recovery_journal(root: Path, state: str, archive: Path | None) -> Non
     write_receipt(_recovery_journal(root), record)
 
 
-def _metadata_matches_target(root: Path) -> bool:
-    # I/O errors are indeterminate, not "mismatch": the caller must keep the
-    # journal and retry instead of rolling back a possibly completed commit.
+def _recovery_record(root: Path, folder: str) -> dict | None:
+    name = 'metadata.json' if folder=='bundle' else 'pending-metadata.json'
     try:
-        saved = json.loads((root / 'metadata.json').read_text(encoding='utf-8'))
+        record = read_private_receipt(root/name)
     except FileNotFoundError:
-        # The first commit has no previous metadata; this is "not written yet",
-        # not an I/O failure.
-        return False
-    except OSError:
-        raise
-    except json.JSONDecodeError:
-        return False
+        return None
+    except (ValueError, RecursionError) as exc:
+        raise BuildError('Повреждены сведения о резервной копии. Файлы сохранены.') from exc
+    if (record.get('selector_sha256') != root.name or
+            record.get('bundle') != (root/folder).relative_to(state_root()).as_posix() or
+            not record.get('digest') or recovery_owner(record)[0]=='damaged'):
+        raise BuildError('Не удалось подтвердить принадлежность резервной копии. Файлы сохранены.')
+    return record
+
+
+def _matches_copy(record: dict | None, folder: Path) -> bool:
     from carrier_semantics import bundle_digest
-    target = root / 'bundle'
-    try:
-        digest = bundle_digest(target)
-    except OSError:
-        raise
-    except Exception:
-        return False
-    return (isinstance(saved, dict) and target.is_dir()
-            and saved.get('digest') == digest
-            and saved.get('bundle') == target.relative_to(state_root()).as_posix())
+    return (record is not None and folder.is_dir() and
+            record['digest'] == bundle_digest(folder))
 
 
-def _recover_recovery_commit(root: Path) -> None:
-    """Finish or roll back a commit interrupted between its file operations."""
+def _recover_recovery_commit(root: Path) -> bool:
+    """Finish an interrupted publish, or put both versions back. Never guess.
+
+    The pending record is written before the first move and unlinked only
+    after the new active record is durable. Identical bytes can belong to
+    different releases, so a digest alone cannot establish that commit.
+    """
     from carrier_semantics import bundle_digest
     if not local_tree(root):
         raise BuildError("Каталог восстановления перенаправлен.")
@@ -1977,33 +1974,54 @@ def _recover_recovery_commit(root: Path) -> None:
     journal = _recovery_journal(root)
     if not private_file(journal):
         raise BuildError("Проверьте доступ к журналу восстановления.")
-    if not journal.exists():
-        return
     try:
         record=read_private_receipt(journal)
+    except FileNotFoundError:
+        return False
     except (ValueError,RecursionError) as exc:
         raise BuildError("Журнал восстановления повреждён. Исходные данные сохранены.") from exc
-    state = str(record.get('state', ''))
-    if (record.get('format')!=1 or state not in
+    state = record.get('state')
+    if (type(record.get('format')) is not int or record['format']!=1 or state not in
             ('archiving','pending-moved','metadata-pending','metadata-written')):
         raise BuildError("Неизвестный этап восстановления. Данные оставлены без изменений.")
-    target = root / 'bundle'
-    pending = root / 'pending'
-    if any(redirected(p) for p in (target,pending,root/'metadata.json',root/'pending-metadata.json')):
-        raise BuildError("Путь данных восстановления перенаправлен.")
+    target, pending = root/'bundle', root/'pending'
     archive = archive_path(root,record['archive']) if record.get('archive') is not None else None
-    # Only a transaction that already moved pending to target (and wrote the
-    # matching metadata) is complete.  An 'archiving' crash leaves the old
-    # active metadata matching the old bundle and must not be mistaken for it.
-    if state in ('metadata-pending', 'metadata-written') and _metadata_matches_target(root):
-        (root / 'pending-metadata.json').unlink(missing_ok=True)
-        journal.unlink(missing_ok=True)
-        return
-    if target.is_dir() and not pending.exists() and state in ('pending-moved', 'metadata-pending'):
+    error = 'Не удалось однозначно определить версию резервной копии. Журнал и файлы сохранены.'
+    if any(redirected(d) or d.exists() and not d.is_dir() for d in (target,pending,archive) if d is not None):
+        raise BuildError(error)
+    active = _recovery_record(root,'bundle')
+    draft = _recovery_record(root,'pending')
+    archived = archive is not None and archive.is_dir()
+    if not pending.is_dir() and state in ('metadata-pending','metadata-written'):
+        # The metadata write was atomic. When both records still exist the
+        # only legitimate change is the location of the promoted bundle.
+        if (active and (draft is None or active==dict(draft,bundle=active['bundle']))
+                and (archive is None or archived) and _matches_copy(active,target)):
+            (root/'pending-metadata.json').unlink(missing_ok=True)
+            journal.unlink()
+            return True
+    if state=='metadata-written' or (state=='archiving' and (not pending.is_dir() or archive is None)):
+        raise BuildError(error)
+
+    # No commit. Validate both generations in their current positions before
+    # the first rename. This is also safe to repeat after either repair move.
+    moved = not pending.is_dir()
+    if not _matches_copy(draft,target if moved else pending):
+        raise BuildError(error)
+    if archive is None:
+        if active is not None or not moved and target.exists():
+            raise BuildError(error)
+    elif archived:
+        if not moved and target.exists() or not _matches_copy(active,archive):
+            raise BuildError(error)
+    elif moved or not _matches_copy(active,target):
+        raise BuildError(error)
+    if moved:
         target.rename(pending)
-    if archive is not None and archive.exists() and not target.exists():
+    if archived:
         archive.rename(target)
-    journal.unlink(missing_ok=True)
+    journal.unlink()
+    return False
 
 
 def commit_recovery_bundle(state: dict[str, object]) -> None:
@@ -2020,17 +2038,13 @@ def commit_recovery_bundle(state: dict[str, object]) -> None:
     metadata = root / 'metadata.json'
     if not pending.is_dir() or not pending_meta.is_file():
         raise BuildError('нет подготовленной pending-точки восстановления')
-    saved=read_private_receipt(pending_meta)
-    from carrier_semantics import bundle_digest
-    if (saved.get('selector_sha256')!=selector_digest(state)
-            or saved.get('bundle')!=pending.relative_to(state_root()).as_posix()
-            or saved.get('digest') != bundle_digest(pending)):
-        raise BuildError('pending-точка восстановления повреждена')
+    saved = _recovery_record(root,'pending')
+    if not _matches_copy(saved,pending):
+        raise BuildError('Подготовленная точка восстановления повреждена.')
     archive: Path | None = None
-    moved_active = False
-    if target.exists():
-        old=read_private_receipt(metadata)
-        if (old.get('selector_sha256')!=selector_digest(state) or not _metadata_matches_target(root)):
+    old = _recovery_record(root,'bundle')
+    if old is not None or target.exists():
+        if not _matches_copy(old,target):
             raise BuildError('Текущая резервная копия повреждена. Сохранены обе версии.')
         archive=archive_path(root,'archive/'+str(old.get('version','previous')))
         make_private_dir(archive.parent)
@@ -2038,32 +2052,18 @@ def commit_recovery_bundle(state: dict[str, object]) -> None:
         if archive.exists():
             archive=archive_path(root,'archive/'+archive.name+'-'+uuid.uuid4().hex[:12])
             if archive.exists():raise BuildError('Не удалось создать отдельную резервную копию.')
-        _write_recovery_journal(root, 'archiving', archive)
-        target.rename(archive)
-        moved_active = True
     try:
+        if archive is not None:
+            _write_recovery_journal(root, 'archiving', archive)
+            target.rename(archive)
         _write_recovery_journal(root, 'pending-moved', archive)
         pending.rename(target)
         _write_recovery_journal(root, 'metadata-pending', archive)
         write_receipt(metadata, dict(saved, bundle=target.relative_to(state_root()).as_posix()))
         _write_recovery_journal(root, 'metadata-written', archive)
     except BaseException:
-        if _metadata_matches_target(root):
-            # The metadata write succeeded; only the journal update failed.
-            pending_meta.unlink(missing_ok=True)
-            _recovery_journal(root).unlink(missing_ok=True)
+        if _recover_recovery_commit(root):
             return
-        restored = True
-        try:
-            if target.exists() and not pending.exists():
-                target.rename(pending)
-            if moved_active and archive is not None and archive.exists() and not target.exists():
-                archive.rename(target)
-        except OSError:
-            restored = False
-        if restored:
-            _recovery_journal(root).unlink(missing_ok=True)
-        # Otherwise keep the journal so the next loader retries the repair.
         raise
     pending_meta.unlink(missing_ok=True)
     _recovery_journal(root).unlink(missing_ok=True)
@@ -2122,8 +2122,7 @@ def _recovery_bundle_state(state: dict[str, object], *, pending: bool):
     if not metadata.exists() and not target.exists():
         return 'absent', None, ''
     try:
-        if metadata.stat().st_size>4<<20:raise OSError('Recovery metadata too large')
-        saved = json.loads(metadata.read_text(encoding='utf-8'))
+        saved = read_private_receipt(metadata)
     except FileNotFoundError:
         return 'damaged', None, 'нет файла метаданных'
     except OSError:
@@ -2176,8 +2175,8 @@ def save_rollback_package(
     """Attach an immutable prepared rollback package to this SIM baseline."""
     path = baseline_path(state)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        data = read_private_receipt(path)
+    except (OSError, ValueError, RecursionError) as exc:
         raise BuildError("не удалось прочитать сохранённый исходный профиль") from exc
     if data.get("selector_sha256") != selector_digest(state) or data.get("original") != original:
         raise BuildError("исходный профиль SIM изменился во время подготовки")
@@ -2201,8 +2200,8 @@ def cached_rollback_package(
 ) -> tuple[dict[str, object], Path] | None:
     path = baseline_path(state)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = read_private_receipt(path)
+    except (OSError, ValueError, RecursionError):
         return None
     if data.get("selector_sha256") != selector_digest(state) or data.get("original") != original:
         return None
@@ -2678,19 +2677,25 @@ def bundle_settings(path: str, board: str) -> dict[str, object]:
             # package.  The package is materialized only by prepare_package.
             return {}
         directory = cached
+        from carrier_cdn.provider import displayed_plists
+        payload = displayed_plists(str(path), directory)
     else:
         directory = bundle_path(path)
+        payload = None
+    def read(name):
+        return payload[name] if payload is not None else (directory / name).read_bytes()
     try:
-        settings = plistlib.loads((directory / "carrier.plist").read_bytes())
+        settings = plistlib.loads(read("carrier.plist"))
     except (OSError, plistlib.InvalidFileException):
         return {}
     if not isinstance(settings, dict):
         return {}
-    for override in sorted(directory.glob("overrides_*.plist")):
+    overrides = (Path(k) for k in payload if k.startswith("overrides_")) if payload is not None else directory.glob("overrides_*.plist")
+    for override in sorted(overrides):
         boards = {item.casefold() for item in override.stem.removeprefix("overrides_").split("_")}
         if board.casefold() in boards:
             try:
-                settings = _merge(settings, plistlib.loads(override.read_bytes()))
+                settings = _merge(settings, plistlib.loads(read(override.name)))
             except (OSError, plistlib.InvalidFileException):
                 pass
             break
@@ -3169,8 +3174,8 @@ def latest_receipt(batch_key: str) -> dict[str, object]:
     newest: tuple[float, dict[str, object]] = (-1.0, {})
     for path in state_root().glob(f"{batch_key}-*install-result.json"):
         try:
-            receipt = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            receipt = read_private_receipt(path)
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(receipt, dict):
             newest = max(newest, (_receipt_started(path, receipt), receipt), key=lambda item: item[0])

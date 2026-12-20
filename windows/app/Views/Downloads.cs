@@ -12,6 +12,16 @@ internal sealed partial class ShellWindow
     Firmware? originalsOnly;
     HashSet<string> unverifiable=new(StringComparer.Ordinal);
     bool NeedsZip(ProfileRow row)=>ArchiveOnly||HasIndex&&unverifiable.Contains(row.Name);
+    bool RequiresArchive(CatalogPane pane,ProfileRow row)
+    {
+        if(!row.CanFetch||pane.Model.Target is not {} target)return false;
+        if(HasIndex&&target.Same(downloads.Model.Target))return NeedsZip(row);
+        if(pane!=profiles||!target.Same(connected?.Target))return false;
+        var check=connected?.Sigcheck;
+        if((check is null or {State:"pending"})&&diff?.Target.Same(target)==true)check=diff.Sigcheck;
+        return check?.State is "format" or "unconfirmed" or "invalid"||
+            check?.Unverified?.Contains(row.Name,StringComparer.Ordinal)==true;
+    }
     bool ArchiveOnly=>HasIndex&&originalsOnly?.Same(downloads.Model.Target)==true;
     readonly ComboBox iphone=Picker("Модель устройства"),ios=Picker("Версия и сборка iOS");
     readonly Grid picking=Cols(-1,13,-1,0,0,0),bins=Cols(-1,-1,-1,-1,-1),actionRow=Cols(-1,0,0,0,0);
@@ -31,7 +41,26 @@ internal sealed partial class ShellWindow
     ActionButton usePhone=null!,loadVersions=null!,openFirmware=null!,verifyDisk=null!,getAll=null!,getMarked=null!,uncheck=null!,getDetails=null!;
     bool loadingPickers,manualFirmware,compactTransfer;
     Firmware? transferring;
-    int freshCount;
+    ActionButton seeMarks=null!;
+    (ProfileFilter Filter,string Query)? previousList;
+    void ToggleMarkedView()
+    {
+        if(!HasIndex)return;
+        if(downloads.Model.Filter==ProfileFilter.Marked)
+        {
+            var back=previousList??(ProfileFilter.All,"");
+            previousList=null;
+            downloads.QueryBox.Text=back.Item2;
+            downloads.Filter(back.Item1);
+        }
+        else
+        {
+            previousList=(downloads.Model.Filter,downloads.QueryBox.Text);
+            downloads.QueryBox.Clear();
+            downloads.Filter(ProfileFilter.Marked);
+        }
+        SelectedCount();
+    }
     Firmware? SelectedTarget=>iphone.SelectedItem is PhoneModel p && ios.SelectedItem is IosChoice version
         ?new Firmware(p.Product,p.Hardware,version.Version,version.Build):null;
     static bool Fits(PhoneModel p,Firmware t)=>p.Product==t.Product&&StringComparer.OrdinalIgnoreCase.Equals(p.Hardware,t.Hardware);
@@ -115,7 +144,10 @@ internal sealed partial class ShellWindow
         downloads.Download+=r=>_=Fetch(downloads,[r]);
         root.Put(actionRow.Pad(0,13,0,1),0,2);
         actionRow.Put(markSummary.Pad(1,0,6));
-        uncheck=actionRow.Put(Icon("close","Снять все отметки",()=>{downloads.Model.UnmarkAll();downloads.Touch();SelectedCount();}).Pad(0,0,8),1);
+        seeMarks=actionRow.Put(Btn("Отмеченные",ToggleMarkedView,"filter","QuietButton",15).Pad(0,0,5));
+        seeMarks.HorizontalAlignment=HorizontalAlignment.Left;
+        seeMarks.FontSize=12.8;seeMarks.Padding=new Thickness(7,6,7,6);
+        uncheck=actionRow.Put(Icon("close","Снять все отметки",()=>{remainingSelection.Clear();downloads.Model.UnmarkAll();downloads.RefreshMarked();downloads.Touch();SelectedCount();}).Pad(0,0,8),1);
         getDetails=actionRow.Put(Icon("info","Сведения о выбранном профиле",()=>{
             if(downloads.Selected is {} r)ViewProfile(downloads,r);
         }).Pad(0,0,8),2);
@@ -257,6 +289,7 @@ internal sealed partial class ShellWindow
         if(model!=null){iphone.Hint(model.Help);modelNumbers.Hint(model.Help);}
         if(!HasIndex)
         {
+            remainingSelection.Clear();previousList=null;
             unsupported.Show(false);
             issues.Clear();
             if(downloads.Model.Total>0)downloads.Sync(downloads.Model.Clear,true);
@@ -290,8 +323,10 @@ internal sealed partial class ShellWindow
     void ShowOutline(CatalogData? outline)
     {
         if(closing||closed||outlineVisible||downloads.Model.Total!=0||outline?.Target?.Same(SelectedTarget)!=true||
-           outline.Rows.Length==0||outline.Rows.Any(x=>x.State!="checking"||x.Eligible)||outline.Ready||
-           outline.Summary!=null||outline.Handle!="")return;
+           outline.Rows is not {Length:>0}||outline.Rows.Any(x=>x is not {State:"checking",Eligible:false})||
+           outline.Ready||outline.Summary!=null||outline.Handle!="")return;
+        try{downloads.Model.Validate(outline);}
+        catch(System.IO.InvalidDataException){return;} // Optional preview, still wait for the full read.
         outlineVisible=true;
         downloads.Accept(outline);
         SetDownloadAccess();
@@ -405,8 +440,20 @@ internal sealed partial class ShellWindow
     void DisplayTotals()
     {
         var model=downloads.Model;bool show=HasIndex;
-        int progress=transferring?.Same(model.Target)==true?Math.Min(model.Cloud,freshCount):0;
-        int[] values=[model.Total,model.Saved+progress,model.Included,model.Cloud-progress,model.Errors];
+        // Change the visible category exactly once, including a successfully
+        // repaired file. The underlying row stays unavailable until final readback.
+        int pending=0,repaired=0;
+        if(transferring?.Same(model.Target)==true)
+        {
+            foreach(var key in reported)
+            {
+                if(model.Row(key) is not {Busy:true,ReadBack:true} row)continue;
+                if(row.State=="cloud")pending++;
+                else if(row.State=="error")repaired++;
+            }
+        }
+        int progress=pending+repaired;
+        int[] values=[model.Total,model.Saved+progress,model.Included,model.Cloud-pending,model.Errors-repaired];
         for(int i=0;i<5;i++)
         {
             var stat=(ActionButton)bins.Children[i];
@@ -414,7 +461,7 @@ internal sealed partial class ShellWindow
             stat.IsEnabled=show&&progress==0;
             string help=i switch{
                 0=>"Все позиции каталога, включая комплект",
-                1=>"Скачанные пакеты этой сборки, прошедшие проверку",
+                1=>progress>0?$"На диске. Ожидают итоговой сверки — {progress}":"Скачанные пакеты этой сборки, прошедшие проверку",
                 2=>"Встроенные пакеты. Скачивать не нужно."+(show?"\n"+string.Join(", ",model.Rows.Where(r=>r.Bundled).Select(r=>r.Caption)):""),
                 3=>"Ещё не скачаны. Ошибки указаны отдельно.",
                 _=>"Пакеты с ошибками проверки или загрузки"
@@ -447,19 +494,40 @@ internal sealed partial class ShellWindow
         }
         var one=n==0&&downloads.Selected is {CanFetch:true,Busy:false};
         bool saveZip=ArchiveOnly||HasIndex&&(n>0?picked.All(NeedsZip):one&&NeedsZip(downloads.Selected!));
+        bool split=n>1&&!saveZip&&picked.Any(NeedsZip);
         bool queue=CanQueue(downloads);
         bool remove=queue&&one&&downloads.Selected!.Queued;
-        getMarked.IsEnabled=(can||queue&&hidden==0)&&(n>0||one);
+        getMarked.IsEnabled=(can||queue&&hidden==0&&!split&&!saveZip)&&(n>0||one);
         var label=remove?(compactTransfer?"Убрать":"Убрать из очереди"):
             queue?(n>0?$"В очередь ({n})":"В очередь"):
             n>0?$"Скачать ({n})":one?"Скачать пакет":compactTransfer?"Скачать":"Скачать выбранные";
+        bool resume=can&&!saveZip&&n>0&&n==remainingSelection.Count&&picked.All(r=>remainingSelection.Contains(r.Key));
+        if(resume)label=$"Продолжить ({n})";
+        if(split)label=$"Разделить ({n})";
         if(saveZip)label=n>0?$"В ZIP ({n})":"Сохранить ZIP";
         SetButton(getMarked,label,remove?"minus":queue?"queue":"download");
         getMarked.Hint(remove?"Убрать из очереди":one?(queue?"Добавить в очередь · ":"Скачать только ")+downloads.Selected!.Caption:
             n>0?$"Отмечено {n} · вне фильтра {hidden}":"Отметьте пакеты флажками");
         markSummary.Text=outlineVisible?"Сверяем файлы. Уже можно искать профили.":queue&&hidden>0?"Сбросьте фильтр, чтобы добавить отмеченные в очередь":!HasIndex?"Файлы сохраняются на компьютере":n>0?$"Выбрано {n}"+(hidden>0?$" · вне фильтра {hidden}":""):
             one?downloads.Selected!.Caption:pocket?queue?"Облако добавит в очередь":"Выберите пакеты":queue?"Добавьте ещё пакеты в очередь кнопкой в строке":"Скачайте один пакет или отметьте несколько строк";
+        if(split)getMarked.Hint("Отдельно выбрать загрузку в кеш или сохранение оригиналов в ZIP");
         if(saveZip)getMarked.Hint("Сохранить выбранные оригиналы Apple отдельно от проверенного кеша");
+        if(resume)
+        {
+            markSummary.Text=hidden==0?"Остались отмечены незавершённые пакеты":$"Осталось {n} · вне фильтра {hidden}";
+            getMarked.Hint($"Продолжить по вашему выбору. Осталось {n}, вне фильтра {hidden}.");
+        }
+        bool markedView=model.Filter==ProfileFilter.Marked;
+        if(!markedView)previousList=null;
+        bool showPicks=HasIndex&&(markedView||n>0);
+        seeMarks.Show(showPicks);
+        markSummary.Show(!showPicks);
+        if(showPicks)
+        {
+            string caption=markedView?"Назад":compactTransfer?$"Выбор · {n}":hidden>0?$"Показать выбор · {n}  ({hidden} скрыто)":$"Показать выбор · {n}";
+            SetButton(seeMarks,caption,markedView?"back":"filter");
+            seeMarks.Hint(markedView?"Вернуться к исходному списку и поиску":$"Показать выбранные пакеты · {n}. Вне текущего фильтра — {hidden}.");
+        }
         markSummary.Hint(markSummary.Text);
     }
     void DownloadSelection()

@@ -26,20 +26,37 @@ def local_tree(path: Path) -> bool:
     return True
 
 
-def check_subtree(path: Path):
-    """Refuse redirects before starting a recursive package deletion."""
-    if not local_tree(path):
-        raise OSError("Кеш содержит ссылку или перенаправление. Удаление запрещено.")
+def regular_files(path: Path, *, max_dirs=None, invalid=OSError):
+    """Report read errors. A skipped directory could make a package look complete."""
     todo = [path]
+    directories = 0
     while todo:
-        with os.scandir(todo.pop()) as items:
+        current=todo.pop()
+        if redirected(current):
+            raise invalid("Папка пакета перенаправлена.")
+        with os.scandir(current) as items:
             for item in items:
                 info = item.stat(follow_symlinks=False)
                 if (stat.S_ISLNK(info.st_mode) or
                         getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                    raise OSError("В комплекте есть ссылка. Кеш не удалён.")
+                    raise invalid("В пакете есть ссылка или перенаправление.")
                 if stat.S_ISDIR(info.st_mode):
+                    directories+=1
+                    if max_dirs is not None and directories>max_dirs:
+                        raise invalid("Слишком много папок в пакете.")
                     todo.append(Path(item.path))
+                elif stat.S_ISREG(info.st_mode):
+                    yield Path(item.path),info
+                else:
+                    raise invalid("Неизвестный тип файла в пакете.")
+
+
+def check_subtree(path: Path):
+    """Refuse redirects before starting a recursive package deletion."""
+    if not local_tree(path):
+        raise OSError("Кеш содержит ссылку или перенаправление. Удаление запрещено.")
+    for _ in regular_files(path):
+        pass
 
 
 def private_file(path: Path) -> bool:
@@ -55,13 +72,46 @@ def private_file(path: Path) -> bool:
     return stat.S_ISREG(info.st_mode) and info.st_nlink==1
 
 
+def json_object(raw: bytes) -> dict:
+    """Parse one UTF-8 object. Duplicate keys at any depth are ambiguous."""
+    import json
+    import math
+
+    def unique(pairs):
+        record={}
+        for key,value in pairs:
+            if key in record:
+                raise ValueError("Повторяющееся поле в записи")
+            record[key]=value
+        return record
+
+    def number(token):
+        value=float(token)
+        if not math.isfinite(value):
+            raise ValueError("Недопустимое число")
+        return value
+
+    parsed=json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                      parse_float=number, parse_constant=number)
+    if not isinstance(parsed,dict):
+        raise ValueError("Неизвестный формат записи")
+    return parsed
+
+
 def receipt(path: Path, limit: int = 4 << 20) -> dict:
     import json
-    if not private_file(path) or path.stat().st_size>limit:
+    if not private_file(path):
         raise OSError("Не удалось проверить файл данных. Проверьте папку восстановления.")
-    obj=json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(obj,dict):
-        raise ValueError("Неизвестный формат записи")
+    with path.open("rb") as handle:
+        info=os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>limit:
+            raise OSError("Неверный тип или размер файла данных.")
+        raw=handle.read(info.st_size+1)
+        if len(raw)!=info.st_size:
+            raise OSError("Файл данных изменился во время чтения.")
+    obj=json_object(raw)
+    # Reject isolated surrogate code units before attempting a later rewrite.
+    json.dumps(obj,ensure_ascii=False,allow_nan=False).encode("utf-8")
     return obj
 
 
@@ -165,4 +215,110 @@ def discard_packages(root: Path) -> int:
     except OSError as exc:
         raise OSError(f"Очистка прервана. Полностью удалено каталогов моделей — {removed}. "
                       "Обновите список кеша и проверьте свободное место и права доступа.") from exc
+    return removed
+
+
+def _entry_identity(root, entry):
+    # The caller only enumerates <model>/<build>/<board>/<version>/*.bundle.entry.
+    if (not local_tree(entry) or len(entry.relative_to(root).parts)!=5
+            or not entry.resolve(strict=True).is_relative_to(root.resolve(strict=True))):
+        raise OSError('Расположение пакетов изменилось. Обновите хранилище.')
+    allowed={entry.name.removesuffix('.entry'),'metadata.json'}
+    if any(item.name not in allowed for item in entry.iterdir()):
+        raise OSError('В папке пакета есть посторонние файлы. Удаление остановлено.')
+    count=0
+    size=0
+    signature=[]
+    pending=[entry]
+    while pending:
+        branch=pending.pop()
+        if not local_tree(branch):
+            raise OSError('Перенаправление внутри кеша.')
+        with os.scandir(branch) as items:
+            for item in items:
+                info=item.stat(follow_symlinks=False)
+                if (stat.S_ISLNK(info.st_mode) or
+                        getattr(info,"st_file_attributes",0)&stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise OSError("Перенаправление внутри пакета.")
+                count+=1
+                if count>8200:
+                    raise OSError("Непредвиденное количество файлов в пакете.")
+                path=Path(item.path)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(path)
+                elif stat.S_ISREG(info.st_mode):
+                    size+=info.st_size
+                else:
+                    raise OSError("Неизвестный тип файла в пакете.")
+                signature.append((str(path.relative_to(entry)),info.st_size,info.st_mtime_ns))
+    return size,entry.stat(follow_symlinks=False).st_mtime_ns,tuple(sorted(signature))
+
+
+def cache_selection(root, models, selected=None):
+    """Snapshot only known package entries. Never clear a model/board tree."""
+    from carrier_cdn.tablets import supported_product
+    from carrier_cdn.util import board_component
+    root=Path(root).absolute()
+    if not local_tree(root) or root==root.parent or root==Path.home():
+        raise OSError("Небезопасный путь кеша.")
+    result={}
+    if not root.is_dir():
+        return result
+    for model,hardware in sorted(models):
+        if not supported_product(model):
+            continue
+        model_dir=root/model
+        if selected is not None and Path(selected).parent.parent!=model_dir:
+            continue
+        if not local_tree(model_dir):
+            raise OSError("Путь к папке модели перенаправлен.")
+        if not model_dir.is_dir():
+            continue
+        for build in model_dir.iterdir():
+            if not re.fullmatch(r'[0-9]+[A-Z][0-9]+[a-z]?',build.name):
+                continue
+            folder=build/board_component(hardware)
+            if selected is not None and folder!=Path(selected):
+                continue
+            if not local_tree(folder):
+                raise OSError("Путь к папке сборки перенаправлен.")
+            if not folder.is_dir():
+                continue
+            for version in folder.iterdir():
+                if not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*',version.name):
+                    continue
+                if not local_tree(version):
+                    raise OSError("Путь к версии перенаправлен.")
+                if not version.is_dir():
+                    continue
+                for entry in version.iterdir():
+                    if not entry.name.endswith('.bundle.entry'):
+                        continue
+                    if not local_tree(entry) or not entry.is_dir():
+                        raise OSError("Не удалось однозначно определить папку пакета.")
+                    result[entry]=_entry_identity(root,entry)
+    return result
+
+
+def selection_summary(entries):
+    size=sum(item[0] for item in entries.values())
+    amount=(f"{size/1e6:.1f} МБ" if size>=1e6 else
+            f"{size/1e3:.1f} КБ" if size>=1e3 else f"{size} Б")
+    return f"Папок пакетов — {len(entries)} · объём файлов {amount.replace('.',',')}"
+
+
+def remove_selection(root, models, approved, selected=None):
+    """Reject stale consent. Do not remove sibling files, indexes or ZIPs."""
+    root=Path(root).absolute()
+    if approved!=cache_selection(root,models,selected):
+        raise OSError('Состав кеша изменился. Обновите хранилище и повторите.')
+    removed=0
+    try:
+        for entry,stamp in approved.items():
+            if _entry_identity(root,entry)!=stamp:
+                raise OSError('Файлы изменились.')
+            shutil.rmtree(entry)
+            removed+=1
+    except OSError as exc:
+        raise OSError(f'Очистка прервана. Удалено папок пакетов — {removed}. Обновите хранилище.') from exc
     return removed

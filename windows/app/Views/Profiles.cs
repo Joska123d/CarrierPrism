@@ -264,12 +264,12 @@ internal sealed partial class ShellWindow
         var readyForPlan=PlanPermitted(row);
         bool inPlan=plan.GetValueOrDefault(slot)==row.Key;
         SetButton(primaryAction,ActionTitle(row),row.CanFetch?(row.Queued?"minus":CanQueue(profiles)?"queue":"download"):row.Current?"check":inPlan?"minus":"plus");
-        primaryAction.IsEnabled=CanRequest(profiles,row)||readyForPlan;
-        primaryAction.Hint(row.CanFetch?row.ToolTipText:row.Current?"По данным USB этот профиль уже активен":
+        primaryAction.IsEnabled=CanRequest(profiles,row)&&!(busy&&RequiresArchive(profiles,row))||readyForPlan;
+        primaryAction.Hint(RequiresArchive(profiles,row)?"Подпись не подтверждена. Доступна только сверка с Apple и сохранение ZIP.":row.CanFetch?row.ToolTipText:row.Current?"По данным USB этот профиль уже активен":
             readyForPlan?"Сначала вы сможете проверить план":"Проверьте устройство, линию и доступность пакета");
         secondaryAction.IsEnabled=!writing&&row.CanCompare;
     }
-    string ActionTitle(ProfileRow row)=>row.CanFetch?(row.Busy?"Загружается…":row.Queued?"Убрать из очереди":CanQueue(profiles)?"В очередь":"Скачать пакет"):row.Current?"Уже на "+Slot(slot):
+    string ActionTitle(ProfileRow row)=>row.CanFetch?(row.Busy?"Загружается…":row.Queued?"Убрать из очереди":RequiresArchive(profiles,row)?"Сохранить ZIP":CanQueue(profiles)?"В очередь":"Скачать пакет"):row.Current?"Уже на "+Slot(slot):
         row.InPlan?"Убрать из плана":"В план для "+Slot(slot);
     bool PlanPermitted(ProfileRow r)=>CanChange&&r.Data.Eligible&&r.Available&&!r.Current&&ActiveSim(profiles)?.Usable==true&&profiles.Model.Row(r.Key)==r;
     void PrimaryClick()

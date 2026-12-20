@@ -17,10 +17,16 @@ internal sealed partial class ShellWindow
     readonly TextBlock themeCaption=Text("",13,"Muted",false,true),motionCaption=Body("");
     bool painting;
 
+    bool TryCopy(string data)
+    {
+        try{publishToClipboard(data);return true;}
+        catch(Exception ex) when(ex is System.Runtime.InteropServices.ExternalException or
+            InvalidOperationException or System.Security.SecurityException){return false;}
+    }
     void CopyText(string data)
     {
-        try{Clipboard.SetText(data);if(!busy)strip.Idle("Скопировано в буфер обмена","Good");}
-        catch(System.Runtime.InteropServices.COMException){if(!busy)strip.Idle("Буфер обмена занят. Повторите ещё раз.","Warning");}
+        bool copied=TryCopy(data);
+        if(!busy)strip.Idle(copied?"Скопировано в буфер обмена":"Буфер обмена занят. Повторите ещё раз.",copied?"Good":"Warning");
     }
     UIElement MakeSettings()
     {
@@ -70,6 +76,7 @@ internal sealed partial class ShellWindow
         stack.Put(Card(appearance,21));
         var pref=Stack();
         pref.Put(Text("Интерфейс",18,"Ink",true).Pad(0,0,0,15));
+        if(softwareOnly)pref.Put(BoxedInfo("Программа запущена без графического ускорения. Параметр --software действует один раз. Настройка экономии памяти сохранена.","devicepc","Accent","Tint").Pad(0,0,0,14));
         void Add(string glyph,string title,TextBlock description,CheckBox c)
         {
             var g=Cols(0,-1,0);g.Cursor=Cursors.Hand;
@@ -353,6 +360,20 @@ internal sealed partial class ShellWindow
             [Btn("Подробнее",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/docs/portable/Compatibility.md"),"external"),
              Btn("Закрыть",sheet.Dismiss,style:"Primary")],"device",650);
     }
+    ActionButton appCheck=null!,appPage=null!;
+    TextBlock appUpdate=null!;
+    async Task CheckPrism()
+    {
+        if(!ready||busy||closing)return;
+        appUpdate.Text="Проверяем последний выпуск на GitHub…";appUpdate.Ink("Secondary");
+        appPage.Visibility=Visibility.Collapsed;
+        var release=await Run<AppRelease>("app_release","Проверяем версию CarrierPrism",quiet:true);
+        if(closing||closed)return;
+        var state=(release??new("unavailable","")).Describe(SupportReport.AppVersion);
+        appUpdate.Text=state.Message;appUpdate.Ink(state.Tone);
+        appPage.Visibility=state.Download||state.Tone=="Warning"?Visibility.Visible:Visibility.Collapsed;
+    }
+
     UIElement MakeAbout()
     {
         var stack=Stack();
@@ -360,10 +381,19 @@ internal sealed partial class ShellWindow
         header.Put(Brand(66).Pad(0,0,19));
         header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
         header.Put(Pill(SupportReport.AppVersion,"AccentInk","Tint").Pad(11),2);
-        stack.Put(Card(header,24));
+        var summary=Stack(header,Divider(15));
+        appUpdate=summary.Put(Body("Можно проверить версию на GitHub. Загрузка и установка выполняются вручную.",14,"Secondary"));
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(appUpdate,System.Windows.Automation.AutomationLiveSetting.Polite);
+        var links=new WrapPanel();
+        appCheck=links.Put(Btn("Проверить обновления",()=>_=CheckPrism(),"refresh").Pad(0,10,9,0));
+        appPage=links.Put(Btn("Открыть выпуск",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/releases/latest"),"external","Primary").Pad(0,10));
+        appPage.Visibility=Visibility.Collapsed;
+        summary.Put(links);
+        stack.Put(Card(summary,22));
         var info=Stack();
         info.Put(Text("Об этом выпуске",18,"Ink",true));
-        info.Put(Body("В гиде выберите профиль и нажмите «Сравнить выпуски». Когда есть данные для двух сборок одной модели, можно увидеть, что изменилось в файлах. Поиск теперь работает и по домену сервера проверки услуг.",14,"Secondary").Pad(0,8));
+        info.Put(Body("В сравнении нажмите Ctrl + F и введите «раздача» или VoWiFi. Можно поменять профили местами и скопировать видимые строки для сообщения или таблицы.",14,"Secondary").Pad(0,8));
+        info.Put(Body("В «Загрузках» нажмите «Показать выбор», чтобы увидеть все отмеченные пакеты. После остановки можно продолжить с оставшихся. В «Хранилище» теперь видно, сколько места занимают файлы.",14,"Secondary").Pad(0,8));
         info.Put(Body("Если устройство не видно, откройте «Диагностику USB». Программа проверит состояние службы Apple и подскажет следующий шаг.",14,"Secondary").Pad(0,8));
         info.Put(Body("В «Журнале» нажмите «Скопировать сводку» и вставьте текст на 4PDA. Сводка не содержит номеров телефонов, идентификаторов SIM и устройства, путей и строк журнала.",14,"Secondary").Pad(0,8));
         info.Put(Body("После перезагрузки проверяется точная версия профиля на каждой выбранной SIM. Кнопка «Не ждать» завершает только ожидание. Нажмите «Прочитать по USB», чтобы сверить профили без повторной записи.",14,"Secondary").Pad(0,11));
@@ -379,6 +409,7 @@ internal sealed partial class ShellWindow
         info.Put(Divider(13));
         info.Put(Text("Быстрые действия",16,"Ink",true));
         info.Put(Fact("Поиск в текущем разделе","Ctrl + F"));
+        info.Put(Fact("Очистить поиск в сравнении","Esc"));
         info.Put(Fact("Обновить данные","F5"));
         info.Put(Fact("Сведения о выделенном профиле","Enter / двойной щелчок"));
         info.Put(Fact("Выбрать пакет для загрузки","Пробел"));

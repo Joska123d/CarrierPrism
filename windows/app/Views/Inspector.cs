@@ -230,14 +230,10 @@ internal sealed partial class ShellWindow
                            "Чтобы прочитать параметры, скачайте один пакет на компьютер. Это действие не изменит устройство.","cloud").Pad(0,16));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
         if(row.CanCompare)buttons.Add(Btn("Сравнить",()=>{sheet.Hide();Compare(pane,row);},"compare"));
-        if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":CanQueue(pane)?"В очередь":pane==downloads&&NeedsZip(row)?"В ZIP":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));
+        if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":RequiresArchive(pane,row)?"В ZIP":CanQueue(pane)?"В очередь":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));
         else if(pane==profiles&&PlanPermitted(row))
             buttons.Add(Btn(ActionTitle(row),()=>{sheet.Hide();Place(row);},row.InPlan?"minus":"plus","Primary"));
         sheet.ShowContent("Сведения о профиле",body,buttons,"package",660);
-    }
-    sealed record CompareEntry(ProfileRow Row)
-    {
-        public override string ToString()=>Row.Caption+(Row.Current?"  ·  SIM":Row.Bundled?"  ·  В комплекте":Row.Preview?"  ·  Из прошивки":"");
     }
     static ComboBox Picker(string hint)
     {
@@ -247,20 +243,25 @@ internal sealed partial class ShellWindow
     }
     void Compare(CatalogPane pane,ProfileRow row)
     {
-        if(!row.CanCompare||writing||pane.Model.Row(row.Key)!=row)return;
-        var body=Stack();
-        var options=pane.Model.Rows.Where(r=>r.CanCompare).OrderByDescending(r=>r.Current).ThenByDescending(r=>r.Favorite).ThenByDescending(r=>r.Available)
-            .ThenBy(r=>r.Name,StringComparer.OrdinalIgnoreCase).ThenByDescending(r=>r.Sortable).Select(r=>new CompareEntry(r)).ToArray();
-        if(options.Length<2)
+        if(!row.CanCompare||writing||pane.Model.Row(row.Key)!=row||pane.Model.Target is not {} target)return;
+        var active=NativeCurrent(pane);
+        var options=pane.Model.Rows.Where(r=>r.CanCompare&&r.Data.Features.Count>0)
+            .OrderByDescending(r=>r==active).ThenByDescending(r=>r.Current).ThenByDescending(r=>r.Favorite)
+            .ThenByDescending(r=>r.Available).ThenBy(r=>r.Name,StringComparer.OrdinalIgnoreCase)
+            .ThenByDescending(r=>r.Sortable).ToArray();
+        int right=Array.IndexOf(options,row);
+        if(right<0||options.Length<2)
         {
-            sheet.ShowContent("Сравнение профилей",Body("Нужны два проверенных профиля одной сборки. Скачайте ещё один в разделе «Загрузки»."),
-                [Btn("Закрыть",sheet.Dismiss),Btn("Загрузки",()=>{sheet.Hide();Navigate(Section.Downloads);},"download","Primary")],"compare");
+            var note=right<0?"У выбранного профиля нет прочитанных параметров. Выберите другой.":
+                "Нужны два профиля одной сборки с прочитанными параметрами. Скачайте ещё один в разделе «Загрузки».";
+            sheet.ShowContent("Сравнение профилей",Body(note),[Btn("Закрыть",sheet.Dismiss),
+                Btn("Загрузки",()=>{sheet.Hide();Navigate(Section.Downloads);},"download","Primary")],"compare");
             return;
         }
-        var active=NativeCurrent(pane);
+        var context=Stack();
         if(active!=null&&!active.CanCompare)
         {
-            var tip=body.Put(Cols(-1,0).Pad(0,0,0,11));
+            var tip=context.Put(Cols(-1,0).Pad(0,0,0,11));
             tip.Put(Body($"{Slot(slot)} · {active.Caption} ещё не скачан. Для сравнения сохраните его на компьютере."));
             var acquire=Btn("Скачать",null,"cloud","SecondaryButton").Pad(10);
             acquire.Click+=async (_,_)=>{
@@ -269,53 +270,9 @@ internal sealed partial class ShellWindow
             };
             tip.Put(acquire,1).IsEnabled=!busy;
         }
-        if(options.Any(e=>e.Row.Preview))
-            body.Put(Body("«Из прошивки» — просмотр настроек Apple без сохранения пакета. Для установки потребуется его скачать.",13,"Muted").Pad(0,0,0,13));
-        var selectors=body.Put(Cols(-1,17,-1));
-        var left=selectors.Put(Picker("Первый профиль"));
-        var right=selectors.Put(Picker("Второй профиль"),2);
-        // Keep independently selected values even when CollectionView.CurrentItem changes.
-        left.IsSynchronizedWithCurrentItem=false;right.IsSynchronizedWithCurrentItem=false;
-        left.ItemsSource=right.ItemsSource=options;
-        left.SelectedItem=options.First(r=>r.Row!=row);
-        right.SelectedItem=options.First(r=>r.Row==row);
-        var check=body.Put(Line().Pad(0,14,0,15));
-        var only=check.Put(new CheckBox().NameAs("Только отличия"));
-        var text=check.Put(Text("Только отличия",13.5,"Secondary").Pad(9));text.Cursor=Cursors.Hand;
-        text.MouseLeftButtonUp+=(_,_)=>only.IsChecked=only.IsChecked!=true;
-        var delta=check.Put(Text("",13,"AccentInk",true).Pad(15));
-        var table=body.Put(Stack());
-        void Update()
-        {
-            if(left.SelectedItem is not CompareEntry l||right.SelectedItem is not CompareEntry r)return;
-            table.Children.Clear();
-            if(l.Row==r.Row){table.Put(Body("Выберите два разных профиля."));delta.Text="";return;}
-            var a=l.Row.Data.Features;var b=r.Row.Data.Features;
-            var keys=a.Keys.Union(b.Keys).ToArray();
-            int amount=0;
-            void Row(string key,string one,string two,bool header=false)
-            {
-                bool diff=one!=two;
-                if(diff&&!header)amount++;
-                if(!header&&!diff&&only.IsChecked==true)return;
-                var cells=Cols(-1.25,-1,-1);
-                if(!header)cells.Hint(Handbook.Tip(key));
-                cells.Put(Text(key,13.3,header?"Muted":"Secondary",header,true).Pad(11,10,8,10));
-                cells.Put(Text(one,13.3,"Ink",diff||header,true).Pad(6,10,8,10),1);
-                cells.Put(Text(two,13.3,diff&&!header?"AccentInk":"Ink",diff||header,true).Pad(6,10,10,10),2);
-                if(diff&&!header)table.Put(Card(cells,0,"Hint",8,null));else table.Put(cells);
-                table.Put(Divider());
-            }
-            Row("Параметр",l.Row.Caption,r.Row.Caption,true);
-            foreach(var k in keys)Row(k,a.GetValueOrDefault(k,"Нет данных"),b.GetValueOrDefault(k,"Нет данных"));
-            delta.Text=$"Различий   {amount} из {keys.Length}";
-            if(keys.Length==0)table.Put(Body("Параметры для сравнения отсутствуют.").Pad(0,10));
-            else if(only.IsChecked==true&&amount==0)table.Put(Body("Прочитанные параметры совпадают.").Pad(0,10));
-        }
-        left.SelectionChanged+=(_,_)=>Update();right.SelectionChanged+=(_,_)=>Update();
-        only.Checked+=(_,_)=>Update();only.Unchecked+=(_,_)=>Update();
-        Update();
-        body.Put(Body(Caveat,13).Pad(0,14));
-        sheet.ShowContent("Сравнение профилей",body,[Btn("Закрыть",sheet.Dismiss,style:"Primary")],"compare",825);
+        var entries=options.Select(r=>new BookRevision(GuideFile.From(r),Local:r.Data,
+            Detail:r==active?Slot(slot):r.Bundled?"В комплекте":r.Preview?"Из прошивки":"")).ToArray();
+        ShowComparison(entries,right==0?1:0,right,false,
+            (pane==profiles?"Профили SIM · ":"Загрузки · ")+TargetName(target,models),context,target.Tablet);
     }
 }

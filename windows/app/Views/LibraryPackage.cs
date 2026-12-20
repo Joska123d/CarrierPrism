@@ -138,8 +138,8 @@ internal sealed partial class ShellWindow
             ProfileRow? ExactRow()=>target.Same(pane.Model.Target)?
                 pane.Model.Rows.FirstOrDefault(r=>r.Name==f.Name&&r.Version==f.Version&&r.Bundled==f.Bundled):null;
             bool Allowed(ProfileRow row)=>!busy&&CanRequest(pane,row)&&!row.Queued&&
-                !(downloads.Model.Target?.Same(target)==true&&NeedsZip(row));
-            if(ExactRow() is {CanFetch:true} item&&!(downloads.Model.Target?.Same(target)==true&&NeedsZip(item)))
+                !RequiresArchive(pane,row);
+            if(ExactRow() is {CanFetch:true} item&&!RequiresArchive(pane,item))
             {
                 var get=BookAction(buttons,"Скачать пакет",()=>{
                     if(current!=Section.Library||bookActive.Pane!=pane||bookKey!=f.Id||

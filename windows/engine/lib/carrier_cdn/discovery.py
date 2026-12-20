@@ -5,7 +5,7 @@ bundles themselves are always fetched from an allowlisted Apple HTTPS host.
 """
 
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -41,7 +41,7 @@ def _channel(item: dict) -> str:
     return "stable"
 
 
-def valid_ipsw_url(url: str, device: str, build: str) -> bool:
+def valid_ipsw_url(url: str, device: str, build: str, expected_version: str | None = None) -> bool:
     if (not isinstance(url,str) or len(url)>512 or not url.isascii() or not url.isprintable()
             or url.strip()!=url or not url.startswith("https://") or "\\" in url):
         return False
@@ -61,10 +61,14 @@ def valid_ipsw_url(url: str, device: str, build: str) -> bool:
     if not match:
         return False
     devices, version, found_build = match.groups()
+    if (not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,3}){1,3}", version)
+            or expected_version is not None and _version_tuple(version) != _version_tuple(expected_version)):
+        return False
     if device in TABLETS:
         return found_build == build and tablet_archive(devices, device)
-    identifiers = re.findall(r"iPhone\d+,\d+", devices)
-    return device in identifiers and found_build == build
+    return (found_build == build
+            and re.fullmatch(r"iPhone[0-9]+,[0-9]+(?:,iPhone[0-9]+,[0-9]+)*", devices) is not None
+            and device in re.findall(r"iPhone[0-9]+,[0-9]+", devices))
 
 
 def valid_ota_url(url: str) -> bool:
@@ -87,11 +91,25 @@ class Discovery:
         self.checked = False
         self.fallback = None
 
+    def _index_stamp(self):
+        # Only coordinates HTTP caching between processes. Package integrity
+        # and release identity are checked independently by the provider.
+        try:
+            info=self.index_path.stat()
+            return [info.st_size,info.st_mtime_ns]
+        except OSError:
+            return None
+
+    def _same_copy(self,state):
+        stamp=self._index_stamp()
+        # Older portable installations do not yet have a file stamp.
+        return stamp is not None and ("index_stamp" not in state or state["index_stamp"]==stamp)
+
     def checked_at(self):
         try:
             state = read_json(self.state_path,max_bytes=1<<20)
             when = datetime.fromisoformat(state["checked_at"])
-            if state.get("url")==APPLE_DB_URL and when.tzinfo and when<=datetime.now(timezone.utc):
+            if state.get("url")==APPLE_DB_URL and self._same_copy(state) and when.tzinfo and when<=datetime.now(timezone.utc):
                 return when
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             pass
@@ -113,9 +131,9 @@ class Discovery:
         if self.index_path.is_file() and self.state_path.is_file():
             try:
                 state = read_json(self.state_path, max_bytes=1 << 20)
-            except IntegrityError:
+            except (OSError,ValueError,RecursionError):
                 state = {}
-            if isinstance(state, dict) and state.get("url") == APPLE_DB_URL:
+            if isinstance(state, dict) and state.get("url") == APPLE_DB_URL and self._same_copy(state):
                 if isinstance(state.get("etag"),str) and state["etag"].isascii() and state["etag"].isprintable() and len(state["etag"])<300:
                     headers["If-None-Match"] = str(state["etag"])
                 if isinstance(state.get("last_modified"),str) and state["last_modified"].isascii() and state["last_modified"].isprintable() and len(state["last_modified"])<160:
@@ -130,17 +148,27 @@ class Discovery:
             import urllib.error
             if isinstance(exc, urllib.error.HTTPError) and exc.code == 304 and headers:
                 exc.close()
-                result=self._cached()
-                self.checked=True
-                state["checked_at"]=datetime.now(timezone.utc).isoformat()
-                atomic_write_json(self.state_path,state)
-                return result
+                try:
+                    result=self._cached()
+                    require(self._same_copy(state) and self._usable(result),"Invalid cached release list")
+                except (OSError,ValueError,TypeError,RecursionError):
+                    # 304 describes the remote file. The local one may have
+                    # been truncated or deleted. Retry once without validators.
+                    data, response=read_firmware(lambda: request_json(
+                        APPLE_DB_URL,headers={},max_bytes=MAX_INDEX,timeout=30))
+                else:
+                    self.checked=True
+                    state["index_stamp"]=self._index_stamp()
+                    state["checked_at"]=datetime.now(timezone.utc).isoformat()
+                    atomic_write_json(self.state_path,state)
+                    return result
             # A metadata outage must not discard a previously verified cache.
-            if isinstance(exc, (NetworkError,urllib.error.HTTPError)) and self.index_path.is_file():
+            elif isinstance(exc, (NetworkError,urllib.error.HTTPError)) and self.index_path.is_file():
                 if isinstance(exc,urllib.error.HTTPError):exc.close()
                 self.fallback=exc
                 return self._cached()
-            raise
+            else:
+                raise
         # A partial outage can return valid JSON with an error object, an old
         # directory or no restore links. Never overwrite the last working index.
         if not self._usable(data):
@@ -152,6 +180,7 @@ class Discovery:
         self.checked=True
         atomic_write_json(self.state_path, {
             "url": APPLE_DB_URL,
+            "index_stamp": self._index_stamp(),
             "etag": response.get("ETag"),
             "last_modified": response.get("Last-Modified"),
             "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -196,6 +225,10 @@ class Discovery:
                 continue
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", released) or released > today:
                 continue
+            try:
+                date.fromisoformat(released)
+            except ValueError:
+                continue
             urls = set()
             for source in item.get("sources", []):
                 if not isinstance(source, dict) or source.get("type") != "ipsw":
@@ -207,7 +240,7 @@ class Discovery:
                     if not isinstance(link, dict) or link.get("active") is False:
                         continue
                     url = str(link.get("url", ""))
-                    if valid_ipsw_url(url, device, build):
+                    if valid_ipsw_url(url, device, build, version):
                         urls.add(url)
             if (not urls and _version_tuple(version)[:2]==(18,7) and
                     isinstance(item.get("deviceMap"),list) and device in item["deviceMap"]):

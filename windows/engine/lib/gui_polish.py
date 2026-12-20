@@ -448,6 +448,7 @@ def cache_set_path(root, product, hardware, build, models):
 def cache_inventory(cache_dir, index_dir, models):
     """Local inventory only. File presence is NOT signature validation."""
     from carrier_cdn.util import board_component
+    from carrier_cdn.cache import inspect_entry
     from carrier_cdn.index import load_index, entries
     from carrier_cdn.provider import DynamicProvider
     cache_dir, index_dir=Path(cache_dir),Path(index_dir)
@@ -468,14 +469,15 @@ def cache_inventory(cache_dir, index_dir, models):
             if not safe_dir(build_dir) or not re.fullmatch(r'\d+[A-Z]\d+[a-z]?',build):continue
             board_dir=build_dir/board
             if not safe_dir(board_dir):continue
-            present=set(); incomplete=0
+            present=set(); incomplete=0; size=0; outside=0
             for version_dir in board_dir.iterdir():
                 if not safe_dir(version_dir) or not re.fullmatch(r'\d+(?:\.\d+)*',version_dir.name):continue
                 for entry in version_dir.iterdir():
                     if not entry.name.endswith('.bundle.entry') or not safe_dir(entry):continue
                     bundle=entry.name.removesuffix('.entry')
-                    if safe_file(entry/'metadata.json') and safe_dir(entry/bundle):
-                        present.add((version_dir.name,bundle))
+                    complete,amount=inspect_entry(entry,product,build,board,version_dir.name)
+                    size=None if size is None or amount is None else size+amount
+                    if complete:present.add((version_dir.name,bundle))
                     else:incomplete+=1
             if not present and not incomplete:continue
             ios='—';total=None;matched=None;note='Индекс отсутствует'
@@ -486,8 +488,10 @@ def cache_inventory(cache_dir, index_dir, models):
                     expected={(str(r['version']),b) for b,r in entries(data)}
                     ios=str(data['ios']);total=len(expected);matched=len(present & expected)
                     note='Все записи на диске' if matched==total else 'Не все записи на диске'
-                    if len(present-expected):note+='; вне индекса: '+str(len(present-expected))
+                    outside=len(present-expected)
+                    if outside:note+=' · вне каталога '+str(outside)
                 except Exception:note='Ошибка локального индекса'
-            if incomplete:note+='; неполных: '+str(incomplete)
-            rows.append(dict(product=product,hardware=hardware,build=build,ios=ios,count=len(present),total=total,matched=matched,note=note))
+            if incomplete:note+=' · неполных '+str(incomplete)
+            rows.append(dict(product=product,hardware=hardware,build=build,ios=ios,count=len(present),total=total,
+                             matched=matched,note=note,incomplete=incomplete,outside=outside,bytes=size))
     return rows

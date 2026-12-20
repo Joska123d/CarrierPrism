@@ -18,6 +18,31 @@ from storage_safety import local_tree
 _inventory = ContextVar('catalog_display', default=None)
 
 
+class _Display:
+    """Short-lived receipts for one GUI pass, owned by its foreground thread."""
+    def __init__(self):
+        self.items = {}
+        self.remaining = 24 << 20
+
+    def remember(self, key, source, path, plists):
+        size = sum(map(len, plists.values()))
+        if size <= self.remaining:
+            self.remaining -= size
+        else:
+            plists = {}
+        self.items[key] = (source, path, plists)
+
+
+def displayed_plists(relative, directory):
+    active = _inventory.get()
+    if active is not None:
+        owner, records = active
+        match = records.items.get(relative)
+        if match and match[0] is owner._rows.get(relative) and match[1] == directory and match[2]:
+            return match[2]
+    return None
+
+
 class DynamicProvider:
     def __init__(
         self,
@@ -199,7 +224,7 @@ class DynamicProvider:
         which always reopens the bytes and verifies the hashes and signatures.
         No other thread or future view inherits these display records.
         """
-        records = {}
+        records = _Display()
         token = _inventory.set((self, records))
         pool = None
         try:
@@ -220,19 +245,20 @@ class DynamicProvider:
                 if source is None:
                     return row, None
                 try:
-                    path = self._cached_bundle(key, strict=True)
+                    plists = {}
+                    path = self._cached_bundle(key, strict=True, display=plists)
                 except Exception:
                     # No negative caching. Let the normal foreground lookup
                     # report damage and handle races with external changes.
                     return row, None
-                return row, (key, source, path) if path is not None else None
+                return row, (key, source, path, plists) if path is not None else None
 
             def ordered(results):
                 for row, hit in results:
                     if hit is not None:
-                        key, source, path = hit
+                        key, source, path, plists = hit
                         if self._rows.get(key) is source:
-                            records[key] = (source, path)
+                            records.remember(key, source, path, plists)
                     yield row
 
             pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="CatalogRead")
@@ -243,7 +269,7 @@ class DynamicProvider:
                 if pool is not None:
                     pool.shutdown(wait=True, cancel_futures=True)
             finally:
-                records.clear()
+                records.items.clear()
                 _inventory.reset(token)
 
     def cached_bundle(self, relative: str, *, strict=False) -> Path | None:
@@ -253,15 +279,16 @@ class DynamicProvider:
         entries=snapshot[1]
         key=str(relative)
         source=self._rows.get(key)
-        previous=entries.get(key)
+        previous=entries.items.get(key)
         if previous is not None and previous[0] is source:
             return previous[1]
-        found=self._cached_bundle(relative,strict=strict)
-        if found is not None:
-            entries[key]=(source,found)
+        plists={}
+        found=self._cached_bundle(relative,strict=strict,display=plists)
+        if found is not None and self._rows.get(key) is source:
+            entries.remember(key,source,found,plists)
         return found
 
-    def _cached_bundle(self, relative: str, *, strict=False) -> Path | None:
+    def _cached_bundle(self, relative: str, *, strict=False, display=None) -> Path | None:
         """Read a verified entry without network access.
 
         Display inventories must distinguish damage from a simple cache miss.
@@ -292,9 +319,10 @@ class DynamicProvider:
                 if not entry.exists():
                     return None
         try:
+            captured = {"display": display} if display is not None and type(self.cache) is BundleCache else {}
             return self.cache.get(str(cdn["device"]), str(cdn["build"]),
                                   str(cdn["version"]), str(cdn["bundle"]),
-                                  str(profile["identifier"]), hardware=str(cdn["hardware"]))
+                                  str(profile["identifier"]), hardware=str(cdn["hardware"]), **captured)
         except OfflineCacheMiss:
             return None
         except IntegrityError:

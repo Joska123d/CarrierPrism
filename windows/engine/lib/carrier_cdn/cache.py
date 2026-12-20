@@ -10,41 +10,58 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import tempfile
 import uuid
 from pathlib import Path
 
 from .errors import DynamicError, IntegrityError, OfflineCacheMiss, SignatureError
 from .paths import ensure_private_dir
-from storage_safety import local_tree, redirected, check_subtree
+from storage_safety import local_tree, redirected, check_subtree, json_object, regular_files
 from .util import require, safe_child, sha256_file, board_component, device_component, version_component
 
 MAX_FILE = 8 << 20
 MAX_FILES = 4096
+MAX_TOTAL = 16 << 20  # Same as an original bundle extracted from the firmware.
 
 
-def _files(root: Path) -> dict[str, str]:
+def _regular_files(root: Path):
+    for path,info in regular_files(root,max_dirs=MAX_FILES,invalid=DynamicError):
+        yield path,info.st_size
+
+
+def _files(root: Path, *, collect: dict[str, bytes] | None = None) -> dict[str, str]:
     root = Path(root)
     require(root.is_dir() and not redirected(root), "Bundle missing")
     result = {}
-    for path in sorted(root.rglob("*")):
-        require(not redirected(path), "Symlink in bundle")
-        if path.is_dir():
-            continue
-        require(path.is_file(), "Unsupported bundle entry")
-        require(path.stat().st_size <= MAX_FILE, "Bundle file too large")
-        result[str(path.relative_to(root))] = sha256_file(path)
+    total = 0
+    for path, size in _regular_files(root):
+        require(0 <= size <= MAX_FILE, "Bundle file too large")
+        total += size
+        require(len(result) < MAX_FILES and total <= MAX_TOTAL, "Bundle too large")
+        name = path.relative_to(root)
+        if collect is None:
+            result[str(name)] = sha256_file(path)
+        else:
+            with path.open("rb") as stream:
+                data = stream.read(size + 1)
+            require(len(data) == size, "Bundle changed during verification")
+            result[str(name)] = hashlib.sha256(data).hexdigest()
+            collect[name.as_posix()] = data
     require(result, "Empty bundle")
     require(len(result) <= MAX_FILES, "Too many bundle files")
     return result
 
 
-def validate_bundle(path: Path, identifier: str, version: str) -> dict[str, str]:
-    from tools.build_selector_ipcc import read_bundle, verify_apple_signatures
+def validate_bundle(path: Path, identifier: str, version: str, *, payload=None) -> dict[str, str]:
+    from tools.build_selector_ipcc import inspect_bundle, is_os_junk, read_bundle, verify_apple_signatures
 
     path = Path(path)
     try:
-        files, info = read_bundle(path)
+        if payload is None:
+            files, info = read_bundle(path)
+        else:
+            files, info = inspect_bundle({k: v for k, v in payload.items() if not is_os_junk(k)})
         groups = verify_apple_signatures(files)
     except OSError:
         raise
@@ -56,6 +73,97 @@ def validate_bundle(path: Path, identifier: str, version: str) -> dict[str, str]
     return groups
 
 
+def _read_record(path: Path) -> dict:
+    # Take the same bounded input for inventory, recovery and direct reads.
+    # A size check followed by read_text() alone would allow unbounded growth.
+    if redirected(path):
+        raise ValueError("Redirected cache record")
+    info = path.stat(follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 8 << 20:
+        raise ValueError("Invalid cache record size or type")
+    with path.open('rb') as handle:
+        raw = handle.read(info.st_size + 1)
+    if len(raw) != info.st_size:
+        raise ValueError("Cache record changed during read")
+    parsed = json_object(raw)
+    # Format 1 contains scalars, the file digest mapping and a group list.
+    # The JSON decoder's recursion threshold varies with the Python runtime.
+    for value in parsed.values():
+        members = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+        if any(isinstance(item, (list, dict)) for item in members):
+            raise ValueError("Nested cache record")
+    return parsed
+
+
+def _recovery_records(base: Path, board: str, version: str) -> list[Path]:
+    """Globbing silently skips unreadable directories, which would let an
+    update mistake an incomplete search for permission to try older firmware.
+    List only the exact device, board and version; do not follow redirects.
+    """
+    def directory(path):
+        try:
+            info = path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(info.st_mode) or redirected(path):
+            raise IntegrityError("Redirected recovery directory")
+        if not stat.S_ISDIR(info.st_mode):
+            raise IntegrityError("Invalid recovery directory")
+        return True
+
+    found = []
+    try:
+        if not directory(base):
+            return found
+        for build in base.iterdir():
+            if redirected(build):
+                raise IntegrityError("Redirected build directory")
+            if not stat.S_ISDIR(build.stat(follow_symlinks=False).st_mode):
+                continue
+            folder = build / board / version
+            if not directory(build / board) or not directory(folder):
+                continue
+            for entry in folder.iterdir():
+                if os.path.normcase(entry.suffix) == ".entry":
+                    found.append(entry / "metadata.json")
+    except OSError as exc:
+        raise IntegrityError("Не удалось прочитать все каталоги для отката. Проверьте доступ к кешу.") from exc
+    return found
+
+
+def inspect_entry(entry: Path, device: str, build: str, board: str, version: str) -> tuple[bool, int | None]:
+    """Inventory only. Compare names to the receipt; never certify a signature
+    or imply that deleting this entry would free the logical size on disk.
+    """
+    bundle=entry.name.removesuffix('.entry')
+    files=set()
+    size=0
+    complete=True
+    try:
+        for i,(path,length) in enumerate(_regular_files(entry)):
+            if i>MAX_FILES:
+                return False,None
+            size+=length
+            if path==entry/'metadata.json':
+                continue
+            if not path.is_relative_to(entry/bundle) or length>MAX_FILE:
+                complete=False
+                continue
+            files.add(str(path.relative_to(entry/bundle)))
+        if not complete or not {"carrier.plist","Info.plist",str(Path("signatures")/"common.plist")}<=files:
+            return False,size
+    except (OSError,ValueError):
+        return False,None
+    try:
+        data=_read_record(entry/"metadata.json")
+        identity={"device":device,"build":build,"hardware":board,"version":version,"bundle":bundle}
+        complete=(all(data.get(k)==v for k,v in identity.items()) and isinstance(data.get("files"),dict)
+                  and files==data["files"].keys())
+    except (OSError,ValueError,RecursionError):
+        complete=False
+    return complete,size
+
+
 class BundleCache:
     def __init__(self, root: Path):
         require(local_tree(Path(root)), 'Redirected cache directory')
@@ -65,7 +173,9 @@ class BundleCache:
         return safe_child(self.root, device, build, board_component(hardware), version, bundle + ".entry")
 
     def entry(self, device: str, build: str, version: str, bundle: str, *, hardware: str) -> Path:
-        return safe_child(self.entry_dir(device, build, version, bundle, hardware=hardware), bundle)
+        # Validate all components in one walk. No cached ancestor verdict
+        # can survive a volume change between two package lookups.
+        return safe_child(self.root, device, build, board_component(hardware), version, bundle + ".entry", bundle)
 
     def metadata_path(self, device: str, build: str, version: str, bundle: str, *, hardware: str) -> Path:
         return safe_child(self.entry_dir(device, build, version, bundle, hardware=hardware), "metadata.json")
@@ -98,19 +208,7 @@ class BundleCache:
             device = device_component(device)
             version = version_component(version)
             base = safe_child(self.root, device)
-            if not base.is_dir():
-                return []
-            # An entry directory for this carrier without a readable metadata
-            # file is a damaged package, not an absent one: the glob below
-            # would simply not see it and the lookup would fall back to an
-            # older release.
-            for entry in sorted(base.glob(f"*/{board}/{version}/*.entry")):
-                if entry.name != entry_name:
-                    continue
-                metadata = entry / "metadata.json"
-                if not local_tree(entry) or not entry.is_dir() or redirected(metadata) or not metadata.is_file():
-                    raise IntegrityError("Recovery cache entry is missing usable metadata")
-            metadata_paths = base.glob(f"*/{board}/{version}/*.entry/metadata.json")
+            metadata_paths = _recovery_records(base, board, version)
         else:
             metadata_paths = self.root.rglob("metadata.json")
         matches = []
@@ -118,12 +216,12 @@ class BundleCache:
             # Only an entry for THIS carrier can prove or contradict the
             # package's presence. Another carrier's damaged entry inside the
             # same version scope says nothing about this identity.
-            matching_entry = scoped and metadata.parent.name == entry_name
+            matching_entry = scoped and os.path.normcase(metadata.parent.name) == os.path.normcase(entry_name)
             try:
-                if not local_tree(metadata) or metadata.stat().st_size>8<<20:
-                    raise OSError("Cache metadata is a symlink")
-                record = json.loads(metadata.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                if not local_tree(metadata.parent):
+                    raise OSError("Redirected cache directory")
+                record = _read_record(metadata)
+            except (OSError, ValueError, RecursionError) as exc:
                 if matching_entry:
                     raise IntegrityError("Invalid metadata for the matching recovery package") from exc
                 continue
@@ -160,19 +258,18 @@ class BundleCache:
         matches = self.find_identities(identifier, version)
         return matches[0] if len(matches) == 1 else None
 
-    def get(self, device: str, build: str, version: str, bundle: str, identifier: str, *, hardware: str) -> Path:
-        entry = self.entry_dir(device, build, version, bundle, hardware=hardware)
+    def get(self, device: str, build: str, version: str, bundle: str, identifier: str, *,
+            hardware: str, display: dict[str, bytes] | None = None) -> Path:
+        target = self.entry(device, build, version, bundle, hardware=hardware)
+        entry = target.parent
         if not entry.is_dir():
             if entry.exists():raise IntegrityError('Invalid cache entry')
             raise OfflineCacheMiss('Bundle is not cached')
-        target = safe_child(entry,bundle)
         metadata = entry / 'metadata.json'
         if not target.is_dir() or not metadata.is_file():
             raise IntegrityError('Incomplete cache entry')
-        if redirected(metadata) or metadata.stat().st_size>8<<20:
-            raise IntegrityError("Invalid cache metadata path or size")
         try:
-            record = json.loads(metadata.read_text(encoding="utf-8"))
+            record = _read_record(metadata)
         except (OSError,ValueError,RecursionError) as exc:
             raise IntegrityError("Invalid cache metadata") from exc
         if not isinstance(record, dict) or not isinstance(record.get("files"), dict):
@@ -184,15 +281,24 @@ class BundleCache:
         for key, value in expected.items():
             if record.get(key) != value:
                 raise IntegrityError("Cache identity mismatch: " + key)
+        # Hash and validate exactly one bounded snapshot. Reuse never extends
+        # across cache lookups or to the device write operation.
+        payload = {}
         try:
-            hashes = _files(target)
+            hashes = _files(target, collect=payload)
         except DynamicError as exc:
             raise IntegrityError("Cached file hash mismatch") from exc
         if hashes != record.get("files"):
             raise IntegrityError("Cached file hash mismatch")
         from .origin import check
         check(device,build,hardware,bundle,hashes)
-        validate_bundle(target, identifier, version)
+        validate_bundle(target, identifier, version, payload=payload)
+        if display is not None:
+            # Only top-level settings are needed for merging board overrides.
+            visible = {k: v for k, v in payload.items() if k == 'carrier.plist'
+                       or ('/' not in k and k.startswith('overrides_') and k.endswith('.plist'))}
+            if sum(map(len, visible.values())) <= (256 << 10):
+                display.update(visible)
         return target
 
     def put(self, source: Path, device: str, build: str, version: str,

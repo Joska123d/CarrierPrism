@@ -17,6 +17,8 @@ internal sealed class Sheet:Grid
     readonly TextBlock heading;
     readonly Border main;
     readonly WrapPanel footer;
+    readonly Border footerNote;
+    TextBox? search;
     readonly Grid client;
     readonly ScrollViewer viewport;
     readonly Border accent;
@@ -51,12 +53,25 @@ internal sealed class Sheet:Grid
         header.Put(Icon("close","Закрыть",Dismiss),2);
         main=new Border{Margin=new Thickness(25,2,14,12)};
         viewport=client.Put(Scroll(main,true),0,1);
-        var bottom=client.Put(Rows(0,0),0,2);
+        var bottom=client.Put(Rows(0,0,0),0,2);
         bottom.Put(Divider());
-        footer=bottom.Put(new WrapPanel().Pad(18,10,18,16),0,1);
+        footerNote=bottom.Put(new Border{Margin=new Thickness(25,11,19,0)},0,1);
+        footer=bottom.Put(new WrapPanel().Pad(18,10,18,16),0,2);
         footer.HorizontalAlignment=HorizontalAlignment.Right;
         SizeChanged+=(_,_)=>Resize();
-        PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;Dismiss();}};
+        PreviewKeyDown+=(_,e)=>{
+            if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control&&search!=null)
+            {
+                e.Handled=true;
+                search.BringIntoView();search.Focus();search.SelectAll();return;
+            }
+            if(e.Key!=Key.Escape)return;
+            e.Handled=true;
+            if(Keyboard.FocusedElement is DependencyObject focus&&Ui.Parent<ComboBox>(focus) is {IsDropDownOpen:true} picker)
+            {picker.IsDropDownOpen=false;return;}
+            if(search is {IsKeyboardFocusWithin:true,Text.Length:>0}){search.Clear();return;}
+            Dismiss();
+        };
     }
     void Resize()
     {
@@ -64,7 +79,8 @@ internal sealed class Sheet:Grid
         face.MaxWidth=Math.Max(300,ActualWidth-40);
     }
     public void ShowContent(string title,UIElement content,IEnumerable<ActionButton> buttons,string icon="info",
-                            double width=570,Action? cancel=null,bool critical=false,ActionButton? focus=null)
+                            double width=570,Action? cancel=null,bool critical=false,ActionButton? focus=null,
+                            TextBox? query=null,TextBlock? note=null)
     {
         if(Active)Hide(true);
         // Closing visuals are inert. A subsequent dialog can replace them
@@ -82,6 +98,10 @@ internal sealed class Sheet:Grid
         accent.Child=Glyph(icon,20,critical?"Warning":"Accent").Center();
         accent.Paint(Border.BackgroundProperty,critical?"WarningTint":"Tint");
         main.Child=content;
+        search=query;
+        footerNote.Child=note;
+        footerNote.Show(note!=null);
+        footer.Margin=new Thickness(18,note==null?10:2,18,16);
         footer.Children.Clear();
         foreach(var b in buttons)
         {
@@ -117,7 +137,7 @@ internal sealed class Sheet:Grid
             if(version!=generation||Active)return;
             this.Show(false);
             IsHitTestVisible=false;
-            main.Child=null;footer.Children.Clear();
+            main.Child=null;footer.Children.Clear();footerNote.Child=null;search=null;
         }
         // Never defer cancellation, validation or the result of a decision.
         // Sensitive confirmations are removed from the visual tree immediately.

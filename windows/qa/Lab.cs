@@ -41,6 +41,9 @@ internal sealed partial class Demo(string dir) : IAdapter
         return partialIndex?current with{Ready=false,Summary=null,Warning="Каталог iOS не получен. Показаны только встроенные пакеты.",
                            Rows=current.Rows.Where(r=>r.State=="included").ToArray()}:current;
     }
+    internal AppRelease appRelease=new("ready",SupportReport.AppVersion);
+    internal int appChecks;
+    AppRelease ApplicationRelease(){appChecks++;return appRelease;}
     internal string lastMethod="",answer="";
     public Task Answer(long id,string nonce,bool approved){answer=approved?"yes":"no";return Task.CompletedTask;}
     public async Task<T> Call<T>(string method,object? args=null,IProgress<Notification>? stream=null,CancellationToken cancel=default)
@@ -49,12 +52,14 @@ internal sealed partial class Demo(string dir) : IAdapter
         await Task.Delay(12,cancel);
         object obj=method switch
         {
+            "app_release"=>ApplicationRelease(),
             "hello"=>Hello(args),
             "probe"=>new DeviceProbe(found?1:0,found?"one":"empty",found?Read<CatalogData>("device").Session:""),
             "settings"=>args!,
             "news" when ProtocolLab=>FutureFeed(args),
             "changes" when ProtocolLab=>FutureCompare(args),
             "originals" when ProtocolLab=>SimulateArchive(args),
+            "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "resume" or "splitbatch" or "reviewchanges"=>SimulateStop(args),
             "download" when ProtocolLab=>SimulateRetry(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="interruption"=>SimulateInterruption(args),
             "archive_import" when ProtocolLab=>SimulateImport(args),
@@ -132,7 +137,7 @@ internal static class Lab
             var demo=new Demo(dir);
             if(mode.StartsWith("perf")||mode is "releaseflow" or "releaseproof")demo.found=false;
             IAdapter io=mode=="usbbench"?new AdapterClient(false):mode.StartsWith("actual")?new AdapterClient(true):demo;
-            var shell=new ShellWindow(io,mode.StartsWith("actual")){WindowState=WindowState.Normal,Width=1390,Height=870,ShowInTaskbar=false};
+            var shell=new ShellWindow(io,mode.StartsWith("actual"),software:mode=="softwarecheck"){WindowState=WindowState.Normal,Width=1390,Height=870,ShowInTaskbar=false};
             if(mode.StartsWith("perf"))
             {
                 Usage("constructed");
@@ -440,6 +445,15 @@ internal sealed partial class ShellWindow
         if(mode is "releases" or "autonews" or "stable273"){await ReleaseChecks(fake,Pause,Shot,Theme,Resize,mode=="autonews");return;}
         if(mode=="identity"){await IdentityChecks(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="keys"){await KeyboardChecks(Pause,Shot);return;}
+        if(mode=="softwarecheck"){await GraphicChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="projectcheck"){await AppReleaseChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="storagechecks"){await StorageChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="compareprofiles"){await ComparisonChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="catalogchecks"){CatalogChecks(fake);return;}
+        if(mode=="profilezip"){await ProfileArchiveChecks(fake,Pause);return;}
+        if(mode=="reviewchanges"){await ReviewChangeChecks(fake,Pause);return;}
+        if(mode=="splitbatch"){await SplitBatchChecks(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="resume"){await ResumeChecks(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="strip"){await ProgressChecks(Pause);return;}
         if(mode=="snap")
         {

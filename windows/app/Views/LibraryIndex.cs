@@ -33,9 +33,8 @@ internal sealed partial class ShellWindow
         BookUpdateFilter();
         bookIndex.Children.Clear();bookRows.Clear();
         BookTop(bookScroll);
-        string[] words=bookQuery.Text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
-            .Select(ProfileRow.Normalize).Where(s=>s!="").ToArray();
-        bool Match(string field)=>words.All(w=>field.Contains(w,StringComparison.Ordinal));
+        var words=new ProfileSearch(bookQuery.Text);
+        bool Match(string field)=>words.Match(field);
         var manual=Handbook.Manual;
         if(!bookPackages)
         {

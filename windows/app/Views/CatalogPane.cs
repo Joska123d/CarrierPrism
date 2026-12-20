@@ -47,7 +47,7 @@ internal sealed class CatalogPane : Border
     static readonly (ProfileFilter filter,string name)[] choices=[
       (ProfileFilter.All,"Все"),(ProfileFilter.Suggested,"Рекомендуемые"),(ProfileFilter.Saved,"На компьютере"),
       (ProfileFilter.Starred,"Избранное"),(ProfileFilter.Global,"Международные"),
-      (ProfileFilter.Pending,"Не скачаны"),(ProfileFilter.Included,"В комплекте"),(ProfileFilter.Problems,"Ошибки"),(ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Remote,"Осталось")];
+      (ProfileFilter.Marked,"Отмеченные"),(ProfileFilter.Pending,"Не скачаны"),(ProfileFilter.Included,"В комплекте"),(ProfileFilter.Problems,"Ошибки"),(ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Remote,"Осталось")];
 
     public CatalogPane(HashSet<string> favorites,bool files=false)
     {
@@ -63,6 +63,7 @@ internal sealed class CatalogPane : Border
         debounce.Tick+=(_,_)=>{debounce.Stop();Filter(Model.Filter);};
         search=top.Put(Search("Профиль или регион",out var box,_=>{debounce.Stop();debounce.Start();}),2);
         QueryBox=box;
+        box.Hint("Название, регион или версия. Поиск понимает русскую и английскую раскладки.");
         bar=layout.Put(Cols(-1,0).Pad(16,12,16,9),0,1);
         filters=bar.Put(Line());
         foreach(var type in new[]{ProfileFilter.All,files?ProfileFilter.Pending:ProfileFilter.Suggested,ProfileFilter.Saved,ProfileFilter.Starred})
@@ -163,7 +164,7 @@ internal sealed class CatalogPane : Border
         menu.Child=box;
         foreach(var item in choices)
         {
-            if(downloads && item.filter==ProfileFilter.Suggested)continue;
+            if(downloads?item.filter==ProfileFilter.Suggested:item.filter==ProfileFilter.Marked)continue;
             var button=stack.Put(Btn(item.name,()=>{menu.IsOpen=false;Filter(item.filter);more.Focus();},style:"QuietButton"));
             var parts=Cols(-1,0);parts.Put(Text(item.name,13.5,"Secondary"));
             if(Model.Filter==item.filter)
@@ -302,8 +303,9 @@ internal sealed class CatalogPane : Border
         int n=Model.View.Count;bool any=Model.Total>0;
         counter.Text=any && n!=Model.Total?$"{n} из {Model.Total}":Model.Total.ToString();
         noMatch.Show(n==0);
-        emptyTitle.Text=any?"Совпадений нет":title;
-        emptyHint.Text=any?"Проверьте название, страну и выбранный фильтр.":guide;
+        bool noPicks=any&&Model.Filter==ProfileFilter.Marked&&!Model.Rows.Any(r=>r.Marked&&r.CanFetch);
+        emptyTitle.Text=noPicks?"Нет отмеченных пакетов":any?"Совпадений нет":title;
+        emptyHint.Text=noPicks?"Вернитесь в каталог и отметьте нужные строки.":any?"Проверьте название, страну и выбранный фильтр.":guide;
         reset.Content=any?"Сбросить фильтры":emptyAction;
         reset.Show(any||!string.IsNullOrEmpty(emptyAction));
         UpdateMarks(false);PaintFilters();
@@ -317,7 +319,15 @@ internal sealed class CatalogPane : Border
         var sum=eligible.Count(x=>x.Marked);
         markAll.IsEnabled=eligible.Count>0;
         markAll.IsChecked=sum==0?false:sum==eligible.Count?true:null;
-        if(notify)PickChanged?.Invoke();
+        if(notify)
+        {
+            RefreshMarked();
+            PickChanged?.Invoke();
+        }
+    }
+    public void RefreshMarked()
+    {
+        if(Model.Filter==ProfileFilter.Marked)Sync(Model.View.Refresh,notify:false);
     }
     public void Sync(Action commit, bool reset=false, string? preferred=null,bool notify=true)
     {
@@ -374,8 +384,11 @@ internal sealed class CatalogPane : Border
     public void Accept(CatalogData feed, string? preferred=null)
     {
         bool preserve=Model.Target?.Same(feed.Target)==true;
-        if(!preserve){debounce.Stop();QueryBox.Clear();debounce.Stop();Model.Query("",ProfileFilter.All);}
-        Sync(()=>Model.Update(feed),!preserve,preferred);
+        Sync(()=>
+        {
+            Model.Update(feed);
+            if(!preserve){debounce.Stop();QueryBox.Clear();debounce.Stop();Model.Query("",ProfileFilter.All);}
+        },!preserve,preferred);
     }
     public void Select(ProfileRow r,bool reveal=true)
     {

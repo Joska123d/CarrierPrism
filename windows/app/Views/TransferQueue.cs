@@ -7,6 +7,26 @@ namespace CarrierSelector;
 // Queued rows are not available for installation until the final disk check.
 internal sealed partial class ShellWindow
 {
+    // A stopped batch is an editable selection, scoped to this catalogue.
+    // It never survives a model switch and never starts by itself.
+    readonly HashSet<string> remainingSelection=new(StringComparer.Ordinal);
+    void OfferRemainder(Firmware target,IEnumerable<string> batch)
+    {
+        if(!HasIndex||!target.Same(downloads.Model.Target)||!target.Same(SelectedTarget)||
+            closing||waitingForClose||ArchiveOnly)return;
+        var pending=batch.Select(downloads.Model.Row).OfType<ProfileRow>()
+            .Where(r=>r.CanMark&&!NeedsZip(r)).ToArray();
+        if(pending.Length==0)return;
+        // Don't widen a separate user selection made while this job was running.
+        var keys=pending.Select(r=>r.Key).ToHashSet(StringComparer.Ordinal);
+        if(downloads.Model.Marked.Any(r=>!keys.Contains(r.Key)))return;
+        remainingSelection.UnionWith(keys);
+        foreach(var r in pending)r.Marked=true;
+        downloads.RefreshMarked();
+        downloads.Touch();
+        SelectedCount();
+    }
+
     readonly HashSet<string> later=new(StringComparer.Ordinal);
     bool CanQueue(CatalogPane pane)=>ready&&!closing&&!waitingForClose&&operation=="download"&&
         activeCancel is {IsCancellationRequested:false}&&transferring?.Same(pane.Model.Target)==true;
@@ -27,6 +47,12 @@ internal sealed partial class ShellWindow
     {
         if(!CanQueue(pane)||transferring is not {} target || choices.Count==0)return;
         if(choices.Any(r=>!CanRequest(pane,r)))return;
+        if(choices.Any(r=>RequiresArchive(pane,r)))
+        {
+            Record("Сохраните эти оригиналы отдельно в ZIP после текущей загрузки.","warn");
+            if(!sheet.Active)sheet.Explain("Нужен отдельный ZIP","Дождитесь конца загрузки и выберите сохранение в ZIP. В очередь для кеша такие пакеты не добавляются.");
+            return;
+        }
         if(choices.Count==1&&later.Remove(choices[0].Key))
         {
             SetWaiting(target,choices[0].Key,false);
@@ -37,6 +63,7 @@ internal sealed partial class ShellWindow
             foreach(var r in choices)if(later.Add(r.Key))SetWaiting(target,r.Key,true);
             Record(choices.Count==1?"В очереди · "+choices[0].Caption:$"В очереди · {later.Count} {Files(later.Count)}");
         }
+        downloads.RefreshMarked();
         strip.Waiting(later.Count);
         downloads.Touch();SetProfileAccess();SelectedCount();
     }
@@ -65,7 +92,7 @@ internal sealed partial class ShellWindow
         if(!closing)
         {
             Record($"Очередь остановлена · пропущено {n}","warn");
-            downloads.Touch();SelectedCount();SetProfileAccess();
+            downloads.RefreshMarked();downloads.Touch();SelectedCount();SetProfileAccess();
         }
     }
 }

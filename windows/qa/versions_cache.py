@@ -108,6 +108,78 @@ class Directory(unittest.TestCase):
             p.write_text(json.dumps(dict(contents,**{key:value})),'utf-8')
             self.assertEqual(len(self.hello()[A]),3)
 
+    def test_bad_cache_after_not_modified_retries_only_once_without_validators(self):
+        from carrier_cdn import discovery
+        from urllib.error import HTTPError
+        d=Discovery(self.meta)
+        state=dict(url=discovery.APPLE_DB_URL,etag='"abc"',last_modified='yesterday')
+        for raw in ('{bad', '[{}]', '[]'):
+            with self.subTest(raw=raw):
+                d.index_path.write_text(raw,'utf-8')
+                d.state_path.write_text(json.dumps(state),'utf-8')
+                calls=[]
+                def load(url,*,headers,**kwargs):
+                    calls.append(dict(headers))
+                    if headers:raise HTTPError(url,304,'Unchanged',{},None)
+                    return self.rows,{'ETag':'"new"'}
+                with patch.object(discovery,'request_json',side_effect=load):
+                    self.assertEqual(d.load(),self.rows)
+                self.assertEqual(len(calls),2)
+                self.assertEqual(calls[-1],{})
+                self.assertTrue(d.checked)
+                self.assertEqual(json.loads(d.state_path.read_text('utf-8'))['etag'],'"new"')
+                self.assertEqual(d.load(offline=True),self.rows)
+
+    def test_valid_cache_reuses_304_and_invalid_state_does_not_skip_refresh(self):
+        from carrier_cdn import discovery
+        from urllib.error import HTTPError
+        d=Discovery(self.meta)
+        with patch.object(discovery,'request_json',return_value=(self.rows,{"ETag":'"valid"'})):
+            self.assertEqual(d.load(),self.rows)
+        with patch.object(discovery,'request_json',side_effect=HTTPError('test',304,'same',{},None)) as fetch:
+            self.assertEqual(d.load(),self.rows)
+            self.assertTrue(d.checked)
+            self.assertEqual(fetch.call_count,1)
+        d.state_path.write_bytes(b' '*(1+(1<<20)))
+        with patch.object(discovery,'request_json',return_value=(self.rows,{})) as fetch:
+            self.assertEqual(d.load(),self.rows)
+            self.assertEqual(fetch.call_args.kwargs['headers'],{})
+
+    def test_release_date_and_archive_identity_must_agree(self):
+        genuine=build(A,'27.4 beta 1','24D5036h')
+        source=genuine['sources'][0]['links'][0]['url']
+        for variant in (dict(genuine,released='2026-02-29'),dict(genuine,released='2025-11-31'),
+                        dict(genuine,version='28.0 beta 1'),build(A,'27.4','24D5036h',url=source.replace(A,'wrong'+A)),
+                        build(A,'27.4','24D5036h',url=source.replace(A,A+'0'))):
+            with self.subTest(version=variant['version'],date=variant['released']):
+                self.assertEqual(Discovery.records([variant],A),[])
+        for date in ('2024-02-29','2026-01-31'):
+            self.assertEqual(len(Discovery.records([dict(genuine,released=date)],A)),1)
+
+    def test_recent_directory_reissue_outranks_offline_apple_copy(self):
+        old=build(A,'27.3','24C78')
+        new=dict(build(A,'27.3','24C90'),released='2021-08-08')
+        d=Discovery(self.meta)
+        with patch('carrier_cdn.discovery.request_json',return_value=([old,new],{})):
+            d.load()
+        with (patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=False)),
+              patch.object(apple_feed,'lookup',return_value=({A:official(A,'27.3','24C78')},None,'offline'))):
+            reply=self.ws.execute('news',dict(product=A,allModels=True,preview=False),req())
+        self.assertEqual(reply['archive'],'recent')
+        self.assertEqual(reply['latest']['build'],'24C90')
+        self.assertEqual(reply['versionLists'][A][0]['build'],'24C90')
+        self.assertFalse(reply['official'])
+
+    def test_stable_and_rc_cannot_move_backwards_to_an_earlier_channel(self):
+        beta=dict(version='27.4',build='24D5998a',channel='beta',released='2021-11-08')
+        rc=dict(version='27.4',build='24D99',channel='rc',released='2021-11-07')
+        final=dict(version='27.4',build='24D101',channel='stable',released='2021-11-06')
+        rows=[beta,rc,final]
+        for candidate,installed in ((beta,rc),(rc,final),(beta,final)):
+            self.assertFalse(nw._is_new(candidate,installed,rows))
+        self.assertTrue(nw._is_new(final,rc,rows))
+        self.assertTrue(nw._is_new(dict(beta,version='27.5',build='24E5000h'),final,rows))
+
     def test_one_online_update_supplies_all_models_without_a_package_download(self):
         self.write(self.rows)
         extra=build(B,'28.1 beta 2','25B191c')

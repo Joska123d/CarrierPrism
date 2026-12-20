@@ -11,10 +11,32 @@ namespace CarrierSelector;
 // validation and atomic writes, including unknown keys saved by earlier versions.
 internal static class Startup
 {
+    internal static bool LaunchOptions(string[] args,out bool filesOnly,out bool software)
+    {
+        filesOnly=args.Contains("--no-device-window");
+        software=args.Contains("--software");
+        return args.Length==(filesOnly?1:0)+(software?1:0);
+    }
+    internal static string StartupMessage(Exception error,bool software)
+    {
+        var reason=error.GetBaseException();
+        string hint=reason switch
+        {
+            UnauthorizedAccessException=>"Проверьте доступ на запись к папке приложения и временной папке Windows.",
+            PathTooLongException=>"Закройте приложение. Перенесите всю папку вместе с Data в каталог с коротким путём.",
+            FileNotFoundException or FileLoadException or BadImageFormatException or DllNotFoundException or InvalidDataException
+                =>"Распакуйте исходный ZIP в новую папку. Сохраните прежнюю папку Data.",
+            IOException=>"Проверьте свободное место и доступ к файлам. Закройте другие копии программы.",
+            _=>software?"Перезапустите Windows и проверьте, открывается ли свежая копия программы в новой папке.":
+                        "Для проверки запустите CarrierPrism.exe --software. Графическое ускорение отключится только для этого запуска."
+        };
+        // Reason.Message, paths, command line and stack traces can contain personal details.
+        return $"Не удалось открыть CarrierPrism {SupportReport.AppVersion}.\n\n{hint}\n\nКод для обращения в поддержку · 0x{reason.HResult:X8}";
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void ShowError(string reason)=>MessageBox.Show(
-        "Не удалось открыть CarrierPrism. Проверьте комплектность папки приложения. Код "+reason,
-        "CarrierPrism",MessageBoxButton.OK,MessageBoxImage.Error);
+    internal static void ShowError(Exception error,bool software)=>MessageBox.Show(
+        StartupMessage(error,software),"CarrierPrism",MessageBoxButton.OK,MessageBoxImage.Error);
     internal static Preferences InitialAppearance()
     {
         var p=new Preferences();
@@ -40,12 +62,12 @@ internal static class Startup
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) {}
         return p;
     }
-    internal static RenderMode DrawingMode(Preferences p)=>p.Conserve?RenderMode.SoftwareOnly:RenderMode.Default;
+    internal static RenderMode DrawingMode(Preferences p,bool software=false)=>software||p.Conserve?RenderMode.SoftwareOnly:RenderMode.Default;
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static int Open(bool filesOnly)
+    public static int Open(bool filesOnly,bool software=false)
     {
         var p=InitialAppearance();
-        RenderOptions.ProcessRenderMode=DrawingMode(p);
+        RenderOptions.ProcessRenderMode=DrawingMode(p,software);
         var adapter=new AdapterClient(filesOnly);
         try
         {
@@ -53,7 +75,7 @@ internal static class Startup
             // USB probing starts only once the window is open.
             var welcome=adapter.Call<Initialization>("hello",new{includeVersions=true});
             var app=Program.StartApp(p);
-            var main=new ShellWindow(adapter,filesOnly,welcome);
+            var main=new ShellWindow(adapter,filesOnly,welcome,software);
             app.DispatcherUnhandledException+=(_,e)=>{
                 e.Handled=true;
                 main.HandleFailure(e.Exception);

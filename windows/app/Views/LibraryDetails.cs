@@ -53,13 +53,13 @@ internal sealed partial class ShellWindow
             Btn("Закрыть",sheet.Dismiss,style:"Primary")],"book",665);
     }
     static int BookDifferences(GuideFile a,GuideFile b)
-        =>a.Values.Zip(b.Values).Count(pair=>pair.First!=pair.Second);
-    sealed record BookRevision(GuideFile File,BookSource? Source=null)
+        =>new ProfileComparison(a,b).Differences;
+    sealed record BookRevision(GuideFile File,BookSource? Source=null,PackageData? Local=null,string Detail="")
     {
         public string Title=>Source is null?File.Caption:Source.Set.Title.Split(" · ").Last()+" · профиль "+File.Version;
         public string Header=>Source is null?File.Caption:Source.Set.Title.Split(" · ").Last().Split(" (")[0];
         public string Origin=>Source?.Pane==null?"пример из гида":"открытый каталог";
-        public override string ToString()=>Source is null?File.LongTitle:Title;
+        public override string ToString()=>Detail.Length>0?File.Caption+" · "+Detail:Source is null?File.LongTitle:Title;
     }
 
     // Only the same product and board, with an exact package in each catalog.
@@ -100,88 +100,167 @@ internal sealed partial class ShellWindow
         ShowComparison(versions,pos,pos+1,true);
     }
 
-    void ShowComparison(BookRevision[] collection,int first,int second,bool history)
+    void ShowComparison(BookRevision[] collection,int first,int second,bool history,
+        string? origin=null,UIElement? intro=null,bool? tablet=null)
     {
         var body=Stack();
-        var headline=history?collection[0].File.Name+" · "+BookSet.Title.Split(" · ").First():bookActive.Label;
+        bool isPad=tablet??BookSet.Target.Tablet;
+        var headline=origin??(history?collection[0].File.Name+" · "+BookSet.Title.Split(" · ").First():bookActive.Label);
         body.Put(Body(headline,13.7,"Secondary").Pad(0,0,0,12));
-        var controls=body.Put(Cols(-1,12,-1));
+        if(intro!=null)body.Put(intro);
+        var controls=body.Put(Cols(-1,0,-1));
         var left=controls.Put(Picker(history?"Первый выпуск":"Первый профиль"));
         var right=controls.Put(Picker(history?"Второй выпуск":"Второй профиль"),2);
         left.IsSynchronizedWithCurrentItem=false;right.IsSynchronizedWithCurrentItem=false;
         left.ItemsSource=right.ItemsSource=collection;
         left.SelectedIndex=first;right.SelectedIndex=second;
-        if(history)
+        var swap=controls.Put(Icon("swap","Поменять местами"),1);
+        swap.VerticalAlignment=VerticalAlignment.Center;
+        bool swapping=false;
+        void Fit(double width)
         {
-            void Fit(double width)
-            {
-                bool stacked=width<662;
-                Grid.SetColumn(right,stacked?0:2);Grid.SetRow(right,stacked?1:0);
-                Grid.SetColumnSpan(left,stacked?3:1);Grid.SetColumnSpan(right,stacked?3:1);
-                right.Margin=new Thickness(0,stacked?9:0,0,0);
-            }
-            controls.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-            controls.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-            Fit(ActualWidth-80);controls.SizeChanged+=(_,e)=>Fit(e.NewSize.Width);
+            bool stacked=width<(history?662:555);
+            Grid.SetColumn(right,stacked?0:2);Grid.SetRow(right,stacked?1:0);
+            controls.ColumnDefinitions[2].Width=stacked?GridLength.Auto:new(1,GridUnitType.Star);
+            Grid.SetRowSpan(swap,stacked?2:1);
+            swap.Margin=new Thickness(7,0,stacked?0:7,0);
+            right.Margin=new Thickness(0,stacked?9:0,0,0);
         }
+        controls.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        controls.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        Fit(ActualWidth-90);controls.SizeChanged+=(_,e)=>Fit(e.NewSize.Width);
+        bool compact=ActualWidth-90<555;
         var context=body.Put(Body("",12.8,"Secondary").Pad(0,8,0,0));context.Show(history);
-        var options=body.Put(new WrapPanel().Pad(0,11,0,6));
+        var toolbar=body.Put(Cols(-1,0).Pad(0,10,0,6));
+        toolbar.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        toolbar.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        var options=toolbar.Put(new WrapPanel{VerticalAlignment=VerticalAlignment.Center});
         bool diff=true,describe=false;
-        var summary=body.Put(Text("",14,"AccentInk",true,true).Pad(0,4,0,5));
-        body.Put(Body("Различия в файлах не доказывают, что функция включится или пропадёт. Если значения нет, состояние услуги неизвестно.",12.9).Pad(0,0,0,10));
+        var summary=Text("",13.5,"AccentInk",true,true);
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(summary,System.Windows.Automation.AutomationLiveSetting.Polite);
+        string limit=isPad?"На iPad сравнивайте мобильный интернет, 5G и раздачу. Голосовые параметры в файле не означают, что iPad сможет звонить по SIM.":
+            "Показаны настройки файлов. Работа услуг зависит от сети и тарифа. «Нет данных» означает, что значение неизвестно.";
+        body.Put(Body(limit,12.9).Pad(0,0,0,10));
         var rows=body.Put(Stack());
-        var names=Handbook.Examples.Fields;
-        ActionButton? copy=null;
+        ProfileComparison? result=null;
+        ComparisonGroup[] visibleGroups=[];
+        CheckBox? onlyChanges=null;
+        ActionButton copy=Btn("Скопировать",icon:"copy").Hint("Скопировать видимые строки обычным текстом для сообщения.");
+        ActionButton table=Btn("В таблицу",icon:"table").Hint("Скопировать видимые строки по столбцам для вставки в таблицу.");
+        string countLabel="";
+        int attempts=0;
+        string searchText="";
+        var finder=toolbar.Put(Search("Поиск параметров",out var fieldSearch,s=>{searchText=s;Render();}),1);
+        fieldSearch.Hint("Ctrl + F · Например, VoWiFi, 5G, EVS или раздача. Можно ввести значение из таблицы.");
+        void FitSearch(double width)
+        {
+            bool narrow=width<574;
+            Grid.SetRow(finder,narrow?1:0);Grid.SetColumn(finder,narrow?0:1);
+            Grid.SetColumnSpan(finder,narrow?2:1);Grid.SetColumnSpan(options,narrow?2:1);
+            finder.Width=narrow?double.NaN:Math.Min(296,width*.42);
+            finder.Margin=new Thickness(0,narrow?5:0,0,0);
+        }
+        FitSearch(ActualWidth-80);toolbar.SizeChanged+=(_,e)=>FitSearch(e.NewSize.Width);
         void Render()
         {
-            if(left.SelectedItem is not BookRevision l||right.SelectedItem is not BookRevision r)return;
+            if(swapping||left.SelectedItem is not BookRevision l||right.SelectedItem is not BookRevision r)return;
+            swap.IsEnabled=l!=r;
             rows.Children.Clear();
-            var a=l.File;var b=r.File;
+            result=null;visibleGroups=[];attempts++;
+            copy.IsEnabled=table.IsEnabled=false;summary.Ink("AccentInk");
+            bool preview=l.Local?.PreviewFacts==true||r.Local?.PreviewFacts==true;
+            context.Show(history||preview);
+            if(!history&&preview)context.Text="«Из прошивки» — просмотр настроек без сохранения пакета. Для установки его нужно скачать.";
             if(history)context.Text=l.Origin!=r.Origin?$"Слева — {l.Origin}. Справа — {r.Origin}.":
                 l.Source!.Pane==null?"Оба выпуска из примеров в гиде.":"Оба выпуска из открытых каталогов.";
-            if(copy!=null)copy.IsEnabled=l!=r;
             bool sameHeader=l.Header==r.Header;
             if(l==r){summary.Text=history?"Выберите разные выпуски системы.":"Выберите разные профили.";return;}
-            int d=BookDifferences(a,b);
-            summary.Text=$"Различий   {d} из {names.Length}";
-            if(diff&&d==0){rows.Put(Body("Явные значения совпадают. Снимите отметку «Только отличия», чтобы посмотреть все строки."));return;}
-            foreach(var group in Handbook.Groups)
+            result=new(l.File,r.File,l.Local,r.Local);
+            summary.Text=$"Различий   {result.Differences} из {result.Total}";
+            var query=new ProfileSearch(searchText);
+            visibleGroups=result.Filter(diff,query);
+            if(query.Length>0)
             {
-                var idx=group.Index.Where(i=>!diff||a.Values[i]!=b.Values[i]).ToArray();
-                if(idx.Length==0)continue;
-                var top=rows.Put(Cols(-1.22,-1,-1).Pad(0,6,0,4));
-                top.Put(Text(group.Title,13.8,"AccentInk",true,true).Pad(7,3,7,3));
-                top.Put(Text(sameHeader?l.Title:l.Header,12.6,"Muted",true,true).Pad(7,3,7,3),1);
-                top.Put(Text(sameHeader?r.Title:r.Header,12.6,"Muted",true,true).Pad(7,3,7,3),2);
-                foreach(int i in idx)
+                var matches=(diff?result.Filter(false,query):visibleGroups).SelectMany(g=>g.Items).ToArray();
+                if(matches.Length>0)summary.Text+=$"   ·   По запросу   {matches.Count(x=>x.Changed)} из {matches.Length}";
+            }
+            countLabel=summary.Text;
+            copy.IsEnabled=table.IsEnabled=visibleGroups.Length>0;
+            if(visibleGroups.Length==0)
+            {
+                if(diff&&result.Filter(false,query).Length>0)
                 {
-                    bool changed=a.Values[i]!=b.Values[i];
-                    var line=Cols(-1.22,-1,-1);
-                    line.Put(Text(names[i],13.5,"Secondary",false,true).Pad(8,9,8,9));
-                    line.Put(Text(a.Values[i],13.5,BookRead(a.Values[i])?"Ink":"Muted",changed,true).Pad(7,9,7,9),1);
-                    line.Put(Text(b.Values[i],13.5,BookRead(b.Values[i])?(changed?"AccentInk":"Ink"):"Muted",changed,true).Pad(7,9,7,9),2);
+                    rows.Put(Body(query.Length>0?"В найденных строках нет видимых различий. Часть значений может быть неизвестна.":"В доступных данных различий нет."));
+                    rows.Put(Btn("Показать все значения",()=>{if(onlyChanges!=null)onlyChanges.IsChecked=false;},"compare","SecondaryButton").Pad(0,9));
+                }
+                else rows.Put(Body("Параметры не найдены. Проверьте запрос."));
+                return;
+            }
+            foreach(var group in visibleGroups)
+            {
+                var fields=group.Items;
+                Grid Values()
+                {
+                    if(!compact)return Cols(-1.22,-1,-1);
+                    var block=Cols(-1,-1);
+                    block.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+                    block.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+                    return block;
+                }
+                var top=rows.Put(Values().Pad(0,6,0,4));
+                var caption=top.Put(Text(group.Title,13.8,"AccentInk",true,true).Pad(7,3,7,3));
+                if(compact)Grid.SetColumnSpan(caption,2);
+                int y=compact?1:0;
+                top.Put(Text(sameHeader?l.Title:l.Header,12.6,"Muted",true,true).Pad(7,3,7,3),compact?0:1,y);
+                top.Put(Text(sameHeader?r.Title:r.Header,12.6,"Muted",true,true).Pad(7,3,7,3),compact?1:2,y);
+                foreach(var field in fields)
+                {
+                    bool changed=field.Changed;
+                    var line=Values();
+                    var key=line.Put(Text(field.Name,13.5,"Secondary",false,true).Pad(8,9,8,compact?2:9));
+                    if(compact)Grid.SetColumnSpan(key,2);
+                    line.Put(Text(field.Left,13.5,BookRead(field.Left)?"Ink":"Muted",changed,true).Pad(7,compact?2:9,7,9),compact?0:1,y);
+                    line.Put(Text(field.Right,13.5,BookRead(field.Right)?(changed?"AccentInk":"Ink"):"Muted",changed,true).Pad(7,compact?2:9,7,9),compact?1:2,y);
                     var box=rows.Put(Card(line,0,changed?"Hint":"Clear",8,null).Pad(0,0,0,2));
-                    box.Hint(Handbook.Tip(names[i]));
-                    if(describe)rows.Put(Body(Handbook.Tip(names[i]),12.9).Pad(7,2,7,11));
+                    box.Hint(Handbook.Tip(field.Name));
+                    if(describe)rows.Put(Body(Handbook.Tip(field.Name),12.9).Pad(7,2,7,11));
                 }
             }
         }
-        BookToggle(options,"Только отличия",diff,v=>{diff=v;Render();});
+        onlyChanges=BookToggle(options,"Только отличия",diff,v=>{diff=v;Render();});
         BookToggle(options,"Пояснения",describe,v=>{describe=v;Render();});
         left.SelectionChanged+=(_,_)=>Render();right.SelectionChanged+=(_,_)=>Render();
+        swap.Click+=(_,_)=>{
+            swapping=true;
+            try{(left.SelectedIndex,right.SelectedIndex)=(right.SelectedIndex,left.SelectedIndex);}
+            finally{swapping=false;}
+            Render();
+        };
+        async Task Share(bool asTable)
+        {
+            if(left.SelectedItem is not BookRevision l||right.SelectedItem is not BookRevision r||
+                l==r||result==null||visibleGroups.Length==0)return;
+            int request=++attempts;
+            var source=headline+(context.Visibility==Visibility.Visible?" · "+context.Text:"");
+            bool copied=TryCopy(ComparisonText.Format(source,l.Title,r.Title,countLabel,limit,visibleGroups,asTable));
+            summary.Text=copied?(asTable?"Скопировано по столбцам":"Скопировано для сообщения"):
+                "Буфер обмена занят. Повторите копирование.";
+            summary.Ink(copied?"Good":"Warning");
+            await Task.Delay(copied?2000:3600);
+            if(request!=attempts)return;
+            summary.Text=countLabel;
+            summary.Ink("AccentInk");
+        }
+        copy.Click+=async(_,_)=>await Share(false);
+        table.Click+=async(_,_)=>await Share(true);
+        rows.SizeChanged+=(_,e)=>
+        {
+            if(e.NewSize.Width<=0||!e.WidthChanged)return;
+            bool next=e.NewSize.Width<555;
+            if(compact==next)return;
+            compact=next;Render();
+        };
         Render();
-        copy=Btn("Скопировать",()=>{
-            if(left.SelectedItem is not BookRevision l||right.SelectedItem is not BookRevision r||l==r)return;
-            var a=l.File;var b=r.File;
-            var lines=new List<string>{headline};
-            if(history)lines.Add(context.Text);
-            lines.Add($"Различий   {BookDifferences(a,b)} из {names.Length}");
-            lines.Add("Параметр\t"+l.Title+"\t"+r.Title);
-            foreach(var group in Handbook.Groups)
-                foreach(int i in group.Index)
-                    if(!diff||a.Values[i]!=b.Values[i])lines.Add(names[i]+"\t"+a.Values[i]+"\t"+b.Values[i]);
-            lines.Add(Caveat);CopyText(string.Join(Environment.NewLine,lines));
-        },"copy");
-        sheet.ShowContent(history?"Профиль в разных выпусках":"Сравнение профилей",body,[copy,Btn("Закрыть",sheet.Dismiss,style:"Primary")],"compare",875);
+        sheet.ShowContent(history?"Профиль в разных выпусках":"Сравнение профилей",body,[copy,table,Btn("Закрыть",sheet.Dismiss,style:"Primary")],"compare",875,query:fieldSearch,note:summary);
     }
 }
