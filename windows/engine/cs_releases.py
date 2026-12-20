@@ -5,7 +5,7 @@ from pathlib import Path
 from datetime import datetime,timezone,timedelta
 from carrier_cdn import apple_feed, integration
 from carrier_cdn.os_labels import os_title, remember
-from carrier_cdn.discovery import Discovery, _version_tuple
+from carrier_cdn.discovery import Discovery, _version_tuple, supported_ota_release, valid_ota_url
 from carrier_cdn.download_retry import check_read, firmware_download, ReadStopped
 from carrier_cdn.errors import DynamicError
 from carrier_cdn.ipsw import observe_ranges
@@ -90,7 +90,12 @@ def _by_product(index,products):
         devices=set()
         def include(seq):
             if isinstance(seq,list):devices.update(m for m in seq if isinstance(m,str) and m in groups)
-        if _version_tuple(ver)[:2]==(18,7):include(row.get('deviceMap'))
+        hints=row.get('devices')
+        if isinstance(hints,dict) and supported_ota_release(ver,row.get('build')):
+            candidates=row.get('deviceMap')
+            if isinstance(candidates,list):
+                devices.update(k for k in candidates if isinstance(k,str) and k in groups
+                               and isinstance(hints.get(k),dict) and valid_ota_url(hints[k].get('ota')))
         for src in sources:
             if isinstance(src,dict) and src.get('type')=='ipsw':include(src.get('deviceMap'))
         for m in devices:groups[m].append(row)

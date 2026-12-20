@@ -10,8 +10,20 @@ import sys
 
 
 def redirected(path: Path) -> bool:
-    """Treat directory junctions like symlinks, including dangling links."""
-    return path.is_symlink() or (os.name == "nt" and path.is_junction())
+    """Reject links and directory junctions, including dangling links.
+
+    On Windows query the last component once without following it. Keep
+    checking each ancestor on each call. No path verdict survives a read.
+    """
+    if os.name!="nt":
+        return path.is_symlink()
+    try:
+        info=os.lstat(path)
+    except (FileNotFoundError,NotADirectoryError):
+        return False
+    # Name-surrogate reparse tags point to another path. A cloud file
+    # attribute without a name surrogate is not by itself a directory link.
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info,"st_reparse_tag",0) & 0x20000000)
 
 
 def local_tree(path: Path) -> bool:

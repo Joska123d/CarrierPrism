@@ -273,6 +273,6 @@ internal sealed partial class ShellWindow
         var entries=options.Select(r=>new BookRevision(GuideFile.From(r),Local:r.Data,
             Detail:r==active?Slot(slot):r.Bundled?"В комплекте":r.Preview?"Из прошивки":"")).ToArray();
         ShowComparison(entries,right==0?1:0,right,false,
-            (pane==profiles?"Профили SIM · ":"Загрузки · ")+TargetName(target,models),context,target.Tablet);
+            (pane==profiles?"Профили SIM · ":"Загрузки · ")+TargetName(target,models),context,target.Product);
     }
 }

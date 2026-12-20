@@ -97,7 +97,7 @@ def _cdn_integration():
 
 PROFILE_PAGE = 15
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.8.0"
+APP_VERSION = "8.9.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -506,11 +506,11 @@ def explain_error(exc: BaseException) -> str:
         return ("на экране устройства появился запрос «Доверять этому компьютеру?». "
                 "Нажмите «Доверять», введите код-пароль и повторите.")
     if _exception_is(exc, "UserDeniedPairingError"):
-        return ("на устройстве выбрано «Не доверять». Отключите и снова подключите кабель, "
-                "затем нажмите «Доверять».")
-    if _exception_is(exc, "NotPairedError", "InvalidHostIDError", "FatalPairingError", "PairingError"):
-        return ("компьютер не сопряжён с устройством. Переподключите кабель, разблокируйте устройство "
-                "и подтвердите «Доверять этому компьютеру».")
+        return ("На устройстве выбрано «Не доверять». Автоматическое чтение остановлено. "
+                "Можно продолжить без USB. Для новой попытки подключите устройство заново.")
+    if _exception_is(exc, "NotPairedError", "NotTrustedError", "InvalidHostIDError", "FatalPairingError", "PairingError"):
+        return ("Не удалось подтвердить доверие к компьютеру. Для повторной попытки переподключите кабель "
+                "и проверьте запрос на разблокированном устройстве.")
     if _exception_is(exc, "ConnectionFailedToUsbmuxdError"):
         if os.name == "nt":
             return ("не запущена служба Apple Mobile Device Service. Установите приложение "
@@ -2965,6 +2965,8 @@ async def _read_states_waiting(timeout: float = 25) -> dict[str, object]:
         try:
             return await _read_states_once(timeout)
         except (LostStateReading, OSError, asyncio.TimeoutError, PyMobileDevice3Exception) as exc:
+            if reconnect.trust_declined(exc):
+                raise BuildError(explain_error(exc)) from exc
             last_error = exc
         except RuntimeError as exc:
             if "не найден по USB" not in str(exc):
@@ -3069,7 +3071,7 @@ async def wait_for_plan(
         try:
             overview = await _read_states_once(min(25, remaining))
         except POLL_ERRORS as exc:
-            reconnect.progress(reconnect.error_state(exc))
+            reconnect.poll_error(exc)
             continue
         if loop.time() > deadline:
             break
@@ -3133,7 +3135,9 @@ async def wait_for_selected_lines(items: list[dict[str, object]], timeout: float
         await asyncio.sleep(POLL_INTERVAL)
         try:
             overview = await _read_states_once(25)
-        except POLL_ERRORS:
+        except POLL_ERRORS as exc:
+            if reconnect.trust_declined(exc):
+                return False
             continue
         if serials and str(overview.get("udid", "")) not in serials:
             continue
@@ -3480,6 +3484,8 @@ async def execute_plan(
                 except RecheckUnavailable:
                     raise
                 except POLL_ERRORS as exc:
+                    if reconnect.trust_declined(exc):
+                        raise BuildError(explain_error(exc)) from exc
                     # A phone that cannot be read is "unknown", not "changed":
                     # the unlock wait keeps its full 180-second budget, while
                     # the pre-send check treats it as not sent (fail closed).
@@ -4563,7 +4569,7 @@ async def wait_for_reset(items: list[dict[str, object]], timeout: float | None =
         try:
             overview = await _read_states_once(min(25, remaining))
         except POLL_ERRORS as exc:
-            reconnect.progress(reconnect.error_state(exc))
+            reconnect.poll_error(exc)
             continue
         if loop.time() > deadline:
             break
@@ -4815,7 +4821,9 @@ async def wait_for_selected_lines_by_digest(items: list[dict[str, object]],
         await asyncio.sleep(POLL_INTERVAL)
         try:
             overview = await _read_states_once(25)
-        except POLL_ERRORS:
+        except POLL_ERRORS as exc:
+            if reconnect.trust_declined(exc):
+                return False
             continue
         if serials and str(overview.get("udid", "")) not in serials:
             continue

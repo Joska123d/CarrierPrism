@@ -1,0 +1,82 @@
+namespace CarrierSelector;
+
+// Device radios, profile settings and service availability are three
+// different questions. Never infer NR bands from an operator bundle or
+// assume a ProductType identifies an A-number/market unambiguously.
+internal enum RadioClass { Unlisted, LteOnly, FiveG }
+internal sealed record NetworkGuide(RadioClass Radio,string Equipment,string Menu,
+    string Operator,string Action,string[] Sources)
+{
+    internal static RadioClass For(string product)=>product switch
+    {
+        "iPad7,12" or "iPad8,3" or "iPad8,4" or "iPad8,7" or "iPad8,8" or "iPad8,10" or "iPad8,12" or
+        "iPad11,2" or "iPad11,4" or "iPad11,7" or "iPad12,2" or "iPad13,2"=>RadioClass.LteOnly,
+        "iPad13,6" or "iPad13,7" or "iPad13,10" or "iPad13,11" or "iPad13,17" or "iPad13,19" or
+        "iPad14,2" or "iPad14,4" or "iPad14,6" or "iPad14,9" or "iPad14,11" or "iPad15,4" or "iPad15,6" or
+        "iPad15,8" or "iPad16,2" or "iPad16,4" or "iPad16,6" or "iPad16,9" or "iPad16,11" or
+        "iPad17,2" or "iPad17,4" or "iPad19,2"=>RadioClass.FiveG,
+        "iPhone13,1" or "iPhone13,2" or "iPhone13,3" or "iPhone13,4" or "iPhone14,2" or "iPhone14,3" or
+        "iPhone14,4" or "iPhone14,5" or "iPhone14,6" or "iPhone14,7" or "iPhone14,8" or
+        "iPhone15,2" or "iPhone15,3" or "iPhone15,4" or "iPhone15,5" or "iPhone16,1" or "iPhone16,2" or
+        "iPhone17,1" or "iPhone17,2" or "iPhone17,3" or "iPhone17,4" or "iPhone17,5" or
+        "iPhone18,1" or "iPhone18,2" or "iPhone18,3" or "iPhone18,4" or "iPhone18,5" or
+        "iPhone19,2" or "iPhone19,3" or "iPhone19,4" or "iPhone19,7"=>RadioClass.FiveG,
+        _=>RadioClass.Unlisted
+    };
+
+    internal static NetworkGuide Read(Firmware t,GuideFile? file,string operatorId)
+    {
+        var radio=For(t.Product);
+        List<string> refs=[t.Tablet?"applePad5g":"applePhone5g"];
+        const string variations="Сверьте номер модели Axxxx и нужную частоту со спецификацией Apple.";
+        var hardware=radio switch
+        {
+            RadioClass.LteOnly=>"Эта модель iPad Wi-Fi + Cellular поддерживает LTE, но у неё нет модема 5G. Заменой профиля добавить его невозможно.",
+            RadioClass.Unlisted=>"Для этой модели у нас пока нет подтверждённых сведений о модеме. "+variations,
+            _=>"Модель поддерживает 5G. "+variations
+        };
+        switch(t.Product)
+        {
+            case "iPhone13,2":
+                refs.Add("spec12");
+                hardware="Уже у iPhone 12 есть модем 5G. Для A2403 Apple указывает n1, n78 и n79. Проверьте номер своей модели.";
+                break;
+            case "iPhone14,5":
+                refs.Add("spec13");
+                hardware="У iPhone 13 есть модем 5G. Для A2635 Apple указывает n1, n78 и n79. Проверьте номер своей модели.";
+                break;
+            case "iPhone14,6":
+                refs.Add("specse3");
+                hardware="iPhone SE третьего поколения поддерживает 5G. "+variations;
+                break;
+        }
+        var menu=file?.Values.Length>0?file.Field("Выбор 5G в меню") switch
+        {
+            "Включено"=>"В файле явно включён показ выбора 5G. Появление пункта на устройстве зависит и от системы.",
+            "Выключено"=>"В файле явно отключён показ выбора 5G. Это настройка меню.",
+            _=>"В файле не найдено явного флага показа 5G. По этому полю нельзя определить, появится ли пункт в меню."
+        }:"Параметры пакета для этой модели и сборки не прочитаны. Выберите профиль с доступными данными.";
+        if(file?.Field("5G Авто по умолчанию")=="Включено")
+            menu+=" Включён режим «5G Авто» по умолчанию.";
+        bool mts=operatorId=="mts";
+        string service;
+        if(mts)
+        {
+            refs.AddRange(["mtsNr","mts5g"]);
+            service="В России МТС сообщает о n1 (2100 МГц) и n79 (4900 МГц). n78 (около 3500 МГц) — другой диапазон. Уточните покрытие, поддержку вашей модели и доступ для SIM.";
+        }
+        else
+            service="Узнайте у своего оператора, какие частоты доступны по адресу и поддерживаются ли модель и тариф. n78 и n79 — разные диапазоны.";
+        string action;
+        if(radio==RadioClass.LteOnly)
+            action="Проверьте мобильный интернет, APN и раздачу по LTE. Искать профиль ради 5G на этом iPad не нужно.";
+        else if(t.Tablet)
+            action="Проверьте в «Сотовых данных» активный тариф и параметры передачи данных. Программа не измеряет сигнал и не видит частоту базовой станции.";
+        else
+        {
+            refs.Add("wireless");
+            action="Выберите линию в «Сотовой связи» и проверьте «Голос и данные». Если звонки по Wi-Fi уже работают, сравните роуминг, приоритет связи и APN. Сменить только флаг 5G в подписанном пакете нельзя.";
+        }
+        return new(radio,hardware,menu,service,action,refs.ToArray());
+    }
+}

@@ -10,6 +10,15 @@ namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
     Firmware? originalsOnly;
+    bool referenceHint;
+    string excludedCaption="",excludedNames="";
+    void ReferenceNotice(bool show)
+    {
+        referenceHint=show;
+        unsupported.Text=show?"Для проверки части файлов нужен интернет. Нажмите «Открыть каталог», чтобы сверить их с Apple.":excludedCaption;
+        unsupported.Hint(excludedNames);
+        unsupported.Show(show||excludedCaption.Length!=0);
+    }
     HashSet<string> unverifiable=new(StringComparer.Ordinal);
     bool NeedsZip(ProfileRow row)=>ArchiveOnly||HasIndex&&unverifiable.Contains(row.Name);
     bool RequiresArchive(CatalogPane pane,ProfileRow row)
@@ -290,7 +299,7 @@ internal sealed partial class ShellWindow
         if(!HasIndex)
         {
             remainingSelection.Clear();previousList=null;
-            unsupported.Show(false);
+            referenceHint=false;unsupported.Show(false);
             issues.Clear();
             if(downloads.Model.Total>0)downloads.Sync(downloads.Model.Clear,true);
             if(model==null)downloads.Empty("Выберите iPhone или iPad","В списке есть только iPad с сотовым модулем. Выберите модель и нужную сборку.","Выбрать модель");
@@ -354,7 +363,7 @@ internal sealed partial class ShellWindow
         if(closing||data==null||!target.Same(SelectedTarget))return;
         if(!data.Ready||data.Summary==null)
         {
-            unsupported.Show(false);
+            referenceHint=false;unsupported.Show(false);
             if(HasIndex)downloads.Sync(downloads.Model.Clear,true);
             downloads.Empty("Нет локального каталога","Получите перечень пакетов для этой сборки. Полная прошивка не скачивается.","Открыть каталог");
             RememberProblem(SupportReport.Issue(local?"disk":"catalog",target,"catalog"),silent);
@@ -398,24 +407,23 @@ internal sealed partial class ShellWindow
         originalsOnly=check?.State is "format" or "unconfirmed" or "invalid"?data.Target:null;
         unverifiable=new(check?.Unverified??[],StringComparer.Ordinal);
         downloads.Accept(data);
+        excludedCaption=data.Excluded.Length==0?"":$"Пропущено пакетов с неподдерживаемыми файлами — {data.Excluded.Length}. Список в журнале.";
+        excludedNames=string.Join(", ",data.Excluded);
+        ReportExceptions(data);
+        referenceHint=false;
         if(originalsOnly!=null)
         {
             unsupported.Text="Подпись пока не подтверждена. Можно сохранить оригинал Apple в ZIP без установки.";
-            unsupported.Hint(check?.Summary??"");
+            unsupported.Hint(check?.Summary??"");unsupported.Show(true);
         }
         else if(unverifiable.Count>0)
         {
             unsupported.Text=unverifiable.Count==1
                 ?$"Профиль {unverifiable.First()} не прошёл проверку подписи. Его можно сохранить отдельно в ZIP."
                 :$"Профилей без подтверждённой подписи — {unverifiable.Count}. Их можно сверить и сохранить отдельно в ZIP.";
-            unsupported.Hint(string.Join(", ",unverifiable.Take(20)));
+            unsupported.Hint(string.Join(", ",unverifiable.Take(20)));unsupported.Show(true);
         }
-        else if(data.Excluded.Length>0)
-        {
-            unsupported.Text=$"Пропущено пакетов с неподдерживаемыми файлами — {data.Excluded.Length}. Список в журнале.";
-            unsupported.Hint(string.Join(", ",data.Excluded));ReportExceptions(data);
-        }
-        unsupported.Show(originalsOnly!=null||unverifiable.Count>0||data.Excluded.Length>0);
+        else ReferenceNotice(data.NeedsReference&&data.Summary.Errors>0);
         issues.Clear();
         downloads.Sync(()=>downloads.Model.SetLine(slot,ActiveSim(downloads),connected?.Target?.Same(data.Target)==true?plan.GetValueOrDefault(slot):null));
         SetDownloadAccess();

@@ -1,0 +1,488 @@
+{
+  "program": "CarrierPrism 8.9.0",
+  "date": "2026-12-20",
+  "executableSha256": "1649dd7730cd5a3acdac853bdbae82838c3e5751fe4ab9dac73a8fef1cd87bb4",
+  "scope": "Получение каталога, сравнение 31 поля с предварительными данными и проверка указанных пакетов при повторном открытии без сети. С прошивкой дополнительно сопоставлен первый пакет каждого прогона. Устройства не подключались. Последняя строка повторяет пример с коротким путём.",
+  "tests": [
+    {
+      "model": "iPad 8",
+      "product": "iPad11,7",
+      "hardware": "J172aAP",
+      "version": "iPadOS 18.0 beta 3 (22A5307f)",
+      "rows": 303,
+      "source": "OTA",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MegaFon_ru",
+          "version": "58.5.3"
+        },
+        {
+          "name": "MTS_ru",
+          "version": "58.5.3"
+        }
+      ],
+      "offline": 2,
+      "comparison": {
+        "package": {
+          "name": "MegaFon_ru",
+          "version": "58.5.3"
+        },
+        "files": 4,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "c84faad7b385e9bf846638522fd38f79f64bed2e3dec647562b0d1c70231b564"
+    },
+    {
+      "model": "iPhone 12",
+      "product": "iPhone13,2",
+      "hardware": "D53gAP",
+      "version": "iOS 26.0 beta 6 (23A5318f)",
+      "rows": 679,
+      "source": "OTA",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "Tele2_ru",
+          "version": "65.0"
+        },
+        {
+          "name": "MobiCom_mn",
+          "version": "65.0"
+        },
+        {
+          "name": "MTN_cy",
+          "version": "65.0"
+        },
+        {
+          "name": "MTS_ru",
+          "version": "65.0"
+        }
+      ],
+      "offline": 4,
+      "comparison": {
+        "package": {
+          "name": "Tele2_ru",
+          "version": "65.0"
+        },
+        "files": 6,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "4953e1397e7d9a21b729d0072e2214297f9caa44a58920b27cfcbe993dc8ddba"
+    },
+    {
+      "model": "iPhone 13 Pro",
+      "product": "iPhone14,2",
+      "hardware": "D63AP",
+      "version": "iOS 18.7.2 (22H124)",
+      "rows": 683,
+      "source": "OTA",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "eSIMGO",
+          "version": "64.0"
+        },
+        {
+          "name": "Cellcom_Golan_il",
+          "version": "64.0"
+        },
+        {
+          "name": "Claro_br",
+          "version": "64.0.1"
+        }
+      ],
+      "offline": 3,
+      "comparison": {
+        "package": {
+          "name": "eSIMGO",
+          "version": "64.0"
+        },
+        "files": 7,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "5363af043e8bc09497a483419613626e081165b833ed9fecdd15f0e41d38076f"
+    },
+    {
+      "model": "iPhone 17 Pro",
+      "product": "iPhone18,1",
+      "hardware": "V53AP",
+      "version": "iOS 27.2.1 (24B156)",
+      "rows": 679,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MTN_cy",
+          "version": "73.0"
+        },
+        {
+          "name": "MobiCom_mn",
+          "version": "73.0"
+        },
+        {
+          "name": "Tele2_ru",
+          "version": "73.0"
+        },
+        {
+          "name": "MegaFon_ru",
+          "version": "73.0"
+        },
+        {
+          "name": "Vodafone_tr",
+          "version": "73.0"
+        }
+      ],
+      "offline": 5,
+      "comparison": {
+        "package": {
+          "name": "MTN_cy",
+          "version": "73.0"
+        },
+        "files": 6,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "bea27163742aca1c2d53f776d9204c0240f70579d5f5f6a7ff61dec1771b5e50"
+    },
+    {
+      "model": "iPhone 13",
+      "product": "iPhone14,5",
+      "hardware": "D17AP",
+      "version": "iOS 27.3 beta 1 (24C5037i)",
+      "rows": 672,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "Tele2_Sberbank_ru",
+          "version": "73.7"
+        },
+        {
+          "name": "Tele2_ru",
+          "version": "73.7"
+        },
+        {
+          "name": "MegaFon_ru",
+          "version": "73.7"
+        },
+        {
+          "name": "MobiCom_mn",
+          "version": "73.7.1"
+        },
+        {
+          "name": "MTN_cy",
+          "version": "73.7.2"
+        },
+        {
+          "name": "Vodafone_ro",
+          "version": "73.7.1"
+        },
+        {
+          "name": "Vodafone_tr",
+          "version": "73.7.2"
+        },
+        {
+          "name": "MTS_ru",
+          "version": "73.7"
+        }
+      ],
+      "offline": 8,
+      "comparison": {
+        "package": {
+          "name": "Tele2_Sberbank_ru",
+          "version": "73.7"
+        },
+        "files": 4,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "3042e533f2008851cf45529aa811ec292df01c377d52223b52600d2a11785fdb"
+    },
+    {
+      "model": "iPhone 13",
+      "product": "iPhone14,5",
+      "hardware": "D17AP",
+      "version": "iOS 27.3 beta 2 (24C5049f)",
+      "rows": 674,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MTS_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "Vodafone_ro",
+          "version": "74.0"
+        },
+        {
+          "name": "Vodafone_tr",
+          "version": "74.0"
+        }
+      ],
+      "offline": 3,
+      "comparison": {
+        "package": {
+          "name": "MTS_ru",
+          "version": "74.0"
+        },
+        "files": 7,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "696d609e9b5feb66de51a28d07a3ecaaff881578f6125673738af5f77ee1aac8"
+    },
+    {
+      "model": "iPhone 17 Pro",
+      "product": "iPhone18,1",
+      "hardware": "V53AP",
+      "version": "iOS 27.3 (24C69)",
+      "rows": 681,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MTN_cy",
+          "version": "74.0"
+        },
+        {
+          "name": "MobiCom_mn",
+          "version": "74.0"
+        },
+        {
+          "name": "Tele2_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "MegaFon_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "Vodafone_tr",
+          "version": "74.0"
+        },
+        {
+          "name": "Vodafone_ro",
+          "version": "74.0"
+        },
+        {
+          "name": "Tele2_Sberbank_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "MTS_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "MegaFon_Yota_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "VimpelCom_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "MTS_by",
+          "version": "74.0"
+        },
+        {
+          "name": "Telia_dk",
+          "version": "74.0"
+        }
+      ],
+      "offline": 12,
+      "comparison": {
+        "package": {
+          "name": "MTN_cy",
+          "version": "74.0"
+        },
+        "files": 6,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "ab51ef9b5555cc50b2c3aaffdff635e195a31389284eff40cb069cd07933622e"
+    },
+    {
+      "model": "iPhone 18 Pro Max · США",
+      "product": "iPhone19,3",
+      "hardware": "V64AP",
+      "version": "iOS 27.3 (24C69)",
+      "rows": 687,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MTS_ru",
+          "version": "74.0"
+        },
+        {
+          "name": "Vodafone_tr",
+          "version": "74.0"
+        },
+        {
+          "name": "Vodafone_ro",
+          "version": "74.0"
+        },
+        {
+          "name": "MTN_cy",
+          "version": "74.0"
+        }
+      ],
+      "offline": 4,
+      "comparison": {
+        "package": {
+          "name": "MTS_ru",
+          "version": "74.0"
+        },
+        "files": 4,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "20fbbf853bccad3815395a85cec52fc4274c40abba19d2bb74684de221191347"
+    },
+    {
+      "model": "iPad Pro 11″ (M5)",
+      "product": "iPad17,2",
+      "hardware": "J818AP",
+      "version": "iPadOS 27.3 (24C69)",
+      "rows": 315,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MobiCom_mn",
+          "version": "74.0"
+        },
+        {
+          "name": "MTS_ru",
+          "version": "74.0"
+        }
+      ],
+      "offline": 2,
+      "comparison": {
+        "package": {
+          "name": "MobiCom_mn",
+          "version": "74.0"
+        },
+        "files": 6,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "18cca057658c78f7407f989c889be58bb33da63fa2dd659b3fbc8541882ec333"
+    },
+    {
+      "model": "iPad Air 4",
+      "product": "iPad13,2",
+      "hardware": "J308AP",
+      "version": "iPadOS 27.4 beta 1 (24D5036h)",
+      "rows": 308,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MobiCom_mn",
+          "version": "74.5"
+        },
+        {
+          "name": "MegaFon_ru",
+          "version": "74.5"
+        },
+        {
+          "name": "MTS_ru",
+          "version": "74.5"
+        },
+        {
+          "name": "Vodafone_tr",
+          "version": "74.5"
+        }
+      ],
+      "offline": 4,
+      "comparison": {
+        "package": {
+          "name": "MobiCom_mn",
+          "version": "74.5"
+        },
+        "files": 4,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "08847bb8ca66c7599cfecb2b634a861f526ea97c223e69bb25429d243af1ad5a"
+    },
+    {
+      "model": "iPhone 16 Pro Max",
+      "product": "iPhone17,2",
+      "hardware": "D94AP",
+      "version": "iOS 27.4 beta 1 (24D5036h)",
+      "rows": 680,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MTN_cy",
+          "version": "74.5.1"
+        },
+        {
+          "name": "MobiCom_mn",
+          "version": "74.5.1"
+        },
+        {
+          "name": "Tele2_ru",
+          "version": "74.5"
+        },
+        {
+          "name": "MegaFon_ru",
+          "version": "74.5"
+        },
+        {
+          "name": "MTS_ru",
+          "version": "74.5"
+        }
+      ],
+      "offline": 5,
+      "comparison": {
+        "package": {
+          "name": "MTN_cy",
+          "version": "74.5.1"
+        },
+        "files": 6,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "a9748a3e6c996f3860fed8d1469247f59aba4ae189293d83f57e363804df5299"
+    },
+    {
+      "model": "iPhone 16 Pro Max · короткий путь",
+      "product": "iPhone17,2",
+      "hardware": "D94AP",
+      "version": "iOS 27.4 beta 1 (24D5036h)",
+      "rows": 680,
+      "source": "IPSW",
+      "filePreviewMatched": true,
+      "packages": [
+        {
+          "name": "MTN_cy",
+          "version": "74.5.1"
+        },
+        {
+          "name": "MegaFon_ru",
+          "version": "74.5"
+        }
+      ],
+      "offline": 2,
+      "comparison": {
+        "package": {
+          "name": "MTN_cy",
+          "version": "74.5.1"
+        },
+        "files": 6,
+        "identical": true,
+        "signed": true
+      },
+      "catalogFingerprint": "a9748a3e6c996f3860fed8d1469247f59aba4ae189293d83f57e363804df5299"
+    }
+  ]
+}

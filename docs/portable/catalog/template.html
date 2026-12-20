@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@CSPJS@'; style-src 'sha256-@CSPCSS@'; img-src data:; form-action 'none'; base-uri 'none'; connect-src 'none'">
+<title>Совместимость · CarrierPrism @VERSION@</title>
+<style>@CSS@</style>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand"><img width="34" height="34" alt="" src="data:image/png;base64,@ICON@">CarrierPrism <span>@VERSION@</span></div>
+  <span>Каталог от 20 декабря 2026 г.</span>
+</header>
+<h1>Подойдёт ли моё устройство?</h1>
+<p class="intro">Выберите модель и версию системы. Справка работает без интернета и не считывает данные с устройства.</p>
+<noscript>Для выбора модели откройте файл в браузере с поддержкой JavaScript. Программа рассчитана на iPhone с серии 12 и SE 3, а также на подходящие модели iPad Wi-Fi + Cellular с версией ОС 18.0 и новее.</noscript>
+<section class="panes">
+<article>
+  <div class="tabs" role="group" aria-label="Тип устройства">
+    <button id="phone" type="button" aria-pressed="true">iPhone</button>
+    <button id="pad" type="button" aria-pressed="false">iPad Cellular</button>
+  </div>
+  <label for="model" id="modelLabel">Модель iPhone</label>
+  <select id="model"></select>
+  <div class="tags"><span id="tag"></span><span id="models"></span></div>
+  <label for="find">Найти версию или сборку</label>
+  <input id="find" type="search" placeholder="Например, 27.3 или 24C69" maxlength="64" autocomplete="off" spellcheck="false">
+  <label for="version" class="row"><span id="os">Версия iOS</span><span id="found" aria-live="polite"></span></label>
+  <select id="version"></select>
+  <p id="copies" hidden></p>
+  <button type="button" id="reset" hidden>Сбросить поиск</button>
+  <details>
+    <summary>Где посмотреть модель и версию?</summary>
+    <p>Откройте «Настройки → Основные → Об этом устройстве». Нажмите на версию ОС, чтобы увидеть код сборки. Нажмите на номер модели, чтобы увидеть обозначение с буквой A.</p>
+    <p id="product"></p>
+  </details>
+</article>
+<article class="result" aria-live="polite" aria-atomic="true">
+  <div class="flag" id="state"></div>
+  <h2 id="choice"></h2>
+  <p id="date"></p>
+  <p id="coverage"></p>
+  <div class="duo">
+    <div><small>Первая стабильная</small><span id="first"></span><small id="firstId"></small></div>
+    <div><small>Последняя стабильная</small><span id="latest"></span><small id="lastId"></small></div>
+  </div>
+  <p id="radio"></p>
+  <details>
+    <summary>Что означает проверка каталога?</summary>
+    <p>Число контрольных записей относится к каталогу Apple. Сами профили скачиваются отдельно. Перед использованием программа проверяет содержимое пакета и подпись. Без подтверждения установка недоступна.</p>
+    <p>Если нужного выпуска здесь ещё нет, в приложении откройте «Выпуски ОС» и обновите список. Новая версия системы может потребовать поддержки другого формата.</p>
+  </details>
+</article>
+</section>
+<section class="bottom">
+<article>
+  <h2>Компьютер с Windows</h2>
+  <p>Нужна система x64. Нажмите <kbd>Win</kbd> + <kbd>R</kbd>, введите <kbd>winver</kbd> и нажмите Enter. Тип системы можно узнать в «Параметры → Система → О системе».</p>
+  <label for="wbuild">Номер сборки Windows</label>
+  <input type="text" inputmode="decimal" id="wbuild" placeholder="19045 или 26200.1234" maxlength="24" autocomplete="off" spellcheck="false">
+  <p id="winInfo" aria-live="polite"></p>
+  <small>Режимы Windows 10 проверены на Windows 11. Отдельной проверки с драйверами на Windows 10 не было.</small>
+</article>
+<article>
+  <h2>Когда пригодится программа</h2>
+  <p id="summary"></p>
+  <p>Без подключения по USB можно открыть гид, сравнить параметры и скачать пакеты. Для работы по кабелю потребуются драйверы Apple и доверие к компьютеру.</p>
+  <p>Если нужные услуги уже работают, менять профиль необязательно.</p>
+  <div class="links"><a id="apple" href="https://support.apple.com/ru-ru/108383" target="_blank" rel="noopener noreferrer">5G у Apple ↗</a><a href="https://media.mts.ru/gadgets/213461-luchshie-smartfony-s-5g" target="_blank" rel="noopener noreferrer">Частоты МТС ↗</a></div>
+</article>
+</section>
+<footer>
+  <span>31 вариант iPhone · 34 варианта iPad</span>
+  <div class="links">
+    <a href="https://github.com/Joska123d/CarrierPrism/blob/main/docs/portable/Compatibility.md" target="_blank" rel="noopener noreferrer">Требования ↗</a>
+    <a href="https://github.com/Joska123d/CarrierPrism/releases" target="_blank" rel="noopener noreferrer">Все версии ↗</a>
+    <a href="https://4pda.to/forum/index.php?showtopic=1131653" target="_blank" rel="noopener noreferrer">4PDA ↗</a>
+  </div>
+</footer>
+</main>
+<script>@JS@</script>
+</body></html>

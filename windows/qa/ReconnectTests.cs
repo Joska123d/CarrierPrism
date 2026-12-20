@@ -29,10 +29,17 @@ internal sealed partial class Demo
         }
         await Task.Delay(55);
         Emit("end","");
+        if(reconnectResult=="denied")
+            return new("unconfirmed","На устройстве выбрано «Не доверять». Автоматическое чтение остановлено.",TrustDenied:true);
         if(reconnectResult=="stop"||reconnectResult=="timeout")
             return new("unconfirmed",(reconnectResult=="stop"?"Вы остановили ожидание.":"Устройство не ответило вовремя.")+
                 " Команда уже отправлена. Изменения могли вступить в силу. Разблокируйте устройство кодом и при необходимости подтвердите доверие. Нажмите «Прочитать по USB». До сверки не отправляйте пакет повторно.");
-        followUp=new(reconnectResult=="wrong"?"invalid-token":usbToken,true,"SIM 1 · MTN_cy 73.0");
+        followUp=reconnectResult switch {
+            "changed"=>new(usbToken,false,"SIM 1  ·  MobiCom_mn 73.0\nSIM 2  ·  вне плана  ·  изменился профиль · MegaFon_ru 73.0 → MegaFon_ru 73.1","companion-changed"),
+            "unknown"=>new(usbToken,false,"SIM 1  ·  MobiCom_mn 73.0\nSIM 2  ·  вне плана  ·  недостаточно данных для сверки","companion-unknown"),
+            "contradiction"=>new(usbToken,true,"Нужна сверка","identity"),
+            _=>new(reconnectResult=="wrong"?"invalid-token":usbToken,true,"SIM 1 · MTN_cy 73.0")
+        };
         return new("reported","Сверяем профили по USB.",usbToken);
     }
     internal CatalogData FollowUpRead()
@@ -108,7 +115,9 @@ internal sealed partial class ShellWindow
         sheet.ChooseForLab();
         await Until(()=>!busy&&demo.reads>previous,"read-only recovery completed");
         Lab.Require(CanChange&&!sheet.Active&&demo.bindCount==1&&plan.Count==0,"one read, no second send");
-        foreach(var result in new[]{"timeout","wrong","matched"})
+        string copied="";
+        publishToClipboard=text=>copied=text;
+        foreach(var result in new[]{"timeout","wrong","changed","unknown","contradiction","matched"})
         {
             demo.reconnectResult=result;
             await ExecuteDevice("bind","Тестовая операция",new{});
@@ -116,6 +125,15 @@ internal sealed partial class ShellWindow
             bool ok=result=="matched";
             Lab.Require(sheet.Active&&sheet.Title==(ok?"Профили сверены по USB":"Проверка пока не завершена")&&
                         adapterUncertain!=ok,"fresh USB result controls success for "+result);
+            if(result is "changed" or "unknown")
+            {
+                Lab.Require(!CanChange&&plan.Count==0&&lastProblem==deviceProblem,"no repeat on "+result);
+                var copy=RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle);
+                click(copy);
+                Lab.Require(copied.Contains(result=="changed"?"Изменился профиль SIM вне плана":"Недостаточно данных о профиле SIM вне плана")
+                    &&!copied.Contains("MegaFon")&&!copied.Contains("MobiCom"),"public report omits private profile names after "+result);
+                await shot("companion-"+result,1);
+            }
             sheet.Dismiss();
             if(!ok)
             {
@@ -124,7 +142,19 @@ internal sealed partial class ShellWindow
                 Lab.Require(CanChange&&demo.reads==previous+1,"same USB id read again after "+result);
             }
         }
-        Lab.Require(demo.bindCount==4&&demo.stopCount==1&&!observingRestart&&activeCancel==null,"no residual state");
+        Lab.Require(demo.bindCount==7&&demo.stopCount==1&&!observingRestart&&activeCancel==null,"no residual state");
+        demo.reconnectResult="denied";previous=demo.readAttempts;
+        await ExecuteDevice("bind","Проверка отказа",new{});
+        await wait(190);
+        Lab.Require(trustPaused&&adapterUncertain&&demo.readAttempts==previous&&!Connected&&!CanChange&&
+            lastProblem?.Text.Contains("отклонён запрос доверия")==true&&sheet.Title=="Проверка пока не завершена",
+            "no repeated pair after refusal on restart");
+        sheet.Dismiss();await wait(170);
+        await Detect();await Detect();
+        Lab.Require(demo.readAttempts==previous&&trustPaused&&demo.bindCount==8,"unconfirmed refusal survives dismissal");
+        await RefreshExplicit();await wait(170);
+        Lab.Require(demo.readAttempts==previous+1&&CanChange&&!adapterUncertain&&demo.bindCount==8,
+            "only one manual read after refusal and no second write");
     }
 }
 #endif

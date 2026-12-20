@@ -12,7 +12,7 @@ internal sealed partial class ShellWindow
         var result=host.Put(Card(inside,pad).Pad(0,0,0,12));
         return result;
     }
-    static ActionButton BookAction(Panel parent,string label,Action action,string icon="",bool primary=false)
+    static ActionButton BookAction(Panel parent,string label,Action? action,string icon="",bool primary=false)
     {
         var b=parent.Put(Btn(label,action,icon,primary?"Primary":"SecondaryButton",16).Pad(0,7,8));
         b.HorizontalAlignment=HorizontalAlignment.Left;
@@ -71,6 +71,8 @@ internal sealed partial class ShellWindow
             title.Put(Text("iPad Wi-Fi + Cellular   ·   "+op.Country,13.4,"Muted",false,true).Pad(0,3));
             panel.Put(Divider(15));
             BookInfo(panel,"tablet","Мобильные данные на iPad",
+                NetworkGuide.For(BookSet.Target.Product)==RadioClass.LteOnly?
+                "У этой модели модем поддерживает связь до LTE. Сравните APN интернета и режим модема. Звонки через iPhone настраиваются отдельно.":
                 "Сравните APN интернета, режим модема и пункты 5G. Доступность зависит от модели, сети и тарифа. Звонки через iPhone настраиваются отдельно.");
             var file=BookSet.Find(op.Native);
             if(file!=null)
@@ -80,6 +82,7 @@ internal sealed partial class ShellWindow
                 else panel.Put(Body("Скачайте этот пакет в «Загрузках», чтобы увидеть его параметры.").Pad(0,9));
             }
             else panel.Put(Body("В каталоге нет одноимённого пакета. Штатный профиль определяет iPadOS по активной SIM.").Pad(0,9));
+            BookAction(panel,"От чего зависит 5G",()=>ShowNetwork(BookSet,file,op),"signal");
             BookAction(panel,"Все пакеты этой сборки",()=>BookTab(true),"arrow");
             return;
         }
@@ -108,8 +111,15 @@ internal sealed partial class ShellWindow
         if(native?.Values.Length>0&&variant?.Values.Length>0)
             BookAction(tools,"Сравнить со штатным",()=>BookCompare(native,variant),"compare",true)
                 .Hint(native.Caption+" и "+variant.Caption+" · "+BookSet.Title);
+        if(ProfileTrio.Create(BookSet,op,variant) is {} trio)
+        {
+            var source=bookActive;
+            BookAction(tools,"Три профиля рядом",()=>ShowTrio(trio,op,source),"table")
+                .Hint("Штатный профиль и два варианта для "+op.Caption+" из одного каталога. Без изменений на устройстве.");
+        }
         if(variant!=null)BookAction(tools,variant.Caption,()=>BookFile(variant.Id),"package");
         if(native!=null)BookAction(tools,native.Caption,()=>BookFile(native.Id),"sim");
+        BookAction(tools,"От чего зависит 5G",()=>ShowNetwork(BookSet,pick.Key.Length==0?native:variant,op),"signal");
         if(variant==null&&pick.Key!="")
             panel.Put(Body("В выбранной сборке нет "+pick.Label+". Совместимость с вашей моделью не подтверждена.",13.4,"Warning").Pad(0,10));
         else if(native?.Values.Length==0||variant?.Values.Length==0)

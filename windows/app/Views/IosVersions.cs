@@ -48,7 +48,7 @@ internal sealed partial class ShellWindow
                     choices=choices.Where(v=>v.Channel!="local").Concat(saved).Concat(rows.Where(v=>v.Channel=="local"))
                         .DistinctBy(v=>(v.Version,v.Build))
                         .OrderByDescending(v=>Version.TryParse(v.Version,out var parsed)?parsed:null)
-                        .ThenByDescending(v=>v.Channel switch{"stable" or "public" or "release"=>3,"rc"=>2,"beta"=>1,_=>0})
+                        .ThenByDescending(v=>ChannelOrder(v.Channel))
                         .ThenByDescending(v=>v.Released,StringComparer.Ordinal);
                 }
             }
@@ -56,13 +56,35 @@ internal sealed partial class ShellWindow
         }
     }
 
+    // Never use the lexical order of Apple build IDs to infer the age of a
+    // release. e.g. a beta can compare greater than its release candidate.
+    static int ChannelOrder(string? value)=>value switch
+    {
+        "stable" or "public" or "release"=>3, "rc"=>2, "beta"=>1, _=>0
+    };
+
+    IosChoice? DescriptionOf(Firmware target)
+    {
+        bool missing=string.IsNullOrWhiteSpace(target.Version)||target.Version=="—";
+        bool Match(IosChoice row)=>row.Build==target.Build&&(missing||row.Version==target.Version);
+        var live=releases.GetValueOrDefault(target.Product)?.FirstOrDefault(Match);
+        if(live!=null&&live.Channel!="local")return live;
+        return BuiltInReleases.All.GetValueOrDefault(target.Product)?.FirstOrDefault(Match)??live;
+    }
+
+    (Version? Number,int Channel,DateOnly Date) RevisionOrder(Firmware target)
+    {
+        var row=DescriptionOf(target);
+        return (Version.TryParse(row?.Version??target.Version,out var parsed)?parsed:null,
+            ChannelOrder(row?.Channel),DateOnly.TryParseExact(row?.Released,"yyyy-MM-dd",out var date)?date:default);
+    }
+
     // A cached folder may have no index, but it always has a product/build
     // identity. Never borrow the channel from another model or a nearby OS.
     string SystemTitle(Firmware target,bool compact=false)
     {
         bool missing=string.IsNullOrWhiteSpace(target.Version)||target.Version=="—";
-        var choice=releases.GetValueOrDefault(target.Product)?.FirstOrDefault(row=>
-            row.Build==target.Build&&(missing||row.Version==target.Version));
+        var choice=DescriptionOf(target);
         var version=choice?.DisplayLabel??(missing?"· версия неизвестна":target.Version);
         var suffix=choice?.BuildSuffix??(string.IsNullOrEmpty(target.Build)?"":" ("+target.Build+")");
         return target.SystemName+" "+version+(compact?"":suffix);
@@ -146,12 +168,12 @@ internal sealed partial class ShellWindow
     {
         if(!pendingChoices||!ready||busy||closing||closed||ios.IsDropDownOpen||iphone.IsDropDownOpen)return;
         pendingChoices=false;
+        if(Connected)PaintConnection();
+        if(current==Section.Storage&&sets.Length!=0){sets=StorageOrder(sets);RenderStorage();}
         if(iphone.SelectedItem==null)return;
         // Always snapshot the selection at commit time, never at request time.
         var prior=SelectedTarget;
         LoadReleaseChoices(prior);
-        if(Connected)PaintConnection();
-        if(current==Section.Storage&&sets.Length!=0)RenderStorage();
         if(prior==null)ChangedFirmware();
         else SetVersionAccess();
     }

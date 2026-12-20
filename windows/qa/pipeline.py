@@ -281,6 +281,144 @@ class LocalFiles(unittest.TestCase):
         with self.assertRaises(IntegrityError):
             prov.cached_bundle(key,strict=True)
 
+    def display_item(self, prov):
+        device,build,version,bundle,ident=self.args
+        item=dict(path='cdn/verified-test',identifier=ident,version=version,label='Test',
+                  cdn=dict(device=device,build=build,version=version,ios_version='27.2.1',
+                           hardware=self.board,bundle=bundle))
+        prov._rows[item['path']]=item
+        return item
+
+    def test_batch_receipt_is_local_and_single_use(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        key=item['path']
+        self.verify.reset_mock()
+        with prov.display_snapshot():
+            self.assertEqual(prov.transfer_for_display(item),dest)
+            self.assertEqual(prov.cached_bundle(key,strict=True),dest)
+            data=provider.displayed_plists(key,dest)
+            self.assertEqual(set(data),{'carrier.plist'})
+            self.assertEqual(plistlib.loads(data['carrier.plist'])['Label'],'First')
+            self.assertEqual(self.verify.call_count,1)
+        self.assertIsNone(provider.displayed_plists(key,dest))
+        self.assertEqual(prov.cached_bundle(key,strict=True),dest)
+        self.assertEqual(self.verify.call_count,2)
+
+    def test_display_receipt_never_authorizes_prepare(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        with prov.display_snapshot():
+            prov.transfer_for_display(item)
+            (dest/'carrier.plist').write_bytes(b'changed after progress')
+            # The preview can still show the exact immutable prior bytes. A
+            # device operation or final check has to reopen the actual files.
+            self.assertEqual(prov.cached_bundle(item['path'],strict=True),dest)
+            with self.assertRaises(IntegrityError):
+                prov.materialize(item)
+        with self.assertRaises(IntegrityError):
+            prov.cached_bundle(item['path'],strict=True)
+
+    def test_batch_receipt_not_reused_by_another_row(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        key=item['path']
+        with prov.display_snapshot():
+            prov.transfer_for_display(item)
+            prov._rows[key]=dict(item)
+            self.assertIsNone(provider.displayed_plists(key,dest))
+            (dest/'Info.plist').unlink()
+            with self.assertRaises(IntegrityError):
+                prov.cached_bundle(key,strict=True)
+
+    def test_scope_and_provider_isolation(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        second=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        other=self.display_item(second)
+        with prov.display_snapshot():
+            second.transfer_for_display(other)
+            self.assertIsNone(provider.displayed_plists(item['path'],dest))
+            prov.transfer_for_display(item)
+            self.assertIsNotNone(provider.displayed_plists(item['path'],dest))
+            with second.display_snapshot():
+                self.assertIsNone(provider.displayed_plists(item['path'],dest))
+            self.assertIsNotNone(provider.displayed_plists(item['path'],dest))
+        self.assertIsNone(provider.displayed_plists(item['path'],dest))
+
+    def test_failed_validation_never_creates_receipt(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        with prov.display_snapshot():
+            self.verify.side_effect=ValueError('bad test input')
+            with self.assertRaises(SignatureError):
+                prov.transfer_for_display(item)
+            self.assertIsNone(provider.displayed_plists(item['path'],dest))
+
+    def test_independent_parallel_readback_preserves_order(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        rows=[dict(item,path='cdn/check/'+str(i)) for i in range(70)]
+        for row in rows:
+            prov._rows[row['path']]=row
+        self.verify.reset_mock()
+        with prov.display_snapshot(rows,include_settings=False) as verified:
+            for i,row in enumerate(verified):
+                self.assertIs(row,rows[i])
+                self.assertEqual(prov.cached_bundle(row['path'],strict=True),dest)
+                self.assertIsNone(provider.displayed_plists(row['path'],dest))
+        self.assertEqual(self.verify.call_count,len(rows))
+        self.assertIsNone(provider._inventory.get())
+
+    def test_independent_readback_detects_damage_before_pass(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        with prov.display_snapshot():
+            prov.transfer_for_display(item)
+        (dest/'Info.plist').write_bytes(b'changed before final batch')
+        with prov.display_snapshot([item]*64,include_settings=False) as verified:
+            for row in verified:
+                with self.assertRaises(IntegrityError):
+                    prov.cached_bundle(row['path'],strict=True)
+        self.assertIsNone(provider._inventory.get())
+
+    def test_early_close_clears_batch_receipts(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        with self.assertRaisesRegex(RuntimeError,'interrupted'):
+            with prov.display_snapshot([item]*64) as verified:
+                self.assertIs(next(verified),item)
+                self.assertIsNotNone(provider.displayed_plists(item['path'],dest))
+                raise RuntimeError('interrupted')
+        self.assertIsNone(provider._inventory.get())
+        self.assertIsNone(provider.displayed_plists(item['path'],dest))
+
+    def test_windows_path_checks_do_not_remember_ancestors(self):
+        import storage_safety as st
+        from types import SimpleNamespace
+        if os.name!='nt':
+            self.skipTest('Windows')
+        folder=Path(self.root)
+        def info(tag):
+            return SimpleNamespace(st_mode=0o040755,st_reparse_tag=tag)
+        with patch.object(os,'lstat',side_effect=[info(0),info(0xA0000003),info(0xA000000C),info(0),FileNotFoundError(),PermissionError()]) as stat:
+            self.assertFalse(st.redirected(folder))
+            self.assertTrue(st.redirected(folder))
+            self.assertTrue(st.redirected(folder))
+            self.assertFalse(st.redirected(folder))
+            self.assertFalse(st.redirected(folder))
+            with self.assertRaises(PermissionError):
+                st.redirected(folder)
+            self.assertEqual(stat.call_count,6)
+
     def test_display_budget(self):
         display=provider._Display()
         display.remaining=12

@@ -13,7 +13,13 @@ internal sealed partial class ShellWindow
         return button.Hint("Состояние службы Apple в Windows и помощь с подключением");
     }
 
-    void AddServiceCheck(StackPanel host)
+#if QA
+    Func<Task<AppleService.State>> readService=AppleService.Check;
+#else
+    static Task<AppleService.State> readService()=>AppleService.Check();
+#endif
+
+    void AddServiceCheck(StackPanel host,ActionButton copy,SupportReport report)
     {
         var body=Stack();
         host.Put(Card(body,15,"Subtle",12,null).Pad(0,14,0,6));
@@ -23,19 +29,39 @@ internal sealed partial class ShellWindow
         var links=body.Put(new WrapPanel());
         const string usb="https://support.apple.com/ru-ru/108643";
         const string amds="https://support.apple.com/ru-ru/102347";
-        BookAction(links,"Подключение по USB",()=>OpenProject(usb),"external").Hint(usb);
-        BookAction(links,"Служба для iTunes",()=>OpenProject(amds),"external").Hint(amds);
-        body.Put(Body("Обе инструкции откроются на сайте Apple. Проверка не меняет службы и драйверы Windows.",12.6).Pad(0,8));
-        _=ShowServiceStatus(state,hint);
-    }
-
-    async Task ShowServiceStatus(TextBlock state,TextBlock hint)
-    {
-        var status=await AppleService.Check();
-        // These controls belong only to this dialog. A late reply cannot touch
-        // the connection indicator or replace a newer read or confirmation.
-        if(closed||closing)return;
-        (state.Text,hint.Text)=AppleService.Explain(status);
-        state.Ink(status==AppleService.State.Running?"Good":status==AppleService.State.Unknown?"Secondary":"Warning");
+        var check=BookAction(links,"Проверить службу",null,"refresh");
+        check.Hint("Обновить состояние в Windows без обращения к iPhone или iPad");
+        BookAction(links,"Помощь с USB",()=>OpenProject(usb),"external").Hint(usb);
+        BookAction(links,"Служба iTunes",()=>OpenProject(amds),"external").Hint(amds);
+        body.Put(Body("Проверка не меняет службы и драйверы. Сводка для 4PDA содержит статус службы и обезличенные сведения о подключении.",12.6).Pad(0,8));
+        // All controls and the baseline report belong to this dialog only.
+        // A late answer cannot affect another connection, the journal, or
+        // a dialog that has since been reopened for a different device.
+        bool pending=false;
+        async Task RefreshService()
+        {
+            if(pending||closed||closing)return;
+            pending=true;
+            check.IsEnabled=copy.IsEnabled=false;
+            copy.Tag=null;
+            SetButton(copy,CopyTitle,"copy");
+            copy.Hint("Дождитесь проверки службы");
+            hint.Text="";
+            state.Text="Проверяем службу в Windows…";
+            state.Ink("Secondary");
+            AppleService.State status;
+            try{status=await readService();}
+            catch(Exception){status=AppleService.State.Unknown;}
+            if(closed||closing)return;
+            (state.Text,hint.Text)=AppleService.Explain(status);
+            state.Ink(status==AppleService.State.Running?"Good":status==AppleService.State.Unknown?"Secondary":"Warning");
+            var updated=report.WithService(status);
+            copy.Tag=updated;
+            copy.Hint(updated.Text);
+            check.IsEnabled=copy.IsEnabled=true;
+            pending=false;
+        }
+        check.Click+=async(_,_)=>await RefreshService();
+        _=RefreshService();
     }
 }

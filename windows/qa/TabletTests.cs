@@ -1,5 +1,6 @@
 #if QA
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
@@ -36,9 +37,11 @@ internal sealed partial class ShellWindow
         Lab.Require(BookSet.Target.Tablet&&BookSet.Files.Length==315&&BookSet.Files.All(f=>f.Values.Length==31),"offline tablet reference");
         Lab.Require(tabletCriteria.All(criterion=>BookSet.Files.Any(criterion.Accept)),"all eight filters have matches");
         BookFilterDialog();await wait(90);
-        var filters=BookVisual<CheckBox>(sheet).ToArray();
-        Lab.Require(filters.Length==8,"eight tablet-specific criteria");
-        filters[1].IsChecked=true;await shot("ipad-filter",1);sheet.Dismiss();await wait(90);
+        var filters=BookVisual<CheckBox>(sheet).ToDictionary(check=>AutomationProperties.GetName(check));
+        bool scoped=new ProfileSearch(bookQuery.Text).Length!=0;
+        Lab.Require(filters.Remove("Применить фильтры ко всему каталогу")==scoped,"extra search action only with an active query");
+        Lab.Require(filters.Count==8&&tabletCriteria.All(c=>filters.ContainsKey(c.Label)),"eight tablet-specific criteria");
+        filters[tabletCriteria[1].Label].IsChecked=true;await shot("ipad-filter",1);sheet.Dismiss();await wait(90);
         bookSelected.Add(tabletCriteria[1]);
         bookSource.SelectedIndex=1;await wait(90);
         Lab.Require(!BookSet.Target.Tablet&&BookSet.Files.Length==684&&bookSelected.Count==0,"tablet-only criteria cleared on phone");
@@ -48,13 +51,21 @@ internal sealed partial class ShellWindow
         BookForOperator("mts");await wait(180);
         Lab.Require(BookSet.Target.Tablet&&!bookPackages,"carrier view retained tablet source");
         await shot("ipad-guide",1);
+        // The real offline adapter checks every row of the 315- or 309-item
+        // catalog. Keep the 15 s demo deadline for picker interactions.
+        async Task UntilChecked()
+        {
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            while(ReleaseRunning&&elapsed.Elapsed.TotalSeconds<45)await wait(30);
+            Lab.Require(!ReleaseRunning,"actual tablet release check finished");
+        }
         Navigate(Section.Releases);
         Lab.Require(WatchModel==pad&&ReleaseRunning,"iPad from Downloads gets automatic release check");
-        await UntilPicker(()=>!ReleaseRunning,wait);
+        await UntilChecked();
         Lab.Require(WatchModel==pad&&releaseHeading.Text.Contains("iPad"),"tablet releases caption");
         releasePhone.SelectedItem=old;
         Lab.Require(ReleaseRunning,"model change starts another release check");
-        await UntilPicker(()=>!ReleaseRunning,wait);
+        await UntilChecked();
         Lab.Require(SelectedTarget is {Product:"iPad17,2",Build:"24C69"},"release check did not change Downloads");
         Navigate(Section.Downloads);
         iphone.SelectedItem=old;

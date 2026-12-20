@@ -16,6 +16,10 @@ internal sealed partial class ShellWindow
     SupportReport? deviceProblem;
     string lastReconnectPhase="";
     bool stoppedObservation;
+    // The device owner can decline pairing at any stage. Keep the application
+    // usable for files. A transport hiccup must not start pairing again.
+    bool trustPaused;
+    const string TrustPauseHint="Вы выбрали «Не доверять». Можно скачивать и сравнивать профили без USB. Для новой попытки подключите устройство заново или нажмите «Повторить».";
     string lastError="",lastAttempt="",operation="",decision="";
     Task? pendingSave;
     DateTime retryAfter=DateTime.MinValue;
@@ -127,11 +131,16 @@ internal sealed partial class ShellWindow
         {
             var p=await bridge.Call<DeviceProbe>("probe");
             if(closing||busy||sheet.Active)return;
-            bool changed=lastState!=p.State||lastUsb!=p.Session;
+            bool changed=lastState!=p.State||lastUsb!=p.Session||(trustPaused&&p.State=="empty");
             lastUsb=p.Session;lastState=p.State;
             if(changed){retries=0;retryAfter=DateTime.MinValue;}
             if(p.State=="one")
             {
+                if(trustPaused)
+                {
+                    if(changed)Disconnect("Нет доверия",TrustPauseHint);
+                    return;
+                }
                 if(changed && Connected)Disconnect("Проверка…","Подключение изменилось.");
                 if(changed||initial||canRetry&&DateTime.UtcNow>=retryAfter)
                 {
@@ -140,6 +149,7 @@ internal sealed partial class ShellWindow
                 }
                 return;
             }
+            if(p.State=="empty")trustPaused=false;
             if(!changed&&!initial)return;
             string label=p.State switch{"multiple"=>"Несколько устройств","service"=>"Служба Apple","busy"=>"USB занят",_=>"Не подключён"};
             string help=p.State switch
@@ -149,8 +159,8 @@ internal sealed partial class ShellWindow
                 "busy"=>"Проверить подключение не удалось. Освободите USB и подключите устройство снова.",
                 _=>"Подключите iPhone или iPad по USB, разблокируйте устройство и подтвердите доверие к компьютеру."
             };
+            deviceProblem=null;
             Disconnect(label,help);
-            if(p.State=="empty")deviceProblem=null;
             if(p.State=="empty")strip.Idle(initial?"Готово к работе без USB":"Устройство отключено. Файлы на компьютере доступны.");
             else {deviceProblem=RememberProblem(SupportReport.Issue("probe",null,p.State),true);Say(help,"Warning");}
         }
@@ -180,7 +190,7 @@ internal sealed partial class ShellWindow
         if(closing||busy||sheet.Active)return;
         if(!ready){await Initialize();return;}
         if(filesOnly){if(SelectedTarget!=null)await OpenCatalog(true);return;}
-        retries=0;
+        trustPaused=false;retries=0;
         await ReadPhone(false);
     }
     bool SamePhoneView(CatalogData next)
@@ -202,17 +212,24 @@ internal sealed partial class ShellWindow
     }
     async Task ReadPhone(bool automatic,bool afterOperation=false)
     {
-        if(filesOnly||!ready||busy||closing)return;
+        if(filesOnly||!ready||busy||closing||trustPaused)return;
         deviceProblem=null;
         var view=await Run<CatalogData>("read","Читаем устройство и SIM",quiet:automatic);
         if(closing)return;
         if(view?.Target==null)
         {
             var cause=lastError;
-            bool locked=deviceProblem?.NeedsUnlock==true;
-            Disconnect(locked?"Разблокируйте":"Не прочитан",cause);
-            canRetry=locked&&retries<5;
+            var prompt=deviceProblem?.Prompt??UsbPrompt.None;
+            var label=prompt switch
+            {
+                UsbPrompt.Unlock=>"Разблокируйте",UsbPrompt.Denied=>"Нет доверия",
+                UsbPrompt.Pending=>"Ждём ответа",UsbPrompt.Pairing=>"Нет сопряжения",
+                _=>"Не прочитан"
+            };
+            Disconnect(label,trustPaused?TrustPauseHint:cause);
+            canRetry=!trustPaused&&retries<5&&prompt is UsbPrompt.Unlock or UsbPrompt.Pending;
             retryAfter=DateTime.UtcNow.AddSeconds(Math.Min(25,3+retries*4));
+            RefreshWelcome();
             return;
         }
         canRetry=false;retries=0;deviceProblem=null;
@@ -291,14 +308,21 @@ internal sealed partial class ShellWindow
                 if(sim.History!="")b.Put(Body("История · "+sim.History,13.2,"Secondary").Pad(0,7));
             }
         }
-        else b.Put(Body(filesOnly?"В этом режиме доступна работа с файлами. Подключение по USB отключено.":
-                "Разблокируйте iPhone или iPad, подключите устройство по USB и подтвердите доверие к этому компьютеру. Для связи нужна служба Apple Mobile Device.",14,"Secondary"));
-        if(deviceInfo!="" && connected?.Target!=null || deviceInfo!=""&&lastState!="empty")
-            b.Put(Body(deviceInfo,13.5,"Warning").Pad(0,12));
-        if(!filesOnly)AddServiceCheck(b);
+        else if(filesOnly)b.Put(Body("В этом режиме доступна работа с файлами. Подключение по USB отключено.",14,"Secondary"));
+        else if(deviceInfo==""||lastState=="empty")
+            b.Put(Body("Подключите iPhone или iPad кабелем с передачей данных. Разблокируйте устройство и подтвердите доверие к компьютеру.",14,"Secondary"));
+        if(deviceInfo!=""&&(Connected||lastState!="empty"))
+            b.Put(Body(deviceInfo,14,"Warning").Pad(0,Connected?12:0));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
-        if(!busy&&!filesOnly)buttons.Add(CopyReportButton(deviceProblem??SupportReport.Session(connected?.Target)));
-        if(!busy&&!filesOnly)buttons.Add(Btn("Обновить",()=>{sheet.Hide();_=RefreshExplicit();},"refresh","Primary"));
+        if(!filesOnly)
+        {
+            var report=deviceProblem??(Connected?SupportReport.Session(connected?.Target):
+                lastState=="empty"?SupportReport.Issue("probe",null,"empty"):SupportReport.Session(null));
+            var copy=CopyReportButton(report);
+            buttons.Add(copy);
+            AddServiceCheck(b,copy,report);
+        }
+        if(!busy&&!filesOnly)buttons.Add(Btn("Прочитать по USB",()=>{sheet.Hide();_=RefreshExplicit();},"device","Primary").Hint("Обновить сведения об устройстве и SIM. Данные на устройстве не изменятся."));
         sheet.ShowContent(!filesOnly&&!Connected?"Диагностика USB":"Сведения об устройстве",b,buttons,"device",626);
     }
 
@@ -367,11 +391,22 @@ internal sealed partial class ShellWindow
             if(e is AdapterException{Code:"unknown"})adapterUncertain=true;
             if(!closing)
             {
-                Say(lastError,stopped?"Muted":"Danger");
+                bool declined=e is AdapterException {Code:"UserDeniedPairingError"};
+                Say(lastError,stopped||declined?"Muted":"Danger");
                 if(!stopped)
                 {
                     var report=RememberProblem(SupportReport.Failure(reportOperation??op,reportTarget,e),quiet&&!change);
                     if(op=="read")deviceProblem=report;
+                    if(report.Prompt==UsbPrompt.Denied&&e is AdapterException&&
+                        op is "read" or "bind" or "restore" or "reset" or "apply" or "updates" or "rollback")
+                    {
+                        trustPaused=true;
+                        if(op!="read")
+                        {
+                            deviceProblem=report;
+                            Disconnect("Нет доверия",TrustPauseHint);
+                        }
+                    }
                     if(!sheet.Active&&(!quiet||change))
                         ExplainProblem(title,lastError,report);
                 }

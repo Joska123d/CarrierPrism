@@ -44,6 +44,11 @@ internal sealed class Spectrum : FrameworkElement
             }
             dc.DrawGeometry(null,Line(i==0?"57CBF7FF":"2496ECFF",i==0?1.6:.9),path);
         }
+        // In the text-only layout the copy spans the light side of the
+        // illustration. Fade the highlights there to preserve contrast.
+        if(w<520)
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromArgb(0,10,23,84),Color.FromArgb(158,10,23,84),0d),
+                null,new Rect(0,0,w,h));
         dc.Pop();
     }
 }
@@ -56,6 +61,10 @@ internal sealed partial class ShellWindow
     readonly Grid welcomeLayout=Cols(-1.22,-1),suggestions=Cols(-1,15,-1);
     readonly TextBlock welcomeNote=Body("",14,"Secondary");
     readonly Border infoNote=Card(null,16,"Surface",14,"Stroke");
+    readonly List<(Border Card,Border Icon,TextBlock Heading,TextBlock Hint,ActionButton Go)> welcomeChoices=[];
+    Viewbox welcomeArt=null!;
+    FrameworkElement welcomeKicker=null!,welcomeActions=null!;
+    readonly Border welcomeState=Box("phoneCable","White","Clear",45,27);
     UIElement welcome=null!;
     ActionButton welcomeRetry=null!;
     Grid Welcome()
@@ -67,16 +76,17 @@ internal sealed partial class ShellWindow
         var copy=welcomeLayout.Put(welcomeData.Pad(37,34,8,35));
         copy.VerticalAlignment=VerticalAlignment.Center;
         var key=copy.Put(Line(Glyph("shield",17,"White"),Text("ПРОФИЛИ ОПЕРАТОРОВ",11,"White",true).Pad(9)));
-        key.Opacity=.81;
+        key.Opacity=.81;welcomeKicker=key;
         copy.Put(welcomeTitle.Pad(0,17,0,7));
         copy.Put(welcomeHint);
         welcomeHint.Opacity=.9;welcomeHint.MaxWidth=440;welcomeHint.HorizontalAlignment=HorizontalAlignment.Left;
-        var actions=copy.Put(Line().Pad(0,25));
+        var actions=copy.Put(Line().Pad(0,25));welcomeActions=actions;
         welcomeRetry=actions.Put(Btn("Проверить подключение",()=>{if(filesOnly)Navigate(Section.Downloads);else _=RefreshExplicit();},"refresh"));
         welcomeRetry.Paint(Control.BackgroundProperty,"White").Ink("Night");
         welcomeRetry.HotBrush=new SolidColorBrush(Color.FromRgb(230,239,255));
         welcomeRetry.BorderThickness=Zero;
         var display=welcomeLayout.Put(new Viewbox{Stretch=Stretch.Uniform,MaxHeight=348,Margin=new Thickness(4,13,24,13)},1);
+        welcomeArt=display;
         var art=new Canvas{Width=362,Height=302};
         display.Child=art;
         void Float(FrameworkElement node,double x,double y,double angle,double shadow=.24)
@@ -101,19 +111,20 @@ internal sealed partial class ShellWindow
         var chip=Card(Stack(Glyph("sim",37,"Hero").Center(),Text("eSIM",14,"Night",true).Center().Pad(0,6)),17,"White",20,null);
         chip.Width=92;
         Float(chip,49,135,-11,.38);
-        var verified=Box("verified","White","Clear",45,27);
-        verified.CornerRadius=new CornerRadius(24);
-        verified.Background=new SolidColorBrush(Color.FromRgb(19,181,143));
-        Float(verified,217,224,5);
+        welcomeState.CornerRadius=new CornerRadius(24);
+        Float(welcomeState,217,224,5);
         var panel=g.Put(suggestions.Pad(0,16),0,1);
         void Suggest(int col,string symbol,string title,string hint,string action,string tone,string back,Action use)
         {
-            var c=Stack();
-            panel.Put(Card(c,23),col);
-            c.Put(Box(symbol,tone,back,40,22)).HorizontalAlignment=HorizontalAlignment.Left;
-            c.Put(Text(title,18,"Ink",true,true).Pad(0,15,0,6));
-            c.Put(Body(hint,14));
-            var btn=c.Put(Btn(action,use,"arrow","QuietButton").Pad(0,13));
+            var c=Rows(0,0,-1,0);
+            var card=panel.Put(Card(c,23),col);
+            var icon=c.Put(Box(symbol,tone,back,40,22));
+            icon.HorizontalAlignment=HorizontalAlignment.Left;
+            var heading=c.Put(Text(title,18,"Ink",true,true).Pad(0,15,0,6),0,1);
+            var text=c.Put(Body(hint,14),0,2);
+            text.VerticalAlignment=VerticalAlignment.Top;
+            var btn=c.Put(Btn(action,use,"arrow","QuietButton").Pad(0,13),0,3);
+            welcomeChoices.Add((card,icon,heading,text,btn));
             btn.HorizontalAlignment=HorizontalAlignment.Left;btn.Ink(tone);
             btn.Padding=new Thickness(1,7,9,7);
         }
@@ -130,12 +141,66 @@ internal sealed partial class ShellWindow
         var container=new Grid();container.Put(scroll);
         return container;
     }
+    void ArrangeWelcome(double width,double height)
+    {
+        // Keep both primary actions in view in a short window. Only the
+        // decorative illustration collapses on narrow screens.
+        bool tiny=height<650,low=height<805,narrow=width<700,plain=width<515;
+        bool snug=low||narrow;
+        welcomeTitle.FontSize=tiny?22:snug?25:32;
+        welcomeData.Margin=tiny?new Thickness(17,15,12,15):
+            low?new Thickness(22,20,10,20):narrow?new Thickness(22,25,0,26):new Thickness(37,34,8,35);
+        welcomeTitle.Margin=new Thickness(0,tiny?0:low?9:17,0,7);
+        welcomeActions.Margin=new Thickness(0,tiny?11:low?15:25,0,0);
+        welcomeKicker.Show(!tiny);
+        welcomeArt.MaxHeight=tiny?168:low?216:348;
+        welcomeArt.Show(!plain);
+        welcomeLayout.ColumnDefinitions[0].Width=Size(narrow?-1.6:-1.22);
+        welcomeLayout.ColumnDefinitions[1].Width=Size(plain?0:-1);
+        suggestions.Margin=new Thickness(0,snug?11:16,0,0);
+        suggestions.ColumnDefinitions[1].Width=Size(plain?9:15);
+        foreach(var (card,icon,heading,hint,button) in welcomeChoices)
+        {
+            card.Padding=new Thickness(plain?12:snug?15:23);
+            icon.Show(!tiny&&!plain);
+            heading.FontSize=plain?15:snug?16:18;
+            heading.Margin=new Thickness(0,tiny||plain?0:snug?8:15,0,6);
+            hint.FontSize=snug?13:14;
+            hint.LineHeight=snug?19:21;
+            button.Margin=new Thickness(0,snug?6:13,0,0);
+        }
+    }
     void RefreshWelcome()
     {
-        bool issue=lastState is "service" or "multiple" or "busy" or "error" or "one"||lastError!=""&&!ready;
+        bool paused=trustPaused&&(lastState=="one"||deviceProblem?.Prompt==UsbPrompt.Denied);
+        bool issue=paused||lastState is "service" or "multiple" or "busy" or "error" or "one"||lastError!=""&&!ready;
+        if(welcomeState.Child is Vector symbol)
+        {
+            string icon=filesOnly?"cloud":paused?"pause":deviceProblem?.Prompt switch
+            {
+                UsbPrompt.Pending=>"info",UsbPrompt.Unlock=>"lock",UsbPrompt.Pairing=>"link",
+                _=>issue?"warning":"phoneCable"
+            };
+            if(icon!=symbol.Symbol||welcomeState.Background is not SolidColorBrush {Color.A:255})
+            {
+                symbol.Symbol=icon;
+                var color=icon switch
+                {
+                    "pause" or "lock"=>Color.FromRgb(104,72,187),
+                    "warning"=>Color.FromRgb(170,85,12),
+                    _=>Color.FromRgb(3,119,124)
+                };
+                welcomeState.Background=new SolidColorBrush(color);
+            }
+        }
         welcomeTitle.Text=filesOnly?"Профили без USB":lastState=="multiple"?"Оставьте одно устройство":
-            canRetry?"Разблокируйте устройство":!ready&&lastError!=""?"Проверьте комплект":"Подключите iPhone или iPad";
+            paused?"Чтение приостановлено":
+            deviceProblem?.Prompt==UsbPrompt.Pending?"Запрос на устройстве":
+            deviceProblem?.Prompt==UsbPrompt.Pairing?"Проверьте подключение":
+            deviceProblem?.NeedsUnlock==true?"Разблокируйте устройство":!ready&&lastError!=""?"Проверьте комплект":"Подключите iPhone или iPad";
         welcomeHint.Text=filesOnly?"Скачивайте и сравнивайте профили операторов для своей модели и версии системы. Файлы останутся на этом компьютере.":
+           paused?TrustPauseHint:
+           deviceProblem?.Prompt==UsbPrompt.Pending&&canRetry?"На экране устройства появился запрос о доверии к компьютеру. Выберите ответ на устройстве. После отказа чтение остановится.":
            canRetry?"Оставьте кабель подключённым. Когда вы разблокируете устройство, приложение попробует прочитать данные ещё раз.":
            issue && deviceInfo!=""?deviceInfo:"Разблокируйте устройство, подключите его по USB и подтвердите доверие к этому компьютеру. Подойдёт iPad с сотовым модулем.";
         if(welcomeHint.Text.Length>260)welcomeHint.Text="Проверьте подключение. Подробности можно посмотреть в журнале.";

@@ -1,10 +1,10 @@
-"""Read-only, exact-build fallback for unencrypted full iOS / iPadOS 18.7 OTA ZIPs."""
+"""Read-only, exact-build fallback for supported full Apple OTA ZIPs."""
 from functools import lru_cache
 import plistlib
 from pathlib import Path
 import re
 from .tablets import TABLETS, supported_product
-from .discovery import valid_ota_url
+from .discovery import valid_ota_url, supported_ota_release
 from .errors import IntegrityError, SignatureError
 from .download_retry import check_read
 from .ota_archive import collect, member, MiB
@@ -19,14 +19,18 @@ def _plist(data):
 
 
 def confirm_target(archive, device, hardware, build, version):
-    require(supported_product(device) and
-            re.fullmatch(r"18\.7(?:\.\d+)?",version) and
-            re.fullmatch(r"22H\d+[a-z]?",build),"Unsupported OTA request")
+    from .reference import _PHONE_BOARDS
+    phones=dict(_PHONE_BOARDS)
+    require(supported_product(device) and (device in TABLETS or device in phones) and
+            isinstance(version,str) and " " not in version and
+            supported_ota_release(version,build),"Unsupported OTA request")
     names=archive.namelist()
     require(len(names)<=5000 and len(set(names))==len(names),"Duplicate OTA ZIP member")
     board=board_component(hardware)
     if device in TABLETS:
         require(board==board_component(TABLETS[device][0]),"Unsupported iPad hardware")
+    else:
+        require(board==board_component(phones[device]),"Unsupported iPhone hardware")
     top=_plist(member(archive,"Info.plist",MiB)).get("MobileAssetProperties",{})
     item=_plist(member(archive,"AssetData/Info.plist",MiB))
     manifest=_plist(member(archive,"AssetData/boot/BuildManifest.plist",4*MiB))
@@ -57,16 +61,36 @@ def confirm_target(archive, device, hardware, build, version):
                 and all(board_component(TABLETS[p][0]) in available for p in products if p in TABLETS),
                 "OTA hardware mismatch")
     else:
-        require(item.get("ProductType")==device and item.get("DeviceClass")=="iPhone" and
-                products==[device] and manifest.get("SupportedProductTypes")==[device],
-                "OTA ProductType mismatch")
-        require(isinstance(boards,list) and len(boards)==1 and
-                board_component(boards[0])==board_component(item.get("HardwareModel"))==board,
+        # Some Apple archives are shared by e.g. iPhone 12 and 12 Pro.
+        # A scalar value can describe either member. Account for every
+        # ProductType and board and require the selected update identity.
+        require(isinstance(products,list) and 1<=len(products)<=32 and
+                all(isinstance(p,str) and p in phones for p in products) and
+                len(set(products))==len(products) and device in products and
+                item.get("ProductType") in products and item.get("DeviceClass")=="iPhone" and
+                manifest.get("SupportedProductTypes")==products,"OTA ProductType mismatch")
+        require(isinstance(boards,list) and len(boards)==len(products),"OTA hardware mismatch")
+        available={board_component(v) for v in boards}
+        require(len(available)==len(products) and board in available and
+                board_component(item.get("HardwareModel")) in available and
+                {board_component(phones[p]) for p in products}==available,
                 "OTA hardware mismatch")
-    match=[h for identity in manifest.get("BuildIdentities",[]) if isinstance(identity,dict)
-           and isinstance(h:=identity.get("Info"),dict) and h.get("Variant")=="Customer Software Update"
-           and h.get("RestoreBehavior")=="Update" and board_component(h.get("DeviceClass"))==board]
+    identities=manifest.get("BuildIdentities")
+    require(isinstance(identities,list) and 0<len(identities)<=128,"No OTA update identity")
+    match=[h for identity in identities if isinstance(identity,dict)
+           and isinstance(h:=identity.get("Info"),dict) and h.get("RestoreBehavior")=="Update"
+           and board_component(h.get("DeviceClass"))==board]
     require(len(match)==1,"No unique OTA identity")
+    identity=match[0]
+    require(identity.get("BuildNumber",build)==build,"OTA update identity mismatch")
+    # Beta payloads label the same update as Developer rather than Customer.
+    # Require consistent public beta metadata and an explicit board build.
+    if identity.get("Variant")=="Developer Software Update":
+        require(top.get("ReleaseType")=="Beta" and top.get("OSVersion")=="9.9."+version
+                and identity.get("BuildNumber")==build and build[-1].islower(),
+                "Unconfirmed beta OTA identity")
+    else:
+        require(identity.get("Variant")=="Customer Software Update","Unknown OTA identity")
 
 
 def _index(directory, files,*,identity=None):

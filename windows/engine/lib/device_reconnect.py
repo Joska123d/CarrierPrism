@@ -73,9 +73,32 @@ def progress(state, mismatches=()):
         update(state, " ".join(detail))
 
 
+def trust_declined(exc):
+    """Only an explicit refusal ends this wait. Never inspect driver text."""
+    from pymobiledevice3.exceptions import UserDeniedPairingError
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, UserDeniedPairingError):
+            observer = _current.get()
+            if observer is not None:
+                observer.declined = True
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__
+    return False
+
+
+def poll_error(exc):
+    if trust_declined(exc):
+        # The independent observation thread does not own the USB session.
+        # Tell the caller to preserve its pending receipt and stop polling.
+        raise WaitEnded("denied") from exc
+    progress(error_state(exc))
+
+
 def error_state(exc):
     text = (type(exc).__name__ + ' ' + str(exc)).lower()
-    if any(x in text for x in ("passwordprotected", "pairingdialog", "userdeniedpairing",
+    if any(x in text for x in ("passwordprotected", "passwordrequired", "passcoderequired", "pairingdialog",
                                "invalidhostid", "locked", "заблокирован")):
         return "locked"
     if "другое устройство" in text:
@@ -111,6 +134,7 @@ class Observer:
         self._gate = threading.Lock()
         self._active = False
         self._cancelled = threading.Event()
+        self.declined = False
         self.retire = False
         self.used = False
         self.last = ""

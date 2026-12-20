@@ -78,10 +78,12 @@ internal sealed partial class ShellWindow
         title.Put(Text(f.Region.Name+(f.Bundled?"   ·   В комплекте":""),13.5,"Muted",false,true).Pad(0,3));
         h.Put(Icon("copy","Скопировать название и версию",()=>CopyText(f.Caption)).Pad(7),2);
         panel.Put(Body((bookActive.Pane==null?"Пример из гида":"Открытый каталог")+"   ·   "+BookSet.Title,13.1,"Secondary").Pad(0,11));
+        bool lte=NetworkGuide.For(BookSet.Target.Product)==RadioClass.LteOnly;
         if(f.Values.Length>0)
         {
             var signals=panel.Put(new WrapPanel().Pad(0,8));
-            foreach(string k in tablet?new[]{"APN интернета","Режим модема","Выбор 5G в меню"}:new[]{"Приоритет звонков","EVS","Выбор 5G в меню"})
+            foreach(string k in lte?new[]{"APN интернета","Режим модема"}:
+                tablet?new[]{"APN интернета","Режим модема","Выбор 5G в меню"}:new[]{"Приоритет звонков","EVS","Выбор 5G в меню"})
             {
                 string v=f.Field(k);
                 signals.Put(Pill(k+" · "+v,BookRead(v)?"AccentInk":"Muted",BookRead(v)?"Tint":"Field").Pad(0,4,6,0))
@@ -90,7 +92,8 @@ internal sealed partial class ShellWindow
         }
         if(f.Values.Length>0)panel.Put(ServiceNotice(f.Field(Handbook.Server)).Pad(0,10,0,2));
         if(f.Region.Note!="")panel.Put(Body(f.Region.Note,12.7,"International").Pad(0,6));
-        if(tablet)panel.Put(Body("Данные из пакета iPadOS. Голосовые флаги в файле не означают, что iPad умеет звонить через собственную SIM.",13.5).Pad(0,11));
+        if(lte)panel.Put(Body("Эта модель iPad поддерживает связь до LTE. Параметры 5G и голосовых вызовов в файле не означают, что устройство их поддерживает.",13.5).Pad(0,11));
+        else if(tablet)panel.Put(Body("Данные из пакета iPadOS. Голосовые флаги в файле не означают, что iPad умеет звонить через собственную SIM.",13.5).Pad(0,11));
         else if(note!=null)
         {
             BookPair(panel,BookSignal("Когда пригодится",note.Benefit),BookSignal("Что учесть",note.Risk,true));
@@ -129,6 +132,7 @@ internal sealed partial class ShellWindow
             if(alternate!=null)BookAction(buttons,"Сравнить",()=>BookCompare(alternate,f),"compare",true);
             if(BookHistory(f).Length>1)
                 BookAction(buttons,"Сравнить выпуски",()=>BookCompareVersions(f),"calendar");
+            BookAction(buttons,"От чего зависит 5G",()=>ShowNetwork(BookSet,f,own),"signal");
             BookAction(buttons,"Скопировать",()=>BookCopy(f),"copy");
         }
         if((note?.Refs??own?.Refs) is {} refs)BookAction(buttons,"Источники",()=>BookReferences(refs),"external");

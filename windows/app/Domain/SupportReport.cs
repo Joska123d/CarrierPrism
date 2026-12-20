@@ -16,21 +16,14 @@ internal static class BuiltInReleases
     }
 }
 
-// This is an allowlist, not a redactor. No log, raw exception, USB identity,
-// operator, profile from a SIM, local file name, or UI text is ever appended.
-// Only this type can produce the immutable preview and clipboard payload.
-internal sealed partial class SupportReport
+internal static class PublicVocabulary
 {
-    internal static readonly string AppVersion=typeof(SupportReport).Assembly.GetName().Version!.ToString(3);
-    internal bool NeedsUnlock {get;private init;}
-    internal string Stage {get;}
-    internal string Text {get;}
     sealed record Labels(Dictionary<string,string> Models,HashSet<string> Packages);
     static readonly Lazy<Labels> Catalog=new(()=>
     {
         try
         {
-            using var stream=typeof(SupportReport).Assembly.GetManifestResourceStream("CarrierSelector.PublicLabels.json");
+            using var stream=typeof(PublicVocabulary).Assembly.GetManifestResourceStream("CarrierSelector.PublicLabels.json");
             if(stream!=null&&JsonSerializer.Deserialize<Labels>(stream,JsonFormat.Options) is {Models:not null,Packages:not null} labels)
                 return labels;
         }
@@ -39,13 +32,29 @@ internal sealed partial class SupportReport
         return new([],[]);
     });
 
+    internal static string? Model(string product)=>Catalog.Value.Models.GetValueOrDefault(product);
+    internal static bool IsPackage(string name)=>Catalog.Value.Packages.Contains(name);
+}
+
+internal enum UsbPrompt { None, Unlock, Pending, Denied, Pairing }
+
+// This is an allowlist, not a redactor. No log, raw exception, USB identity,
+// operator, profile from a SIM, local file name, or UI text is ever appended.
+// Only this type can produce the immutable preview and clipboard payload.
+internal sealed partial class SupportReport
+{
+    internal static readonly string AppVersion=typeof(SupportReport).Assembly.GetName().Version!.ToString(3);
+    internal UsbPrompt Prompt {get;private init;}
+    internal bool NeedsUnlock=>Prompt==UsbPrompt.Unlock;
+    internal string Stage {get;}
+    internal string Text {get;}
     [GeneratedRegex(@"\A[1-9][0-9]\.[0-9]{1,2}(?:\.[0-9]{1,2})?\z",RegexOptions.CultureInvariant)]
     private static partial Regex NumericVersion();
 
     static string Device(Firmware target)
     {
         var product=target.Product??"";
-        if(!Catalog.Value.Models.TryGetValue(product,out var model))return "Устройство Apple";
+        if(PublicVocabulary.Model(product) is not {} model)return "Устройство Apple";
         var known=BuiltInReleases.All.GetValueOrDefault(product)?.FirstOrDefault(v=>
             v.Build==target.Build&&v.Version==target.Version);
         if(known!=null)return model+" · "+known.Describe(target.SystemName);
@@ -57,7 +66,8 @@ internal sealed partial class SupportReport
     static string Package(PackageData? row)
     {
         if(row is not {Source:"apple",Name:{Length:>0 and <=100}}||
-            !Catalog.Value.Packages.TryGetValue(row.Name,out var name))return "Пакет";
+            !PublicVocabulary.IsPackage(row.Name))return "Пакет";
+        var name=row.Name;
         return row.Version is {Length:<=8} v&&NumericVersion().IsMatch(v)?name+" "+v:name;
     }
     static string Operation(string op)=>op switch
@@ -77,8 +87,10 @@ internal sealed partial class SupportReport
     };
     static string? Reason(string? code)=>code switch
     {
-        "PasswordRequiredError" or "PasscodeRequiredError" or "PairingDialogResponsePendingError" or
-        "UserDeniedPairingError" or "NotPairedError" or "InvalidHostIDError" or "FatalPairingError" or "PairingError"=>"locked",
+        "PasswordRequiredError" or "PasscodeRequiredError"=>"locked",
+        "PairingDialogResponsePendingError"=>"waiting-trust",
+        "UserDeniedPairingError"=>"denied",
+        "NotPairedError" or "NotTrustedError" or "InvalidHostIDError" or "FatalPairingError" or "PairingError"=>"pairing",
         "DeviceNotFoundError" or "empty"=>"disconnected",
         "ConnectionFailedToUsbmuxdError"=>"service",
         "ConnectionTerminatedError" or "ConnectionFailedError" or "MuxException"=>"link",
@@ -96,12 +108,16 @@ internal sealed partial class SupportReport
         "extract"=>"Извлечение профиля",
         "source" or "FirmwareUnavailable"=>"Чтение прошивки Apple",
         "signature"=>"Проверка подписи Apple",
+        "reference"=>"Нужна повторная сверка с Apple",
         "integrity" or "IntegrityError"=>"Проверка целостности",
         "readback"=>"Повторная проверка файлов",
         "network" or "NetworkError" or "URLError" or "OfflineCacheMiss"=>"Сетевой источник недоступен",
         "timeout" or "TimeoutError"=>"Истекло время ожидания",
         "link"=>"Связь с устройством прервана",
-        "locked"=>"Нужна разблокировка устройства или подтверждение доверия",
+        "locked"=>"Нужна разблокировка устройства",
+        "waiting-trust"=>"Ожидается ответ на запрос доверия",
+        "denied"=>"На устройстве отклонён запрос доверия",
+        "pairing"=>"Не удалось подтвердить доверие к компьютеру",
         "multiple"=>"Подключено несколько устройств",
         "other"=>"Подключение изменилось",
         "service"=>"Служба Apple Mobile Device недоступна",
@@ -130,7 +146,11 @@ internal sealed partial class SupportReport
         if(Has("на другом iPhone")||Has("подключение изменилось"))return "other";
         if(Has("не ответил вовремя")||Has("не ответило вовремя")||Has("время ожидания"))return "timeout";
         if(Has("устройство не найдено")||Has("подключите разблокированный")||Has("нет подключения по USB"))return "disconnected";
-        if(Has("разблокируйте")||Has("заблокирован кодом")||Has("доверие")||Has("доверять"))return "locked";
+        if(Has("не доверять")||Has("отклонён запрос доверия"))return "denied";
+        if(Has("не сопряжён")||Has("не удалось подтвердить доверие"))return "pairing";
+        if(Has("появился запрос")&&Has("доверять"))return "waiting-trust";
+        if(Has("разблокируйте")||Has("заблокирован кодом"))return "locked";
+        if(Has("доверие")||Has("доверять"))return "pairing";
         if(Has("несколько разных")||Has("неоднозначен"))return "ambiguous";
         if(Has("sim недоступна")||Has("линия недоступна"))return "unavailable";
         if(Has("не найден каталог")||Has("каталог недоступен"))return "catalog";
@@ -155,8 +175,24 @@ internal sealed partial class SupportReport
         Text=string.Join(Environment.NewLine,lines);
     }
 
+    SupportReport(SupportReport basis,AppleService.State status)
+    {
+        Stage=basis.Stage;
+        Prompt=basis.Prompt;
+        // A fixed label only, never raw service or driver diagnostics.
+        Text=basis.Text+Environment.NewLine+"Служба Apple Mobile Device · "+AppleService.Explain(status).Title;
+    }
+    internal SupportReport WithService(AppleService.State state)=>new(this,state);
+
     internal static SupportReport Session(Firmware? target)=>new("",target);
-    internal static SupportReport Issue(string op,Firmware? target,string? code)=>new(op,target,Category(code)){NeedsUnlock=Reason(code)=="locked"};
+    internal static SupportReport Issue(string op,Firmware? target,string? code)=>new(op,target,Category(code))
+    {
+        Prompt=Reason(code) switch
+        {
+            "locked"=>UsbPrompt.Unlock,"waiting-trust"=>UsbPrompt.Pending,
+            "denied"=>UsbPrompt.Denied,"pairing"=>UsbPrompt.Pairing,_=>UsbPrompt.None
+        }
+    };
     internal static SupportReport Failure(string op,Firmware? target,Exception error)
     {
         string code=error switch
@@ -182,8 +218,13 @@ internal sealed partial class SupportReport
     {
         string last=phase switch
         {
-            "locked" or "other" or "multiple" or "absent"=>Category(phase),
-            "version"=>"Версия профиля на SIM отличается от выбранной",
+            "locked" or "other" or "multiple" or "absent" or "denied"=>Category(phase),
+            "version"=>"Версия или имя профиля отличается от выбранного",
+            "companion-changed"=>"Изменился профиль SIM вне плана",
+            "companion-unknown"=>"Недостаточно данных о профиле SIM вне плана",
+            "identity"=>"Устройство или состав SIM не подтверждены",
+            "catalog"=>"Не удалось повторно проверить каталог",
+            "targets"=>"Не получены данные для сверки",
             "lines"=>"Сверка профилей по USB", "down"=>"Ожидание начала перезагрузки",
             "retry"=>"Восстановление соединения по USB", _=>"Повторное чтение по USB"
         };
@@ -195,7 +236,10 @@ internal sealed partial class SupportReport
         var facts=new List<string>();
         var issues=result.Issues;
         if(result.Total is >0 and <=9999&&result.Saved>=0&&result.Saved<=result.Total&&issues.Length<=9999)
-            facts.Add($"Проверено {result.Saved} из {result.Total} · Ошибок {issues.Length}");
+        {
+            int left=result.Total-result.Saved-issues.Length;
+            facts.Add($"Проверено {result.Saved} из {result.Total} · Ошибок {issues.Length}"+(left>0?$" · Без проверки {left}":""));
+        }
         foreach(var issue in issues.Take(5))
         {
             var name=Package(string.IsNullOrEmpty(issue.Key)?null:resolve(issue.Key));

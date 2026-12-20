@@ -122,6 +122,17 @@ class Request:
         if not self.stopped():
             self.stop.set()
             core.log('gui',message='Запрошена остановка загрузки или проверки.')
+    def decline(self):
+        # A refusal is terminal for this request, including between SIMs.
+        # Do not retry pairing, send again, or infer whether a write happened.
+        self.ws.observation=None
+        self.ws.forget()
+        note=('На устройстве выбрано «Не доверять». Автоматическое чтение остановлено. '
+              'Результат не подтверждён. Не повторяйте отправку до проверки. '
+              'Если захотите проверить, подключите устройство заново и нажмите «Прочитать по USB».')
+        core.log('gui',message=note)
+        return dict(success=True,renew=self.observer.retire,
+                    data=dict(status='unconfirmed',message=note,trustDenied=True))
     def recheck_message(self,reason):
         note={'stopped':'Вы остановили ожидание.',
               'timeout':'Устройство не ответило вовремя.',
@@ -146,12 +157,14 @@ class Request:
                     self.observer if self.method in WRITES else None):
                 data=self.ws.execute(self.method,args,self)
             self.flush()
+            if self.observer.declined:return self.decline()
             if self.observer.used and data.get('status')=='unconfirmed':
                 data['message']=self.recheck_message('unconfirmed')
                 core.log('gui',message=data['message'])
             return dict(success=True,data=data)
         except reconnect.WaitEnded as exc:
             self.flush()
+            if str(exc)=='denied' or self.observer.declined:return self.decline()
             self.ws.observation=None
             self.ws.forget()
             message=self.recheck_message(str(exc))
@@ -166,6 +179,12 @@ class Request:
         except BaseException as exc:
             self.flush()
             if self.method=='read':self.ws.forget()
+            if self.method in WRITES and (self.observer.declined or reconnect.trust_declined(exc)):
+                if self.confirmed:return self.decline()
+                # No command was authorized. Keep the error typed across wrappers.
+                self.ws.forget()
+                return dict(success=False,code='UserDeniedPairingError',
+                            message='На устройстве выбрано «Не доверять». Автоматическое чтение остановлено.')
             code=exc.code if isinstance(exc,USBReadError) else type(exc).__name__
             problem=source_problem(exc) if self.method in ('catalog','download','compare_original','originals','archive_check','archive_import','news','changes','versions') else ''
             if problem:msg=problem

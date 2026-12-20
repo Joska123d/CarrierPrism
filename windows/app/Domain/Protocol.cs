@@ -163,6 +163,7 @@ public sealed record CatalogData
     public PackageData[] Rows {get;init;}=[];
     public SignatureCheck? Sigcheck {get;init;}
     public DiskCounts? Summary {get;init;}
+    public bool NeedsReference {get;init;}
     public string[] Excluded {get;init;}=[];
     public UsbObservation? Observation {get;init;}
 }
@@ -172,8 +173,8 @@ public sealed record DiskSet(string Product,string Hardware,string Build,string 
     [JsonIgnore]public Firmware Target=>new(Product,Hardware,Ios,Build);
 }
 public sealed record FailureItem(string Key,string Title,string Reason,string Kind="package");
-public sealed record UsbObservation(string Token,bool Matched,string Details);
-public sealed record DeviceResult(string Status,string Message,string Token="");
+public sealed record UsbObservation(string Token,bool Matched,string Details,string Reason="");
+public sealed record DeviceResult(string Status,string Message,string Token="",bool TrustDenied=false);
 public sealed record OriginalComparison(bool Same,bool Signed,int Changed,int Count,string Fingerprint);
 public sealed record OriginalArchive(int Count,string Filename,bool Reused=false);
 public sealed record ArchiveCheck(int Count,int Files,int Signed,string Filename,Firmware Target,string State="pending",

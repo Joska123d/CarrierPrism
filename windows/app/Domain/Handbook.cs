@@ -9,7 +9,7 @@ internal sealed record GuideLink(string Label,string Url)
 {
     public bool Allowed=>Uri.TryCreate(Url,UriKind.Absolute,out var link)&&link.Scheme==Uri.UriSchemeHttps&&
         link.IsDefaultPort&&link.UserInfo==""&&link.Host is "4pda.to" or "github.com" or "support.apple.com"
-        or "support.mts.ru" or "www.tbank.ru" or "www.yota.ru" or "sbermobile.ru" or "gpbmobile.ru"
+        or "support.mts.ru" or "moskva.mts.ru" or "www.tbank.ru" or "www.yota.ru" or "sbermobile.ru" or "gpbmobile.ru"
         or "www.company.rt.ru" or "belgorod.t2.ru" or "lipetsk.beeline.ru";
 }
 internal sealed record GuideChoice(string Key,string Title,string Benefit,string Risk)
@@ -35,6 +35,7 @@ internal sealed record GuideManual(string Date,GuideOperator[] Entries,Dictionar
 
 internal sealed record GuideFile(string Name,string Version,bool Bundled,bool? International,string[] Values)
 {
+    public bool Preview { get; init; }
     public string Id=>Name+"@"+Version;
     public string Caption=>Name+" "+Version;
     public string LongTitle=>Caption+(Bundled?" · В комплекте":"");
@@ -48,7 +49,7 @@ internal sealed record GuideFile(string Name,string Version,bool Bundled,bool? I
     public Location Region=>Location.ForName(Name,International);
     public static GuideFile From(ProfileRow entry)=>new(entry.Name,entry.Version,entry.Bundled,entry.Data.GlobalFlag,
         entry.CanCompare&&entry.Data.Features.Count>0?
-            Handbook.Examples.Fields.Select(k=>entry.Data.Features.GetValueOrDefault(k,"Нет данных")).ToArray():[]);
+            Handbook.Examples.Fields.Select(k=>entry.Data.Features.GetValueOrDefault(k,"Нет данных")).ToArray():[]){Preview=entry.Preview};
 }
 internal sealed record GuideSet(Firmware Target,string Title,GuideFile[] Files)
 {

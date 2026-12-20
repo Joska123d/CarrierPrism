@@ -47,15 +47,10 @@ internal sealed partial class ShellWindow
     }
     DiskSet[] StorageOrder(IEnumerable<DiskSet> list)
     {
-        IosChoice? Known(DiskSet item)=>releases.GetValueOrDefault(item.Product)?
-            .FirstOrDefault(v=>v.Build==item.Build&&(item.Ios=="—"||item.Ios==v.Version));
-        return list.Select(row=>(row,release:Known(row)))
-            .OrderByDescending(x=>x.row.Target.Same(connected?.Target))
-            .ThenByDescending(x=>Version.TryParse(x.release?.Version??x.row.Ios,out var n)?n:null)
-            .ThenByDescending(x=>x.release?.Released,StringComparer.Ordinal)
-            .ThenBy(x=>x.row.Product,StringComparer.Ordinal)
-            .ThenBy(x=>x.row.Build,StringComparer.Ordinal)
-            .Select(x=>x.row).ToArray();
+        return list.OrderByDescending(row=>row.Target.Same(connected?.Target))
+            .ThenByDescending(row=>RevisionOrder(row.Target))
+            .ThenBy(row=>row.Product,StringComparer.Ordinal)
+            .ToArray();
     }
     void RenderStorage()
     {

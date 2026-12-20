@@ -6,6 +6,65 @@ import xml.etree.ElementTree as ET
 ROOT=Path(__file__).resolve().parents[1]
 def text(rel):return (ROOT/rel).read_text('utf-8-sig')
 
+def check_identity(root, version, name):
+    def item(tag):
+        matches=root.findall('.//{*}'+tag)
+        if len(matches)!=1:
+            raise ValueError(f'Expected exactly one {tag} in the launch manifest')
+        return matches[0]
+    meta=item('assemblyIdentity')
+    expected={'name':name,'version':version+'.0','processorArchitecture':'amd64','type':'win32'}
+    if any(meta.get(k)!=v for k,v in expected.items()):
+        raise ValueError(f'Incorrect launch manifest for {name} {version}')
+    if item('requestedExecutionLevel').attrib!={'level':'asInvoker','uiAccess':'false'}:
+        raise ValueError('Do not request elevation')
+    if item('longPathAware').text!='true' or item('dpiAwareness').text.split(',')[0]!='PerMonitorV2':
+        raise ValueError('Long paths or per-monitor DPI support lost')
+    if item('supportedOS').get('Id')!='{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}':
+        raise ValueError('Windows application compatibility mismatch')
+
+
+def check_exe(file, version, name):
+    """Read only PE data. This never starts a candidate application."""
+    import pefile
+    expected=tuple(map(int,(version+'.0').split('.')))
+    with pefile.PE(str(file),fast_load=True) as pe:
+        pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY['IMAGE_DIRECTORY_ENTRY_RESOURCE']])
+        if pe.FILE_HEADER.Machine!=0x8664 or pe.OPTIONAL_HEADER.Subsystem!=2:
+            raise ValueError('Expected Windows GUI x64')
+        identities=[]
+        for node in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+            if node.id==24:
+                for resource in node.directory.entries:
+                    if resource.id!=1:
+                        raise ValueError('Unexpected manifest ID')
+                    for locale in resource.directory.entries:
+                        r=locale.data.struct
+                        identities.append(ET.fromstring(pe.get_data(r.OffsetToData,r.Size)))
+        if not identities or len(pe.VS_FIXEDFILEINFO)!=1:
+            raise ValueError('Missing manifest or file version')
+        for root in identities:
+            check_identity(root,version,name)
+        for label in ('FileVersion','ProductVersion'):
+            info=pe.VS_FIXEDFILEINFO[0]
+            hi,lo=(getattr(info,label+suffix) for suffix in ('MS','LS'))
+            if (hi>>16,hi&65535,lo>>16,lo&65535)!=expected:
+                raise ValueError(f'Inconsistent {label} for {name}')
+    print('PASS',name,version,'x64 manifest, desktop, DPI, long paths, product and file version')
+
+
+def inspect_binary():
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--exe',type=Path)
+    parser.add_argument('--startup',type=Path)
+    args=parser.parse_args()
+    version=ET.parse(ROOT/'app/CarrierSelector.csproj').findtext('./PropertyGroup/Version')
+    for exe,label in [(args.exe,'CarrierPrism.Windows'),(args.startup,'CarrierPrism.StartCheck')]:
+        if exe:
+            check_exe(exe,version,label)
+
+
 def check():
     if not __debug__:raise RuntimeError('Assertions required')
     project=ET.parse(ROOT/'app/CarrierSelector.csproj')
@@ -14,6 +73,8 @@ def check():
     for field in ('AssemblyVersion','FileVersion'):
         assert project.findtext('./PropertyGroup/'+field)==version+'.0',field
     name=f'CarrierPrism-{version}-Portable-Windows-x64.zip'
+    check_identity(ET.parse(ROOT/'app/app.manifest').getroot(),version,'CarrierPrism.Windows')
+    check_identity(ET.parse(ROOT/'startup/start.manifest').getroot(),version,'CarrierPrism.StartCheck')
     prefixes={
         'engine/lib/carrier_app.py':f'APP_VERSION = "{version}"',
         'engine/lib/carrier_cdn/http.py':f'USER_AGENT = "CarrierPrism/{version}"',
@@ -40,4 +101,6 @@ def check():
         assert '4\u041f\u0414\u0410' not in data and '4PDA' in data and 'yvl86' in data,path
     print('PASS',version,name,'versions, binary, links and documentation')
 
-if __name__=='__main__':check()
+if __name__=='__main__':
+    check()
+    inspect_binary()

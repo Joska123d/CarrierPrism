@@ -19,7 +19,7 @@ internal sealed class ProfileComparison
             (!onlyChanges||row.Changed)&&(query.Length==0||query.Match(SearchIndex(g.Title,row)))).ToArray()))
             .Where(block=>block.Items.Length>0).ToArray();
     }
-    static string SearchIndex(string title,ComparedValue row)
+    internal static string SearchIndex(string title,ComparedValue row)
     {
         var alias=row.Name switch
         {

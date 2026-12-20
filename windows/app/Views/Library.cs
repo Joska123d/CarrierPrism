@@ -39,7 +39,7 @@ internal sealed partial class ShellWindow
         bookSource.IsSynchronizedWithCurrentItem=false;
         bookSource.SelectionChanged+=(_,_)=>{
             if(bookSuppress||bookSource.SelectedItem is not BookSource selected)return;
-            if(bookActive.Set.Target.Tablet!=selected.Set.Target.Tablet)bookSelected.Clear();
+            AdaptCriteria(bookActive.Set.Target,selected.Set.Target);
             bookActive=selected;
             string requested=bookKey==""?bookUnavailable:bookKey;
             if(bookPackages&&requested!="")
@@ -130,7 +130,7 @@ internal sealed partial class ShellWindow
             all.FirstOrDefault(x=>x.Set==exact)??all.FirstOrDefault(x=>x.Pane!=null)??all.FirstOrDefault(x=>x.Set.Target.Build=="24C69")??all[0];
         bookSuppress=true;
         bookSource.ItemsSource=all;
-        if(previous!=null&&previous.Set.Target.Tablet!=chosen.Set.Target.Tablet)bookSelected.Clear();
+        if(previous!=null)AdaptCriteria(previous.Set.Target,chosen.Set.Target);
         bookSource.SelectedItem=bookActive=chosen;
         bookSuppress=false;
     }

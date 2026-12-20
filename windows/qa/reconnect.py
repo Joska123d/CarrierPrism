@@ -69,6 +69,82 @@ class Reconnect(unittest.TestCase):
         with rc.monitor(self.guard):
             return asyncio.run(c._observe_restart(items, reset=reset))
 
+    def test_denial_after_restart_never_repolls_any_operation(self):
+        from pymobiledevice3.exceptions import UserDeniedPairingError
+        for action in ("bind", "restore", "reset", "apply"):
+            with self.subTest(action=action):
+                self.read.reset_mock()
+                self.read.side_effect = [UserDeniedPairingError(A["iccid"]), view(A, B)]
+                ws = Mock()
+                ws.engine.callbacks.return_value = contextlib.nullcontext()
+                events = []
+                request = cs_service.Request(7, action, ws, events.append)
+                request.confirmed = True
+                def check(*args):
+                    asyncio.run(c._observe_restart([ONE, TWO], reset=action == "reset"))
+                    self.fail("no verification after a denied pairing")
+                ws.execute.side_effect = check
+                result = request.execute({})
+                self.assertEqual(self.read.await_count, 1)
+                self.assertTrue(result["success"] and result["data"]["trustDenied"])
+                self.assertEqual(result["data"]["status"], "unconfirmed")
+                self.assertIn("не доверять", result["data"]["message"].lower())
+                self.assertNotIn(A["iccid"], str(result) + str(events))
+                self.assertIsNone(ws.observation)
+                self.assertFalse(request.observer.active)
+                ws.forget.assert_called_once()
+                self.assertEqual(events[-1]["phase"], "end")
+
+    def test_denial_before_send_keeps_no_automatic_retry(self):
+        from pymobiledevice3.exceptions import UserDeniedPairingError
+        def decline():
+            self.read.reset_mock()
+            self.read.side_effect = [UserDeniedPairingError(A["iccid"]), view(A, B)]
+        with rc.monitor(self.guard):
+            decline()
+            with self.assertRaises(c.BuildError) as err:
+                asyncio.run(c._read_states_waiting(.2))
+            self.assertEqual(self.read.await_count, 1)
+            self.assertTrue(self.guard.declined and rc.trust_declined(err.exception))
+            self.assertNotIn(A["iccid"], str(err.exception))
+            for wait in (c.wait_for_selected_lines, c.wait_for_selected_lines_by_digest):
+                decline()
+                self.assertFalse(asyncio.run(wait([ONE], timeout=.3)))
+                self.assertEqual(self.read.await_count, 1)
+        self.assertFalse(rc.trust_declined(OSError("UserDeniedPairingError")))
+        self.assertFalse(rc.Observer(lambda *a: None).declined)
+
+    def test_denial_response_is_per_request_and_never_grants_write_access(self):
+        from pymobiledevice3.exceptions import UserDeniedPairingError
+        for confirmed in (False, True):
+            ws = Mock()
+            ws.engine.callbacks.return_value = contextlib.nullcontext()
+            events = []
+            request = cs_service.Request(9, "bind", ws, events.append)
+            request.confirmed = confirmed
+            def reject(*args):
+                raise c.BuildError("An outer message") from UserDeniedPairingError(PHONE["udid"])
+            ws.execute.side_effect = reject
+            result = request.execute({})
+            self.assertNotIn(PHONE["udid"],str(result)+str(events))
+            if confirmed:
+                self.assertEqual(result["data"]["status"],"unconfirmed")
+                self.assertTrue(result["data"]["trustDenied"])
+                self.assertIsNone(ws.observation)
+            else:
+                self.assertFalse(result["success"])
+                self.assertEqual(result["code"],"UserDeniedPairingError")
+            ws.forget.assert_called_once()
+            self.assertFalse(cs_service.Request(10,"bind",ws,events.append).observer.declined)
+
+    def test_lock_or_pending_trust_is_not_an_explicit_refusal(self):
+        from pymobiledevice3.exceptions import PasscodeRequiredError, PairingDialogResponsePendingError
+        self.read.side_effect = [PasscodeRequiredError("DeviceLocked",PHONE["udid"],PHONE["version"]), PairingDialogResponsePendingError("waiting"), view(A, B)]
+        rebooted, confirmed, _ = self.observe()
+        self.assertTrue(rebooted and len(confirmed)==2)
+        self.assertEqual(self.read.await_count,3)
+        self.assertFalse(self.guard.declined)
+
     def test_replug_locked_then_both_lines(self):
         self.devices.side_effect = [OSError("busy"), [USB], []]
         self.read.side_effect = [RuntimeError("iPhone заблокирован"), OSError(), view(A),

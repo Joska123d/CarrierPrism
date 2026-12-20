@@ -14,6 +14,15 @@ internal sealed partial class ShellWindow
                     "files only with one-shot renderer");
         Lab.Require(!Startup.LaunchOptions(["--software","--software"],out _,out _)&&
                     !Startup.LaunchOptions(["--software","--other"],out _,out _),"unexpected flags refused");
+        foreach(var mode in new string[][]{[],["--no-device-window"],["--software"],
+                ["--software","--no-device-window"],["--no-device-window","--software"]})
+        {
+            Lab.Require(Startup.LaunchOptions(mode,out files,out sw)&&
+                        sw==mode.Contains("--software")&&files==mode.Contains("--no-device-window"),
+                        "all five window modes retain GUI errors "+string.Join(" ",mode));
+        }
+        foreach(var cmd in new[]{"--self-test","--adapter","--adapter-files","--unknown"})
+            Lab.Require(!Startup.LaunchOptions([cmd],out _,out _),"noninteractive failures avoid message boxes "+cmd);
         var pref=new Preferences{Conserve=false};
         Lab.Require(Startup.DrawingMode(pref,true)==System.Windows.Interop.RenderMode.SoftwareOnly&&
                     Startup.DrawingMode(pref)==System.Windows.Interop.RenderMode.Default&&!pref.Conserve,"one launch only");

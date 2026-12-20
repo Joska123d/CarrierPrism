@@ -1,0 +1,115 @@
+{
+  "case": "Повторное скачивание всего каталога, когда все 679 пакетов Apple уже в кеше. Диагностический запуск Python. Без сети, на одной машине.",
+  "device": "iPhone 17 Pro",
+  "version": "iOS 27.2.1 (24B156)",
+  "results": {
+    "8.8.0": {
+      "samples": [
+        {
+          "seconds": 6.9724,
+          "disk": 2.2272,
+          "cpu": 6.8438,
+          "rowsHash": "fffc714ba95c2b98e0f071900cc3024e9e88707255ae701446c828a73e003781",
+          "opens": 14058,
+          "scandir": 5667,
+          "carrier": 2037,
+          "verifications": 2037,
+          "rows": 679,
+          "saved": 679
+        },
+        {
+          "seconds": 6.923,
+          "disk": 2.2524,
+          "cpu": 6.875,
+          "rowsHash": "fffc714ba95c2b98e0f071900cc3024e9e88707255ae701446c828a73e003781",
+          "opens": 14058,
+          "scandir": 5667,
+          "carrier": 2037,
+          "verifications": 2037,
+          "rows": 679,
+          "saved": 679
+        },
+        {
+          "seconds": 6.8995,
+          "disk": 2.249,
+          "cpu": 6.7656,
+          "rowsHash": "fffc714ba95c2b98e0f071900cc3024e9e88707255ae701446c828a73e003781",
+          "opens": 14058,
+          "scandir": 5667,
+          "carrier": 2037,
+          "verifications": 2037,
+          "rows": 679,
+          "saved": 679
+        },
+        {
+          "seconds": 6.8604,
+          "disk": 2.2191,
+          "cpu": 6.75,
+          "rowsHash": "fffc714ba95c2b98e0f071900cc3024e9e88707255ae701446c828a73e003781",
+          "opens": 14058,
+          "scandir": 5667,
+          "carrier": 2037,
+          "verifications": 2037,
+          "rows": 679,
+          "saved": 679
+        }
+      ],
+      "median": {
+        "seconds": 6.9112,
+        "disk": 2.2381,
+        "cpu": 6.8047,
+        "opens": 14058.0,
+        "scandir": 5667.0,
+        "verifications": 2037.0
+      }
+    },
+    "8.9.0": {
+      "samples": [
+        {
+          "seconds": 3.9497,
+          "disk": 1.5469,
+          "cpu": 5.7969,
+          "rowsHash": "fffc714ba95c2b98e0f071900cc3024e9e88707255ae701446c828a73e003781",
+          "opens": 9372,
+          "scandir": 3778,
+          "carrier": 1358,
+          "verifications": 1358,
+          "rows": 679,
+          "saved": 679
+        },
+        {
+          "seconds": 4.0595,
+          "disk": 1.626,
+          "cpu": 6.0312,
+          "rowsHash": "fffc714ba95c2b98e0f071900cc3024e9e88707255ae701446c828a73e003781",
+          "opens": 9372,
+          "scandir": 3778,
+          "carrier": 1358,
+          "verifications": 1358,
+          "rows": 679,
+          "saved": 679
+        },
+        {
+          "seconds": 3.9,
+          "disk": 1.49,
+          "cpu": 5.3125,
+          "rowsHash": "fffc714ba95c2b98e0f071900cc3024e9e88707255ae701446c828a73e003781",
+          "opens": 9372,
+          "scandir": 3778,
+          "carrier": 1358,
+          "verifications": 1358,
+          "rows": 679,
+          "saved": 679
+        }
+      ],
+      "median": {
+        "seconds": 3.9497,
+        "cpu": 5.7969,
+        "opens": 9372,
+        "scandir": 3778,
+        "verifications": 1358,
+        "disk": 1.5469
+      }
+    }
+  }
+}

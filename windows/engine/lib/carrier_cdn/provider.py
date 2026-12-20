@@ -217,7 +217,7 @@ class DynamicProvider:
         return None
 
     @contextmanager
-    def display_snapshot(self, rows=(), *, stopped=None):
+    def display_snapshot(self, rows=(), *, stopped=None, include_settings=True):
         """Share successful reads only within one read-only GUI rendering pass.
 
         The subsequent preparation and installation paths use materialize(),
@@ -246,7 +246,7 @@ class DynamicProvider:
                     return row, None
                 try:
                     plists = {}
-                    path = self._cached_bundle(key, strict=True, display=plists)
+                    path = self._cached_bundle(key, strict=True, display=plists if include_settings else None)
                 except Exception:
                     # No negative caching. Let the normal foreground lookup
                     # report damage and handle races with external changes.
@@ -330,6 +330,22 @@ class DynamicProvider:
             return None
 
     def materialize(self, row: dict, *, offline: bool | None = None) -> Path:
+        # Preparing a package for a device always starts with a fresh read.
+        return self._materialize(row, offline, receipt=None)
+
+    def transfer_for_display(self, row: dict) -> Path:
+        """One provisional GUI row, only when an independent batch readback follows.
+
+        Reuse settings from a verified *existing* file for this row. A new
+        download, repair or fixture never publishes an existing-file receipt.
+        The final disk read and device writes cannot consume this receipt.
+        """
+        active = _inventory.get()
+        receipt = (active[1] if active is not None and active[0] is self
+                   and type(self.cache) is BundleCache else None)
+        return self._materialize(row, None, receipt=receipt)
+
+    def _materialize(self, row: dict, offline: bool | None, *, receipt: _Display | None) -> Path:
         cdn = row.get("cdn")
         if not isinstance(cdn, dict):
             raise DynamicError("Profile has no dynamic origin")
@@ -358,7 +374,15 @@ class DynamicProvider:
             validate_bundle(fixture, identifier, bundle_version)
             return fixture
         try:
-            return self.cache.get(device, build, bundle_version, bundle, identifier, hardware=str(cdn["hardware"]))
+            view = {}
+            display = {"display": view} if receipt is not None else {}
+            cached = self.cache.get(device, build, bundle_version, bundle, identifier,
+                                    hardware=str(cdn["hardware"]), **display)
+            if receipt is not None and view:
+                key = str(row.get("path", ""))
+                if self._rows.get(key) is row:
+                    receipt.remember(key, row, cached, view)
+            return cached
         except OfflineCacheMiss:
             if (self.offline if offline is None else offline):
                 raise

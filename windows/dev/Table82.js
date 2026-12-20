@@ -2,7 +2,8 @@
 const $=id=>document.getElementById(id);
 const db=JSON.parse($("records").textContent);
 const comparison=$("items");
-let mode="Все",selected="",choice={},only=true;
+let mode="Все",selected="",choice={},only=true,section="Все";
+const extras=Object.create(null);
 function tag(name,cl,text){const el=document.createElement(name);if(cl)el.className=cl;if(text!==undefined)el.textContent=text;return el}
 function textcell(c,t){return tag("span",c,t)}
 function button(c,t,call){const el=tag("button",c,t);el.type="button";el.onclick=call;return el}
@@ -21,7 +22,7 @@ function file(key){
  if(key.includes("@"))return set.find(f=>f.name+"@"+f.version===key);
  return set.find(f=>f.name===key&&!f.bundled)||set.find(f=>f.name===key)
 }
-function caption(f){return f.name+" "+f.version}
+function caption(f){return f.name+" "+f.version+(f.bundled?" · В комплекте":"")}
 function count(a,b){return a&&b?a.values.reduce((n,x,i)=>n+(x!==b.values[i]?1:0),0):null}
 function details(op,d){
  d.replaceChildren();
@@ -48,36 +49,94 @@ function details(op,d){
  const sources=tag("div","src");for(const id of op.refs)sources.append(ref(id));d.append(sources);
  if(!b&&current.key){d.append(tag("p","tips warn note","В этой сборке нет "+current.key.replace("@"," ")+". Варианты других версий автоматически не подставляются."));return}
  if(!a&&!b){d.append(tag("p","note","Проверьте имя и версию на своей SIM. В примерах нет отдельного пакета под названием этого оператора."));return}
- const bar=tag("div","diffbar"),tbl=tag("table"),both=!!(a&&b);
- const title=tag("h3",null,both?"Различий в файлах — "+count(a,b)+" из "+db.fields.length:"Настройки файла · "+caption(a||b));
- bar.append(title);
+ const both=!!(a&&b);
+ const scope=tag("div","comparison");
+ const ui=tag("div","diffbar"),tbl=tag("table");
+ const title=tag("h3");title.setAttribute("aria-live","polite");ui.append(title);
+ const check=tag("input");check.type="checkbox";check.checked=only;
  if(both){
-  const check=tag("input");check.type="checkbox";check.checked=only;
-  const l=tag("label");l.append(check,document.createTextNode(" Только отличия"));bar.append(l);
+  const l=tag("label");l.append(check,document.createTextNode(" Только отличия"));ui.append(l);
   check.onchange=()=>{only=check.checked;populate()}
  }
- d.append(bar);
- const firmware=tag("p","note",db.s[$("build").selectedIndex].title+" · Значения прочитаны из файлов этой сборки. Сравнение не подтверждает доступность услуги у оператора.");d.append(firmware);
- d.append(firmware);
- if(service>=0&&[a,b].some(f=>f?.values?.[service]?.includes("."))){
-  d.append(tag("p","note","Адрес сервера проверки услуг указан в файле. Из этого нельзя заключить, что устройство подключалось к нему или передало данные."))
+ const controls=tag("div","options");
+ const known=new Map();
+ if(both){
+  for(const entry of op.choices){
+   const f=file(entry.key);
+   if(f&&f!==a&&f!==b)known.set(entry.key,f)
+  }
  }
+ const extra=tag("select","extra");
+ if(known.size){
+  const preferred=extras[op.id];
+  const empty=tag("option",null,"Сравнить два профиля");
+  empty.value="";extra.append(empty);
+  for(const [key,f] of known){
+   const opt=tag("option",null,caption(f));opt.value=key;
+   extra.append(opt)
+  }
+  extra.value=known.has(preferred)?preferred:"";
+  extras[op.id]=extra.value;
+  extra.onchange=()=>{extras[op.id]=extra.value;populate()};
+  const label=tag("label","extrafield");
+  label.append(tag("strong",null,"Третий профиль"),extra);controls.append(label)
+ }else delete extras[op.id];
+ const picker=tag("div","picks");
+ picker.setAttribute("role","group");picker.setAttribute("aria-label","Какие настройки показать");
+ const sections={"Все":db.order,"VoWiFi":[2,3,4,5,16,17],"5G":[7,8,9,10,19,23],"SMS":[11,12,23,24,27],
+  "Раздача":[14,15],"Голос":[0,1,6,17,18,19,20,21],"MMS":[25,26]};
+ for(const name of Object.keys(sections)){
+  const pick=button("feature",name,()=>{section=name;populate()});picker.append(pick)
+ }
+ controls.append(picker);
+ const firmware=tag("p","note");
+ const hostsNote=tag("p","note","Адрес сервера проверки услуг указан в файле. Из этого нельзя заключить, что устройство подключалось к нему или передало данные.");
+ const radio=tag("p","tips warn note","5G на МТС в России. Оператор указывает n1 и n79. Поддержка n78 в характеристиках iPhone сама по себе не подтверждает подключение. Смена профиля затрагивает и звонки по Wi-Fi.");
+ const caveat=tag("div","tips warn note");caveat.setAttribute("role","status");
+ const showAll=button("showall","Показать все значения",()=>{only=false;check.checked=false;populate();check.focus({preventScroll:true})});
+ scope.append(controls,ui,firmware,hostsNote,radio,caveat,showAll,tbl);
+ d.append(scope);
  function populate(){
+  for(const btn of picker.children)press(btn,section===btn.textContent);
+  const items=[a,b,known.get(extra.value)].filter(Boolean);
+  const relevant=sections[section];
+  const differs=i=>items.some(f=>f.values[i]!==items[0].values[i]);
+  const changes=relevant.filter(differs);
+  const visible=both&&only?changes:relevant;
+  const unknown=relevant.every(i=>items.every(f=>["","Нет данных","Не задан","Не задано","Неизвестно"].includes(f.values[i])));
+  const ident=db.s[$("build").selectedIndex].title;
+  title.textContent="Показано "+visible.length+" из "+relevant.length+
+   (both&&!unknown?" · С отличиями "+changes.length:"");
+  const source=items.some(f=>f.bundled)?"Есть комплектный профиль, его версия указана отдельно.":"Значения взяты из одного каталога.";
+  firmware.textContent=ident+" · "+source+" Работа услуг зависит от устройства и сети.";
+  radio.hidden=op.id!=="mts"||section!=="5G";
+  hostsNote.hidden=!visible.includes(service)||!items.some(f=>f.values[service]?.includes("."));
+  caveat.hidden=!unknown&&visible.length>0;
+  caveat.textContent=unknown?"В этих строках нет явных значений. По ним нельзя определить, работает ли услуга. Проверьте её на своей SIM.":
+   visible.length?"":"В выбранных параметрах нет отличий. Фактическая работа сети может различаться.";
+  tbl.hidden=visible.length===0;
+  showAll.hidden=visible.length>0;
   tbl.replaceChildren();
+  tbl.setAttribute("aria-label",op.name+" · "+ident+" · "+section);
   const head=tag("thead"),tr=tag("tr");
-  for(const name of ["Параметр",...[a,b].filter(Boolean).map(caption)])tr.append(tag("th",null,name));
+  for(const name of ["Параметр",...items.map(caption)]){
+   const cell=tag("th",null,name);cell.scope="col";tr.append(cell)
+  }
   head.append(tr);tbl.append(head);const tbody=tag("tbody");
-  for(const i of db.order){
-   let different=both&&a.values[i]!==b.values[i];
-   if(both&&only&&!different)continue;
-   const row=tag("tr",different?"ch":"");
-   row.append(tag("td",null,db.fields[i]));
-   for(const f of [a,b].filter(Boolean))row.append(tag("td",null,f.values[i]));
+  for(const i of visible){
+   const row=tag("tr",differs(i)?"ch":"");
+   const key=tag("th","parameter",db.fields[i]);key.scope="row";row.append(key);
+   for(const f of items){
+    const value=tag("td",f.values[i]===items[0].values[i]?"same":"different");
+    const label=tag("span","repeat",caption(f));label.setAttribute("aria-hidden","true");
+    value.append(label,tag("span","val",f.values[i]));
+    row.append(value)
+   }
    tbody.append(row)
   }
   tbl.append(tbody)
  }
- populate();d.append(tbl)
+ populate()
 }
 function render(){
  comparison.replaceChildren();
@@ -107,7 +166,7 @@ function render(){
   benefit.append(textcell("compactlabel","Зачем"),document.createTextNode(why));
   risk.append(textcell("compactlabel","Что учесть"),document.createTextNode(caution));
   s.append(brand,native,start,benefit,risk,textcell("caret"));
-  const d=tag("div","detail");d.id="network-"+op.id;d.hidden=op.id!==selected;
+  const d=tag("div","detail");d.setAttribute("role","region");d.setAttribute("aria-label",op.name);d.id="network-"+op.id;d.hidden=op.id!==selected;
   if(!d.hidden)details(op,d);
   el.append(s,d);comparison.append(el);hits++
  });

@@ -71,6 +71,23 @@ def valid_ipsw_url(url: str, device: str, build: str, expected_version: str | No
             and device in re.findall(r"iPhone[0-9]+,[0-9]+", devices))
 
 
+def supported_ota_release(version: object, build: object) -> bool:
+    """Filter directory hints only. Every actual archive needs all three manifests."""
+    if not isinstance(version, str) or not isinstance(build, str):
+        return False
+    if not re.fullmatch(r"[1-9][0-9]{1,2}(?:\.[0-9]{1,3}){1,2}(?: (?:beta|RC)(?: [0-9]{1,2})?)?", version):
+        return False
+    ver = _version_tuple(version)
+    code = re.fullmatch(r"([1-9][0-9]{1,2})([A-Z])[0-9]{1,6}[a-z]?", build)
+    if not code or not ver or ver < (18,):
+        return False
+    generation=int(code.group(1))
+    if ver[:2] == (18,7):
+        return generation == 22 and code.group(2) == "H"
+    known={18:22,26:23,27:24}
+    return generation == known[ver[0]] if ver[0] in known else ver[0] >= 28 and generation >= 25
+
+
 def valid_ota_url(url: str) -> bool:
     # Whitelist the public full ZIP path. No custom hosts, deltas, URLs from
     # local user input, encrypted OTA images, or general-purpose archives.
@@ -197,9 +214,13 @@ class Discovery:
                 continue
             if _version_tuple(item.get("version",""))<(18,):
                 continue
-            sources=item.get("sources")
+            sources=item.get("sources", [])
             if not isinstance(sources,list):
                 continue
+            products=item.get("deviceMap")
+            if isinstance(products,list) and isinstance(item.get("devices"),dict) and supported_ota_release(item.get("version"),item.get("build")):
+                if any(supported_product(p) and Discovery.records([item],p) for p in products[:128]):
+                    return True
             for source in sources:
                 if not isinstance(source,dict) or source.get("type")!="ipsw":
                     continue
@@ -242,7 +263,10 @@ class Discovery:
                     url = str(link.get("url", ""))
                     if valid_ipsw_url(url, device, build, version):
                         urls.add(url)
-            if (not urls and _version_tuple(version)[:2]==(18,7) and
+            # Only a per-product, complete Apple ZIP is a potential fallback.
+            # No incremental patches, arbitrary source links, or release guessing.
+            if (not urls and supported_ota_release(version,build) and
+                    not any(item.get(k) for k in ("prerequisiteBuild","prerequisiteOSVersion","delta")) and
                     isinstance(item.get("deviceMap"),list) and device in item["deviceMap"]):
                 models=item.get("devices")
                 entry=models.get(device) if isinstance(models,dict) else None
@@ -258,8 +282,15 @@ class Discovery:
         # AppleDB may publish the same final archive twice as RC and stable.
         # Collapse only *identical* URL sets for a single device/build/version.
         # A conflicting set remains ambiguous and find() rejects it.
+        # Multiple rows can describe one release. Prefer a restore image
+        # across all of them, including a public build that replaced an RC.
+        restores={(r["build"],_version_tuple(r["version"])) for r in records
+                  if any(u.endswith(".ipsw") for u in r["urls"])}
         unique={}
         for rec in records:
+            if ((rec["build"],_version_tuple(rec["version"])) in restores
+                    and all(valid_ota_url(u) for u in rec["urls"])):
+                continue
             key=(rec["build"],_version_tuple(rec["version"]),tuple(rec["urls"]))
             if key not in unique or rec["channel"]=="stable":
                 unique[key]=rec

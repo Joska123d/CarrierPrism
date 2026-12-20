@@ -44,7 +44,8 @@ internal sealed partial class ShellWindow
         double body=ActualWidth-(pocket?0:collapsed?74:232)-main.Margin.Left-main.Margin.Right-5;
         int choice=(body>=996?2:body>=870?1:0)+(ActualHeight<725?4:0)+(ActualWidth<970?8:0)+(body<700?16:0)
             +(ActualHeight<665?32:0)+(body<830?64:0)+(body<660?128:0)+(ActualHeight<695?256:0)
-            +(body<775?512:0)+(body<800?1024:0)+(body<760?2048:0)+(body<586?4096:0)+(body<515?8192:0)+(pocket?16384:0);
+            +(body<775?512:0)+(body<800?1024:0)+(body<760?2048:0)+(body<586?4096:0)+(body<515?8192:0)+(pocket?16384:0)
+            +(ActualHeight<805?32768:0)+(ActualHeight<650?65536:0);
         if(orient!=choice)
         {
             orient=choice;shortLayout=ActualHeight<725;
@@ -64,10 +65,7 @@ internal sealed partial class ShellWindow
             panes.ColumnDefinitions[2].Width=new GridLength(attachedDetails?(body>=996?310:279):0);
             inspector.Show(attachedDetails);
             lineGroup.Margin=new Thickness(0,0,0,shortLayout?10:16);
-            welcomeTitle.FontSize=body<700?25:32;
-            welcomeData.Margin=body<700?new Thickness(22,25,0,26):new Thickness(37,34,8,35);
-            if(body<700)welcomeLayout.ColumnDefinitions[0].Width=Size(-1.6);
-            else welcomeLayout.ColumnDefinitions[0].Width=Size(-1.22);
+            ArrangeWelcome(body,ActualHeight);
             RefreshSim();UpdateCommands();RenderDetail();
             profiles.CompactHeight(ActualHeight<665);
             downloads.CompactHeight(ActualHeight<695);

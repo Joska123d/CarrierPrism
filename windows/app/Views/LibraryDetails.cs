@@ -44,7 +44,7 @@ internal sealed partial class ShellWindow
             ("APN","Точка доступа. Интернет, MMS и режим модема могут требовать отдельных значений. «Нет флага правки» не доказывает блокировку на устройстве."),
             ("Смена сети",Handbook.Tip("Передача звонка между сетями")),
             (Handbook.Server,Handbook.Tip(Handbook.Server)+" В поиске по профилям можно ввести домен или слово «сервер»."),
-            ("5G","Выбор в меню не гарантирует 5G на нужной частоте. Важны модель, модем, покрытие и услуги SIM.")})
+            ("5G","В карточке оператора или профиля нажмите «От чего зависит 5G». Сверьте возможности устройства, параметры файла и доступность сети отдельно.")})
         {
             s.Put(Text(label,14,"Ink",true,true).Pad(0,9));
             s.Put(Body(hint,13.6).Pad(0,3));
@@ -54,12 +54,13 @@ internal sealed partial class ShellWindow
     }
     static int BookDifferences(GuideFile a,GuideFile b)
         =>new ProfileComparison(a,b).Differences;
-    sealed record BookRevision(GuideFile File,BookSource? Source=null,PackageData? Local=null,string Detail="")
+    sealed record BookRevision(GuideFile File,BookSource? Source=null,PackageData? Local=null,string Detail="",string ReferenceOs="")
     {
-        public string Title=>Source is null?File.Caption:Source.Set.Title.Split(" · ").Last()+" · профиль "+File.Version;
-        public string Header=>Source is null?File.Caption:Source.Set.Title.Split(" · ").Last().Split(" (")[0];
+        public string Title=>Source!=null?ReferenceOs+" · профиль "+File.Version:
+            ReferenceOs!=""?File.Caption+" · "+ReferenceOs:File.Caption;
+        public string Header=>Source==null?File.Caption:ReferenceOs.Split(" (")[0];
         public string Origin=>Source?.Pane==null?"пример из гида":"открытый каталог";
-        public override string ToString()=>Detail.Length>0?File.Caption+" · "+Detail:Source is null?File.LongTitle:Title;
+        public override string ToString()=>ReferenceOs!=""?Title:Detail.Length>0?File.Caption+" · "+Detail:Source is null?File.LongTitle:Title;
     }
 
     // Only the same product and board, with an exact package in each catalog.
@@ -68,17 +69,16 @@ internal sealed partial class ShellWindow
     {
         if(file.Bundled||file.Values.Length==0)return [];
         var here=BookSet.Target;
-        var choices=new List<BookRevision>{new(file,bookActive)};
+        var choices=new List<BookRevision>{new(file,bookActive,ReferenceOs:SystemTitle(here))};
         foreach(var source in bookSource.Items.OfType<BookSource>().OrderBy(x=>x.Pane==null))
         {
             var target=source.Set.Target;
             if(target.Product!=here.Product||!StringComparer.OrdinalIgnoreCase.Equals(target.Hardware,here.Hardware)||
                 choices.Any(x=>x.Source!.Set.Target.Build==target.Build))continue;
             var files=source.Set.Files.Where(f=>!f.Bundled&&f.Name==file.Name&&f.Values.Length>0).Take(2).ToArray();
-            if(files.Length==1)choices.Add(new(files[0],source));
+            if(files.Length==1)choices.Add(new(files[0],source,ReferenceOs:SystemTitle(target)));
         }
-        return choices.OrderBy(x=>System.Version.TryParse(x.Source!.Set.Target.Version,out var parsed)?parsed:null)
-            .ThenBy(x=>x.Source!.Set.Target.Build,StringComparer.Ordinal).ToArray();
+        return choices.OrderBy(x=>RevisionOrder(x.Source!.Set.Target)).ToArray();
     }
 
     void BookCompare(GuideFile first,GuideFile second)
@@ -101,11 +101,13 @@ internal sealed partial class ShellWindow
     }
 
     void ShowComparison(BookRevision[] collection,int first,int second,bool history,
-        string? origin=null,UIElement? intro=null,bool? tablet=null)
+        string? origin=null,UIElement? intro=null,string? product=null,Action? back=null)
     {
         var body=Stack();
-        bool isPad=tablet??BookSet.Target.Tablet;
-        var headline=origin??(history?collection[0].File.Name+" · "+BookSet.Title.Split(" · ").First():bookActive.Label);
+        string model=product??BookSet.Target.Product;
+        bool isPad=model.StartsWith("iPad",StringComparison.Ordinal);
+        var radio=NetworkGuide.For(model);
+        var headline=origin??(history?collection[0].File.Name+" · "+ModelName(BookSet.Target.Product,models):bookActive.Label);
         body.Put(Body(headline,13.7,"Secondary").Pad(0,0,0,12));
         if(intro!=null)body.Put(intro);
         var controls=body.Put(Cols(-1,0,-1));
@@ -138,9 +140,11 @@ internal sealed partial class ShellWindow
         bool diff=true,describe=false;
         var summary=Text("",13.5,"AccentInk",true,true);
         System.Windows.Automation.AutomationProperties.SetLiveSetting(summary,System.Windows.Automation.AutomationLiveSetting.Polite);
-        string limit=isPad?"На iPad сравнивайте мобильный интернет, 5G и раздачу. Голосовые параметры в файле не означают, что iPad сможет звонить по SIM.":
+        string limit=radio==RadioClass.LteOnly?"Этот iPad поддерживает связь до LTE. Параметры 5G и звонков в файлах не добавляют эти возможности устройству.":
+            isPad?"На iPad сравнивайте мобильный интернет, 5G и раздачу. Голосовые параметры в файле не означают, что iPad сможет звонить по SIM.":
             "Показаны настройки файлов. Работа услуг зависит от сети и тарифа. «Нет данных» означает, что значение неизвестно.";
         body.Put(Body(limit,12.9).Pad(0,0,0,10));
+        var review=body.Put(new ReviewPanel());
         var rows=body.Put(Stack());
         ProfileComparison? result=null;
         ComparisonGroup[] visibleGroups=[];
@@ -171,14 +175,15 @@ internal sealed partial class ShellWindow
             bool preview=l.Local?.PreviewFacts==true||r.Local?.PreviewFacts==true;
             context.Show(history||preview);
             if(!history&&preview)context.Text="«Из прошивки» — просмотр настроек без сохранения пакета. Для установки его нужно скачать.";
-            if(history)context.Text=l.Origin!=r.Origin?$"Слева — {l.Origin}. Справа — {r.Origin}.":
+            if(history)context.Text=l.Origin!=r.Origin?$"Первый источник — {l.Origin}. Второй — {r.Origin}.":
                 l.Source!.Pane==null?"Оба выпуска из примеров в гиде.":"Оба выпуска из открытых каталогов.";
             bool sameHeader=l.Header==r.Header;
-            if(l==r){summary.Text=history?"Выберите разные выпуски системы.":"Выберите разные профили.";return;}
+            if(l==r){review.Update([]);summary.Text=history?"Выберите разные выпуски системы.":"Выберите разные профили.";return;}
             result=new(l.File,r.File,l.Local,r.Local);
             summary.Text=$"Различий   {result.Differences} из {result.Total}";
             var query=new ProfileSearch(searchText);
             visibleGroups=result.Filter(diff,query);
+            review.Update(query.Length==0?PlanReview.Check(result.Groups,isPad,radio):[],r.Title);
             if(query.Length>0)
             {
                 var matches=(diff?result.Filter(false,query):visibleGroups).SelectMany(g=>g.Items).ToArray();
@@ -261,6 +266,7 @@ internal sealed partial class ShellWindow
             compact=next;Render();
         };
         Render();
-        sheet.ShowContent(history?"Профиль в разных выпусках":"Сравнение профилей",body,[copy,table,Btn("Закрыть",sheet.Dismiss,style:"Primary")],"compare",875,query:fieldSearch,note:summary);
+        var finish=back==null?Btn("Закрыть",sheet.Dismiss,style:"Primary"):Btn("К снимку",back,style:"Primary");
+        sheet.ShowContent(history?"Профиль в разных выпусках":"Сравнение профилей",body,[copy,table,finish],"compare",875,query:fieldSearch,note:summary);
     }
 }

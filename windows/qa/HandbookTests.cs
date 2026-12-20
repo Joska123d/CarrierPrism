@@ -22,7 +22,7 @@ internal sealed partial class ShellWindow
         int reads=demo.reads,updates=demo.newsCalls;
         var plans=plan.ToArray();
         Lab.Require(entries.Length==14&&entries.Count(e=>e.Country=="Россия")==10&&entries.Count(e=>e.Country=="Беларусь")==3,"10 RU, 3 BY, other");
-        Lab.Require(manual.Sources.Values.All(s=>s.Allowed)&&manual.Sources.Count==33&&entries.SelectMany(e=>e.Refs)
+        Lab.Require(manual.Sources.Values.All(s=>s.Allowed)&&manual.Sources.Count==43&&entries.SelectMany(e=>e.Refs)
             .Concat(manual.Notes.Values.SelectMany(n=>n.Refs)).All(key=>manual.Sources.ContainsKey(key)),"all references valid and allowlisted");
         Lab.Require(entries.Where(x=>x.Id!="other").All(x=>operators.Any(e=>e.Id==x.Id)),"APN access for all 13 operators");
         var ipad=examples.Snapshots.Single(s=>s.Target.Tablet&&s.Target.Build=="24C69");
@@ -30,7 +30,7 @@ internal sealed partial class ShellWindow
              Handbook.Exact(ipad.Target)==ipad&&Handbook.Exact(examples.Snapshots[1].Target)!=ipad,"distinct iPad and iPhone 24C69 reference catalogs");
         var all=examples.Snapshots.Where(s=>!s.Target.Tablet).SelectMany(s=>s.Files).ToArray();
         var names=new HashSet<string>(all.Select(f=>f.Name));
-        Lab.Require(examples.Fields.Length==31&&all.Length==6143&&names.Count==715&&all.All(f=>f.Values.Length==31),"6,143 complete rows, 715 names");
+        Lab.Require(examples.Fields.Length==31&&all.Length==9519&&names.Count==715&&all.All(f=>f.Values.Length==31),"9,519 complete rows, 715 names");
         Lab.Require(Handbook.Groups.SelectMany(x=>x.Index).Order().SequenceEqual(Enumerable.Range(0,31)),"31 rows in 7 groups, no duplicates");
         var a=examples.Snapshots[0];
         Lab.Require(a.Files.Length==681&&a.Find("Telia_dk@68.0")?.Version=="68.0"&&examples.Snapshots[2].Find("Telia_dk@68.0")==null,"exact versions without fallback");

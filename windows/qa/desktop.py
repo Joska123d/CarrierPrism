@@ -30,6 +30,9 @@ def main(tag,mode='screens'):
         cmd=[sys.executable,'-B','-u',ROOT/('qa/virtual.py' if mode=='virtual' else 'qa/reference.py'),folder, *(['speed'] if mode=='speedold' else [])]
     else:
         env['TEST_MODE']=mode
+        if not mode.startswith('actual') and mode!='usbbench':
+            from sample_views import populate
+            env['CS_FIXTURE']=str(populate(folder,partial=mode=='compareprofiles'))
         if os.environ.get('CS_QA_WINDOWS_BUILD'):
             env['CS_QA_WINDOWS_BUILD']=os.environ['CS_QA_WINDOWS_BUILD']
         if mode=='usbbench':

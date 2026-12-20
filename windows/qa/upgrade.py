@@ -1,4 +1,4 @@
-"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 / 8.6.1 / 8.6.2 / 8.6.3 / 8.6.4 / 8.6.5 / 8.7.0 portable archives.
+"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 / 8.6.1 / 8.6.2 / 8.6.3 / 8.6.4 / 8.6.5 / 8.7.0 / 8.8.0 portable archives.
 No device access, downloaded code or real settings. Both ZIPs are supplied by the tester.
 """
 import argparse
@@ -11,6 +11,8 @@ from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    '9efe9ac39fc59fff905e2ea21bf79404dab8610504f3e6b12222f527d4f45f1a':
+        ('8.8.0', 'CarrierPrism.exe', '72ed0238139ce3fe1adf5b5beca74585b170ae13957b3429ac845828925806cf'),
     '3d3af1f14ea163c300b5ef3b132b9d88493fb603d1cde7238554aa677fe50bb3':
         ('8.7.0', 'CarrierPrism.exe', '81cab9a01b150743ad44d8fb48d5e19f6464b99153574d362b294580db97cc22'),
     '7e1ce70f1265786bdaed4bbcae8437ffc36b0ea477cf0fdd19b9b4431fce2b77':
@@ -56,7 +58,7 @@ def replace_test_exe(src, dest):
 def upgrade(old, new):
     reference=KNOWN.get(sha(old))
     if not __debug__ or not reference:
-        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0/v8.6.1/v8.6.2/v8.6.3/v8.6.4/v8.6.5/v8.7.0 Windows ZIP and enabled assertions')
+        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0/v8.6.1/v8.6.2/v8.6.3/v8.6.4/v8.6.5/v8.7.0/v8.8.0 Windows ZIP and enabled assertions')
     version,filename,digest=reference
     if not new.resolve(strict=True).is_relative_to(ROOT/'artifacts'):
         raise ValueError('Use this build from artifacts/package')
@@ -97,7 +99,7 @@ def upgrade(old, new):
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.8.0 -> {version} -> 8.8.0, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.9.0 -> {version} -> 8.9.0, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the two new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
     extra=new_settings | dict(betas=True, autoPackages=False)

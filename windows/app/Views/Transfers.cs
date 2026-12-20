@@ -230,6 +230,11 @@ internal sealed partial class ShellWindow
         }
         foreach(var key in plan.Keys.ToArray())
             if(profiles.Model.Row(plan[key]) is not {Available:true})plan.Remove(key);
+        if(HasIndex&&target.Same(downloads.Model.Target)&&!ArchiveOnly&&unverifiable.Count==0)
+        {
+            if(result.Issues.Any(x=>x.Kind=="reference"))ReferenceNotice(true);
+            else if(referenceHint&&downloads.Model.Errors==0)ReferenceNotice(false);
+        }
         if(result.Status=="cancelled"&&origin==downloads&&result.Issues.Length==0)
             OfferRemainder(target,marked);
         MarkerUpdate();SetDownloadAccess();BookRefresh(target);
@@ -265,34 +270,47 @@ internal sealed partial class ShellWindow
     {
         var target=result.Target;
         var report=Stack(Body(TargetName(target,models),14,"Secondary"));
+        int pending=result.Total-result.Items.Length-result.Issues.Length;
         if(result.Total>1)
-            report.Put(Body($"Проверено {result.Saved} из {result.Total}   ·   Ошибок — {result.Issues.Length}",13,"Secondary").Pad(0,4));
-        foreach(var problem in result.Issues.Take(14))
         {
-            report.Put(Text(problem.Title,14,"Ink",true,true).Pad(0,14));
-            report.Put(Body(problem.Reason,13.5).Pad(0,4));
-            Record(problem.Title+" · "+problem.Reason,"error");
+            var status=$"Готово {result.Saved} из {result.Total}   ·   Ошибок {result.Issues.Length}";
+            if(pending>0)status+=$"   ·   В очереди осталось {pending}";
+            report.Put(Body(status,13,"Secondary").Pad(0,4));
+        }
+        var shown=result.Issues.Take(14).ToArray();
+        foreach(var issue in shown)Record(issue.Title+" · "+issue.Reason,"error");
+        // Preserve distinct causes and the full log. A repeated "reference"
+        // failure has the same corrective action for this exact firmware.
+        var byReason=shown.GroupBy(f=>(f.Kind,Body:f.Kind=="reference"
+            ?"Для этой сборки не хватает контрольных данных. Проверьте подключение к интернету и повторите загрузку. До сверки с Apple установка этих профилей недоступна."
+            :f.Reason));
+        foreach(var group in byReason)
+        {
+            report.Put(Text(string.Join(", ",group.Select(f=>f.Title)),14,"Ink",true,true).Pad(0,14));
+            report.Put(Body(group.Key.Body,13.5).Pad(0,4));
         }
         if(result.Issues.Length>14)report.Put(Body("Остальные ошибки — в журнале.").Pad(0,12));
-        // Only a shared interruption (e.g. disk full) leaves a resumable,
-        // unprocessed tail. Never add other choices to a manual retry.
-        bool interrupted=result.Status=="interrupted";
+        // A stopped verification streak can leave a tail, just like a
+        // shared disk failure. Recover the exact selection only on request.
+        // Cancellation is intentional and never implies resuming a tail.
+        bool interrupted=result.Status=="interrupted"||result.Status=="failed"&&pending>0;
         var requested=interrupted
             ? all ? origin.Model.Rows.Select(r=>r.Key) : keys.AsEnumerable()
             : result.Issues.Select(f=>f.Key);
         var retry=requested.Distinct().Select(origin.Model.Row).OfType<ProfileRow>()
             .Where(r=>r.CanFetch).ToArray();
         if(interrupted&&retry.Length>1)
-            report.Put(Body($"Осталось скачать {retry.Length} {Files(retry.Length)}. Проверенные пакеты повторно не скачиваются.",13,"Secondary").Pad(0,14));
+            report.Put(Body($"При продолжении программа проверит ещё {retry.Length} {Files(retry.Length)}. Готовые пакеты пропустит.",13,"Secondary").Pad(0,14));
         var copy=CopyReportButton(RememberProblem(TransferReport(origin,result)));
         report.Put(Body(CopyHint,12.8,"Muted").Pad(0,15));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss),copy};
         if(retry.Length>0)
         {
+            var approved=retry.Select(r=>r.Data).ToArray();
             var caption=retry.Length==1?"Повторить":(interrupted?"Продолжить":"Повторить")+$" ({retry.Length})";
             buttons.Add(Btn(caption,()=>{
                 sheet.Hide();
-                if(target.Same(origin.Model.Target))_=Fetch(origin,retry);
+                if(ReviewCurrent(origin,target,approved))_=Fetch(origin,retry);
             },"refresh","Primary"));
         }
         string heading=result.Total==1?"Не удалось скачать пакет":interrupted?"Загрузка прервана":"Загрузка не завершена";

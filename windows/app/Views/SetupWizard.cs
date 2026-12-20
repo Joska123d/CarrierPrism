@@ -40,7 +40,7 @@ internal sealed partial class ShellWindow
     void StartSetup(SetupGoal goal)
     {
         if(!CanChange||setupFetching||sheet.Active||SetupSession.Capture(connected,slot) is not {} ctx)return;
-        if(ctx.Firmware.Tablet&&goal is SetupGoal.Wifi or SetupGoal.Both)return;
+        if(!GuidedSetup.Allows(ctx.Firmware,goal))return;
         setupIdentity=ctx;setupGoal=goal;setupKey="";setupProblem="";ShowSetup(true);
     }
     void SetupLine(string key)
@@ -211,19 +211,21 @@ internal sealed partial class ShellWindow
             setupActions[goal.ToString()]=b;
             return b;
         }
-        var cell=Goal(SetupGoal.FiveG,"Пункт в меню и автовыбор сети","signal");
+        ActionButton Cell()=>Goal(SetupGoal.FiveG,"Пункт в меню и автовыбор сети","signal");
         var modem=Goal(SetupGoal.Tether,"Раздача интернета и правка APN","globe");
         if(t.Tablet)
         {
             BookPair(goals,Goal(SetupGoal.Data,"Адрес APN для передачи данных","tablet"),modem);
-            goals.Put(cell.Pad(0,10));
+            if(GuidedSetup.Allows(t,SetupGoal.FiveG))goals.Put(Cell().Pad(0,10));
+            else goals.Put(BoxedInfo("У этой модели iPad модем поддерживает связь до LTE. Добавить 5G заменой профиля нельзя.","info").Pad(0,14));
         }
         else
         {
-            BookPair(goals,Goal(SetupGoal.Wifi,"Вызовы дома и в роуминге","wifi"),cell);
+            BookPair(goals,Goal(SetupGoal.Wifi,"Вызовы дома и в роуминге","wifi"),Cell());
             BookPair(goals,Goal(SetupGoal.Both,"Сравнить обе функции сразу","compare"),modem);
         }
-        if(network?.Id=="mts"&&!t.Tablet)goals.Put(BoxedInfo("В MTS_ru приоритет Wi-Fi ещё не означает, что на этой SIM доступны звонки по Wi-Fi или 5G.","info").Pad(0,14));
+        if(network?.Id=="mts"&&!t.Tablet)
+            goals.Put(BoxedInfo("Уже звоните по Wi-Fi? Если интересует только 5G, сравните и условия роуминга. При замене профиля меняется весь набор настроек.","info").Pad(0,14));
         WizardFooter(host);
     }
     void WizardFooter(StackPanel host)
@@ -251,6 +253,14 @@ internal sealed partial class ShellWindow
         title.Put(Body(TargetName(ctx.Firmware,models),13.3).Pad(0,3));
     }
     ProfileRow? SameAsLine(SimLine line)=>profiles.Model.Rows.FirstOrDefault(r=>r.Name==line.Profile&&r.Version==line.Version);
+    void KeepCurrent(SetupSession ctx,string? expected)
+    {
+        if(busy||writing||setupFetching||sheet.Active||current!=Section.Wizard||setupIdentity!=ctx||
+            ctx!=SetupSession.Capture(connected,slot)||expected!=plan.GetValueOrDefault(ctx.Slot))return;
+        if(expected!=null)plan.Remove(ctx.Slot);
+        MarkerUpdate();ResetSetup();ShowSetup(true);
+        Say(Slot(ctx.Slot)+" · текущий профиль сохранён без изменений","Muted");
+    }
     void SetupOptions(StackPanel host,SetupSession ctx,SetupGoal goal,IReadOnlyList<SetupOption> options)
     {
         SetupHeading(host,ctx,goal);
@@ -260,20 +270,25 @@ internal sealed partial class ShellWindow
         var card=host.Put(Card(baseline,17,"Hint",14,null).Pad(0,14));
         var top=baseline.Put(Cols(-1,0));
         top.Put(Text("Сейчас  ·  "+(line.Now!=""?line.Now:"Профиль неизвестен"),16,"Ink",true,true).Pad(0,0,10));
-        bool already=plan.ContainsKey(ctx.Slot);
-        var stay=top.Put(Btn(already?"Убрать из плана":"Оставить как есть",()=>{
-            if(busy||setupFetching||ctx!=SetupSession.Capture(connected,slot))return;
-            if(already)plan.Remove(ctx.Slot);
-            MarkerUpdate();ResetSetup();ShowSetup(true);
-            Say(Slot(ctx.Slot)+" · текущий профиль сохранён без изменений","Muted");
-        }),1);
+        var plannedKey=plan.GetValueOrDefault(ctx.Slot);
+        var stay=top.Put(Btn(plannedKey!=null?"Убрать из плана":"Оставить как есть",()=>KeepCurrent(ctx,plannedKey)),1);
         setupActions["keep"]=stay;stay.IsEnabled=!busy&&!setupFetching;
         string why=ctx.Firmware.Tablet?
             "Для iPad важны APN и поддержка функций мобильных данных. Голосовые функции iPhone здесь не проверяются.":
-            op?.Id=="mts"&&line.Profile=="MTS_ru"&&goal!=SetupGoal.Tether?
-            "MTS_ru — штатный профиль. Приоритет Wi-Fi действует после подключения услуги. Наличие VoLTE или EVS ничего не говорит о доступности 5G.":
+            goal is SetupGoal.FiveG or SetupGoal.Both?
+            "Отдельно добавить 5G нельзя. Меняется весь профиль, включая настройки звонков по Wi-Fi. Если они важны в поездках, проверьте условия роуминга.":
             GuidedSetup.Explain(goal);
         baseline.Put(Body(why,13.7,"Secondary").Pad(0,6));
+        if(goal is SetupGoal.FiveG or SetupGoal.Both&&op!=null&&op.Id!="other")
+        {
+            var source=GuidedSetup.Evidence(SameAsLine(line),ctx.Firmware,line.Profile,line.Version);
+            var view=new GuideSet(ctx.Firmware,TargetName(ctx.Firmware,models),[]);
+            var network=BookAction(baseline,"От чего зависит 5G",()=>{
+                if(!busy&&!sheet.Active&&ctx==SetupSession.Capture(connected,slot))ShowNetwork(view,source,op);
+            },"signal");
+            network.IsEnabled=!setupFetching&&!busy;
+            setupActions["network"]=network;
+        }
         if(setupProblem!="")host.Put(BoxedInfo(setupProblem,"warning","Warning","WarningTint").Pad(0,10));
         if(options.Count==0)
         {
@@ -375,7 +390,7 @@ internal sealed partial class ShellWindow
         names.Put(Text(Slot(ctx.Slot),14.3,"Ink",true,true));
         names.Put(Text(line.Now!=""?line.Now:"Неизвестно",14.3,"Ink",true,true).Pad(7,0,7),1);
         names.Put(Text(row.Caption,14.3,"AccentInk",true,true).Pad(7),2);
-        foreach(var field in GuidedSetup.Fields(goal).Append(Handbook.Server))
+        foreach(var field in GuidedSetup.Fields(ctx.Firmware,goal).Append(Handbook.Server))
         {
             string a=GuidedSetup.Value(before,field),b=GuidedSetup.Value(after,field);
             table.Put(Divider());
@@ -391,7 +406,9 @@ internal sealed partial class ShellWindow
         table.Put(Body(source+" Это настройки пакетов. Доступность услуг зависит от сети.",12.9).Pad(0,5));
         if(after.Values.Length>0)
             table.Put(Body(Handbook.ServerNotice(after.Field(Handbook.Server)),12.9,"Secondary").Pad(0,5));
-        host.Put(BoxedInfo(option.Risk,"warning","Warning","WarningTint").Pad(0,12));
+        var insight=new ReviewPanel{Margin=new Thickness(0,12,0,0)};
+        insight.Update(GuidedSetup.Notices(ctx,before,after,option.Risk),row.Caption);
+        host.Put(insight);
         var confirm=Stack();
         host.Put(Card(confirm,17).Pad(0,11));
         confirm.Put(Text("Возврат и установка",16.5,"Ink",true));
@@ -414,6 +431,10 @@ internal sealed partial class ShellWindow
             setupActions["next"]=second;
         }
         BookAction(buttons,"Другой профиль",SetupBack,"back");
+        var plannedKey=plan.GetValueOrDefault(ctx.Slot);
+        var keep=BookAction(buttons,plannedKey==null?"Оставить как есть":"Убрать из плана",()=>KeepCurrent(ctx,plannedKey));
+        setupActions["keep"]=keep;
+        keep.IsEnabled=!busy&&!setupFetching;
         confirm.Margin=new Thickness(0);
         host.Put(Body("В плане можно изменить выбор. На следующем экране нажмите «Проверить план».",13).Pad(2,12,2,14));
     }

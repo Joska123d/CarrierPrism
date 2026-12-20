@@ -180,9 +180,16 @@ def hardlinks(data,rows,prefix=BASE):
 
 
 def _bytes(stream,n):
-    value=stream.read(n)
-    require(len(value)==n,"Short OTA payload")
-    return value
+    # A PBZX block can be larger than one allowed HTTP range. Bound
+    # each request without changing the existing payload and transfer limits.
+    require(0<=n<=8*MiB, "Invalid OTA block size")
+    parts=[]
+    while n:
+        value=stream.read(min(n,2*MiB))
+        require(0<len(value)<=n,"Short OTA payload")
+        parts.append(value)
+        n-=len(value)
+    return b"".join(parts)
 
 
 def _pbzx(src):
@@ -315,9 +322,13 @@ def collect(archive,progress,*,tablet=False):
     parts=sorted(f.filename for f in archive.infolist()
                  if re.fullmatch(r"AssetData/payloadv2/payload\.[0-9]{3}",f.filename))
     require(3<=len(parts)<=128 and parts[0].endswith(".000"),"Unsupported OTA layout")
-    # iOS 18.7: .000 holds small files. The last two size classes hold
-    # larger carrier.plist, localized resources and board-specific profiles.
-    for name in (parts[0],parts[-1],parts[-2]):
+    # Most releases put small files in .000 and larger profiles in
+    # the final two parts. Early iPadOS 18 releases also used .001 and
+    # the third part from the end. Never walk the rest of the OS payload.
+    order=[parts[0],parts[-1],parts[-2]]
+    if archive.getinfo(parts[0]).file_size<MiB and archive.getinfo(parts[1]).file_size<=32*MiB:
+        order.extend((parts[1],parts[-3]))
+    for name in dict.fromkeys(order):
         if not remaining:
             break
         progress("Читаем файлы системы · проверено "+str(len(files))+" из "+str(len(wanted)-len(aliases))+"…")

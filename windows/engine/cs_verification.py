@@ -66,6 +66,7 @@ def _identity(core,snapshot):
         owner=firmware_identity(snapshot)
         if not all(owner) or any(t=='None' for t in owner):return None
         lines={}
+        profiles={}
         for slot,row in slot_map(core,snapshot).items():
             if not core.valid_line(row):
                 if row.get('conflict'):return None
@@ -73,12 +74,19 @@ def _identity(core,snapshot):
             line=(core.selector_digest(row),str(row.get('mcc') or ''),str(row.get('mnc') or ''))
             if not all(line):return None
             lines[slot]=line
+            profiles[slot]=_profile(row)
         if not lines or len({v[0] for v in lines.values()})!=len(lines):return None
-        return owner,lines
+        return owner,lines,profiles
     except (AttributeError,TypeError,KeyError,ValueError,core.BuildError):
         return None
 
-@dataclass(frozen=True)
+def _known(profile):
+    name,version=profile
+    return bool(name and name.casefold() not in ('unknown','none','null') and
+                version and any(int(part) for part in version.split('.')))
+
+
+@dataclass(frozen=True,repr=False)
 class FollowUp:
     owner: object
     token: str
@@ -90,34 +98,52 @@ class FollowUp:
         return _identity(engine.core,engine.snapshot)
 
     def verify(self,engine,ready):
-        def answer(ok,note):
-            return dict(token=self.token,matched=ok,details=note)
+        def answer(ok,note,reason=''):
+            return dict(token=self.token,matched=ok,details=note,reason=reason)
         if not ready:
-            return answer(False,'Не удалось повторно проверить каталог этой сборки системы.')
-        if not self.owner or self.owner!=self.before(engine):
-            return answer(False,'Не удалось подтвердить, что устройство, сборка системы и состав SIM остались прежними.')
+            return answer(False,'Не удалось повторно проверить каталог этой сборки системы.','catalog')
+        current=self.before(engine)
+        if not self.owner or not current or self.owner[:2]!=current[:2]:
+            return answer(False,'Не удалось подтвердить, что устройство, сборка системы и состав SIM остались прежними.','identity')
         if not self.targets:
-            return answer(False,'Нет данных о выбранных профилях для сверки.')
-        lines=slot_map(engine.core,engine.snapshot)
-        matches=True
+            return answer(False,'Нет данных о выбранных профилях для сверки.','targets')
+        if any(slot not in current[1] or not isinstance(pair,(tuple,list)) or len(pair)!=2
+               for slot,pair in self.targets.items()):
+            return answer(False,'При повторном чтении не найдена выбранная SIM.','identity')
+        reason=''
         details=[]
-        for slot,values in sorted(self.targets.items()):
-            row=lines.get(slot)
-            if slot not in VALID_SLOTS or not row or slot not in self.owner[1] or len(values)!=2:
-                return answer(False,'При повторном чтении не найдена выбранная SIM.')
+        for slot in sorted(self.targets):
+            values=self.targets[slot]
             name,version=_name(values[0]),_version(values[1])
-            actual=_profile(row)
-            exact=(name,version)==actual
-            same=bool(name and version and version!='0' and exact)
-            if self.reset and name and version and version!='0' and name==actual[0] and actual[1]:
+            actual=current[2][slot]
+            valid=_known((name,version)) and _known(actual)
+            same=valid and (name,version)==actual
+            if self.reset and valid and name==actual[0]:
                 same=engine.core.version_tuple(actual[1])>=engine.core.version_tuple(version)
-            if not same:matches=False
-            current=' '.join(actual).strip() or 'нет данных'
-            expected=(name+' '+version).strip() or 'штатный профиль не определён'
-            text=_label(slot)+'  ·  '+current
+            if not same:reason='version'
+            seen=' '.join(actual) if _known(actual) else 'нет точных данных'
+            expected=(name+' '+version) if _known((name,version)) else 'штатный профиль не определён'
+            text=_label(slot)+'  ·  '+seen
             if not same:text+='  ·  ожидался '+expected
             details.append(text)
-        return answer(matches,'\n'.join(details))
+
+        # A profile outside the final confirmation can change independently
+        # while the phone restarts. Report the observation, not a cause, and
+        # do not change another line's receipts, recovery copy or plan.
+        for slot in sorted(current[1].keys()-self.targets.keys()):
+            old=self.owner[2][slot]
+            now=current[2][slot]
+            text=_label(slot)+'  ·  вне плана  ·  '
+            if not _known(old) or not _known(now):
+                reason=reason or 'companion-unknown'
+                text+='недостаточно данных для сверки'
+            elif old!=now:
+                reason=reason or 'companion-changed'
+                text+='изменился профиль · '+' '.join(old)+' → '+' '.join(now)
+            else:
+                text+='без изменений'
+            details.append(text)
+        return answer(not reason,'\n'.join(details),reason)
 
 def histories(engine,public):
     """Distinguish local evidence from today's USB observation, including a reissued eSIM."""

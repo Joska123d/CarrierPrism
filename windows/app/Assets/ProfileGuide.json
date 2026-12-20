@@ -1,5 +1,5 @@
 {
-  "date": "18 декабря 2026",
+  "date": "20 декабря 2026",
   "entries": [
     {
       "id": "mts",
@@ -9,7 +9,7 @@
       "apn": "internet.mts.ru",
       "aliases": "mts russia мтс россия",
       "goal": "Звонки по Wi-Fi и выбор 5G",
-      "base": "Приоритет Wi-Fi действует, когда звонки по Wi-Fi уже доступны на линии. В MTS_ru 74.0 для iPhone 18 Pro Max (США) требуется проверка услуги у оператора. Явного параметра показа 5G в меню нет. VoLTE и EVS сами по себе не подтверждают ни VoWiFi, ни 5G.",
+      "base": "Если звонки по Wi-Fi работают дома и в роуминге, советуем оставить штатный профиль. Во всех примерах MTS_ru указан приоритет Wi-Fi и разрешены звонки по Wi-Fi в роуминге. Показ меню 5G не задан.",
       "choices": [
         {
           "key": "Vodafone_tr",
@@ -26,19 +26,22 @@
         {
           "key": "Vodafone_ro",
           "title": "Wi-Fi и меню 5G",
-          "benefit": "В Vodafone_ro 74.0 на iPhone 18 Pro Max (США) есть настройки звонков по Wi-Fi и выбора 5G. Проверьте доступность обеих услуг на своей линии. Профиль не добавляет частоты модему.",
-          "risk": "Условия для роуминга отличаются. Wi-Fi-звонки в роуминге выключены, адрес APN иностранный. Для части моделей пакет недоступен."
+          "benefit": "У Vodafone_ro 74.0 для iPhone 13 и 18 Pro Max (США) включён показ 5G в меню. Для доступа к сети нужны подходящая частота, покрытие и поддержка оператора.",
+          "risk": "В файле отключены звонки по Wi-Fi в роуминге. Для раздачи и интернета сверьте APN. Отдельно изменить только пункт 5G нельзя."
         }
       ],
       "report": "На iPhone 18 Pro с Vodafone_tr 72.0.1 проверили Wi-Fi-звонки в обе стороны. С Telia_dk 68.0 описаны сбои доставки SMS без сотового сигнала. Опыта с 68.0 недостаточно для вывода о более новых Telia_dk.",
-      "check": "Сделайте входящий и исходящий вызовы по Wi-Fi, проверьте SMS и раздачу интернета. Для 5G нужна поддержка оператора, тарифа, модели и частот в вашем районе.",
+      "check": "Проверьте звонки по Wi-Fi в обе стороны, SMS и раздачу. Для 5G важны модель, тариф и покрытие. МТС указывает n1 и n79. Меню 5G не подтверждает подключение, профиль не выбирает частоту.",
       "refs": [
         "f6491",
         "f6471",
         "f7105",
         "mts",
         "f6415",
-        "prism5"
+        "prism5",
+        "mtsNr",
+        "mts5g",
+        "spec13"
       ]
     },
     {
@@ -160,7 +163,7 @@
         {
           "key": "MTN_cy",
           "title": "Звонки по Wi-Fi",
-          "benefit": "Для VoWiFi сначала проверьте MTN_cy. В пакете есть VoLTE по умолчанию, EVS и выбор 5G. Для интернета и раздачи можно исправить APN.",
+          "benefit": "По отзывам, для проверки VoWiFi подходит MTN_cy. В примерах iPhone видны VoLTE по умолчанию, EVS, выбор 5G и правка APN. По файлам нельзя установить, как долго будут держаться звонки по Wi-Fi.",
           "risk": "Вместо internet.tele2.ru указан internet. Отдельный переключатель VoLTE скрыт. Постоянный приоритет Wi-Fi этим не обеспечивается."
         },
         {
@@ -256,7 +259,7 @@
       "apn": "tt",
       "aliases": "т банк мобайл тинькофф тинькоффмобайл tinkoff tbank tmobile тмобайл",
       "goal": "Если профиль не определён по названию",
-      "base": "В трёх проверенных каталогах нет отдельного пакета Apple с именем Т-Мобайла. Ориентируйтесь на данные своей SIM. В справке оператора используется название «Т-Банк Мобайл».",
+      "base": "В примерах iPhone нет отдельного пакета Apple с именем Т-Мобайла. Ориентируйтесь на данные своей SIM. В справке оператора используется название «Т-Банк Мобайл».",
       "choices": [
         {
           "key": "",
@@ -876,6 +879,46 @@
     "prism5": {
       "label": "4PDA · CarrierPrism · вопрос про МТС и iPhone 18 Pro Max (США)",
       "url": "https://4pda.to/forum/index.php?showtopic=1131653&view=findpost&p=146517784"
+    },
+    "applePhone5g": {
+      "label": "Apple · как использовать 5G на iPhone",
+      "url": "https://support.apple.com/ru-ru/108383"
+    },
+    "applePad5g": {
+      "label": "Apple · модели iPad с поддержкой 5G",
+      "url": "https://support.apple.com/ru-ru/108787"
+    },
+    "spec12": {
+      "label": "Apple · частоты iPhone 12",
+      "url": "https://support.apple.com/ru-ru/111876"
+    },
+    "spec13": {
+      "label": "Apple · частоты iPhone 13",
+      "url": "https://support.apple.com/ru-ru/111872"
+    },
+    "specse3": {
+      "label": "Apple · частоты iPhone SE третьего поколения",
+      "url": "https://support.apple.com/en-us/111866"
+    },
+    "mtsNr": {
+      "label": "МТС · частоты сети в России, 8 декабря 2026",
+      "url": "https://moskva.mts.ru/about/media-centr/soobshheniya-kompanii/novosti-mts-v-rossii-i-mire/2026-12-08/analitika-mts-24-smartfonov-mogut-rabotat-v-rossijskih-setyah-5g"
+    },
+    "mts5g": {
+      "label": "МТС · проверка устройства и карта покрытия",
+      "url": "https://moskva.mts.ru/personal/5-g"
+    },
+    "settingsApple": {
+      "label": "Apple · версия настроек оператора на iPhone и iPad",
+      "url": "https://support.apple.com/ru-ru/109324"
+    },
+    "phoneApple": {
+      "label": "Apple · выбор номера для iMessage",
+      "url": "https://support.apple.com/ru-ru/108758"
+    },
+    "smsApple": {
+      "label": "Apple · активация iMessage по SMS",
+      "url": "https://support.apple.com/ru-ru/119859"
     }
   }
 }

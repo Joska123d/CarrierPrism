@@ -108,8 +108,32 @@ def enumerate_rows(engine,t,req,report=True,*,preview=False):
     from carrier_cdn.probe import report as release_report
     result=dict(target=t,rows=output,summary=engine.count_cache(stats),ready=True,excluded=exclusions(t))
     if isinstance(provider,DynamicProvider):
-        result['sigcheck']=release_report(provider.index_for(t['product'],t['build'],t['hardware']))
+        known=provider.index_for(t['product'],t['build'],t['hardware'])
+        result['sigcheck']=release_report(known)
+        if 'Ошибка проверки' in stats and needs_reference(provider,known):
+            result['needsReference']=True
     return result
+
+def needs_reference(provider,data):
+    # This flag can only *explain* a failed read. It never authenticates an
+    # index or a profile, and never authorizes a write or an offline repair.
+    if not data or not isinstance(provider,DynamicProvider) or provider.bundle_root is not None:
+        return False
+    from carrier_cdn import probe,snapshot
+    return (probe.report(data)['state']=='pending' and
+            snapshot.catalog(data['device'],data['build'],data['hardware']) is None)
+
+
+def online_check(provider,t,req):
+    # A cached directory from a previous run contains no session evidence.
+    # A user-initiated retry should also recover immediately after a network
+    # outage, without waiting for the passive refresh cooldown.
+    known=provider.index_for(t['product'],t['build'],t['hardware'])
+    if provider.needs_review(known,verify_files=True):
+        provider._check_index(known,t['product'],t['build'],t['hardware'],t['version'])
+        req.meter('catalog',0,0,'Сверяем каталог с оригиналами Apple',force=True)
+        provider.assess_release(known,force=needs_reference(provider,known))
+
 
 def catalog(engine,t,req,local_only,*,preview=False):
     with core.device_operation_lock(), firmware_download(req.stopped,req.log), observe_ranges(req.received):
@@ -118,10 +142,7 @@ def catalog(engine,t,req,local_only,*,preview=False):
             return dict(target=t,ready=False,rows=[],summary=None,warning='На компьютере ещё нет каталога этой сборки.')
         req.meter('catalog',0,0,'Читаем каталог Apple',force=True)
         if not local_only and isinstance(provider,DynamicProvider):
-            known=provider.index_for(t['product'],t['build'],t['hardware'])
-            if provider.needs_review(known):
-                provider._check_index(known,t['product'],t['build'],t['hardware'],t['version'])
-                provider.assess_release(known)
+            online_check(provider,t,req)
         return enumerate_rows(engine,t,req,preview=preview)
 
 @contextlib.contextmanager
@@ -139,11 +160,18 @@ def observe_fetches(provider):
     try:yield fetched
     finally:provider.fetcher=original
 
+class ReadbackError(core.BuildError):
+    """The completed transfer is unusable on the actual disk."""
+
+
+READBACK_TEXT='Файлы пакета не прошли повторную проверку на диске. Скачайте пакет ещё раз.'
+
+
 def single_status(engine,t,row):
-    # Read again from disk with no display memoization. This verifies the actual installed
-    # bytes, model, build, board and Apple signature separately from the transfer.
+    # The display receipt is bound to this exact verified cache row.
+    # Batches always use an independent disk check before returning totals.
     if engine.cache_status(row)!='Проверен':
-        raise core.BuildError('Проверка сохранённого пакета не пройдена.')
+        raise ReadbackError(READBACK_TEXT)
     info,glob=settings(row,t,True)
     return display(row,'Проверен',info,offered=core.is_suitable(row),international=glob)
 
@@ -210,10 +238,7 @@ def download(engine,t,args,req):
         req.meter('catalog',0,0,'Проверяем сборку системы',force=True)
         provider=integration.provider()
         if isinstance(provider,DynamicProvider):
-            known=provider.index_for(t['product'],t['build'],t['hardware'])
-            if provider.needs_review(known,verify_files=True):
-                provider._check_index(known,t['product'],t['build'],t['hardware'],t['version'])
-                provider.assess_release(known)
+            online_check(provider,t,req)
         dynamic=provider.profiles(t)
         index={public_id(r):r for r in dynamic}
         require(dynamic and len(index)==len(dynamic),'Для выбранной сборки нет однозначного каталога.')
@@ -232,11 +257,16 @@ def download(engine,t,args,req):
                     req.meter('download',i,total,title,force=i==0,verified=verified,key=key,failures=len(issues))
                     try:
                         previous=fetches[0]
-                        provider.materialize(row)
-                        if total==1:req.meter('disk',0,1,'Сверяем файлы на диске',force=True,key=key)
-                        # One independent readback per bundle. Only its settings may reuse
-                        # that read. Final verification does not share the snapshot.
+                        # Only an already verified local hit in a batch can
+                        # provide its own display fields. Single items and new
+                        # downloads are independently reopened before display.
+                        use_display = total > 1 and type(provider) is DynamicProvider
+                        if not use_display:
+                            provider.materialize(row)
+                            if total==1:req.meter('disk',0,1,'Сверяем файлы на диске',force=True,key=key)
                         with provider.display_snapshot():
+                            if use_display:
+                                provider.transfer_for_display(row)
                             data=single_status(engine,t,row)
                         if fetches[0]!=previous:from_network.add(key)
                         report.append(data)
@@ -245,6 +275,10 @@ def download(engine,t,args,req):
                         signature_streak=0
                     except ReadStopped:
                         stopped=True;break
+                    except ReadbackError:
+                        signature_streak=0
+                        req.log(title+' · '+READBACK_TEXT)
+                        issues.append(dict(key=key,title=title,reason=READBACK_TEXT,kind='readback'))
                     except (FirmwareUnavailable,BatchSourceProblem) as exc:
                         interruption=source_problem(exc) or (export_text(exc) if isinstance(exc,FirmwareUnavailable)
                             else 'Не удалось прочитать архив для выбранной сборки. Обновите список выпусков и повторите.')
@@ -268,10 +302,17 @@ def download(engine,t,args,req):
                             why=export_text(core.explain_error(exc))[:500]
                         if signature_streak:
                             from carrier_cdn.os_labels import os_title
-                            why=f"{t['product']} · {os_title(t['product'],t['build'],t['version'])} · {why}"
+                            if isinstance(provider,DynamicProvider):
+                                known=provider.index_for(t['product'],t['build'],t['hardware'])
+                                if needs_reference(provider,known):
+                                    kind='reference'
+                                    why=('Подпись пакета не подтверждена. Нет контрольных данных для этой сборки. '
+                                         'Проверьте подключение к интернету, откройте каталог заново и повторите загрузку. '
+                                         'До успешной проверки установка недоступна.')
+                            why=f"{os_title(t['product'],t['build'],t['version'])} · {why}"
                         if signature_streak>=3 and i+1<total:
                             unsupported=True
-                            why=f'Три ошибки подписи подряд. Осталось без проверки {total-i-1} пакетов. '+why
+                            why=f'Три ошибки подписи подряд. Осталось без проверки {total-i-1}. '+why
                         req.log(title+' · '+why)
                         issues.append(dict(key=key,title=title,reason=why,kind=kind))
                         if unsupported:break
@@ -280,13 +321,19 @@ def download(engine,t,args,req):
             if total>1 and report:
                 req.meter('disk',0,len(report),'Сверяем файлы на диске',force=True)
                 retained=[]
-                for i,data in enumerate(report):
-                    row=index[data['key']]
-                    if engine.cache_status(row)=='Проверен':
-                        retained.append(data)
-                    else:
-                        issues.append(dict(key=data['key'],title=str(row['label']),reason='Файлы изменились после проверки.',kind='readback'))
-                    req.meter('disk',i+1,len(report),'Сверяем файлы на диске')
+                # Complete a fresh, independent read even if the transfer
+                # was cancelled. No data from the progress UI crosses here.
+                verify=[index[item['key']] for item in report]
+                reads=(provider.display_snapshot(verify,include_settings=False)
+                       if type(provider) is DynamicProvider and len(verify)>=64
+                       else contextlib.nullcontext(verify))
+                with reads as ordered:
+                    for i,(data,row) in enumerate(zip(report,ordered,strict=True)):
+                        if engine.cache_status(row)=='Проверен':
+                            retained.append(data)
+                        else:
+                            issues.append(dict(key=data['key'],title=str(row['label']),reason=READBACK_TEXT,kind='readback'))
+                        req.meter('disk',i+1,len(report),'Сверяем файлы на диске')
                 req.meter('disk',len(report),len(report),'Файлы проверены',force=True)
                 report=retained
         finally:core.bundle_settings.cache_clear()

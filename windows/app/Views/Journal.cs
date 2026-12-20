@@ -25,7 +25,8 @@ internal sealed partial class ShellWindow
     ArchiveLine[] history=[];
     int logPage,shown;
     bool logPending,logStarted,tailScheduled,followLog=true;
-    int logEvicted;
+    int logEvicted,logUnread;
+    bool accentLog;
     const int LogViewLimit=1000;
     double pendingTrim;
     int trimGeneration;
@@ -34,8 +35,10 @@ internal sealed partial class ShellWindow
     void Record(string text,string kind="info")
     {
         if(string.IsNullOrWhiteSpace(text))return;
-        if(recent.Count>0 && recent[^1].Text==text&&recent[^1].Kind==kind&&recent[^1].Time==Now())return;
-        recent.Add(new ArchiveLine(Now(),text.Trim(),kind));
+        text=text.Trim();
+        string time=Now();
+        if(recent.Count>0&&recent[^1].Text==text&&recent[^1].Kind==kind&&recent[^1].Time==time)return;
+        recent.Add(new ArchiveLine(time,text,kind));
         if(recent.Count>1600)
         {
             // Eviction in the live buffer must never modify the archive cursor.
@@ -87,6 +90,7 @@ internal sealed partial class ShellWindow
             if(end||(!layout&&e.VerticalChange!=0)||SmoothScroll.Running(logView)||logView.IsMouseCaptureWithin)
                 followLog=end;
             else if(layout&&followLog)ScheduleLogEnd();
+            if(end&&logUnread!=0)ClearJournalCount();
         };
         body.Put(Divider(),0,2).VerticalAlignment=VerticalAlignment.Top;
         var page=Rows(0,-1);
@@ -94,11 +98,18 @@ internal sealed partial class ShellWindow
         page.Put(Card(body),0,1);
         return page;
     }
+    void ClearJournalCount()
+    {
+        if(logUnread==0)return;
+        logUnread=0;
+        UpdateJournalStatus();
+    }
     void FollowLog()
     {
         SmoothScroll.Cancel(logView);
         ++trimGeneration;pendingTrim=0;
         followLog=true;
+        ClearJournalCount();
         logView.ScrollToEnd();
         ScheduleLogEnd();
     }
@@ -163,7 +174,7 @@ internal sealed partial class ShellWindow
     }
     void RenderLog()
     {
-        logStarted=true;shown=logEvicted=0;
+        logStarted=true;shown=logEvicted=logUnread=0;
         followLog=true;pendingTrim=0;++trimGeneration;SmoothScroll.Cancel(logView);
         for(int i=0;i<3;i++)OnOff(logTabs[i],i==logPage);
         logLines.Children.Clear();visible.Clear();
@@ -186,6 +197,9 @@ internal sealed partial class ShellWindow
             if(time.Length>9&&DateTimeOffset.TryParse(time,out var date))time=date.LocalDateTime.ToString("dd.MM.yyyy HH:mm");
             if(search!=""&&!e.Text.Contains(search,StringComparison.OrdinalIgnoreCase)&&
                 !time.Contains(search)&&!e.Time.Contains(search))continue;
+            // Only new lines matching the current filter count. The counter
+            // lives in the footer, so the button and scroll track stay still.
+            if(!fresh&&!followLog&&logPage!=2)logUnread++;
             visible.Add(e);
             var row=Cols(logPage==2?135:80,29,-1);
             string tone=e.Kind switch{"error"=>"Danger","warn"=>"Warning","good"=>"Good",_=>"Secondary"};
@@ -198,12 +212,19 @@ internal sealed partial class ShellWindow
         }
         shown=records.Count;
         if(visible.Count>LogViewLimit)TrimJournal(visible.Count-(fresh?LogViewLimit:900));
+        logUnread=Math.Min(logUnread,visible.Count);
         if(followLog)ScheduleLogEnd();
         UpdateJournalStatus();
     }
     void UpdateJournalStatus()
     {
-        logNote.Text=$"Событий — {visible.Count}   ·   "+(logPage==2?"Сохранённый журнал":"Текущий сеанс");
+        string detail=logPage==2?"Сохранённый журнал":logUnread>0?$"Новых — {logUnread}":"Текущий сеанс";
+        logNote.Text=$"Событий — {visible.Count}   ·   "+detail;
+        if(accentLog!=(logUnread>0))
+        {
+            accentLog=logUnread>0;
+            logNote.Ink(accentLog?"AccentInk":"Muted");
+        }
         logEmpty.Show(visible.Count==0);
         logEmpty.Text=logPage==2&&logPending?"Читаем сохранённые события…":logPage==2&&logError!=""?logError:findLog.Text.Length>0?"Событий не найдено":
             logPage==1?"Ошибок и предупреждений за этот сеанс нет":"Событий пока нет";

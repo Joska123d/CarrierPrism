@@ -36,13 +36,13 @@ internal sealed partial class ShellWindow
         var unknown=AdapterClient.Failure(false,secret,-7);
         Lab.Require(unknown.Code=="runtime"&&Safe(unknown.Message)&&AdapterClient.TestCode(secret)=="runtime","no arbitrary worker text or unknown code");
         Lab.Require(AdapterClient.Failure(true,"access",-2146233082).Code=="unknown","no optimistic error during a write");
-        Lab.Require(SupportReport.Unconfirmed("bind",target,"version",false).Text.Contains("Версия профиля на SIM отличается"),"safe summary for version mismatch");
+        Lab.Require(SupportReport.Unconfirmed("bind",target,"version",false).Text.Contains("Версия или имя профиля отличается"),"safe summary for version mismatch");
         var ios=SupportReport.Session(target).Text;
         var ipad=SupportReport.Session(pad).Text;
         Lab.Require(Safe(ios)&&Safe(ipad)&&ios.Contains("iPhone 17 Pro · iOS 27.4 beta 1 (24D5036h)")&&
             ipad.Contains("iPad Air 4 · iPadOS 27.4 beta 1 (24D5036h)"),"only public iPhone and iPad labels and builds");
-        foreach(var code in new[]{"PasscodeRequiredError","PairingDialogResponsePendingError","InvalidHostIDError","UserDeniedPairingError"})
-            Lab.Require(SupportReport.Failure("read",null,new AdapterException(code,secret)).NeedsUnlock,"trust or unlock needed");
+        foreach(var code in new[]{"PasscodeRequiredError","PasswordRequiredError","locked"})
+            Lab.Require(SupportReport.Failure("read",null,new AdapterException(code,secret)).NeedsUnlock,"device unlock needed");
         foreach(var (code,message) in new[]{("TimeoutError","Проверьте кабель и разблокируйте устройство."),
             ("BuildError","Устройство не ответило вовремя. Разблокируйте устройство."),
             ("BuildError","Подключите разблокированный iPhone или iPad по USB."),

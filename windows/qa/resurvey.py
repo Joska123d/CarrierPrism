@@ -18,6 +18,7 @@ from compile_catalogs import ROOT, sha, compile_rows
 
 os.environ['USBMUXD_SOCKET_ADDRESS']='127.0.0.1:0'
 from carrier_cdn import origin, snapshot, reference
+from carrier_cdn.discovery import valid_ota_url, supported_ota_release
 from carrier_cdn.download_retry import firmware_download
 from carrier_cdn.probe import _verify_identity
 from tools import build_selector_ipcc as checks
@@ -41,6 +42,21 @@ def audit(target,details):
     expected=snapshot.catalog(device,code,board)
     if not expected:
         raise ValueError('No snapshot for '+target)
+    return survey(target,details,expected)
+
+
+def survey(target,details,expected):
+    # Shared authenticated read. Existing reference checks always require the
+    # full expected set. The opt-in collection tool can survey a NEW IPSW or full OTA
+    # when no reference exists. It cannot update the app or the trust store.
+    url,device,board,code,version=details
+    if expected is None:
+        if snapshot.catalog(device,code,board) is not None:
+            raise ValueError('Already covered, use audit() for '+target)
+        restorable=reference._official(url,device,code,version)
+        full_ota=valid_ota_url(url) and supported_ota_release(version,code)
+        if not (restorable or full_ota):
+            raise ValueError('Expected an exact Apple restore archive or full OTA')
     packages={}
     with firmware_download(lambda:False,lambda msg:None), \
          origin.apple_image(url,device,board.upper()+'AP',code,version,repeat=True) as (image,reader):
@@ -48,13 +64,16 @@ def audit(target,details):
         if (data['device'],data['hardware'],data['build'],data['ios'],data['source_url'])!=(
                 device,board,code,version,url):
             raise ValueError('Firmware identity changed for '+target)
-        if set(data['profiles'])!=expected.keys():
+        if valid_ota_url(url) and (reader is not None or data.get('source_type')!='ota' or
+                                      not all(row.get('apple_signatures_verified') is True for row in data['profiles'].values())):
+            raise ValueError('An OTA profile has not passed verification for '+target)
+        if expected is not None and set(data['profiles'])!=expected.keys():
             raise ValueError('Directory changed for '+target)
         for name,meta in sorted(data['profiles'].items()):
             files=image.reference_files(name) if reader is not None else image._tree[name]
             _verify_identity(files,meta)
             digest=reference.fingerprint(files)
-            if digest!=expected[name]:
+            if expected is not None and digest!=expected[name]:
                 raise ValueError('Apple content differs for '+target+' / '+name)
             origin.witness(device,code,board,name,files)
             verified=checks.verify_apple_signatures(files)

@@ -28,11 +28,30 @@ internal static class GuidedSetup
         SetupGoal.Tether=>"Сравните APN для раздачи с данными оператора. Тариф должен разрешать режим модема.",
         _=>"Проверьте APN у оператора. Неподходящий адрес может оставить устройство без мобильного интернета."
     };
-    internal static string[] Fields(SetupGoal goal)=>goal switch
+    // Keep the entry point, back navigation and possible plan choices
+    // consistent. A menu flag in a carrier file is not a hardware feature.
+    internal static bool Allows(Firmware t,SetupGoal goal)=>goal switch
+    {
+        SetupGoal.Wifi=>!t.Tablet,
+        SetupGoal.Both=>!t.Tablet&&NetworkGuide.For(t.Product)!=RadioClass.LteOnly,
+        SetupGoal.FiveG=>NetworkGuide.For(t.Product)!=RadioClass.LteOnly,
+        SetupGoal.Tether=>true,
+        SetupGoal.Data=>t.Tablet,
+        _=>false
+    };
+    internal static string[] Fields(Firmware t,SetupGoal goal)
+    {
+        if(!Allows(t,goal))return [];
+        if(NetworkGuide.For(t.Product)==RadioClass.LteOnly)return ["APN интернета","Режим модема"];
+        if(!t.Tablet&&goal==SetupGoal.FiveG)
+            return ["Выбор 5G в меню","5G Авто по умолчанию","5G по умолчанию","VoWiFi в роуминге","Приоритет звонков","APN интернета","Режим модема"];
+        return BasicFields(goal);
+    }
+    static string[] BasicFields(SetupGoal goal)=>goal switch
     {
         SetupGoal.Wifi=>["VoWiFi без проверки услуги","Приоритет звонков","VoWiFi в роуминге","SMS через IMS в Wi-Fi","Режим модема"],
         SetupGoal.FiveG=>["Выбор 5G в меню","5G Авто по умолчанию","5G по умолчанию","APN интернета","Режим модема"],
-        SetupGoal.Both=>["VoWiFi без проверки услуги","Приоритет звонков","Выбор 5G в меню","5G Авто по умолчанию","Режим модема"],
+        SetupGoal.Both=>["VoWiFi без проверки услуги","Приоритет звонков","VoWiFi в роуминге","Выбор 5G в меню","5G Авто по умолчанию","Режим модема"],
         _=>["APN интернета","Режим модема","Выбор 5G в меню","5G Авто по умолчанию"]
     };
     internal static string FieldTitle(string key)=>key switch
@@ -86,13 +105,29 @@ internal static class GuidedSetup
         return Handbook.Exact(target)?.Find(name+"@"+version);
     }
 
+    internal static ChangeNote[] Notices(SetupSession session,GuideFile? before,GuideFile after,string risk)
+    {
+        var firmware=session.Firmware;
+        var notes=before==null?[]:PlanReview.Check(new ProfileComparison(before,after).Groups,firmware.Tablet,NetworkGuide.For(firmware.Product));
+
+        // For this combination the actual bundle answers the roaming question.
+        // Never repeat the static guide's example over a different release.
+        if(!firmware.Tablet&&Network(session.Line)?.Id=="mts"&&after.Name=="Vodafone_ro")
+        {
+            if(after.Field("VoWiFi в роуминге")=="Выключено"&&!notes.Any(n=>n.Key=="roaming-off"))
+                notes=[new("roaming-off","В выбранном профиле отключены звонки по Wi-Fi в роуминге.",true),..notes];
+            risk="Если звонки по Wi-Fi уже работают за границей, разумнее сохранить рабочий профиль.";
+        }
+        var extra=new ChangeNote("operator",risk,true);
+        return notes.FirstOrDefault()?.Attention==true?[..notes,extra]:[extra,..notes];
+    }
+
     internal static IReadOnlyList<SetupOption> Options(SetupSession session,SetupGoal goal,IEnumerable<ProfileRow> rows)
     {
         var line=session.Line;
         var network=Network(line);
         bool tablet=session.Firmware.Tablet;
-        if(network==null||network.Id=="other"||tablet&&goal is SetupGoal.Wifi or SetupGoal.Both||
-            !tablet&&goal==SetupGoal.Data)return [];
+        if(network==null||network.Id=="other"||!Allows(session.Firmware,goal))return [];
         var matching=rows.Where(r=>r.Data.Eligible&&!r.Current&&r.Name!=line.Profile&&r.Name!=network.Native&&
                 (r.Available||r.CanFetch)&&(!tablet||!r.Bundled&&r.Data.Source=="apple")).ToArray();
         var output=new List<SetupOption>();
@@ -115,7 +150,12 @@ internal static class GuidedSetup
                 :choice.Benefit;
             string risk=tablet
                 ?"Поддержка iPad экспериментальная. Проверьте APN и сохраните доступ к Wi-Fi для возврата."
-                :choice.Risk;
+                :network.Id=="mts"&&row.Name=="Vodafone_ro"?file?.Field("VoWiFi в роуминге") switch
+                {
+                    "Выключено"=>"В профиле отключены звонки по Wi-Fi в роуминге. Сверьте APN для интернета и раздачи.",
+                    "Включено"=>"В профиле разрешены звонки по Wi-Fi в роуминге. Проверьте доступность и стоимость у оператора.",
+                    _=>"Если важны звонки по Wi-Fi в роуминге, проверьте настройки этого пакета. Сверьте APN для интернета и раздачи."
+                }:choice.Risk;
             output.Add(new(row,why,risk,file,reference));
         }
         return output;

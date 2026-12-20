@@ -147,8 +147,10 @@ internal sealed partial class ShellWindow
         string status=result?.Status??"failed";
         bool awaiting=status=="reported";
         bool cancelled=status=="cancelled";
-        bool uncertain=status is "unconfirmed" or "verified" || adapterUncertain;
+        if(result?.TrustDenied==true)trustPaused=true;
+        bool uncertain=trustPaused||status is "unconfirmed" or "verified" || adapterUncertain;
         bool matched=false;
+        var checkPhase=lastReconnectPhase;
         // The authorization was consumed. Only a separate, one-use USB observation
         // from the same worker can establish which profiles the phone reports now.
         adapterUncertain=true;
@@ -169,11 +171,16 @@ internal sealed partial class ShellWindow
                 var proof=connected?.Observation;
                 bool correlated=proof!=null&&result.Token.Length>=24&&proof.Token==result.Token
                                 &&connected?.Target?.Same(previous?.Target)==true;
-                matched=correlated&&proof!.Matched&&connected!.Ready;
+                matched=correlated&&proof!.Matched&&string.IsNullOrEmpty(proof.Reason)&&connected!.Ready;
+                if(correlated&&!string.IsNullOrEmpty(proof!.Reason))checkPhase=proof.Reason;
                 uncertain=!matched;
                 note=matched?(op=="reset"?"Журнал устройства сообщил о сбросе. По USB виден ожидаемый профиль.":
                     "Повторное чтение по USB показало выбранные профили."):
                     "Результат не подтверждён. Не отправляйте пакет повторно до проверки.";
+                if(correlated&&proof!.Reason is "companion-changed" or "companion-unknown")
+                    note=proof.Reason=="companion-changed"
+                        ?"Выбранный профиль совпал. После перезагрузки изменилось имя или версия профиля другой SIM. Причина неизвестна. Не повторяйте операцию."
+                        :"Выбранный профиль совпал. Проверить другую SIM не удалось. Не повторяйте операцию.";
                 if(correlated)note+="\n\n"+proof!.Details;
                 else note+="\n\nСверить устройство и SIM не удалось. Обновите сведения об устройстве.";
                 if(op=="restore")note+="\n\nВозврат пакета не удаляет привязку автоматически.";
@@ -183,8 +190,14 @@ internal sealed partial class ShellWindow
         }
         else
         {
-            Disconnect("Проверьте USB","Операция завершена. Прочитайте устройство по USB.");
+            if(trustPaused)Disconnect("Нет доверия",TrustPauseHint);
+            else Disconnect("Проверьте USB","Операция завершена. Прочитайте устройство по USB.");
             if(status=="verified")note="Отсутствует результат повторной проверки. Сверьте данные на устройстве.";
+        }
+        if(trustPaused)
+        {
+            checkPhase="denied";
+            if(result?.TrustDenied!=true)note=TrustPauseHint+" До проверки не повторяйте отправку.";
         }
         if(uncertain)
         {
@@ -201,7 +214,7 @@ internal sealed partial class ShellWindow
         if(!cancelled&&!matched&&result!=null&&status!="unchanged")
         {
             problem=RememberProblem(uncertain
-                ?SupportReport.Unconfirmed(action??op,previous?.Target,lastReconnectPhase,stoppedObservation)
+                ?SupportReport.Unconfirmed(action??op,previous?.Target,checkPhase,stoppedObservation)
                 :SupportReport.Rejected(action??op,previous?.Target,note));
             if(uncertain)deviceProblem=problem;
         }
@@ -234,6 +247,7 @@ internal sealed partial class ShellWindow
         banner.Put(recoverIcon.Pad(0,0,17));
         banner.Put(Stack(recoverHeading,recoverSub.Pad(0,5)),1);
         page.Put(Card(banner,21).Pad(0,0,0,14));
+        page.Put(SnapshotCard());
         page.Put(recoveryContent);
         var lines=Stack();
         lines.Put(Text("Выбор SIM",17,"Ink",true));
@@ -289,6 +303,7 @@ internal sealed partial class ShellWindow
     }
     void SetRepairAccess()
     {
+        if(openSnapshot!=null)openSnapshot.IsEnabled=ready&&!busy&&!closing&&!writing;
         foreach(var (op,b) in repairs)b.IsEnabled=CanChange&&(!ConnectedTablet||op=="restore")&&(op is "updates" or "rollback"||chosenLines.Values.Any(c=>c.IsChecked==true));
         foreach(var c in chosenLines.Values)c.IsEnabled=CanChange;
     }

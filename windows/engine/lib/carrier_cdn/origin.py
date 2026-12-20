@@ -71,7 +71,7 @@ def confirmed(row):
 
 @contextlib.contextmanager
 def apple_image(url,device,hardware,build,version,*,repeat=False):
-    """Only original restore images or our supported, signed full 18.7 OTA."""
+    """Only original restore images or supported full Apple OTA archives."""
     from .ipsw import open_image
     if valid_ota_url(url):
         # The existing OTA reader already authenticates every profile.

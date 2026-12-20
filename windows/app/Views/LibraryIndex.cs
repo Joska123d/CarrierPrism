@@ -27,6 +27,15 @@ internal sealed partial class ShellWindow
         bookRows.Add((b,id));
         return b;
     }
+    static bool BookTextMatches(GuideFile f,ProfileSearch words)
+    {
+        if(words.Length==0)return true;
+        var region=f.Region;
+        string index=ProfileRow.SearchName(f.Name)+ProfileRow.Normalize(" "+f.Version+" "+region.Name+" "+
+            region.Also+" "+(f.Bundled?"комплект":"")+" "+Handbook.Manual.ByNative(f.Name)?.Aliases+" "+
+            ProfileRow.ServerIndex(f.Field(Handbook.Server)));
+        return words.Match(index);
+    }
     void BookList(bool choose,int keep=0)
     {
         OnOff(bookNetworks,!bookPackages,"Surface");OnOff(bookFiles,bookPackages,"Surface");
@@ -57,16 +66,7 @@ internal sealed partial class ShellWindow
         else
         {
             bool Featured(GuideFile f)=>(!BookSet.Target.Tablet&&manual.NoteFor(f.Name,f.Version)!=null)||manual.ByNative(f.Name)!=null;
-            bool Filter(GuideFile f)
-            {
-                if(!BookMatches(f))return false;
-                if(words.Length==0)return true;
-                var region=f.Region;
-                string index=ProfileRow.SearchName(f.Name)+ProfileRow.Normalize(" "+f.Version+" "+region.Name+" "+
-                    region.Also+" "+(f.Bundled?"комплект":"")+" "+manual.ByNative(f.Name)?.Aliases+" "+
-                    ProfileRow.ServerIndex(f.Field(Handbook.Server)));
-                return Match(index);
-            }
+            bool Filter(GuideFile f)=>BookMatches(f)&&BookTextMatches(f,words);
             var order=new[]{"MTN_cy","MobiCom_mn","Vodafone_tr","Telia_dk","Ncell_np","Vodafone_hu","MTS_ua"};
             int Position(GuideFile f)
             {
@@ -81,6 +81,7 @@ internal sealed partial class ShellWindow
             bookTotal.Text=$"Профили  ·  {matches.Length} из {BookSet.Files.Length}";
             if(choose&&matches.All(x=>x.Id!=bookKey)){bookKey=matches.FirstOrDefault()?.Id??"";bookUnavailable="";}
             bookLimit=0;
+            string pinnedId="";
             void More()
             {
                 int next=Math.Min(Math.Max(keep,bookLimit+32),matches.Length);
@@ -89,6 +90,7 @@ internal sealed partial class ShellWindow
                     var item=matches[bookLimit];
                     if(words.Length==0&&(bookLimit==0||Featured(item)!=Featured(matches[bookLimit-1])))
                         bookIndex.Put(Text(Featured(item)?(BookSet.Target.Tablet?"РОССИЯ И БЕЛАРУСЬ":"С ПОЯСНЕНИЯМИ"):"ОСТАЛЬНЫЕ ПРОФИЛИ",11.4,"Muted",true).Pad(6,bookLimit==0?3:10,0,5));
+                    if(item.Id==pinnedId)continue;
                     string desc=item.Region.Name+" · "+item.Version+(item.Bundled?" · Комплект":"");
                     var badge=BookFlag(item,27);
                     bookIndex.Put(BookRow(item.Id,item.Name,desc,badge).Pad(0,0,1,2));
@@ -102,6 +104,7 @@ internal sealed partial class ShellWindow
             More();
             if(matches.Any(x=>x.Id==bookKey)&&bookRows.All(x=>x.Id!=bookKey)&&BookSet.Find(bookKey) is {} picked)
             {
+                pinnedId=picked.Id;
                 var pinned=BookRow(picked.Id,picked.Name,picked.Region.Name+" · "+picked.Version,BookFlag(picked,27));
                 bookIndex.Children.Insert(0,pinned.Pad(0,0,1,5));
             }

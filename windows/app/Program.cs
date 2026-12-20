@@ -52,13 +52,15 @@ internal static class Program
 #if QA
             Console.Error.WriteLine(ex.ToString());return 2;
 #else
-            if(args.Length>0&&args is not ["--software"])
+            // The offline and software-rendered windows are also GUI
+            // launches. A WinExe user normally cannot see stderr.
+            if(!Startup.LaunchOptions(args,out _,out bool software))
             {
                 if(args is ["--self-test"]&&ex is AdapterException failure)
                     Console.Error.WriteLine("CarrierPrism/"+AdapterClient.TestCode(failure.Code));
                 else Console.Error.WriteLine(ex.GetType().Name);
             }
-            else Startup.ShowError(ex,args is ["--software"]);
+            else Startup.ShowError(ex,software);
             return 2;
 #endif
         }

@@ -35,7 +35,15 @@ internal sealed partial class ShellWindow
         new("Выбор 4G при 5G","Выбор 4G при 5G",v=>v=="Включено"),
         ..bookCriteria.Where(c=>c.Field is "Выбор 5G в меню" or "APN интернета" or "Режим модема" or Handbook.Server)
     ];
+    static readonly BookCriterion[] lteCriteria=tabletCriteria.Where(c=>!c.Field.Contains("5G",StringComparison.Ordinal)).ToArray();
+    static BookCriterion[] CriteriaFor(Firmware t)=>!t.Tablet?bookCriteria:
+        NetworkGuide.For(t.Product)==RadioClass.LteOnly?lteCriteria:tabletCriteria;
     readonly HashSet<BookCriterion> bookSelected=[];
+    void AdaptCriteria(Firmware before,Firmware after)
+    {
+        if(before.Tablet!=after.Tablet)bookSelected.Clear();
+        else bookSelected.IntersectWith(CriteriaFor(after));
+    }
     ActionButton bookFilter=null!,bookClear=null!;
     bool BookMatches(GuideFile f)=>bookSelected.All(c=>c.Accept(f));
     void BookUpdateFilter()
@@ -53,21 +61,48 @@ internal sealed partial class ShellWindow
     }
     void BookFilterDialog()
     {
+        var source=bookActive;
         var active=bookSelected.ToHashSet();
+        var criteria=CriteriaFor(source.Set.Target);
+        string initial=bookQuery.Text;
+        var query=new ProfileSearch(initial);
+        var searched=source.Set.Files.Where(f=>BookTextMatches(f,query)).ToArray();
         var body=Stack();
         body.Put(Body(BookSet.Title,13.8,"Secondary"));
         body.Put(Body("Должны выполняться все выбранные условия. Для фильтров по серверу учитываются только прочитанные файлы. Услуги на SIM не проверяются.",13.5).Pad(0,6,0,8));
         var count=body.Put(Text("",15,"AccentInk",true,true).Pad(0,3,0,10));
-        var items=body.Put(Cols(-1,-1));
+        bool clearSearch=false;
         var checks=new List<CheckBox>();
-        var confirm=Btn("Показать",()=>{sheet.Hide();bookSelected.Clear();bookSelected.UnionWith(active);BookList(true);},style:"Primary");
+        var confirm=Btn("Показать",()=>{
+            sheet.Hide();
+            if(current!=Section.Library||!bookPackages||!source.Set.Target.Same(BookSet.Target)||
+               bookActive.Pane!=source.Pane||initial!=bookQuery.Text)
+            {
+                Say("Источник изменился. Откройте фильтры ещё раз.","Warning");
+                return;
+            }
+            if(clearSearch)BookResetQuery();
+            bookSelected.Clear();bookSelected.UnionWith(active);BookList(true);
+        },style:"Primary");
         void Recount()
         {
-            int n=BookSet.Files.Count(f=>active.All(x=>x.Accept(f)));
-            count.Text=$"Подходит по параметрам   {n} из {BookSet.Files.Length}";
-            if(bookActive.Pane!=null)count.Text+=$"   ·   Прочитано {BookSet.Files.Count(f=>f.Values.Length>0)}";
+            var scope=clearSearch?source.Set.Files:searched;
+            int n=scope.Count(f=>active.All(x=>x.Accept(f)));
+            count.Text=query.Length==0||clearSearch?$"Подходит по параметрам   {n} из {scope.Length}":
+                $"С учётом поиска   {n} из {scope.Length}";
+            if(source.Pane!=null)count.Text+=$"   ·   Прочитано {scope.Count(f=>f.Values.Length>0)}";
+            count.Ink(n==0?"Warning":"AccentInk");
         }
-        var criteria=BookSet.Target.Tablet?tabletCriteria:bookCriteria;
+        if(query.Length!=0)
+        {
+            var any=body.Put(new CheckBox{
+                Content=Body("Очистить поиск и применить фильтры ко всему каталогу",13.3,"Secondary").Pad(6),
+                HorizontalAlignment=HorizontalAlignment.Left
+            }.NameAs("Применить фильтры ко всему каталогу").Pad(1,0,1,10));
+            any.Checked+=(_,_)=>{clearSearch=true;Recount();};
+            any.Unchecked+=(_,_)=>{clearSearch=false;Recount();};
+        }
+        var items=body.Put(Cols(-1,-1));
         foreach(var c in criteria)
         {
             var g=Cols(0,-1);
@@ -77,9 +112,10 @@ internal sealed partial class ShellWindow
             label.Cursor=System.Windows.Input.Cursors.Hand;
             label.MouseLeftButtonUp+=(_,_)=>check.IsChecked=check.IsChecked!=true;
             check.Checked+=(_,_)=>{
-                if(c.Field==Handbook.Server)
-                    for(int i=0;i<checks.Count;i++)
-                        if(criteria[i].Field==c.Field&&criteria[i]!=c)checks[i].IsChecked=false;
+                // A fixed APN cannot also be editable. An operator server
+                // cannot be both present and absent.
+                for(int i=0;i<checks.Count;i++)
+                    if(criteria[i].Field==c.Field&&criteria[i]!=c)checks[i].IsChecked=false;
                 active.Add(c);Recount();
             };
             check.Unchecked+=(_,_)=>{active.Remove(c);Recount();};
@@ -103,8 +139,8 @@ internal sealed partial class ShellWindow
             narrowFilters=!narrowFilters;
             Layout(narrowFilters);
         };
-        body.Put(Body(BookSet.Target.Tablet?"Фильтры ищут явные параметры пакета iPadOS. Возможность подключения к 5G и раздачи интернета зависит от модели, сети и тарифа.":"«Приоритет Wi-Fi дома» относится к домашней сети оператора, где SIM вне роуминга. Для звонков по Wi-Fi нужны поддержка оператора и регистрация в сети.",12.9).Pad(0,6));
-        if(bookQuery.Text.Trim().Length!=0)body.Put(Body("После фильтрации также учитывается строка поиска.",13,"Warning").Pad(0,5));
+        body.Put(Body(criteria==lteCriteria?"Модель поддерживает связь до LTE. Здесь доступны фильтры по APN, раздаче и серверу проверки услуг.":
+            BookSet.Target.Tablet?"Фильтры ищут явные параметры пакета iPadOS. Возможность подключения к 5G и раздачи интернета зависит от модели, сети и тарифа.":"«Приоритет Wi-Fi дома» относится к домашней сети оператора, где SIM вне роуминга. Для звонков по Wi-Fi нужны поддержка оператора и регистрация в сети.",12.9).Pad(0,6));
         Recount();
         sheet.ShowContent("Подбор по параметрам",body,[Btn("Сбросить",()=>{foreach(var c in checks)c.IsChecked=false;}),Btn("Отмена",sheet.Dismiss),confirm],"sliders",698);
     }

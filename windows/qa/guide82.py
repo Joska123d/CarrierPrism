@@ -50,16 +50,16 @@ def main():
  names={x['name'] for s in ss[:3] for x in s['files']}
  assert len(names)==709
  ss.extend(json.loads(f.read_bytes()) for f in sorted((root/'app/Assets/Guides').glob('*.json')))
- assert len(ss)==len({(s['target']['product'],s['target']['hardware'],s['target']['build']) for s in ss})==11
+ assert len(ss)==len({(s['target']['product'],s['target']['hardware'],s['target']['build']) for s in ss})==16
  for sample in ss:
   target=sample['target']
   system='iPadOS' if target['product'].startswith('iPad') else 'iOS'
-  channel=' beta 1' if target['build']=='24D5036h' else ''
+  channel={'24D5036h':' beta 1','24C5049f':' beta 2'}.get(target['build'],'')
   assert sample['title'].endswith(f"{system} {target['version']}{channel} ({target['build']})"),sample['title']
- assert sum(len(s['files']) for s in ss[4:])==4402
+ assert sum(len(s['files']) for s in ss[4:])==7778
  phone=[r for s in ss if s['target']['product'].startswith('iPhone') for r in s['files']]
  tablet=[r for s in ss if s['target']['product'].startswith('iPad') for r in s['files']]
- assert len(phone)==6143 and len(set(p['name'] for p in phone))==715 and len(tablet)==623
+ assert len(phone)==9519 and len(set(p['name'] for p in phone))==715 and len(tablet)==623
  assert {r['name'] for r in ss[2]['files']} >= {'eSIMGO','Cellcom_Golan_il','Claro_br'}
  us=next(s for s in ss if s['target']['product']=='iPhone19,3' and s['target']['build']=='24C69')
  rows={r['name']:dict(zip(fields,r['values'])) for r in us['files']}
@@ -86,6 +86,30 @@ def main():
    assert len(f['values'])==31 and set(f)=={'name','version','international','bundled','values'}
    assert not re.search(r'(?i)https?://|\\users\\|.{0,1}\d{13,}|BEGIN .*PRIVATE KEY',json.dumps(f,ensure_ascii=False))
   assert len({(f['name'],f['version']) for f in s['files']})==len(s['files'])
+ # Advice about a whole series must hold in every offline iPhone example.
+ expected={
+  'MTS_ru':{3:'Wi-Fi',5:'Включено',9:'Нет данных'},
+  'Vodafone_ro':{3:'IMS',5:'Выключено',9:'Включено'},
+  'Vodafone_tr':{3:'Сотовая сеть',5:'Включено',9:'Нет данных'},
+  'MegaFon_ru':{6:'До SWB',14:'internet · редактируется'},
+  'MTN_cy':{0:'Включено',1:'Выключено',6:'До SWB',9:'Включено',14:'internet · редактируется',15:'internet · редактируется'},
+  'MobiCom_mn':{6:'До SWB',11:'Включено',13:'Включено'},
+  'VimpelCom_ru':{0:'Включено',6:'До SWB',13:'Включено'},
+  'MTS_by':{0:'Включено'},'mobilkom_by':{0:'Включено',6:'До SWB',11:'Включено'},
+  'MTS_ua':{7:'Нет данных',8:'Нет данных',9:'Нет данных'}}
+ coverage=0
+ for sample in ss:
+  if not sample['target']['product'].startswith('iPhone'):continue
+  native={f['name'] for f in sample['files'] if f['name'].endswith('_ru')}
+  assert native=={'VimpelCom_ru','MegaFon_ru','MegaFon_Yota_ru','Tele2_ru','Tele2_Sberbank_ru','MTS_ru'},native
+  for name,claims in expected.items():
+   files=[f for f in sample['files'] if f['name']==name and not f['bundled']]
+   assert len(files)==1,(sample['title'],name)
+   for field,needed in claims.items():
+    actual=files[0]['values'][field]
+    assert actual==needed,(sample['title'],name,field,actual,needed)
+    coverage+=1
+ print('PASS advice matches',coverage,'iPhone settings in all offline examples')
  base=ss[0]['files']
  def get(name,ver="73.0"):
   return next(f['values'] for f in base if (f['name'],f['version'])==(name,ver))
@@ -95,7 +119,7 @@ def main():
  assert all(compare(x,y)==v for (x,y),v in pairs.items())
  hosts=[r['values'][-1] for cat in ss for r in cat['files']]
  assert fields[-1]=='Сервер проверки услуг'
- assert hosts.count('Не указан')==3816 and hosts.count('Адрес скрыт')==2
+ assert hosts.count('Не указан')==5684 and hosts.count('Адрес скрыт')==2
  assert all(h in ('Не указан','Адрес скрыт') or re.fullmatch(r'[a-z0-9.-]+\.[a-z]+',h) for h in hosts)
  assert get('MTN_cy')[-1]=='Не указан'
  assert next(x for x in ss[1]['files']if x['name']=='MTN_cy'and x['version']=='74.0')['values'][-1]=='es.epic.com.cy'
@@ -119,5 +143,5 @@ def main():
  assert label_text('  A\r\n B   ')=='A B'
  assert dict(describe({'IMSConfig':None,'TechSettings':[],'apns':[False,{}]}))['EVS']=='Нет данных'
  assert dict(describe({'TechSettings':{'iRatPolicies':{'PreferredTechnology':'wifi','PreferredTechnologyInRoaming':'cellular'}}}))['Приоритет в роуминге']=='Сотовая сеть'
- print('PASS 11 reference catalogs, 6143 iPhone rows, 715 iPhone names, 623 iPad rows, 31 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
+ print('PASS 16 reference catalogs, 9519 iPhone rows, 715 iPhone names, 623 iPad rows, 31 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
 if __name__=='__main__':main()

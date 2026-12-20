@@ -20,9 +20,10 @@ internal sealed partial class Demo(string dir) : IAdapter
     internal string Root=>Path.Combine(Path.GetDirectoryName(dir)!,Environment.GetEnvironmentVariable("CS_FIXTURE")??"virtual2");
     internal T Read<T>(string name)=>JsonSerializer.Deserialize<T>(File.ReadAllText(Path.Combine(Root,name+".json")),JsonFormat.Options)!;
     internal bool found=true,locked,one;
+    internal AdapterException? pairingFault;
     internal ArchiveLine[]? sampleHistory=[];
     internal bool preview,latest,networkDown,partialIndex;
-    internal int reads;
+    internal int reads,readAttempts;
     internal int newsCalls;
     bool FinalRelease=>Environment.GetEnvironmentVariable("TEST_MODE")=="stable273";
     internal ReleaseFeed Bulletin(object? args)
@@ -48,6 +49,7 @@ internal sealed partial class Demo(string dir) : IAdapter
     public Task Answer(long id,string nonce,bool approved){answer=approved?"yes":"no";return Task.CompletedTask;}
     public async Task<T> Call<T>(string method,object? args=null,IProgress<Notification>? stream=null,CancellationToken cancel=default)
     {
+        if(method=="read")readAttempts++;
         lastMethod=method;
         await Task.Delay(12,cancel);
         object obj=method switch
@@ -60,12 +62,14 @@ internal sealed partial class Demo(string dir) : IAdapter
             "changes" when ProtocolLab=>FutureCompare(args),
             "originals" when ProtocolLab=>SimulateArchive(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "resume" or "splitbatch" or "reviewchanges"=>SimulateStop(args),
+            "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="referencenote"=>SimulateReference(args),
             "download" when ProtocolLab=>SimulateRetry(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="interruption"=>SimulateInterruption(args),
             "archive_import" when ProtocolLab=>SimulateImport(args),
             "inventory" when FlowTest||ProtocolLab=>Array.Empty<DiskSet>(),
             "inventory"=>Read<DiskSet[]>("sets"),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "wizard" or "handbook"=>SetupDownload(args),
+            "read" when pairingFault is not null=>throw pairingFault,
             "read" when !found=>throw new AdapterException("disconnected","Нет подключения"),
             "read" when locked=>throw new AdapterException("locked","iPhone заблокирован. Разблокируйте его, не отключая кабель."),
             "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="perfasync"=>await Task.Run(PhoneRead,cancel),
@@ -203,6 +207,18 @@ internal sealed partial class ShellWindow
         void Click(ButtonBase b){if(!b.IsEnabled)throw new InvalidOperationException("button disabled "+b.Content);b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));}
         await Wait(()=>ready&&!busy&&!probing,60000);
         watch.Stop();await Pause();
+        if(mode=="snapshot"){await SnapshotChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="historyfacts"){await HistoryChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="referencenote"){await ReferenceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="modelgoals"){await WizardDeviceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="filterscope"){await FilterChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="serviceui"){await ServiceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="trio"){await TrioChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="journalcount"){await JournalChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="trustresponse"){await PairingChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="welcomecheck"){await WelcomeChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="radio"){await NetworkChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="review"){await ReviewChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="archiveedges"){await ArchiveLayoutTests(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="wizard"){await WizardTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         Navigate(Section.Profiles);await Pause();

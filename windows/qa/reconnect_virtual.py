@@ -41,13 +41,18 @@ def exercise(home, test_cache, profiles, phone, mode, target_version):
         assert integration.provider().offline and integration.provider().index_root == cache / "indexes"
         ws = op.Workspace()
         notices = []
+        single = mode in ("first", "second", "sibling", "otherVersion")
+        slot = "kTwo" if mode in ("second", "otherVersion") else "kOne"
+        other = "kOne" if slot == "kTwo" else "kTwo"
+        sends = 1 if single else 2
         picked_names = ["MTN_cy" if mode == "split" else "MobiCom_mn", "MobiCom_mn"]
         first_host = "es.epic.com.cy" if mode == "split" and target_version != "73.0" else "Не указан"
         def call(name, **kwargs):
             def out(event):
                 if event["type"] == "confirm":
                     if event["kindName"] == "INSTALL":
-                        assert event["servers"] == {"kOne": first_host, "kTwo": "Не указан"}, event["servers"]
+                        hosts = {slot: "Не указан"} if single else {"kOne": first_host, "kTwo": "Не указан"}
+                        assert event["servers"] == hosts and event["targets"].keys()==hosts.keys(), event["servers"]
                     if event["kindName"] == "RESET":
                         assert not event["servers"]
                     req.reply(event["nonce"], True)
@@ -66,6 +71,20 @@ def exercise(home, test_cache, profiles, phone, mode, target_version):
                    for name in picked_names]
         assert all(t["eligible"] and t["state"] == "saved" for t in targets)
         choice = {slot: row["key"] for slot, row in zip(("kOne", "kTwo"), targets, strict=True)}
+        if single:
+            del choice[other]
+            picked_names[0 if other=="kOne" else 1]="Tele2_ru" if other=="kOne" else "MegaFon_ru"
+            if mode in ("sibling", "otherVersion"):
+                go_down = phone._go_down
+                def drift():
+                    go_down()
+                    sibling = next(s for s in phone.sims if s.slot==other)
+                    if mode == "sibling":
+                        sibling.bundle="com.apple.Vodafone_ro"
+                        picked_names[1]="Vodafone_ro"
+                    else:
+                        sibling.version="74.9"
+                phone._go_down=drift
         if mode == "timeout":
             phone.absent_after_restart = 400
         if mode == "silent":
@@ -82,10 +101,12 @@ def exercise(home, test_cache, profiles, phone, mode, target_version):
                     sim.version = target_version + ".0" if mode == "alias" else "99.1"
             phone._go_down = disagree
         answer = call("bind", handle=pre["handle"], choices=choice)
-        assert len(phone.sent_selectors) == 2 and len(set(phone.sent_selectors)) == 2
+        assert len(phone.sent_selectors) == sends and len(set(phone.sent_selectors)) == sends
+        if single:
+            assert phone.sent_selectors[0]==next(s.selector for s in phone.sims if s.slot==slot)
         assert not ws.handle and not ws.selection
         assert notices[0] == "down" and notices[-1] == "end"
-        success = mode in ("normal", "delayed", "reset", "split")
+        success = single or mode in ("normal", "delayed", "reset", "split")
         assert answer["status"] == ("reported" if success else "unconfirmed"), answer
         if not success:
             assert "Прочитать по USB" in answer["message"] and not ws.observation
@@ -105,9 +126,21 @@ def exercise(home, test_cache, profiles, phone, mode, target_version):
                 wanted = core.BINDING_BOUND if mode == "partial" and row["slot"] == "kOne" else core.BINDING_PENDING
                 assert binding and binding["status"] == wanted
         if success:
-            assert fresh["observation"]["token"] == answer["token"] and fresh["observation"]["matched"]
+            proof=fresh["observation"]
+            assert proof["token"] == answer["token"]
+            if mode in ("sibling", "otherVersion"):
+                assert not proof["matched"] and proof["reason"]=="companion-changed", proof
+                assert "вне плана" in proof["details"] and " → " in proof["details"], proof
+            else:
+                assert proof["matched"], proof
+                if single:
+                    assert "вне плана  ·  без изменений" in proof["details"], proof
+            if single:
+                skipped=next(line for line in ws.engine.snapshot["lines"] if line["slot"]==other)
+                assert not core.load_binding(skipped) and not core.load_baseline(skipped)
+                print("PASS", mode, "companion", proof["reason"] or "unchanged", "no second receipt",flush=True)
         assert "observation" not in call("read")
-        assert len(phone.sent_selectors) == 2
+        assert len(phone.sent_selectors) == sends
         if mode == "reset":
             notices.clear()
             answer = call("reset", handle=ws.handle, slots=["kOne","kTwo"])
@@ -124,7 +157,7 @@ def main():
     parser.add_argument("--original", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--profiles", type=Path, default=ROOT/"artifacts/portable/profiles.zip")
-    parser.add_argument("--modes", nargs="+", default=["normal","delayed","stop","timeout","silent","reset","higher","partial","alias","split"])
+    parser.add_argument("--modes", nargs="+", default=["normal","delayed","stop","timeout","silent","reset","higher","partial","alias","split","first","second","sibling","otherVersion"])
     systems = {
         # Synthetic device, board, OS, initial carrier version and target version.
         "24B156": ("iPhone18,1", "V53AP", "27.2.1", "73.0", "73.0"),

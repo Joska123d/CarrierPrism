@@ -34,24 +34,25 @@ doc=f"""<!doctype html>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.8.0</title>
+<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.9.0</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.8.0</b></div><div class="day">20 декабря 2026 г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.9.0</b></div><div class="day">20 декабря 2026 г.</div></div></header>
 <main class="wrap">
 <h1>Профили для SIM России и Беларуси</h1>
-<p class="lead">Выберите свою сеть, чтобы увидеть альтернативы, отзывы и отличия от штатного профиля. Выберите один из девяти каталогов для сравнения настроек. Отзывы относятся к конкретным версиям и могут не совпасть с результатом на вашем телефоне.</p>
+<p class="lead">Выберите модель, сборку iOS и оператора. В таблице {len(d["s"])} каталогов для iPhone. Сравните до трёх профилей, откройте отзывы и посмотрите, какие настройки стоит проверить на своей SIM.</p>
 <div class="bar"><div class="flagset" role="group" aria-label="Страна"><button aria-pressed="true">Все</button><button aria-pressed="false">Россия</button><button aria-pressed="false">Беларусь</button></div>
 <input type="search" id="q" placeholder="Оператор, профиль, домен или APN" aria-label="Поиск по оператору, профилю, домену сервера или APN">
 <select id="build" aria-label="Модель iPhone и сборка iOS"></select></div>
+<noscript><p>Чтобы сравнить профили, откройте файл в браузере с включённым JavaScript. Интернет для сравнения не требуется.</p></noscript>
 <section class="panel" aria-label="Операторы">
 <div class="grid head"><span>Оператор · <span id="count" aria-live="polite"></span></span><span>Штатный и APN</span><span>С чего начать</span><span>Зачем</span><span>Что учесть</span><span></span></div>
 <div id="items"></div>
 <div id="nothing" hidden>Совпадений нет. <button id="reset">Сбросить поиск</button></div>
 </section>
 <div class="foot">
-<p><b>Как читать таблицу.</b> В каждой паре сравнивается 31 параметр из одного каталога. Число отличий не показывает качество связи. «Нет данных» означает, что приложение не нашло явное значение. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
+<p><b>Как читать таблицу.</b> В таблице 31 параметр. Цвет выделяет отличия от штатного профиля. Чтобы добавить третий столбец, откройте оператора с двумя доступными вариантами. Число отличий не показывает качество связи. «Нет данных» означает, что приложение не нашло явное значение. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
 <p>Для четырёх сетей отдельного профиля по названию в этих каталогах нет. Посмотрите, какой пакет использует ваша SIM. Если связь устраивает, можно оставить текущий. Перед сменой сохраните параметры интернета и раздачи.</p>
-<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Данные профилей проверены в CarrierPrism 8.8.0. Отзывы собраны к 18 декабря 2026 года. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
+<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Данные профилей проверены в CarrierPrism 8.9.0. Отзывы собраны к 20 декабря 2026 года. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
 </div></main>
 <script type="application/json" id="records">{payload}</script><script>{js}</script></body></html>"""
 out=Path(sys.argv[1]);out.write_bytes(doc.encode('utf8'))

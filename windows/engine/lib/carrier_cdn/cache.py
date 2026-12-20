@@ -76,9 +76,9 @@ def validate_bundle(path: Path, identifier: str, version: str, *, payload=None) 
 def _read_record(path: Path) -> dict:
     # Take the same bounded input for inventory, recovery and direct reads.
     # A size check followed by read_text() alone would allow unbounded growth.
-    if redirected(path):
-        raise ValueError("Redirected cache record")
     info = path.stat(follow_symlinks=False)
+    if stat.S_ISLNK(info.st_mode) or getattr(info,"st_file_attributes",0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError("Redirected cache record")
     if not stat.S_ISREG(info.st_mode) or info.st_size > 8 << 20:
         raise ValueError("Invalid cache record size or type")
     with path.open('rb') as handle:
