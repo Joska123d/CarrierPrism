@@ -4,32 +4,25 @@
 
 ## Версия 8.9.0
 
-Выберите один из двух способов. Оба дают одинаковый файл **CarrierPrism-8.9.0-Portable-Windows-x64.zip**. Его размер — **94,4 МиБ**. На компьютер ничего устанавливать для распаковки не нужно.
+**[Скачать для Windows 10 и 11 x64 · ZIP · 94,4 МиБ](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Portable-Windows-x64.zip)** · [Все файлы выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.9.0)
 
-| Скачать | Что делать после загрузки |
-|---|---|
-| [Весь комплект одним архивом](https://github.com/Joska123d/CarrierPrism/archive/e77b44dde219683a49138fcd5a7c6a11c7595e8d.zip) | Распакуйте его в одну папку. Откройте **01-Get-ZIP.html** в Edge или Chrome, перетащите туда все четыре части с окончаниями **.001–.004** и нажмите **«Сохранить ZIP»**. Интернет для этого шага не нужен. Если уже есть 7-Zip, он может открыть **.001** напрямую. |
-| [Загрузчик для браузера · 51 КиБ](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-Get-ZIP.zip) | Распакуйте его и откройте **CarrierPrism-8.9.0.html**. Нажмите **«Загрузить с GitHub»**. После проверки выберите **«Сохранить ZIP»**. Выбирать части вручную не придётся. |
+**Первый запуск.** Распакуйте ZIP целиком и запустите **CarrierPrism.exe**. Программа хранит данные в соседней папке **Data**. Подключать телефон для просмотра гида и загрузки пакетов не нужно.
 
-**Первый запуск.** Распакуйте полученный ZIP целиком и запустите **CarrierPrism.exe**. Если обновляетесь, закройте программу, сделайте копию рабочей папки и замените только **CarrierPrism.exe** и **README.txt**. Свою **Data** оставьте на месте.
+**Обновление.** Закройте приложение, сделайте копию рабочей папки и замените только **CarrierPrism.exe** и **README.txt**. Свою **Data** оставьте на месте.
 
-**Почему в программе всё ещё видна 8.8.0?** Проверка обновлений читает GitHub Releases. Версия 8.9.0 пока опубликована в [отдельной ветке](https://github.com/Joska123d/CarrierPrism/tree/a154955ea25e548d50bacd70d9d91c7270e3e516).
-
-### Как проверить файл
-
-Контрольная сумма SHA-256 готового ZIP приведена ниже. Она отличается от суммы внешнего комплекта. Если воспользовались страницей загрузки, она проверит части и конечный архив перед сохранением. EXE не подписан сертификатом издателя.
+Для проверки файла **CarrierPrism-8.9.0-Portable-Windows-x64.zip** используйте SHA-256 ниже. EXE без цифровой подписи издателя. Не распаковывайте архив, если сумма не совпала.
 
 ```text
 9a7df16c486aca352a9cf521fe540318b0b43a47e25fa1ba6a99bc0f78cac1d2
 ```
 
-[Суммы готовых файлов](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/SHA256SUMS.txt) · [Суммы загрузчика, справки и частей](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/SHA256-DOWNLOADS.txt) · [Проверка в PowerShell](Windows.md)
+[Суммы всех файлов](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/SHA256SUMS.txt) · [Проверка в PowerShell](Windows.md)
 
 ### Дополнительные файлы
 
-- [Справка по 65 вариантам устройств и сравнение профилей для 13 сетей](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-Guides.zip). Распакуйте ZIP и откройте нужную страницу в браузере. Обе работают без интернета.
-- [Помощник запуска](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-StartCheck-x64.zip) для диагностики, если основное окно не появляется. [Инструкция](Windows.md#если-окно-программы-не-открывается)
-- [Отчёт о проверке подписей с таблицами](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-Signature-Report.zip) · [Исходники и тесты](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-source-and-tests.zip)
+- [Справка по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Compatibility.html) и [сравнение профилей для 13 сетей](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Guide.html). Откройте скачанные страницы в браузере. Обе работают без интернета.
+- [Помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-StartCheck-x64.zip) для диагностики, если основное окно не появляется. [Инструкция](Windows.md#если-окно-программы-не-открывается)
+- [Отчёт о проверке подписей с таблицами](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Signature-Report.zip) · [Исходники и тесты](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-source-and-tests.zip)
 
 ## Предыдущие версии
 

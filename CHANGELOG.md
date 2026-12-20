@@ -1,12 +1,12 @@
 # История версий CarrierPrism для Windows
 
-[Скачать 8.9.0 и прошлые версии](docs/portable/Downloads.md) · [GitHub Releases](https://github.com/Joska123d/CarrierPrism/releases) · [Инструкция для Windows](docs/portable/Windows.md) · [Обсуждение на 4PDA](https://4pda.to/forum/index.php?showtopic=1131653)
+[Скачать последнюю версию](https://github.com/Joska123d/CarrierPrism/releases/latest) · [ZIP всех версий](docs/portable/Downloads.md) · [Все выпуски на GitHub](https://github.com/Joska123d/CarrierPrism/releases) · [Инструкция для Windows](docs/portable/Windows.md) · [Обсуждение на 4PDA](https://4pda.to/forum/index.php?showtopic=1131653)
 
 CarrierPrism продолжает независимую ветку для Windows, выходившую под именем CarrierSelector до версии 8.4.2 включительно. У [оригинального проекта](https://github.com/carrierselector/CarrierSelector) сохранились своё название и своя нумерация.
 
 | Версия | Что изменилось |
 |---|---|
-| [**8.9.0**](https://github.com/Joska123d/CarrierPrism/tree/a154955ea25e548d50bacd70d9d91c7270e3e516) | Три профиля рядом, снимок до обновления, проверка обеих SIM, расширенный каталог и помощник запуска |
+| [**8.9.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.9.0) | Три профиля рядом, снимок до обновления, проверка обеих SIM, расширенный каталог и помощник запуска |
 | [**8.8.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.8.0) | Поиск в сравнении, копирование для сообщения и таблицы, продолжение загрузки и ускоренная проверка кеша |
 | [**8.7.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.7.0) | Сравнение профиля в разных выпусках ОС, сервер проверки услуг, диагностика USB и точная проверка версии на каждой линии |
 | [**8.6.5**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.6.5) | Сводка для 4PDA доступна в журнале и окнах ошибок. Исправлены повторная автозагрузка, проверка кеша и подсказки при чтении по USB. |
@@ -23,7 +23,7 @@ CarrierPrism продолжает независимую ветку для Windo
 
 ## 8.9.0 · Три профиля рядом
 
-20 декабря 2026 года · [Файлы выпуска](https://github.com/Joska123d/CarrierPrism/tree/a154955ea25e548d50bacd70d9d91c7270e3e516) · [Инструкция](docs/portable/Windows.md) · [Как проверяли](docs/portable/VERIFICATION.md)
+20 декабря 2026 года · [Файлы выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.9.0) · [Инструкция](docs/portable/Windows.md) · [Как проверяли](docs/portable/VERIFICATION.md)
 
 ### Выбор профиля
 
@@ -44,7 +44,7 @@ CarrierPrism продолжает независимую ветку для Windo
 - Встроены 7 449 сочетаний модели и версии ОС и контрольные данные для 626 каталогов. Добавлена поддержка ещё одного варианта структуры полных пакетов OTA.
 - При повторной загрузке проверенных пакетов стало меньше обращений к диску. Продолжение очереди после ошибок проверки учитывает и пропущенные пакеты, и остаток очереди.
 - Исправлены счётчики результатов при активном поиске, несовместимые фильтры APN и повторения в списке. Расширена автономная справка для Windows, iPhone и iPad.
-- Добавлен отдельный [помощник запуска](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-StartCheck-x64.zip) для 8.6.4–8.9.0. Он сверяет EXE, запускает самопроверку с отдельной временной папкой и выдаёт сводку без пользовательского пути.
+- Добавлен отдельный [помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-StartCheck-x64.zip) для 8.6.4–8.9.0. Он сверяет EXE, запускает самопроверку с отдельной временной папкой и выдаёт сводку без пользовательского пути.
 - Манифест EXE и номер версии теперь сверяются при сборке. Демонстрационные сценарии интерфейса создают собственные наборы данных.
 
 ## 8.8.0 · Сравнение и загрузка профилей

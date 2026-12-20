@@ -1,6 +1,6 @@
 # Windows 10 и 11 · запуск и подключение
 
-[Скачать комплект для x64](https://github.com/Joska123d/CarrierPrism/archive/e77b44dde219683a49138fcd5a7c6a11c7595e8d.zip) · [На главную](../../README.md) · [Проверки](VERIFICATION.md) · [Совместимость iPad](iPad.md)
+[Скачать для x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Portable-Windows-x64.zip) · [Архив всех версий](Downloads.md) · [На главную](../../README.md) · [Проверки](VERIFICATION.md) · [Совместимость iPad](iPad.md)
 
 ## Минимальные требования
 
@@ -17,9 +17,7 @@
 
 [Первые версии ОС для каждой модели](Compatibility.md) · [Обслуживание Windows 10](https://learn.microsoft.com/ru-ru/windows/release-health/release-information) · [Обслуживание Windows 11](https://learn.microsoft.com/ru-ru/windows/release-health/windows11-release-information)
 
-Для Windows 10 22H2 приведён ориентир совместимости. В [списке поддерживаемых систем .NET 11](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md) упомянуты отдельные корпоративные выпуски Windows 10. Домашняя и Профессиональная 22H2 там не указаны. Для постоянной работы выбирайте обслуживаемую систему x64. Для проверки режима интерфейса укажите номер сборки в [автономной справке из ZIP](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-Guides.zip).
-
-Сначала [получите готовый ZIP 8.9.0](Downloads.md). В комплекте на GitHub есть страница **01-Get-ZIP.html**, она собирает архив из четырёх частей. Для загруженного комплекта интернет больше не нужен.
+Для Windows 10 22H2 приведён ориентир совместимости. В [списке поддерживаемых систем .NET 11](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md) упомянуты отдельные корпоративные выпуски Windows 10. Домашняя и Профессиональная 22H2 там не указаны. Для постоянной работы выбирайте обслуживаемую систему x64. Для проверки режима интерфейса укажите номер сборки в [автономной справке](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Compatibility.html).
 
 ## Можно начать без телефона
 
@@ -117,7 +115,7 @@
 
 ## Если окно программы не открывается
 
-Сначала распакуйте архив целиком. Если после этого окно не появилось, [скачайте отдельный помощник запуска](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/CarrierPrism-8.9.0-StartCheck-x64.zip) и сверьте [контрольную сумму архива](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/SHA256SUMS.txt). Помощник нужен только при проблемах с запуском.
+Сначала распакуйте архив целиком. Если после этого окно не появилось, [скачайте отдельный помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-StartCheck-x64.zip) и сверьте [контрольную сумму архива](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/SHA256SUMS.txt). Помощник нужен только при проблемах с запуском.
 
 1. Распакуйте архив помощника отдельно и откройте **CarrierPrism.StartCheck.exe**.
 2. Нажмите **Выбрать EXE…**, укажите распакованный **CarrierPrism.exe** и нажмите **Проверить**. Дождитесь сообщения. Программа сверит SHA-256 и запустит самопроверку в отдельном процессе. Поддерживаются файлы из выпусков 8.6.4, 8.6.5, 8.7.0, 8.8.0 и 8.9.0.
@@ -130,9 +128,9 @@
 
 ## Проверка архива и запуск
 
-Если при переходе с 4PDA браузер показал `ERR_BLOCKED_BY_CLIENT`, вернитесь на страницу скачивания и нажмите **«Скачать»**. На GitHub можно [получить тот же готовый ZIP из четырёх частей](Downloads.md). Сверьте имя и контрольную сумму собранного архива. Если браузер сохранил веб-страницу вместо архива, не переименовывайте её в ZIP.
+Если при переходе с 4PDA браузер показал `ERR_BLOCKED_BY_CLIENT`, вернитесь на страницу скачивания и нажмите **«Скачать»**. Тот же [ZIP доступен на GitHub](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Portable-Windows-x64.zip). Сверьте имя и контрольную сумму. Если браузер сохранил веб-страницу вместо архива, не переименовывайте её в ZIP.
 
-Сверьте SHA-256 архива с [контрольными суммами выпуска](https://raw.githubusercontent.com/Joska123d/CarrierPrism/a154955ea25e548d50bacd70d9d91c7270e3e516/files/SHA256SUMS.txt). Если открыли PowerShell в папке со скачанным файлом, подойдёт команда
+Сверьте SHA-256 архива с [контрольными суммами выпуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/SHA256SUMS.txt). Если открыли PowerShell в папке со скачанным файлом, подойдёт команда
 
     Get-FileHash -Algorithm SHA256 -LiteralPath '.\CarrierPrism-8.9.0-Portable-Windows-x64.zip'
 
@@ -186,8 +184,6 @@ echo CarrierPrism %ERRORLEVEL%
 </details>
 
 ## Обновление без потери данных
-
-**Комплект 8.9.0 размещён в отдельной ветке.** [Скачайте его здесь](Downloads.md). Встроенная проверка видит только раздел GitHub Releases.
 
 Начиная с 8.8.0, в окне **«О программе»** нажмите **«Проверить обновления»**. Программа проверит последний опубликованный выпуск на GitHub и наличие готового ZIP для Windows x64. В запрос не включаются сведения об устройстве и рабочей папке. Открытие страницы, скачивание и замена файлов выполняются по вашему решению.
 
