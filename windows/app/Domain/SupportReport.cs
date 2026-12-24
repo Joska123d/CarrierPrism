@@ -77,7 +77,7 @@ internal sealed partial class SupportReport
         "download"=>"Загрузка профилей", "originals"=>"Сохранение ZIP",
         "archive_check"=>"Сверка ZIP с Apple", "archive_import"=>"Добавление в кеш",
         "compare_original"=>"Сверка файлов с Apple", "inventory"=>"Чтение хранилища",
-        "delete"=>"Очистка кеша", "versions"=>"Получение списка выпусков",
+        "delete"=>"Очистка кеша", "delete_profiles"=>"Удаление скачанных профилей", "versions"=>"Получение списка выпусков",
         "news"=>"Проверка выпусков ОС", "changes"=>"Сравнение каталогов",
         "bind"=>"Установка профилей", "restore"=>"Возврат исходного профиля",
         "reset"=>"Сброс привязки", "updates"=>"Проверка обновлений профилей",
@@ -97,9 +97,10 @@ internal sealed partial class SupportReport
         "SignatureError" or "BundleSignatureError"=>"signature",
         _=>code
     };
-    static string Category(string? code)=>Reason(code) switch
+    internal static string Category(string? code)=>Reason(code) switch
     {
         "space"=>"Недостаточно места на диске",
+        "file-busy"=>"Файл программы занят",
         "path"=>"Слишком длинный путь",
         "access" or "PermissionError"=>"Нет доступа для записи",
         "redirect"=>"Перенаправление папки",
@@ -107,6 +108,13 @@ internal sealed partial class SupportReport
         "disk" or "OSError"=>"Ошибка диска",
         "extract"=>"Извлечение профиля",
         "source" or "FirmwareUnavailable"=>"Чтение прошивки Apple",
+        "source-timeout"=>"Сервер Apple не ответил вовремя",
+        "source-dropped"=>"Соединение с Apple прервалось",
+        "source-busy"=>"Сервер Apple временно недоступен",
+        "source-limit"=>"Сервер Apple ограничил число запросов",
+        "source-history"=>"Список выпусков AppleDB недоступен",
+        "source-range"=>"Сервер не отдал нужную часть архива",
+        "source-changed"=>"Файл прошивки изменился при загрузке",
         "signature"=>"Проверка подписи Apple",
         "reference"=>"Нужна повторная сверка с Apple",
         "integrity" or "IntegrityError"=>"Проверка целостности",
@@ -135,15 +143,30 @@ internal sealed partial class SupportReport
         "runtime"=>"Не удалось запустить встроенный модуль",
         "runtime-clr"=>"Встроенный модуль завершился с кодом 0x80131506",
         "unknown"=>"Результат операции не подтверждён",
+        "not-sent"=>"Проверка остановлена до отправки пакетов",
         "no-lines"=>"Нет доступных линий",
+        "tablet-compatibility"=>"Нет подтверждённой совместимости пакетов с этим iPad",
+        "tablet-return"=>"Нет подходящего исходного пакета для возврата на iPad",
         _=>"Операция не завершена"
     };
+    internal static string? EventReason(string message)
+    {
+        string code=Classify(message);
+        return code=="blocked"?null:Category(code);
+    }
     static string Classify(string message)
     {
         bool Has(string x)=>message.Contains(x,StringComparison.OrdinalIgnoreCase);
         if(Has("несколько устройств")||Has("одно подключённое"))return "multiple";
         if(Has("служба Apple")||Has("службу Apple"))return "service";
         if(Has("на другом iPhone")||Has("подключение изменилось"))return "other";
+        if(Has("сервер Apple не ответил вовремя"))return "source-timeout";
+        if(Has("соединение с Apple прервалось")||Has("соединение с сервером Apple прервалось"))return "source-dropped";
+        if(Has("сервер Apple временно недоступен"))return "source-busy";
+        if(Has("ограничил число запросов")&&Has("сервер"))return "source-limit";
+        if(Has("выпусков AppleDB"))return "source-history";
+        if(Has("не отдал нужную часть архива"))return "source-range";
+        if(Has("файл прошивки изменился при загрузке"))return "source-changed";
         if(Has("не ответил вовремя")||Has("не ответило вовремя")||Has("время ожидания"))return "timeout";
         if(Has("устройство не найдено")||Has("подключите разблокированный")||Has("нет подключения по USB"))return "disconnected";
         if(Has("не доверять")||Has("отклонён запрос доверия"))return "denied";
@@ -208,6 +231,8 @@ internal sealed partial class SupportReport
     internal static bool MissingHistory(string note)=>Classify(note)=="no-history";
     internal static SupportReport Plan(string op,Firmware? target,UpdatePlan plan)
     {
+        if(plan.Blockers==null||plan.Notes==null||plan.Blockers.Any(x=>x==null)||plan.Notes.Any(x=>x==null))
+            return Issue(op,target,"mismatch");
         var facts=plan.Blockers.Select(Classify).Distinct().Take(3).Select(Category).ToList();
         if(op=="rollback"&&plan.Notes.Any(MissingHistory))
             facts.Add(Category("no-history"));
@@ -216,12 +241,16 @@ internal sealed partial class SupportReport
     }
     internal static SupportReport Unconfirmed(string op,Firmware? target,string? phase,bool stopped)
     {
+        if(phase=="partial-return")
+            return new(op,target,"Установка остановлена после начала отправки",
+                "Не удалось подтвердить пакет для возврата одной из SIM. Требуется сверка обеих линий.");
         string last=phase switch
         {
             "locked" or "other" or "multiple" or "absent" or "denied"=>Category(phase),
             "version"=>"Версия или имя профиля отличается от выбранного",
             "companion-changed"=>"Изменился профиль SIM вне плана",
             "companion-unknown"=>"Недостаточно данных о профиле SIM вне плана",
+            "local-receipt"=>"Не удалось подтвердить сохранение данных на ПК",
             "identity"=>"Устройство или состав SIM не подтверждены",
             "catalog"=>"Не удалось повторно проверить каталог",
             "targets"=>"Не получены данные для сверки",
@@ -235,17 +264,33 @@ internal sealed partial class SupportReport
     {
         var facts=new List<string>();
         var issues=result.Issues;
-        if(result.Total is >0 and <=9999&&result.Saved>=0&&result.Saved<=result.Total&&issues.Length<=9999)
+        if(result.Total is <=0 or >9999||result.Saved<0||result.Saved>result.Total||
+            issues==null||issues.Length>result.Total-result.Saved||issues.Any(i=>i==null))
+            return Issue("download",result.Target,"mismatch");
+        int left=result.Total-result.Saved-issues.Length;
+        facts.Add($"Проверено {result.Saved} из {result.Total} · Ошибок {issues.Length}"+(left>0?$" · Без проверки {left}":""));
+        string Example(FailureItem issue)=>Package(string.IsNullOrEmpty(issue.Key)?null:resolve(issue.Key));
+        const int cap=5;
+        if(issues.Length>cap)
         {
-            int left=result.Total-result.Saved-issues.Length;
-            facts.Add($"Проверено {result.Saved} из {result.Total} · Ошибок {issues.Length}"+(left>0?$" · Без проверки {left}":""));
+            // Count by the closed public vocabulary, never by an arbitrary
+            // worker string. A late disk or network failure must stay visible.
+            var groups=issues.GroupBy(i=>Category(i.Kind)).OrderByDescending(g=>g.Count()).ToArray();
+            if(groups.Length>1)
+            {
+                int examples=0;
+                foreach(var group in groups)
+                {
+                    var line=$"{group.Key} — {group.Count()}";
+                    if(examples++<cap&&Example(group.First()) is {} name&&name!="Пакет")
+                        line+=" · "+name;
+                    facts.Add(line);
+                }
+                return new("download",result.Target,facts);
+            }
         }
-        foreach(var issue in issues.Take(5))
-        {
-            var name=Package(string.IsNullOrEmpty(issue.Key)?null:resolve(issue.Key));
-            facts.Add(name+" · "+Category(issue.Kind));
-        }
-        if(issues.Length>5&&issues.Length<=9999)facts.Add($"Ещё ошибок — {issues.Length-5}");
+        foreach(var issue in issues.Take(cap))facts.Add(Example(issue)+" · "+Category(issue.Kind));
+        if(issues.Length>cap)facts.Add($"Ещё ошибок — {issues.Length-cap}");
         return new("download",result.Target,facts);
     }
 }

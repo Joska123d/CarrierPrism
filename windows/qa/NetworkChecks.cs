@@ -36,12 +36,54 @@ internal sealed partial class ShellWindow
                 "radio: "+src.Set.Title+" / "+op.Id);
         }
         Lab.Require(sources.Length==16&&guide.Entries.Length==14,"radio: 224 operator and reference combinations");
+        foreach(var src in sources)
+        {
+            bool tablet=src.Set.Target.Tablet;
+            NetworkGuide N(string id)=>NetworkGuide.Read(src.Set.Target,null,id);
+            var mts=N("mts");
+            Lab.Require(mts.Operator.Contains("MTS 5G")==!tablet&&mts.Operator.Contains("4G")==!tablet&&
+                !N("mtsby").Operator.Contains("MTS 5G"),"indicator warning only for MTS Russia iPhone");
+            Lab.Require(N("beeline").Sources.Contains("beeNr")==!tablet&&
+                N("beeline").Operator.Contains("iPhone")==!tablet,"beeline phone scope");
+            Lab.Require(N("t2").Sources.Contains("t2nr")==!tablet&&
+                N("t2").Operator.Contains("проверить")==!tablet,"t2 phone availability");
+            Lab.Require(new[]{"mtsby","life","a1"}.All(id=>N(id).Operator.Contains("Беларус")&&!N(id).Sources.Contains("mtsNr")),
+                "Belarus separate from Russian network");
+            Lab.Require(new[]{"rt","tm","yota","gpb","vtb","sber"}.All(id=>N(id).Operator.Contains("базовой сети")),
+                "host coverage does not guarantee virtual operator service");
+        }
+        foreach(string key in new[]{"beeNr","t2nr"})
+        {
+            var source=guide.Sources[key];
+            Lab.Require(source.Allowed&&!(source with{Url=source.Url+"test"}).Allowed&&
+                !(source with{Url=source.Url.Replace("https://","http://")}).Allowed,"exact service reference");
+        }
         GuideSet Data(string product)=>sources.First(x=>x.Set.Target.Product==product).Set;
         string Equip(string product)=>NetworkGuide.Read(Data(product).Target,null,"").Equipment;
         Lab.Require(Equip("iPhone13,2").Contains("A2403")&&Equip("iPhone14,5").Contains("A2635")&&
             Equip("iPhone14,6").Contains("третьего поколения")&&!Equip("iPhone14,7").Contains("A2635"),
             "radio: marketing models and regional A numbers");
         var phone=Data("iPhone14,5");
+        var country=Handbook.Countries;
+        Lab.Require(country.Count==61&&country.Count(x=>x.Russia=="off")==40,"country sample sizes");
+        foreach(var row in country)
+        {
+            bool five=NetworkGuide.For(row.Target.Product)==RadioClass.FiveG;
+            string Menu(Firmware t,string op)=>NetworkGuide.Read(t,null,op).Menu;
+            var ru=Menu(row.Target,"t2");
+            var by=Menu(row.Target,"life");
+            if(five)
+                Lab.Require(ru.Contains("Файл страны «Россия»")&&by.Contains("Файл страны «Беларусь»")&&
+                    !ru.Contains("Беларусь")&&!by.Contains("Россия")&&
+                    ru.Contains("выключены")==(row.Russia=="off")&&by.Contains("не означает запрет")==(row.Belarus=="missing"),
+                    "country value by exact board");
+            else Lab.Require(!ru.Contains("Файл страны")&&!by.Contains("Файл страны"),"no LTE-only clutter");
+            if(Menu(row.Target,"other").Contains("Файл страны")||
+                Menu(row.Target with{Hardware=row.Target.Hardware+"X"},"mega").Contains("Файл страны")||
+                Menu(row.Target with{Build="99A00"},"a1").Contains("Файл страны")||
+                Menu(row.Target with{Version="99.0"},"mts").Contains("Файл страны"))
+                throw new InvalidOperationException("country scope leaked");
+        }
         var no=NetworkGuide.Read(phone.Target,phone.Find("MTS_ru"),"mts");
         var yes=NetworkGuide.Read(phone.Target,phone.Find("Vodafone_ro"),"mts");
         var temp=phone.Find("MTS_ru")!;

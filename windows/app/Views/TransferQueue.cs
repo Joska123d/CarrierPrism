@@ -27,7 +27,9 @@ internal sealed partial class ShellWindow
         SelectedCount();
     }
 
-    readonly HashSet<string> later=new(StringComparer.Ordinal);
+    // Keep the user's order even when a middle item is removed and added
+    // again. The same key must not authorize a different catalogue row.
+    readonly OrderedDictionary<string,PackageData> later=new(StringComparer.Ordinal);
     bool CanQueue(CatalogPane pane)=>ready&&!closing&&!waitingForClose&&operation=="download"&&
         activeCancel is {IsCancellationRequested:false}&&transferring?.Same(pane.Model.Target)==true;
 
@@ -60,7 +62,7 @@ internal sealed partial class ShellWindow
         }
         else
         {
-            foreach(var r in choices)if(later.Add(r.Key))SetWaiting(target,r.Key,true);
+            foreach(var r in choices)if(later.TryAdd(r.Key,r.Data))SetWaiting(target,r.Key,true);
             Record(choices.Count==1?"В очереди · "+choices[0].Caption:$"В очереди · {later.Count} {Files(later.Count)}");
         }
         downloads.RefreshMarked();
@@ -70,10 +72,19 @@ internal sealed partial class ShellWindow
 
     ProfileRow[] TakeWaiting(Firmware target,CatalogPane fallback,out CatalogPane pane)
     {
-        pane=target.Same(downloads.Model.Target)&&later.All(x=>downloads.Model.Row(x)!=null)?downloads:fallback;
+        bool Matches(CatalogPane p)=>target.Same(p.Model.Target)&&(p!=downloads||HasIndex)&&
+            later.Values.All(data=>p.Model.Row(data.Key) is {Queued:true,CanFetch:true,Busy:false} row&&
+                data.Name==row.Name&&data.Version==row.Version&&data.Source==row.Data.Source&&!RequiresArchive(p,row));
+        pane=Matches(downloads)?downloads:fallback;
+        if(!Matches(pane))
+        {
+            ClearWaiting(target,false);
+            Say("Состав очереди изменился. Проверьте выбор в каталоге и начните загрузку заново.","Warning");
+            return [];
+        }
         var source=pane;
-        var result=later.Select(k=>source.Model.Row(k)).OfType<ProfileRow>().Where(r=>r.CanFetch&&!r.Busy).ToArray();
-        foreach(var key in later)SetWaiting(target,key,false);
+        var result=later.Keys.Select(k=>source.Model.Row(k)!).ToArray();
+        foreach(var key in later.Keys)SetWaiting(target,key,false);
         later.Clear();strip.Waiting(0);
         return result;
     }
@@ -82,7 +93,7 @@ internal sealed partial class ShellWindow
     {
         if(later.Count==0)return;
         int n=later.Count;
-        foreach(string key in later)
+        foreach(string key in later.Keys)
         {
             SetWaiting(target,key,false);
             if(keepChecked&&target.Same(downloads.Model.Target)&&downloads.Model.Row(key) is {CanMark:true} row)row.Marked=true;

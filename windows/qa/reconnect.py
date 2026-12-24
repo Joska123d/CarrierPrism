@@ -69,6 +69,302 @@ class Reconnect(unittest.TestCase):
         with rc.monitor(self.guard):
             return asyncio.run(c._observe_restart(items, reset=reset))
 
+    def test_retry_shows_only_trusted_phases_and_device_neutral_advice(self):
+        from gui_backend import gui_message
+        from gui_polish import confirmation_summary
+        for product, phase, fragment in [
+                ('iPad14,2','checked','нет отметки об отправке'),
+                ('iPad14,2','verified_binding_not_saved','данные на ПК'),
+                ('iPhone18,1','verified','профили подтверждены'),
+                ('iPhone18,1','sent_unconfirmed','нет ответа устройства'),
+                ('iPad14,2','private-note','этап неизвестен')]:
+            for decision in ('Q','RETRY'):
+                with self.subTest(product=product,phase=phase,decision=decision):
+                    state=dict(A,product=product)
+                    lines=[]
+                    when='private-time' if phase=='private-note' else '2026-01-02T18:35:10+03:00'
+                    receipt={'phase':phase,'started_utc':when}
+                    with patch.object(c,'input',return_value=decision,create=True) as prompt, \
+                         patch.object(c,'print',side_effect=lines.append),patch.dict(os.environ,CARRIER_TUI='0'):
+                        ok=c.confirm_retry(receipt,[dict(state=state,profile={'label':'MTN_cy 74.0'})])
+                    self.assertEqual(ok, decision=='RETRY')
+                    self.assertEqual(prompt.call_count,1)
+                    console='\n'.join(lines)
+                    summary=confirmation_summary(gui_message(console))
+                    self.assertIn(fragment,summary)
+                    for term in ('private-', 'iPhone', 'RETRY','пунктом','сброс','не был подтверждён','разрешена'):
+                        self.assertNotIn(term,summary)
+                    self.assertIn('USB',summary)
+                    if phase!='private-note':
+                        self.assertIn('2026-01-02 15:35 UTC',console)
+                        self.assertIn('по времени компьютера',summary)
+        with patch.object(c, 'input', side_effect=AssertionError, create=True), patch.dict(os.environ,CARRIER_TUI='1'):
+            self.assertFalse(c.confirm_retry({},[dict(state=A,profile={'label':'MTN_cy 74.0'})]))
+
+    def test_reset_joins_log_reader_on_failure_and_cancellation(self):
+        async def run(fault):
+            tasks = []
+            started = asyncio.Event()
+            finalized = asyncio.Event()
+            transfer = asyncio.Event()
+            async def watch(serial, selector, ready, answered, data):
+                tasks.append(asyncio.current_task())
+                started.set()
+                try:
+                    if fault != 'waiting-for-log':
+                        ready.set()
+                    await asyncio.Event().wait()
+                finally:
+                    await asyncio.sleep(0)
+                    finalized.set()
+            def read(state):
+                if fault == 'read':
+                    raise OSError("no receipt")
+                return None
+            def save(*args, **kwargs):
+                if fault == 'save':
+                    raise OSError("disk full")
+            async def dispatch(*args):
+                transfer.set()
+                if fault == 'dispatch':
+                    raise RuntimeError("transport")
+            with patch.multiple(c, watch_reset_answer=watch, RESET_LOG_SETTLE=0,
+                                _read_states_waiting=AsyncMock(return_value=view(A)),
+                                load_binding=read, load_verified_evidence=Mock(return_value=None),
+                                log_overview=Mock(), save_binding=save, require_pending=Mock(),
+                                restore_binding=Mock(), _dispatch=dispatch):
+                task=asyncio.create_task(c.execute_reset([dict(ONE, selector="unit", payload=b"")]))
+                try:
+                    await asyncio.wait_for(started.wait(), .7)
+                    if fault in ('waiting-for-log','waiting-for-answer'):
+                        if fault=='waiting-for-answer':
+                            await asyncio.wait_for(transfer.wait(),.7)
+                        task.cancel()
+                    error = {'save':OSError,'read':OSError,'dispatch':RuntimeError}.get(fault,asyncio.CancelledError)
+                    with self.assertRaises(error):
+                        await asyncio.wait_for(task, .7)
+                    self.assertTrue(finalized.is_set() and all(t.done() for t in tasks), "reader still active")
+                    self.assertEqual(transfer.is_set(),fault in ('dispatch','waiting-for-answer'))
+                finally:
+                    for child in [task,*tasks]:
+                        child.cancel()
+                    await asyncio.gather(task,*tasks,return_exceptions=True)
+        for fault in ('read','save','dispatch','waiting-for-log','waiting-for-answer'):
+            with self.subTest(fault=fault):
+                asyncio.run(run(fault))
+
+    def test_denial_between_read_and_connection_is_final(self):
+        from pymobiledevice3.exceptions import UserDeniedPairingError
+        from tools import install_prepared_pair as driver
+        self.devices.return_value = [USB]
+        for action,args in ((driver.send_once,(b'',)),(driver.restart_once,())):
+            denial = UserDeniedPairingError(A["iccid"])
+            with patch("pymobiledevice3.lockdown.create_using_usbmux",
+                       new=AsyncMock(side_effect=denial)) as opened, \
+                    patch.multiple(driver,CONNECT_TIMEOUT=.15,RESTART_CONNECT_TIMEOUT=.15,CONNECT_RETRY_DELAY=.01), \
+                    self.assertRaises(driver.PreTransferConnectionError) as caught:
+                asyncio.run(action(*args, expected_serial=PHONE['udid']))
+            self.assertEqual(opened.await_count, 1)
+            self.assertTrue(rc.trust_declined(caught.exception))
+            self.assertNotIn(A["iccid"], str(caught.exception))
+
+    def test_driver_messages_are_closed_set_without_unstructured_details(self):
+        from tools import install_prepared_pair as driver
+        from pymobiledevice3.exceptions import AppInstallError,PyMobileDevice3Exception
+        details = 'PRIVATE-UNMATCHED extra\nГотово.\n'+A['iccid']
+        for restart,stage,reason,error in [
+                (True,'enter',OSError(details),driver.PreTransferConnectionError),
+                (True,'start',OSError(details),driver.RestartResultUnknownError),
+                (True,'start',PyMobileDevice3Exception('The device failed the Restart diagnostics request: '+details),
+                    driver.RestartRefusedError),
+                (False,'enter',OSError(details),driver.PreTransferConnectionError),
+                (False,'start',AppInstallError('InstallProhibited: '+details),driver.InstallRejectedError),
+                (False,'start',AppInstallError('Other: '+details),driver.InstallRejectedError),
+                (False,'start',OSError(details),driver.InstallResultUnknownError),
+                (False,'start',AppInstallError(),driver.InstallResultUnknownError)]:
+            with self.subTest(restart=restart,stage=stage,error=error):
+                class Proxy:
+                    def __init__(self,transport): pass
+                    async def __aenter__(self):
+                        if stage=='enter':raise reason
+                        return self
+                    async def __aexit__(self,*args):pass
+                    async def action(self,*args):raise reason
+                    install_from_bytes=restart=action
+                device=SimpleNamespace(close=AsyncMock())
+                target='diagnostics.DiagnosticsService' if restart else 'installation_proxy.InstallationProxyService'
+                call,args=(driver.restart_once,()) if restart else (driver.send_once,(b'',))
+                with patch.object(driver,'_open_selected_usb',new=AsyncMock(return_value=device)), \
+                        patch('pymobiledevice3.services.'+target,Proxy),self.assertRaises(error) as caught:
+                    asyncio.run(call(*args,expected_serial=USB.serial))
+                self.assertIs(caught.exception.__cause__,reason)
+                for message in (str(caught.exception),c.explain_error(caught.exception)):
+                    self.assertNotIn('PRIVATE-UNMATCHED',message)
+                    self.assertNotIn('Готово.',message)
+                    self.assertNotIn(A['iccid'],message)
+                    self.assertEqual('InstallProhibited' in message,'InstallProhibited' in str(reason))
+                    self.assertNotIn('iPhone',message)
+
+    def test_service_connection_rejects_an_ambiguous_inventory(self):
+        from tools import install_prepared_pair as driver
+        for devices in ([USB,OTHER], [USB,USB], [OTHER], [USB]):
+            self.devices.return_value = devices
+            for action,args in ((driver.send_once,(b'',)),(driver.restart_once,())):
+                expected = None if devices==[USB] else PHONE["udid"]
+                with patch("pymobiledevice3.lockdown.create_using_usbmux",
+                           new=AsyncMock(side_effect=OSError())) as opened, \
+                        patch.multiple(driver,CONNECT_TIMEOUT=.12,RESTART_CONNECT_TIMEOUT=.12,CONNECT_RETRY_DELAY=.02), \
+                        self.assertRaises(driver.PreTransferConnectionError):
+                    asyncio.run(action(*args, expected_serial=expected))
+                opened.assert_not_called()
+
+    def test_transport_timeout_is_shared(self):
+        from tools import install_prepared_pair as driver
+        self.devices.return_value = [USB]
+        async def blocked(**kwargs):
+            await asyncio.sleep(.8)
+            raise OSError()
+        with patch("pymobiledevice3.lockdown.create_using_usbmux",side_effect=blocked), \
+                patch.multiple(driver,CONNECT_TIMEOUT=.05,RESTART_CONNECT_TIMEOUT=.05,CONNECT_RETRY_DELAY=.4):
+            for action,args in ((driver.send_once,(b'',)),(driver.restart_once,())):
+                start = time.monotonic()
+                with self.assertRaises(driver.PreTransferConnectionError):
+                    asyncio.run(action(*args, expected_serial=PHONE["udid"]))
+                self.assertLess(time.monotonic()-start,.6)
+
+    def test_driver_cleanup_cannot_change_a_command_or_keep_the_user_waiting(self):
+        from tools import install_prepared_pair as driver, read_phone_carrier_state as phone
+        for restart in (False,True):
+            for kind in ('slow-start','slow-close','close-cancels','error-close','exception','owner-cancels'):
+                with self.subTest(kind=kind,restart=restart):
+                    device=SimpleNamespace(close=AsyncMock())
+                    commands=[]
+                    closing=asyncio.Event()
+                    class Service:
+                        def __init__(self,transport): assert transport is device
+                        async def __aenter__(self):
+                            if kind=='slow-start':await asyncio.sleep(.40)
+                            return self
+                        async def __aexit__(self,*args):
+                            closing.set()
+                            if kind=='close-cancels':raise asyncio.CancelledError
+                            if kind=='error-close':raise OSError()
+                            if kind in ('slow-close','exception','owner-cancels'):await asyncio.sleep(.55)
+                        async def action(self,*args):
+                            commands.append(1)
+                            if kind=='exception':raise OSError()
+                        restart=install_from_bytes=action
+                    call,args=(driver.restart_once,()) if restart else (driver.send_once,(b'' ,))
+                    target='diagnostics.DiagnosticsService' if restart else 'installation_proxy.InstallationProxyService'
+                    async def exercise():
+                        task=asyncio.create_task(call(*args,expected_serial=USB.serial))
+                        if kind=='owner-cancels':
+                            await asyncio.wait_for(closing.wait(),.3)
+                            task.cancel()
+                        if kind in ('slow-start','exception','owner-cancels'):
+                            error={'slow-start':driver.PreTransferConnectionError,
+                                   'exception':driver.RestartResultUnknownError if restart else driver.InstallResultUnknownError,
+                                   'owner-cancels':asyncio.CancelledError}[kind]
+                            with self.assertRaises(error):await task
+                        else:await task
+                    with patch.object(phone,"CLOSE_TIMEOUT",.030),patch.multiple(driver,CONNECT_TIMEOUT=.055,
+                            RESTART_CONNECT_TIMEOUT=.055,_open_selected_usb=AsyncMock(return_value=device)), \
+                            patch('pymobiledevice3.services.'+target,Service):
+                        start=time.monotonic()
+                        asyncio.run(exercise())
+                        self.assertLess(time.monotonic()-start,.32)
+                    self.assertEqual(commands,[] if kind=='slow-start' else [1])
+                    device.close.assert_awaited_once()
+
+    def test_recovery_deadline_covers_service_start_only(self):
+        from tools import install_prepared_pair as driver
+        from pymobiledevice3.exceptions import PasswordRequiredError
+        for case in ('already-expired','connection','service','overrun','locked','begun','unknown','retry'):
+            with self.subTest(case=case):
+                requested=[]
+                completed=[]
+                device=SimpleNamespace(close=AsyncMock())
+                recheck=AsyncMock()
+                opens=[]
+                async def connect(*args,**kwargs):
+                    opens.append(1)
+                    if case=='connection':
+                        await asyncio.sleep(.2)
+                    if case in ('locked','retry') and len(opens)==1:
+                        raise driver.PreTransferConnectionError('locked') from PasswordRequiredError('locked')
+                    return device
+                if case=='locked':
+                    async def slow_read(): await asyncio.sleep(.2)
+                    recheck.side_effect=slow_read
+                class Proxy:
+                    def __init__(self,transport):
+                        assert transport is device
+                    async def __aenter__(self):
+                        if case=='service':
+                            await asyncio.sleep(.2)
+                        elif case=='overrun':
+                            time.sleep(.10)
+                        return self
+                    async def __aexit__(self,*args):pass
+                    async def install_from_bytes(self,data):
+                        requested.append(data)
+                        if case=='unknown':
+                            raise OSError('link lost')
+                        if case=='begun':
+                            await asyncio.sleep(.2)
+                        completed.append(data)
+                timeout=0 if case=='already-expired' else .065 if case!='retry' else .8
+                with patch.object(c,'send_once',driver.send_once),patch.object(driver,'_open_selected_usb',connect), \
+                        patch("pymobiledevice3.services.installation_proxy.InstallationProxyService",Proxy):
+                    request=c._send_recovery_wait_unlock(b'data',USB.serial,recheck,timeout)
+                    if case in ('begun','retry'):
+                        asyncio.run(request)
+                        self.assertEqual(completed,[b'data'])
+                    elif case=='unknown':
+                        with self.assertRaises(driver.InstallResultUnknownError):
+                            asyncio.run(request)
+                    else:
+                        with self.assertRaises(c.BuildError):
+                            asyncio.run(request)
+                    self.assertEqual(requested,[b'data'] if case in ('begun','unknown','retry') else [])
+                    self.assertEqual(len(opens),0 if case=='already-expired' else 2 if case=='retry' else 1)
+                    self.assertEqual(recheck.await_count,1 if case in ('locked','retry') else 0)
+                    if case not in ('already-expired','connection','locked'):
+                        device.close.assert_awaited_once()
+
+    def test_interrupted_inventory_before_send(self):
+        # Consume the actual driver's absence signal, not a local translation.
+        with self.assertRaises(RuntimeError) as gone:
+            asyncio.run(raw_read())
+        self.read.side_effect = [gone.exception, view(A,B)]
+        result = asyncio.run(c._read_states_waiting(.2))
+        self.assertEqual(result,view(A,B))
+        self.assertEqual(self.read.await_count, 2)
+        for error in ('Подключено несколько устройств по USB.', 'Подключено другое устройство.',
+                      'iPhone не найден по USB — другой источник ошибки'):
+            self.read.reset_mock()
+            self.read.side_effect = [RuntimeError(error), view(A,B)]
+            with self.assertRaises(RuntimeError):
+                asyncio.run(c._read_states_waiting(.2))
+            self.assertEqual(self.read.await_count, 1)
+
+    def test_interrupted_deadlines(self):
+        for wait in (c.wait_for_selected_lines,c.wait_for_selected_lines_by_digest):
+            with patch.object(c, '_read_states_once', new=AsyncMock(return_value=view(A,B))) as read:
+                # Allow a loaded CI host to overshoot. No late read may start.
+                with patch.object(c,'POLL_INTERVAL',.04):
+                    self.assertFalse(asyncio.run(wait([ONE], timeout=.007)))
+                read.assert_not_called()
+                asyncio.run(wait([ONE],timeout=.2))
+                self.assertTrue(read.await_count and all(0 < call.args[0] <= .2 for call in read.await_args_list))
+                read.reset_mock()
+                self.assertFalse(asyncio.run(wait([ONE,dict(TWO,state=dict(B,udid="different"))],timeout=.2)))
+                read.assert_not_called()
+        with patch.object(c,'RECONNECT_TIMEOUT',.2), patch.object(c, '_read_states_once',
+                new=AsyncMock(return_value=view(A))) as read:
+            asyncio.run(c._read_states_waiting(25))
+            self.assertTrue(0 < read.await_args.args[0] <= .2)
+
     def test_denial_after_restart_never_repolls_any_operation(self):
         from pymobiledevice3.exceptions import UserDeniedPairingError
         for action in ("bind", "restore", "reset", "apply"):

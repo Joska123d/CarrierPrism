@@ -1,10 +1,11 @@
 """Volatile proof for the *next* read only. Never publish or persist a device/SIM identifier.
 Does not authorize a transfer, alter receipts or make inferences about radio services."""
 import re
-import os
 from contextlib import contextmanager
 from dataclasses import dataclass
+import device_reconnect as reconnect
 from gui_backend import slot_map, firmware_identity
+from tools.read_phone_carrier_state import network_key
 
 @contextmanager
 def device_session(core):
@@ -13,40 +14,15 @@ def device_session(core):
     Keep the upstream per-state lock too. This mutex spans a Windows login session,
     contains no device identity and never blocks ordinary local catalog operations.
     """
-    if os.name!='nt':
-        yield
-        return
-    import ctypes
-    from ctypes import wintypes as w
-    k=ctypes.WinDLL('kernel32',use_last_error=True)
-    create=k.CreateMutexW
-    create.argtypes=(w.LPVOID,w.BOOL,w.LPCWSTR)
-    create.restype=w.HANDLE
-    wait=k.WaitForSingleObject
-    wait.argtypes=(w.HANDLE,w.DWORD)
-    wait.restype=w.DWORD
-    release=k.ReleaseMutex
-    close=k.CloseHandle
-    for func in (release,close):
-        func.argtypes=(w.HANDLE,)
-        func.restype=w.BOOL
-    handle=create(None,False,r'Local\CarrierSelector.Portable.Usb')
-    if not handle:
-        raise core.BuildError('Не удалось получить исключительный доступ к устройству. Повторите подключение.')
-    acquired=False
-    try:
-        outcome=wait(handle,0)
-        acquired=outcome in (0,0x80)
-        if outcome==0x80:
+    from storage_safety import session_mutex
+    with session_mutex(r'Local\CarrierSelector.Portable.Usb') as status:
+        if status=='abandoned':
             raise core.BuildError('Другая копия программы завершилась во время операции. Обновите данные устройства.')
-        if outcome==0x102:
-            raise core.BuildError('С устройством уже работает другая копия CarrierPrism или CarrierSelector. Дождитесь окончания операции и обновите данные.')
-        if not acquired:
+        if status=='busy':
+            raise core.BuildError('С устройством уже работает другая копия CarrierPrism или CarrierSelector. Дождитесь окончания операции.')
+        if status!='ok':
             raise core.BuildError('Не удалось проверить доступ к устройству. Обновите подключение.')
         yield
-    finally:
-        if acquired:release(handle)
-        close(handle)
 
 
 VALID_SLOTS=('kOne','kTwo')
@@ -64,14 +40,20 @@ def _identity(core,snapshot):
     if not snapshot:return None
     try:
         owner=firmware_identity(snapshot)
-        if not all(owner) or any(t=='None' for t in owner):return None
+        if not owner:return None
         lines={}
         profiles={}
+        cards=set()
         for slot,row in slot_map(core,snapshot).items():
             if not core.valid_line(row):
-                if row.get('conflict'):return None
+                if row.get('conflict') or row.get('imsi') or row.get('iccid'):return None
                 continue
-            line=(core.selector_digest(row),str(row.get('mcc') or ''),str(row.get('mnc') or ''))
+            if any(k in row and row[k] != snapshot.get(k)
+                   for k in ('udid','product','hardware','version','build')):
+                return None
+            if row['iccid'] in cards:return None
+            cards.add(row['iccid'])
+            line=(core.selector_digest(row),str(row.get('mcc') or ''),str(row.get('mnc') or ''),network_key(row))
             if not all(line):return None
             lines[slot]=line
             profiles[slot]=_profile(row)
@@ -84,6 +66,49 @@ def _known(profile):
     name,version=profile
     return bool(name and name.casefold() not in ('unknown','none','null') and
                 version and any(int(part) for part in version.split('.')))
+
+
+@contextmanager
+def protect_selection(engine, chosen, request):
+    """Stop when any SIM is replaced or an unselected profile changes.
+
+    The core separately checks each target's expected current profile. A
+    selected line may already be changing during a two-stage rollback.
+    """
+    core = engine.core
+    before = _identity(core, engine.snapshot)
+    approved = frozenset(chosen)
+    if not before or not approved or not approved.issubset(before[1]):
+        raise core.BuildError("Не удалось подтвердить выбранные SIM. Обновите данные устройства.")
+    def check(now, slots, targets, reset):
+        # A profile already active at preparation time is omitted from the
+        # confirmation. From then on its line is a companion too.
+        confirmed = frozenset(request.targets) if request.confirmed else frozenset()
+        if (not slots or len(set(slots)) != len(slots)
+                or not approved.issuperset(confirmed) or not confirmed.issuperset(slots)):
+            raise core.BuildError("В плане изменилась выбранная SIM. Обновите данные устройства.")
+        if targets is not None:
+            action = request.planned_action
+            if (reset and action not in ('RESET','ROLLBACK')) or (not reset and action == 'RESET'):
+                raise core.BuildError("Действие с SIM не соответствует подтверждению.")
+            # A rollback can have a preliminary reset to a native profile.
+            # Its final transfer is always bound to the exact approved pair.
+            if not (reset and action == 'ROLLBACK'):
+                if set(targets) != set(slots) or any(targets[s] != request.targets[s] for s in slots):
+                    raise core.BuildError("Пакет для SIM отличается от показанного при подтверждении. Проверьте план.")
+        observed = _identity(core, now)
+        if not observed or observed[:2] != before[:2]:
+            raise core.BuildError("Устройство или состав SIM изменились. Обновите данные устройства.")
+        if any(before[2][slot] != observed[2][slot] for slot in before[1].keys() - confirmed):
+            raise core.BuildError("Изменился профиль SIM вне плана. Обновите данные и проверьте обе линии.")
+
+    def mark():
+        request.transfer_attempted=True
+
+    with reconnect.only_device(before[0][0]), reconnect.watch_selection(check, mark):
+        if getattr(request, 'transfer_attempted', None) is None:
+            request.transfer_attempted=False
+        yield
 
 
 @dataclass(frozen=True,repr=False)

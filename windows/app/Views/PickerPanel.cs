@@ -10,6 +10,7 @@ namespace CarrierSelector;
 internal sealed class ChoicePicker:ComboBox
 {
     public ChoicePicker() => SetResourceReference(StyleProperty,typeof(ComboBox));
+    internal Action? ModelSearch {get;set;}
     // Jump within the same list. No dummy rows or selection changes while
     // exploring either family. Keyboard, wheel and type-to-find stay native.
     internal void JumpFamily(bool tablet)
@@ -26,12 +27,14 @@ internal sealed class ChoicePicker:ComboBox
     {
         if(GetTemplateChild("PART_Families") is ContentControl bar)
         {
-            if(Items.OfType<PhoneModel>().Any(m=>m.Tablet)&&Items.OfType<PhoneModel>().Any(m=>!m.Tablet))
+            bool phones=Items.OfType<PhoneModel>().Any(m=>!m.Tablet);
+            bool tablets=Items.OfType<PhoneModel>().Any(m=>m.Tablet);
+            if(phones&&tablets)
             {
-                if(bar.Content==null)
+                if(bar.Content is not Grid)
                 {
-                    var g=Cols(-1,-1.3).Pad(6,1,6,6);
-                    g.MinWidth=260;
+                    var g=Cols(-1,-1.3,0).Pad(6,1,6,6);
+                    g.MinWidth=ModelSearch!=null?293:260;
                     foreach(var tablet in new[]{false,true})
                     {
                         var text=tablet?"iPad Cellular":"iPhone";
@@ -42,8 +45,26 @@ internal sealed class ChoicePicker:ComboBox
                         button.Pad(tablet?3:0,0,tablet?0:3).Hint("К началу списка "+text);
                         button.NameAs("Перейти к моделям "+text);
                     }
+                    if(ModelSearch!=null)
+                    {
+                        var lookup=g.Put(Icon("search","Поиск по номеру модели",()=>
+                        {
+                            if(IsEnabled&&IsDropDownOpen)ModelSearch?.Invoke();
+                        }).Pad(4),2);
+                        lookup.Focusable=false;
+                        lookup.Hint("Найти iPhone или iPad по номеру модели · Ctrl + M");
+                    }
                     bar.Content=g;
                 }
+            }
+            else if((phones||tablets)&&ModelSearch!=null)
+            {
+                var button=Btn("Поиск по номеру модели",()=>
+                {
+                    if(IsEnabled&&IsDropDownOpen)ModelSearch?.Invoke();
+                },"search","SecondaryButton",16).Pad(6,1,6,6);
+                button.Focusable=false;
+                bar.Content=button;
             }
             else bar.Content=null;
         }
@@ -95,6 +116,8 @@ public sealed class PickerPanel:StackPanel
     }
 }
 
+internal interface IPickerLines { string Caption { get; } }
+
 // Even if the closed field is only a few characters wide, the regional
 // suffix must still distinguish the two models. The popup uses the full name.
 public sealed class PickerCaption:IMultiValueConverter
@@ -102,6 +125,7 @@ public sealed class PickerCaption:IMultiValueConverter
     public object Convert(object[] values,Type targetType,object parameter,CultureInfo culture)
     {
         if(values[0]==DependencyProperty.UnsetValue||values[0]==null)return "";
+        if(values[0] is IPickerLines lines)return lines.Caption;
         if(values is [IosChoice release,_,string system])return release.Describe(system);
         if(values[0] is not PhoneModel m||values[1] is not double width)
             return values[0].ToString()??"";

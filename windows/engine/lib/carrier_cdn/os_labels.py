@@ -7,20 +7,45 @@ import sys
 import zipfile
 
 
+_TITLE = re.compile(
+    r"(?P<number>[1-9][0-9]{0,2}(?:\.[0-9]{1,3}){1,3})"
+    r"(?: (?P<name>beta|rc|release candidate)(?: (?P<seed>[1-9][0-9]{0,2}(?:\.[0-9]{1,3})?))?)?",
+    re.I | re.ASCII,
+)
+
+
+def release_title(label,channel):
+    # The version in an external catalog may spell out Release Candidate.
+    # Emit one public form for the menu, status, and portable diagnostics.
+    if not isinstance(label,str) or len(label)>90 or not (match:=_TITLE.fullmatch(label)):
+        return None
+    version=match["number"]
+    if int(version.partition(".")[0])<18 or channel not in ("beta","rc","local","public","release","stable"):
+        return None
+    if not match["name"]:
+        return version,version
+    actual="beta" if match["name"].lower()=="beta" else "rc"
+    if actual!=channel:
+        return None
+    seed=" "+match["seed"] if match["seed"] else ""
+    return version,version+(" beta" if actual=="beta" else " RC")+seed
+
+
 def _entry(row):
-    version=str(row.get('version',''))
-    label=str(row.get('label','')).removesuffix(' · OTA')
-    if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){1,3}',version):
+    channel=row.get("channel")
+    raw=row.get("label")
+    if not isinstance(raw,str):
         return None
-    # Limit diagnostic text to the OS number and the published release channel.
-    if not re.fullmatch(re.escape(version)+r'(?: (?:beta|RC)(?: [0-9]+(?:\.[0-9]+)*)?)?',label,re.I):
+    parsed=release_title(raw.removesuffix(' · OTA'),channel)
+    if not parsed or parsed[0]!=row.get("version"):
         return None
-    if row.get('channel')=='beta':
-        if label.lower()==version+' beta':
+    version,label=parsed
+    if channel=='beta':
+        if label==version+' beta':
             label=version+' beta 1'
         elif label==version:
             label+=' beta'
-    elif row.get('channel')=='rc' and label==version:
+    elif channel=='rc' and label==version:
         label+=' RC'
     return version,label
 

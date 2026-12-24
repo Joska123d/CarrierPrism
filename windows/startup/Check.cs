@@ -22,10 +22,19 @@ internal sealed class Finding
     internal string Version { get; }
     internal int? Exit { get; }
     internal bool Good=>Status==State.Ready;
+    // Kept only in memory. An executable with the same version but a different
+    // digest must pass its own self-test before the launcher can start it.
+    internal string VerifiedHash { get; }
     internal Failure Reason { get; }
-    internal Finding(State state,string version="",int? exit=null,Failure reason=Failure.None)
+    readonly bool needsSse42;
+    readonly bool? sse42;
+    internal Finding(State state,string version="",int? exit=null,Failure reason=Failure.None,
+        bool needsSse42=false,bool? sse42=null,string verifiedHash=null)
     {
         Status=state;Version=version;Exit=exit;Reason=reason;
+        this.needsSse42=needsSse42;
+        this.sse42=sse42;
+        VerifiedHash=state==State.Ready?verifiedHash:null;
     }
     internal string Code=>Exit is int value?"0x"+value.ToString("X8",CultureInfo.InvariantCulture):"";
     internal string Description=>Status switch
@@ -34,14 +43,18 @@ internal sealed class Finding
         State.Started=>"Команда запуска передана. Проверьте, открылось ли главное окно.",
         State.WrongFile=>"Откройте распакованную папку и выберите именно CarrierPrism.exe.",
         State.Unknown=>"Контрольная сумма EXE отличается от известных выпусков. Этот файл не запущен. Для новой версии используйте проверку из того же выпуска.",
-        State.Replaced=>"После проверки выбрана другая версия. Для её запуска сначала проверьте файл ещё раз.",
+        State.Replaced=>"Файл изменился или ещё не проверен. Нажмите «Проверить» перед запуском.",
         State.Redirected=>"Выберите обычную локальную папку без ссылок и перенаправлений.",
         State.NoAccess=>"Не удалось прочитать файл. Распакуйте весь ZIP в доступную для записи локальную папку.",
         State.Temp=>"Не удалось подготовить локальную временную папку. Проверьте доступ и длину пути к профилю Windows.",
         State.Space=>"Недостаточно места для распаковки компонентов. Освободите место на системном диске и повторите проверку.",
         State.Waiting=>"За 90 секунд проверка не завершилась. Дождитесь закрытия процесса перед повторной попыткой.",
         State.Busy=>"Проверяем файл и запускаем автономную самопроверку. Если окно не отвечает, его можно закрыть.",
+        State.Failed when needsSse42 && sse42==false && Reason!=Failure.Start && Code is "0x80131506" or "0xC000001D" =>
+            "Этому выпуску нужна SSE4.2, а Windows не подтвердила её наличие. Попробуйте выпуск с .NET 10 LTS или другой компьютер. Переустанавливать драйверы Apple и .NET не нужно.",
         State.Failed when Code=="0x80131506"=>"Среда .NET завершила работу до окончания проверки. По этому коду нельзя определить причину. Скопируйте сводку и укажите, появлялось ли окно.",
+        State.Failed when Code=="0xC000001D" && Reason!=Failure.Start =>
+            "Windows сообщила о недопустимой инструкции процессора. Укажите модель процессора и проверьте, доступен ли запуск на другом компьютере. Снимок экрана с данными компьютера не нужен.",
         State.Failed when Reason==Failure.Clr=>"Встроенный модуль завершился с кодом 0x80131506. Сохраните Data и проверьте свежую копию программы в новой папке.",
         State.Failed when Reason==Failure.Access=>"Не удаётся открыть файлы в папке программы. Проверьте права на запись и распакуйте ZIP в доступную локальную папку.",
         State.Failed when Reason==Failure.Integrity=>"Проверка встроенных файлов или папки Data не пройдена. Распакуйте весь ZIP в новую папку. Сохраните прежнюю Data отдельно.",
@@ -60,8 +73,9 @@ internal sealed class Finding
             // Fixed vocabulary. No command line, path, username, raw error,
             // process output, device, machine identifier or SIM data.
             var lines=new List<string>{"CarrierPrism · проверка запуска "+Pinned.Version,
-                "Windows x64 · сборка "+Environment.OSVersion.Version.Build.ToString(CultureInfo.InvariantCulture),
-                "SSE4.2 по данным Windows · "+Probe.Sse42};
+                "Windows x64 · сборка "+Environment.OSVersion.Version.Build.ToString(CultureInfo.InvariantCulture)};
+            if(needsSse42)
+                lines.Add("SSE4.2 для этого выпуска · "+(sse42 is true?"доступна":sse42 is false?"не подтверждена":"нет сведений"));
             if(Version!="")lines.Add("Проверяемый выпуск · "+Version);
             lines.Add("Результат · "+Description);
             if(Code!="")lines.Add((Reason==Failure.Start?"Код Windows":Reason==Failure.Process?"Код программы":"Код самопроверки")+" · "+Code);
@@ -75,18 +89,20 @@ internal static class Probe
     [DllImport("kernel32.dll")]
     static extern bool IsProcessorFeaturePresent(uint feature);
 
-    internal static string Sse42=>Environment.OSVersion.Version.Build<19041?"нет сведений":
-        IsProcessorFeaturePresent(38)?"доступен":"не подтверждён";
+    // PF_SSE4_2_INSTRUCTIONS_AVAILABLE. An unavailable flag is not conclusive.
+    static bool? Sse42=>Environment.OSVersion.Version.Build<19041?null:IsProcessorFeaturePresent(38);
 
     // Match verified public binaries, not file properties supplied by the
     // selected application. A newer unknown executable is never run.
-    static readonly Dictionary<string,string> Versions=new(StringComparer.Ordinal)
+    static readonly Dictionary<string,string> Net11=new(StringComparer.Ordinal)
     {
         ["675b4a8bf0563e01fc8c1947f0a1413a583b8b33987c87cf4818b1a84711235d"]="8.6.4",
         ["c066c56d3ea62a5a50107a4b4be5b1f91a0bd8eb13018a461319ab15111d2767"]="8.6.5",
         ["81cab9a01b150743ad44d8fb48d5e19f6464b99153574d362b294580db97cc22"]="8.7.0",
         ["72ed0238139ce3fe1adf5b5beca74585b170ae13957b3429ac845828925806cf"]="8.8.0",
-        [Pinned.Hash]=Pinned.Version
+        ["1649dd7730cd5a3acdac853bdbae82838c3e5751fe4ab9dac73a8fef1cd87bb4"]="8.9.0",
+        ["fc740984c6f6d38acf4b33cce150f2dcd38e54be438fa3a8118c320a8ba85f0f"]="8.9.1",
+        ["ad19d58e15e21f58b764f088c63067291a72803946a835bdf4163046ab1bf7e5"]="8.10.0"
     };
 
     internal static bool Physical(string folder)
@@ -197,7 +213,7 @@ internal static class Probe
 #if QA
     internal static string TestRoot;
 #endif
-    internal static Finding Run(string path,bool test=true,bool offline=true,bool software=false,string expectedVersion=null)
+    internal static Finding Run(string path,bool test=true,bool offline=true,bool software=false,string expectedHash=null)
     {
         string label="";
         try
@@ -213,8 +229,14 @@ internal static class Probe
             if(binary.Length>320L*1024*1024)return new(State.Unknown);
             using var digest=SHA256.Create();
             string hash=BitConverter.ToString(digest.ComputeHash(binary)).Replace("-","").ToLowerInvariant();
-            if(!Versions.TryGetValue(hash,out label))return new(State.Unknown);
-            if(!test&&(string.IsNullOrEmpty(expectedVersion)||label!=expectedVersion))return new(State.Replaced,label);
+            bool legacy=Net11.TryGetValue(hash,out label);
+            if(!legacy)
+            {
+                if(hash!=Pinned.Hash)return new(State.Unknown);
+                label=Pinned.Version;
+            }
+            bool? sse42=legacy?Sse42:null;
+            if(!test&&!string.Equals(hash,expectedHash,StringComparison.Ordinal))return new(State.Replaced,label);
 
             string scratch;
             try
@@ -240,13 +262,13 @@ internal static class Probe
                 // A successfully created process can still fail before it
                 // displays its first window. Do not retry or terminate it.
                 if(process.WaitForExit(2600)&&process.ExitCode!=0)
-                    return new(State.Failed,label,process.ExitCode,Failure.Process);
+                    return new(State.Failed,label,process.ExitCode,Failure.Process,legacy,sse42);
                 return new(State.Started,label);
             }
             var detail=ReadError(process.StandardError);
             if(!process.WaitForExit(90000))return new(State.Waiting,label);
             var reason=process.ExitCode==2&&detail.Wait(1000)?detail.Result:Failure.None;
-            return new(process.ExitCode==0?State.Ready:State.Failed,label,process.ExitCode,reason);
+            return new(process.ExitCode==0?State.Ready:State.Failed,label,process.ExitCode,reason,legacy,sse42,hash);
         }
         catch(Win32Exception error){return new(State.Failed,label,error.NativeErrorCode,Failure.Start);}
         catch(Exception){return new(State.NoAccess,label??"");}

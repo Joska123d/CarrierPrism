@@ -36,6 +36,7 @@ internal sealed partial class ShellWindow : Window
     readonly IAdapter bridge;
     Task<Initialization>? firstRun;
     readonly bool filesOnly,softwareOnly;
+    bool LocalOnly=>bridge is AdapterClient{Offline:true};
     readonly Border windowEdge=new();
     readonly Grid stage=new(), frame=Rows(48,-1), region=Cols(234,-1), main=Rows(0,-1,0), host=new();
     readonly Dictionary<Section,UIElement> pages=[];
@@ -80,13 +81,13 @@ internal sealed partial class ShellWindow : Window
     bool canRetry;
     CancellationTokenSource? activeCancel;
     long turn;
-    int orient=-1;
+    PanelLayout? orient;
     [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
 
     public ShellWindow(IAdapter adapter,bool noUsb,Task<Initialization>? coldStart=null,bool software=false)
     {
         bridge=adapter;filesOnly=noUsb;firstRun=coldStart;softwareOnly=software;
-        Title="CarrierPrism";
+        Title=LocalOnly?"CarrierPrism · Автономный режим":"CarrierPrism";
         Icon=Brand().Source;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         var screen=SystemParameters.WorkArea;
@@ -200,6 +201,7 @@ internal sealed partial class ShellWindow : Window
             }
             button.Content=pair;
             nav[page]=area.Put(button);
+            button.Show(!NeedsDeviceWindow(page));
         }
         indicator.Width=3.5;indicator.Height=20;
         indicator.VerticalAlignment=VerticalAlignment.Top;
@@ -212,17 +214,17 @@ internal sealed partial class ShellWindow : Window
         scroll.ScrollChanged+=(_,_)=>AlignIndicator(false);
         sheet=stage.Put(new Sheet(frame));
         profiles=new CatalogPane(favorites);
-        downloads=new CatalogPane(favorites,true);
+        downloads=new CatalogPane(favorites,true,LocalOnly);
         BuildPages();
         foreach(var page in pages.Values)host.Put(page.Show(false));
         watch.Tick+=async (_,_)=>await Detect();
         settingsSave.Tick+=async (_,_)=>await FlushSettings();
         StateChanged+=(_,_)=>WindowStateChanged();
-        DpiChanged+=(_,e)=>UpdateInsets(e.NewDpi);
-        SizeChanged+=(_,_)=>LayoutShell();
+        DpiChanged+=(_,e)=>{EndThemeTransition();UpdateInsets(e.NewDpi);};
+        SizeChanged+=(_,_)=>{EndThemeTransition();LayoutShell();};
         SourceInitialized+=(_,_)=>{SystemTheme();WindowStateChanged();EnableSnapLayouts();};
         Loaded+=async (_,_)=>{
-            Navigate(Section.Wizard,true);
+            Navigate(LocalOnly?Section.Storage:Section.Wizard,true);
             LayoutShell();
             SystemEvents.UserPreferenceChanged+=SystemChanged;
             SystemParameters.StaticPropertyChanged+=ParametersChanged;
@@ -230,7 +232,7 @@ internal sealed partial class ShellWindow : Window
         };
         Closing+=WindowClosing;
         Closed+=(_,_)=>{
-            closed=true;releaseClock.Stop();watch.Stop();settingsSave.Stop();SystemEvents.UserPreferenceChanged-=SystemChanged;
+            closed=true;EndThemeTransition();releaseClock.Stop();watch.Stop();settingsSave.Stop();SystemEvents.UserPreferenceChanged-=SystemChanged;
             SystemParameters.StaticPropertyChanged-=ParametersChanged;
         };
         PreviewKeyDown+=Keys;
@@ -243,6 +245,7 @@ internal sealed partial class ShellWindow : Window
     }
     void WindowStateChanged()
     {
+        EndThemeTransition();
         bool max=WindowState==WindowState.Maximized;
         UpdateInsets(VisualTreeHelper.GetDpi(this));
         ResetCaption();
@@ -326,19 +329,40 @@ internal sealed partial class ShellWindow : Window
             Motion.Fade(rail,false,false,170);
         }
     }
+    readonly record struct RailLayout(bool Hidden,bool Narrow,bool ShortTitle,bool SlimMargin,
+        bool Small,bool ToggleEnabled,bool Open,bool Closing);
+    RailLayout? railLayout;
+    bool alignmentPending;
     void LayoutShell()
     {
         var w=ActualWidth;var h=ActualHeight;
         narrow=w<1170;pocket=w<720;
         if(!pocket)drawer=drawerClosing=false;
         bool overlay=drawer||drawerClosing;
+        bool small=h<725;
+        collapsed=!overlay&&(narrow!=manualRail || w<946);
+        var next=new RailLayout(pocket,collapsed,w<610,w<940,small,w>=946||pocket,drawer,drawerClosing);
+        if(railLayout!=next)
+        {
+            ArrangeFrame(w,small,overlay);
+            railLayout=next;
+        }
+        ArrangePage();
+        if(alignmentPending)return;
+        alignmentPending=true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>
+        {
+            alignmentPending=false;
+            if(!closed)AlignIndicator(false);
+        });
+    }
+    void ArrangeFrame(double w,bool small,bool overlay)
+    {
         if(!overlay)
         {
             Motion.To(drawerShift,TranslateTransform.XProperty,0,0);
             Motion.To(dim,OpacityProperty,0,0);
         }
-        bool small=h<725;
-        collapsed=!overlay&&(narrow!=manualRail || w<946);
         region.ColumnDefinitions[0].Width=new GridLength(pocket?0:collapsed?74:232);
         Grid.SetColumnSpan(rail,overlay?2:1);
         rail.Width=overlay?232:double.NaN;
@@ -369,8 +393,6 @@ internal sealed partial class ShellWindow : Window
         deviceLine.Children[2].Show(!collapsed);
         deviceLine.ColumnDefinitions[0].Width=new GridLength(collapsed?49:48);
         phonePicture.Height=collapsed?64:small?65:80;
-        ArrangePage();
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>AlignIndicator(false));
     }
     void AlignIndicator(bool animate)
     {
@@ -393,12 +415,16 @@ internal sealed partial class ShellWindow : Window
         Section.Wizard=>"Мастер",Section.Library=>"Гид",Section.Downloads=>"Загрузки",Section.Recovery=>"Привязки",Section.Journal=>"Журнал",
         _=>Sections[page].Title
     }:Sections[page].Title;
+    bool NeedsDeviceWindow(Section page)=>LocalOnly&&page is Section.Wizard or Section.Profiles or Section.Recovery;
     internal void Navigate(Section page,bool initial=false)
     {
         if(sheet.Active)return;
+        if(NeedsDeviceWindow(page))return;
         HideDrawer();
         bool switched=current!=page||initial;
         if(!switched)return;
+        if(current==Section.Storage&&page!=Section.Storage)LeaveStorage();
+        EndThemeTransition();
         current=page;
         foreach(var (id,value) in nav)
         {
@@ -446,15 +472,27 @@ internal sealed partial class ShellWindow : Window
             commands.Put(refresh);
         }
     }
-    void Keys(object sender,KeyEventArgs e)
+    void Keys(object sender,KeyEventArgs e)=>ProcessKey(e,Keyboard.Modifiers);
+    void ProcessKey(KeyEventArgs e,ModifierKeys modifiers)
     {
-        if(sheet.Active || e.IsRepeat)return;
+        if(sheet.Active||e.Handled||e.IsRepeat||modifiers is not (ModifierKeys.None or ModifierKeys.Control))return;
+        if(modifiers!=ModifierKeys.None&&e.Key is Key.Escape or Key.F5 or Key.F6)return;
+        if(e.Key==Key.F1&&modifiers==ModifierKeys.None)
+        {e.Handled=true;KeyReference();return;}
         if(drawer&&e.Key==Key.Escape){HideDrawer();e.Handled=true;return;}
         if(e.Key==Key.F6&&railToggle.IsEnabled){ToggleRail();e.Handled=true;return;}
-        var ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
+        var ctrl=modifiers==ModifierKeys.Control;
+        if(ctrl&&e.Key==Key.M&&current is Section.Downloads or Section.Releases)
+        {
+            e.Handled=true;
+            HideDrawer();
+            LookupModel(current==Section.Downloads?iphone:releasePhone);
+            return;
+        }
         if(ctrl&&e.Key==Key.F)
         {
             e.Handled=true;
+            HideDrawer();
             if(current==Section.Journal){findLog.Focus();findLog.SelectAll();}
             else if(current==Section.Library)BookFocus();
             else if(current==Section.Guide){searchApn.Focus();searchApn.SelectAll();}
@@ -462,13 +500,16 @@ internal sealed partial class ShellWindow : Window
             else if(current==Section.Profiles&&Connected)profiles.FocusSearch();
             else {Navigate(Section.Downloads);downloads.FocusSearch();}
         }
-        else if(ctrl&&e.Key>=Key.D1&&e.Key<=Key.D9)
-        {e.Handled=true;Navigate((Section)(e.Key-Key.D1));}
-        else if(ctrl&&e.Key==Key.D0){e.Handled=true;Navigate(Section.Wizard);}
-        else if(ctrl&&e.Key==Key.G){e.Handled=true;Navigate(Section.Library);}
-        else if(ctrl&&e.Key==Key.J){e.Handled=true;Navigate(Section.Journal);}
+        else if(ctrl&&OpenShortcut(e.Key))e.Handled=true;
         else if(e.Key==Key.F5){e.Handled=true;if(current==Section.Library)BookOpened(true);else if(current==Section.Storage)_=LoadStorage();else if(current==Section.Releases)_=CheckReleases();else if(current==Section.Downloads)_=OpenCatalog(false);else _=RefreshExplicit();}
         else if(e.Key==Key.Escape&&current==Section.Wizard&&setupStep>0){e.Handled=true;SetupBack();}
-        else if(e.Key==Key.Escape&&Keyboard.FocusedElement is TextBox search)search.Clear();
+        else if(e.Key==Key.Escape&&current==Section.Library&&BookTight&&bookHasDetails&&!bookSource.IsDropDownOpen)
+        {e.Handled=true;BookBackToList();}
+        else if(e.Key==Key.Escape&&current==Section.Guide&&guideBack.IsVisible)
+        {e.Handled=true;ReturnToNetworks();}
+        else if(e.Key==Key.Escape&&Keyboard.FocusedElement is TextBox {IsReadOnly:false,Text.Length:>0} search&&
+            (search==profiles.QueryBox||search==downloads.QueryBox||search==bookQuery||search==searchApn||
+             search==releaseQuery||search==findLog))
+        {e.Handled=true;search.Clear();}
     }
 }

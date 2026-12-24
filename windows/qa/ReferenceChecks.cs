@@ -75,7 +75,7 @@ internal sealed partial class ShellWindow
         var reportLines=RenderedItems<TextBlock>(sheet).Select(x=>x.Text).ToArray();
         Require(reportLines.Count(x=>x.Contains("контрольных данных"))==1&&
             reportLines.Any(x=>rows[1..4].All(r=>x.Contains(r.Name)))&&
-            reportLines.Any(x=>x.Contains("осталось 6")),"one reason plus a precise queue count");
+            reportLines.Any(x=>x.Contains("Не обработано 6")),"one reason plus a precise count of unprocessed profiles");
         ActionButton ByName(string name)=>RenderedItems<ActionButton>(sheet).Single(x=>AutomationProperties.GetName(x)==name);
         foreach(var (w,h,palette) in new[]{(1150,770,"light"),(490,560,"dark")})
         {

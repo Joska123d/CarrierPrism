@@ -4,10 +4,9 @@ import re
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
 from carrier_cdn import apple_feed, integration
-from carrier_cdn.os_labels import os_title, remember
-from carrier_cdn.discovery import Discovery, _version_tuple, supported_ota_release, valid_ota_url
+from carrier_cdn.os_labels import os_title, remember, release_title
+from carrier_cdn.discovery import Discovery, _version_tuple, _by_product
 from carrier_cdn.download_retry import check_read, firmware_download, ReadStopped
-from carrier_cdn.errors import DynamicError
 from carrier_cdn.ipsw import observe_ranges
 from carrier_cdn.index import entries, load_index
 from carrier_cdn.paths import cdn_data_root
@@ -18,14 +17,15 @@ from cs_packages import require, target
 
 
 def version_choice(item):
-    version=str(item["version"])
-    if len(version)>90 or not version.isprintable():
+    channel=item.get("channel")
+    parsed=release_title(item.get("version"),channel)
+    build=item.get("build")
+    if not parsed or not isinstance(build,str) or not re.fullmatch(r"[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?",build):
         return None
-    found=re.match(r"^\d+(?:\.\d+)*",version)
-    if not found or int(found.group().split(".")[0])<18 or not re.fullmatch(r"\d+[A-Z]\d+[a-z]?",str(item["build"])):
-        return None
-    label=version+(" · OTA" if any(u.endswith(".zip") for u in item.get("urls",())) else "")
-    return dict(label=label,version=found.group(),build=item["build"],channel=item.get("channel",""),released=item.get("released",""))
+    version,label=parsed
+    if channel!="local" and any(u.endswith(".zip") for u in item.get("urls",())):
+        label+=" · OTA"
+    return dict(label=label,version=version,build=build,channel=channel,released=item.get("released",""))
 
 
 def _number(version):
@@ -35,37 +35,89 @@ def _number(version):
 
 def _catalog(data):
     versions={}
-    for _,row in entries(data):
+    resources={}
+    for folder,row in entries(data):
         name=row["identifier"].removeprefix("com.apple.")
         version=str(row["version"])
         versions.setdefault(name,set()).add(version)
-    return {k:" / ".join(sorted(v,key=_number)) for k,v in versions.items()}
+        resources.setdefault(name,[]).append((version,folder))
+    return {k:" / ".join(sorted(v,key=lambda s:(_number(s),s))) for k,v in versions.items()},resources
+
+
+def _file_sets(data,group):
+    # Exact, local references only. No package fetch, trust decision, or use
+    # of hashes supplied by a mutable cache index.
+    from carrier_cdn.origin import expected
+    result=[]
+    for version,folder in group:
+        value=expected(data["device"],data["build"],data["hardware"],folder)
+        if value is None:
+            return None
+        result.append((version,value))
+    return sorted(result)
 
 
 def compare(current,latest):
-    after=_catalog(latest)
-    before=_catalog(current) if current else {}
+    after,right=_catalog(latest)
+    before,left=_catalog(current) if current else ({},{})
+    same_device=(current and current.get("device") and current.get("device")==latest.get("device")
+        and current.get("build") and latest.get("build") and current.get("hardware")
+        and current["hardware"].casefold()==str(latest.get("hardware","")).casefold())
+    omissions={k.casefold() for k in latest.get("excluded",{})}
+    previous={k.casefold() for k in (current or {}).get("excluded",{})}
+    compared=unknown=0
     items=[]
     for name in sorted(set(before)|set(after),key=str.casefold):
         a,b=before.get(name,""),after.get(name,"")
         if not current:reason="catalog"
+        elif ((omissions and any(k.casefold() in omissions for _,k in left.get(name,()))) or
+              (previous and any(k.casefold() in previous for _,k in right.get(name,())))):
+            reason="unresolved"
         elif not a:reason="added"
         elif not b:reason="absent"
-        elif a==b:continue
+        elif a==b:
+            old=_file_sets(current,left[name]) if same_device else None
+            new=_file_sets(latest,right[name]) if old else None
+            if old is None or new is None:
+                unknown+=1
+                continue
+            compared+=1
+            if old==new:
+                continue
+            reason="files"
         elif "/" not in a+b and _number(b)>_number(a):reason="newer"
         else:reason="changed"
         items.append(dict(name=name,old=a,new=b,state=reason))
     return dict(total=len(after),previous=len(before),compared=current is not None,items=items,
-                excluded=sorted(latest.get("excluded",{})))
+                filesCompared=compared,filesUnknown=unknown,
+                excluded=sorted(latest.get("excluded",{})),previousExcluded=len(previous))
 
 
-def _merged(records,official):
+def _unambiguous(records):
+    # One device/build is a single menu and diagnostics key. If records
+    # disagree on the OS number or URL set, only an exact Apple entry wins.
+    by_build={}
+    conflicts=set()
+    for r in records:
+        key=r["build"]
+        sources=(r["version"].partition(" ")[0],frozenset(r.get("urls",())))
+        if by_build.setdefault(key,sources)!=sources:
+            conflicts.add(key)
+    if conflicts:
+        return [r for r in records if r["build"] not in conflicts]
+    return records
+
+
+def _merged(records,official,*,stale_apple=False):
+    records=_unambiguous(records)
     if official:
         # Official stable release supersedes an RC for exactly the same build.
+        official=dict(official)
         rest=[]
         for r in records:
-            if r["build"]==official["build"] and _number(r["version"])==_number(official["version"]):
-                if r.get("channel")=="stable":official["released"]=r.get("released","")
+            if r["build"]==official["build"]:
+                if _number(r["version"])==_number(official["version"]) and r.get("channel")=="stable":
+                    official["released"]=r.get("released","")
             else:rest.append(r)
         records=[official,*rest]
     result={}
@@ -75,31 +127,7 @@ def _merged(records,official):
             result.setdefault((choice["version"],choice["build"]),choice)
     return sorted(result.values(),key=lambda x:(_number(x["version"]),
         {"stable":2,"rc":1,"beta":0}.get(x["channel"],0),
-        bool(official and x["build"]==official["build"]),x["released"]),reverse=True)
-
-
-def _by_product(index,products):
-    """Partition the shared directory once. Discovery still validates all download links."""
-    groups={device:[] for device in products}
-    for row in index:
-        if not isinstance(row,dict) or row.get('osStr') not in ('iOS','iPadOS'):continue
-        ver=str(row.get('version',''))
-        if len(ver)>90 or not ver.isprintable() or _version_tuple(ver)<(18,):continue
-        sources=row.get('sources',[])
-        if not isinstance(sources,list):continue
-        devices=set()
-        def include(seq):
-            if isinstance(seq,list):devices.update(m for m in seq if isinstance(m,str) and m in groups)
-        hints=row.get('devices')
-        if isinstance(hints,dict) and supported_ota_release(ver,row.get('build')):
-            candidates=row.get('deviceMap')
-            if isinstance(candidates,list):
-                devices.update(k for k in candidates if isinstance(k,str) and k in groups
-                               and isinstance(hints.get(k),dict) and valid_ota_url(hints[k].get('ota')))
-        for src in sources:
-            if isinstance(src,dict) and src.get('type')=='ipsw':include(src.get('deviceMap'))
-        for m in devices:groups[m].append(row)
-    return groups
+        bool(not stale_apple and official and x["build"]==official["build"]),x["released"]),reverse=True)
 
 
 def _include_local_catalogs(lists,models):
@@ -115,7 +143,7 @@ def _include_local_catalogs(lists,models):
         if product not in models or board!=board_component(models[product]):continue
         if build in seen.get(product,()) or not re.fullmatch(r'\d+[A-Z]\d+[a-z]?',build):continue
         try:
-            data=load_index(path)
+            data=load_index(path,header_only=True)
             DynamicProvider._check_index(data,product,build,models[product])
             version=str(data['ios'])
             if not re.fullmatch(r'\d{1,3}(?:\.\d{1,3}){1,3}',version):continue
@@ -126,12 +154,13 @@ def _include_local_catalogs(lists,models):
         except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):continue
 
 
-def version_lists(models,index,apple,*,stale_apple=False):
+def version_lists(models,index,apple,*,stale_apple=False,only_stored=False,history_sizes=None):
     """All compatible releases, RC and beta builds, keyed by exact ProductType."""
     lists={}
     for m,subset in _by_product(index,models).items():
         check_read()
-        official=apple_feed.record(apple.get(m),m)
+        item,earlier=apple_feed.for_model(apple,m)
+        official=apple_feed.record(item,m)
         try:
             records=Discovery.records(subset,m)
         except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
@@ -140,17 +169,31 @@ def version_lists(models,index,apple,*,stale_apple=False):
             for item in subset:
                 try:records.extend(Discovery.records([item],m))
                 except (ValueError,TypeError,KeyError,AttributeError,OverflowError):continue
-        if stale_apple and official and _reissued(official,records):official=None
-        rows=_merged(records,official)
+        if history_sizes is not None:
+            # Neither a local index nor Apple's single current release says
+            # anything about the completeness of the historical directory.
+            history_sizes[m]=len({r["build"] for r in _unambiguous(records)})
+        rows=_merged(records,official,stale_apple=stale_apple or earlier is not None)
         if rows:
             lists[m]=rows
             remember(m,rows)
+    if only_stored:
+        # A build mentioned in a directory is not necessarily on disk. A
+        # matching header is a menu hint only; opening revalidates the index.
+        stored={}
+        try:_include_local_catalogs(stored,models)
+        except (OSError,ValueError):pass
+        for product,rows in stored.items():
+            described={(x['build'],x['version']):x for x in lists.get(product,())}
+            actual=[described.get((r['build'],r['version']),r) for r in rows]
+            stored[product]=sorted(actual,key=lambda r:(_version_tuple(r['version']),r['released'],r['build']),reverse=True)
+        return stored
     try:_include_local_catalogs(lists,models)
     except (OSError,ValueError):pass
     return lists
 
 
-def cached_versions(models):
+def cached_versions(models,*,only_stored=False):
     """The startup path never opens the network or walks the package payloads."""
     if not models:return {}
     root=Path(os.environ.get('CARRIER_CDN_METADATA_ROOT') or cdn_data_root()/'metadata')
@@ -161,12 +204,7 @@ def cached_versions(models):
             apple,_=apple_feed.cached(directory)
             if directory.index_path.is_file():index=directory.load(offline=True)
     except (OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):pass
-    return version_lists(models,index,apple)
-
-
-def _reissued(official,directory):
-    return any(r['channel']=='stable' and r['build']!=official['build'] and
-               _number(r['version'])==_number(official['version']) for r in directory)
+    return version_lists(models,index,apple,stale_apple=True,only_stored=only_stored)
 
 
 def _is_new(candidate,base,options,*,official_live=False):
@@ -189,7 +227,7 @@ def bulletin(engine,args,req):
     model=args.get("product")
     models=dict(engine.device_models())
     require(model in models,"Выберите модель устройства.")
-    base=target(engine,{"target":args["baseline"]}) if args.get("baseline") else None
+    base=target(engine,{"target":args["baseline"]},local=True) if args.get("baseline") else None
     require(not base or base["product"]==model,"Выбраны разные модели устройств.")
     offline=integration.provider().offline
     force=args.get("force") is True
@@ -199,8 +237,25 @@ def bulletin(engine,args,req):
     with firmware_download(req.stopped,req.log):
         req.meter("versions",0,0,"Проверяем новые выпуски iPadOS" if model.startswith("iPad") else "Проверяем новые выпуски iOS",force=True)
         apple,when,apple_state=apple_feed.lookup(d,force=force,offline=offline)
-        official=apple_feed.record(apple.get(model),model)
+        item,earlier=apple_feed.for_model(apple,model)
+        current_response=apple_state=="live"
+        if earlier is not None:
+            apple_state,when="offline",earlier
+        official=apple_feed.record(item,model)
         check_read()
+        # A compact Apple list can arrive minutes before the full version
+        # directory. Only expose verified menu fields for models in this
+        # response. Comparisons and transfers still require the final result.
+        if current_response and args.get("earlyList") is True:
+            stable={}
+            for product in models:
+                current=apple_feed.record(apple.get(product),product)
+                if current and (choice:=version_choice(current)):
+                    stable[product]=choice
+            if stable:
+                req.send("progress",phase="versions",done=0,total=0,bytes=0,
+                         label="Получаем историю выпусков",stableBuilds=stable)
+                check_read()
         prior=d.checked_at()
         recent=bool(prior and datetime.now(timezone.utc)-prior<timedelta(hours=1))
         saved=offline or (recent and not force)
@@ -210,6 +265,8 @@ def bulletin(engine,args,req):
             # Checking for a new build is an explicit refresh, even if a
             # copy has already been saved earlier on the same day.
             db=d.load(offline=saved)
+            if d.partial:
+                db=[*db,*d.partial]
             directory=d.records(db,model)
             db_state="live" if d.checked else ("recent" if recent and not force and not offline else "offline")
         except ReadStopped:raise
@@ -220,15 +277,25 @@ def bulletin(engine,args,req):
                     directory=d.records(db,model)
                 except (ValueError,OSError,KeyError,TypeError):pass
         check_read()
-        # Use the same rule for a fresh directory and its one-hour copy. A
-        # failed Apple request must not revert a known reissue on a second launch.
-        stale_apple=apple_state=="offline" and db_state in ("live","recent")
-        if stale_apple and official and _reissued(official,directory):
-            official=None
-        choices=_merged(directory,official)
+        # A saved Apple listing proves availability at its timestamp, not
+        # that it supersedes a dated reissue. Keep both in the picker.
+        stale_apple=apple_state!="live"
+        choices=_merged(directory,official,stale_apple=stale_apple)
         remember(model,choices)
-        tables=version_lists(models,db,apple,stale_apple=stale_apple) if args.get('allModels') is True else None
+        history_sizes={}
+        tables=version_lists(models,db,apple,stale_apple=not current_response,
+                             history_sizes=history_sizes) if args.get('allModels') is True else None
         require(choices or tables,"Не удалось получить список выпусков. Проверьте доступ к itunes.apple.com и raw.githubusercontent.com.")
+        # On the first run Discovery has no previous file to compare to. Use
+        # the same large-drop test against the client's bundled history. It
+        # may withhold a completeness claim, never confer trust on a release.
+        known=args.get('historySizes')
+        incomplete=[]
+        if isinstance(known,dict) and db_state!="offline":
+            incomplete=[m for m,n in history_sizes.items()
+                        if type(known.get(m)) is int and 3<=known[m]<=100000 and n*2<known[m]]
+            if model in incomplete:
+                db_state="offline"
         # Refresh keys are not inferred from a cached date after a failed request.
         stamps=[t for t in (when if official else None,d.checked_at()) if t is not None]
         # Downloads always contains every build. These settings govern only
@@ -237,16 +304,23 @@ def bulletin(engine,args,req):
         if previews:allowed.add("rc")
         if betas:allowed.add("beta")
         latest=next((q for q in choices if q["channel"] in allowed),None)
-        same=latest and official and latest["build"]==official["build"]
+        def exact(record):
+            return (latest and record and latest["build"]==record["build"] and
+                    _version_tuple(latest["version"])==_version_tuple(record["version"]) and
+                    latest["channel"]==record["channel"])
+        same=exact(official)
         fresh=bool(latest and ((same and apple_state!="offline") or
-                   (db_state!="offline" and any(v["build"]==latest["build"] for v in directory))))
+                   (db_state!="offline" and any(exact(v) for v in _unambiguous(directory)))))
         if (previews or betas) and db_state=="offline":fresh=False
-        if not fresh:note="Показаны сохранённые данные. Проверить новые выпуски в сети не удалось."
+        if d.partial or model in incomplete:
+            note="Из AppleDB пришёл неполный список. Добавили доступные выпуски к сохранённым. Обновите список позже."
+        elif not fresh:note="Показаны сохранённые данные. Проверить новые выпуски в сети не удалось."
         elif not official or apple_state=="offline":note="Список получен из AppleDB. Прямой каталог Apple недоступен."
         elif db_state=="offline":note="Apple ответила. История версий AppleDB сейчас недоступна."
         else:note=""
         return dict(product=model,hardware=models[model],latest=latest,versions=choices,
             **({'versionLists':tables} if tables is not None else {}),
+            **({'incompleteModels':incomplete} if incomplete else {}),
             fresh=fresh,newer=bool(fresh and latest and _is_new(latest,base,choices,official_live=bool(same and apple_state=="live"))),warning=note,
             checked=((when if same and apple_state!="offline" else d.checked_at()) or max(stamps)).isoformat() if stamps else "",apple=apple_state if official else "missing",
             archive=db_state,official=bool(same),baseline=base)
@@ -286,12 +360,14 @@ def _suggest(provider,existing,latest,favorites):
         saved=[]
     if not (priority or extra):
         return [],len(saved)>limit
+    from storage_safety import automatic_allowed,manual_only
+    excluded=manual_only(cache.root)
     rows=profile_rows(latest,None)
     names=Counter(r['identifier'] for r in rows)
     pick=[]
     for row in rows:
         key=row['identifier'].removeprefix('com.apple.')
-        if (key in priority or key in extra) and names[row['identifier']]==1:
+        if (key in priority or key in extra) and names[row['identifier']]==1 and automatic_allowed(excluded,row['cdn']):
             pick.append((key not in priority,key,row))
     # Never turn a full old cache into hundreds of automatic transfers.
     if len(pick)>limit:
@@ -320,6 +396,27 @@ def _suggest(provider,existing,latest,favorites):
     return missing,truncated
 
 
+def _history(p,old,new,req):
+    """Compare two explicit catalogs. No release check, suggested transfers or USB."""
+    require(old and old["build"]!=new["build"],"Выберите две разные сборки.")
+    def read(selection,step):
+        check_read()
+        title=os_title(selection['product'],selection['build'],selection['version'])
+        req.meter("catalog",step,2,"Каталог "+title,force=True)
+        data=p.ensure_index(selection['product'],selection['build'],selection['version'],selection['hardware'])
+        require(data,f"Каталог {title} не найден. Подключитесь к интернету и повторите сравнение.")
+        return data
+    before=read(old,0)
+    after=read(new,1)
+    check_read()
+    result=compare(before,after)
+    for data in (before,after):
+        require(p.index_for(data['device'],data['build'],data['hardware']) is data,
+                "Один из каталогов изменился. Повторите сравнение.")
+    check_read()
+    return dict(target=new,baseline=old,**result)
+
+
 def changes(engine,args,req):
     new=target(engine,args)
     old=target(engine,{"target":args["baseline"]}) if args.get("baseline") else None
@@ -327,7 +424,9 @@ def changes(engine,args,req):
         require(old["product"]==new["product"] and old["hardware"].casefold()==new["hardware"].casefold(),
                 "Нельзя сравнить разные модели или платы.")
     p=integration.provider()
-    with firmware_download(req.stopped,req.log),observe_ranges(req.received):
+    with firmware_download(req.stopped,req.log),observe_ranges(req.received,getattr(req,"fragment",None)):
+        if args.get("history") is True:
+            return _history(p,old,new,req)
         req.meter("catalog",0,0,"Проверяем пакеты "+os_title(new["product"],new["build"],new["version"]),force=True)
         latest=p.ensure_index(new["product"],new["build"],new["version"],new["hardware"])
         require(latest,"Нет проверенного каталога для этой сборки.")
@@ -343,19 +442,24 @@ def changes(engine,args,req):
         check_read()
         keys,large=[],False
         archive=[]
-        if args.get('autoPackages') is True:
-            if evidence['state'] in ('ready','ota','rotated','adapted'):
-                keys,large=_suggest(p,current,latest,args.get('favorites',[]))
-                if keys and evidence.get('unverifiedBundles'):
-                    from cs_packages import public_id
-                    from carrier_cdn.index import profile_rows
-                    invalid=set(evidence['unverifiedBundles'])
-                    denied={public_id(r) for r in profile_rows(latest,None) if r['cdn']['bundle'] in invalid}
-                    keys=[k for k in keys if k not in denied]
-            elif (evidence['state'] in ('format','unconfirmed')
-                  and evidence.get('total')==len(latest['profiles'])):
-                # The only automatic fallback is an inert separate ZIP. It is
-                # never a cache hit, authorized installation or recovery input.
-                archive,large=_suggest(p,current,latest,args.get('favorites',[]))
-        return dict(target=new,baseline=old,sigcheck=evidence,autoKeys=keys,
+        from storage_safety import ManualStateError
+        manual_only=False
+        try:
+            if args.get('autoPackages') is True:
+                if evidence['state'] in ('ready','ota','rotated','adapted'):
+                    keys,large=_suggest(p,current,latest,args.get('favorites',[]))
+                    if keys and evidence.get('unverifiedBundles'):
+                        from cs_packages import public_id
+                        from carrier_cdn.index import profile_rows
+                        invalid=set(evidence['unverifiedBundles'])
+                        denied={public_id(r) for r in profile_rows(latest,None) if r['cdn']['bundle'] in invalid}
+                        keys=[k for k in keys if k not in denied]
+                elif (evidence['state'] in ('format','unconfirmed')
+                      and evidence.get('total')==len(latest['profiles'])):
+                    # The only automatic fallback is an inert separate ZIP. It is
+                    # never a cache hit, authorized installation or recovery input.
+                    archive,large=_suggest(p,current,latest,args.get('favorites',[]))
+        except ManualStateError:
+            manual_only=True
+        return dict(target=new,baseline=old,sigcheck=evidence,autoKeys=keys,manualOnly=manual_only,
                     archiveKeys=archive,largeSet=large,**compare(current,latest))

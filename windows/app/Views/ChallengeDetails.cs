@@ -9,15 +9,20 @@ namespace CarrierSelector;
 // messages in the short view, retaining any warnings and unrecognized lines.
 internal sealed partial class ShellWindow
 {
-    static void AddTranscript(StackPanel content,Notification msg)
+    static void AddTranscript(StackPanel content,Notification msg,CatalogData? displayed)
     {
         bool install=msg.Targets.Count!=0&&msg.KindName is "INSTALL" or "RESTORE" or "FOREIGN";
+        var duplicate=new HashSet<string>(StringComparer.Ordinal);
+        if(displayed!=null && msg.KindName is "UPDATE" or "ROLLBACK")
+            foreach(var (id,pair) in msg.Targets)
+                if(displayed.Lines.TryGetValue(id,out var line))
+                    duplicate.Add($"{Slot(id)} · {line.Now} → {string.Join(' ',pair)}");
         var unique=new HashSet<string>();
         var plan=new List<string>();
         foreach(string raw in msg.Summary.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
         {
             var text=raw.Trim();
-            if(!unique.Add(text))continue;
+            if(!unique.Add(text) || duplicate.Contains(text))continue;
             if(Regex.IsMatch(text,@"^Пакет .{1,250}: проверяю локальный кеш[.…]+$"))continue;
             if(install&&(text=="План:"||Regex.IsMatch(text,@"^SIM [12] → [\w.-]+ \d+(?:\.\d+)*( · [^·\n]+)?$") &&
                 !text.Contains("старая версия",StringComparison.OrdinalIgnoreCase)))continue;

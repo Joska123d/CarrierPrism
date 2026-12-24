@@ -71,6 +71,24 @@ public sealed record Location(string Name,string Code,bool International,string 
     }
 }
 
+internal sealed record DownloadFailure(string Title,string Advice)
+{
+    internal static DownloadFailure Explain(string? kind)=>new(SupportReport.Category(kind),kind switch
+    {
+        "space"=>"Освободите место на диске с программой и повторите загрузку.",
+        "access" or "PermissionError"=>"Проверьте, можно ли сохранять файлы в папке программы.",
+        "path"=>"Закройте приложение и перенесите его вместе с Data ближе к корню диска.",
+        "file-busy"=>"Закройте программу, в которой открыт файл, и повторите загрузку.",
+        "signature" or "SignatureError" or "BundleSignatureError" or "reference" or "integrity" or "IntegrityError"=>
+            "Откройте каталог заново и повторите проверку. Пакет без подтверждения установить нельзя.",
+        "source-limit" or "source-busy"=>"Подождите и повторите загрузку позже.",
+        "source-changed"=>"Заново откройте каталог этой сборки и повторите загрузку.",
+        "source-dropped" or "source-timeout" or "timeout" or "network" or "source" or "source-range"=>
+            "Проверьте подключение к интернету и повторите загрузку.",
+        _=>"Повторите загрузку. Установка доступна только после проверки пакета."
+    });
+}
+
 public sealed class ProfileRow:Observable
 {
     public PackageData Data {get;private set;}
@@ -81,24 +99,50 @@ public sealed class ProfileRow:Observable
     public string Version=>Data.Version;
     public string Caption=>Name+" "+Version;
     public string State=>Data.State;
-    public bool CanFetch=>Data.Source=="apple" && State is "cloud" or "error";
+    // A reason belongs to a single live catalog row, not to the package name
+    // across OS builds. Never retain a worker message, file name or key here.
+    internal DownloadFailure? TransferCause {get;private set;}
+    internal void ExplainFailure(string? kind)
+    {
+        if(State!="error")return;
+        TransferCause=DownloadFailure.Explain(kind);
+        Changed(nameof(ToolTipText));
+    }
+    readonly bool offline;
+    public bool Missing=>Data.Source=="apple"&&State is "cloud" or "error";
+    public bool CanFetch=>!offline&&Missing;
     public bool Available=>State is "saved" or "included";
     public bool Preview=>Data.PreviewFacts&&State=="cloud"&&Data.Features.Count>0;
     public bool CanCompare=>Available||Preview;
     public bool Bundled=>State=="included";
     public bool CanMark=>CanFetch&&!Busy&&!Queued;
-    public string Badge=>Queued?"В очереди":Busy?(ReadBack?"На диске":"Загрузка"):State switch{"checking"=>"Проверка…","included"=>"В комплекте","saved"=>"Скачан","error"=>"Повторить",_=>"Скачать"};
+    public bool CanRemove=>Data.Source=="apple"&&State=="saved"&&!Busy&&!Queued;
+    public string Badge=>Queued?"В очереди":Busy?(ReadBack?"На диске":"Загрузка"):State switch{
+        "checking"=>"Проверка…","included"=>"В комплекте","saved"=>"Скачан",
+        "error"=>offline?"Ошибка":"Повторить",_=>offline?"Нет на ПК":"Скачать"};
     public string ToolTipText=>Queued?"Убрать из очереди · "+Caption:
         Busy?ReadBack?"Файлы сохранены. Дождитесь итоговой сверки.":"Пакет уже входит в текущую загрузку":State switch
     {
         "checking"=>"Идёт проверка. Статус и параметры появятся после сверки файлов.",
         "included"=>"Встроен в приложение. Скачивать не нужно.",
         "saved"=>"Проверен на компьютере. Открыть параметры.",
-        "error"=>"Пакет недоступен. Повторить загрузку и проверку.",
+        "error" when TransferCause is {} why=>why.Title+". "+(offline?"Открыть сведения.":"Повторить загрузку и проверку."),
+        "error"=>offline?"Копия не прошла проверку. Открыть сведения.":"Пакет недоступен. Повторить загрузку и проверку.",
+        _ when offline=>"Пакет не сохранён. Открыть сведения.",
         _=>"Скачать только "+Caption+" на компьютер"
     };
-    public bool Favorite {get;set=>Store(ref field,value);}
+    public string FavoriteAction=>(Favorite?"Убрать из избранного · ":"В избранное · ")+Caption;
+    public bool Favorite
+    {
+        get;
+        set
+        {
+            if(!Store(ref field,value))return;
+            Changed(nameof(FavoriteAction));Changed(nameof(Description));
+        }
+    }
     public bool Marked {get;set=>Store(ref field,value);}
+    public bool RemoveMarked {get;set=>Store(ref field,value&&CanRemove);}
     public int Priority {get;private set;}=5;
     string onLine="",rankSlot="kOne";
     bool showingLines;
@@ -108,7 +152,8 @@ public sealed class ProfileRow:Observable
     public bool InPlan {get;private set=>Store(ref field,value);}
     void TransferChanged()
     {
-        Changed(nameof(Badge));Changed(nameof(ToolTipText));Changed(nameof(CanMark));Changed(nameof(Description));
+        if(!CanRemove)RemoveMarked=false;
+        Changed(nameof(Badge));Changed(nameof(ToolTipText));Changed(nameof(CanMark));Changed(nameof(CanRemove));Changed(nameof(Description));
     }
     public bool Busy {get;set{if(Store(ref field,value))TransferChanged();}}
     public bool Queued {get;set{if(Store(ref field,value))TransferChanged();}}
@@ -119,7 +164,9 @@ public sealed class ProfileRow:Observable
     public string Sortable {get;private set;}
     public string Country=>Region.Name;
     public string Marker=>InPlan?"В плане":showingLines&&onLine.Length>0?onLine:Recommended?"Выбор":"";
-    public string Description=>$"{Caption}, {Region.Name}, {Badge}"+(Current?", активный":"")+(Recommended?", рекомендован":"");
+    public string Description=>$"{Caption}, {Region.Name}, {Badge}"+
+        (Current?", активен на выбранной SIM":OtherLine?", активен на другой SIM":"")+
+        (InPlan?", в плане":"")+(Recommended?", рекомендован":"")+(Favorite?", в избранном":"");
     static readonly Dictionary<string,string> aliases=new(StringComparer.OrdinalIgnoreCase)
     {
         ["MobiCom_mn"]="мобиком мобикоммн монголия",["Tele2_ru"]="теле2 t2 т2 теледва",
@@ -141,8 +188,9 @@ public sealed class ProfileRow:Observable
         foreach(var c in s.ToLowerInvariant())if(char.IsLetterOrDigit(c))b.Append(c=='ё'?'е':c);
         return b.ToString();
     }
-    public ProfileRow(PackageData data)
+    public ProfileRow(PackageData data,bool offline=false)
     {
+        this.offline=offline;
         Data=data;
         Region=Location.Lookup(data);
         Index=SearchIndex(data,Region);
@@ -151,9 +199,14 @@ public sealed class ProfileRow:Observable
     public bool Replace(PackageData d,bool merge=false)
     {
         if(d.Key!=Key || d.Name!=Name || d.Version!=Version)throw new InvalidOperationException("Пакет изменился.");
+        if(TransferCause!=null){TransferCause=null;Changed(nameof(ToolTipText));}
         bool changed=State!=d.State||Data.GlobalFlag!=d.GlobalFlag||Data.Original!=d.Original||Data.PreviewFacts!=d.PreviewFacts||
-            Data.Features.GetValueOrDefault(Handbook.Server)!=d.Features.GetValueOrDefault(Handbook.Server);
-        Data=merge?Data with{State=d.State,Original=d.Original,PreviewFacts=d.PreviewFacts,GlobalFlag=d.GlobalFlag??Data.GlobalFlag,Features=d.Features}:d;
+            !Data.SameDetails(d)||Data.Features.GetValueOrDefault(Handbook.Server)!=d.Features.GetValueOrDefault(Handbook.Server);
+        // Cache replies replace file facts, including an absent GlobalMVNO.
+        // Recommendations and eligibility are specific to this SIM view.
+        Data=merge?Data with{State=d.State,Original=d.Original,PreviewFacts=d.PreviewFacts,GlobalFlag=d.GlobalFlag,
+            Features=d.Features,DeviceEvidence=d.DeviceEvidence,VoiceModes=d.VoiceModes}:d;
+        if(!CanRemove)RemoveMarked=false;
         if(changed)
         {
             Region=Location.Lookup(Data);
@@ -181,6 +234,7 @@ public sealed class ProfileRow:Observable
     public void ForSlot(string slot,SimLine? sim,string? planned,bool favorite)
     {
         string previous=Marker;
+        var old=(Current,OtherLine,InPlan,Recommended);
         Current=sim is not null && sim.Profile==Name && sim.Version==Version;
         showingLines=sim!=null;
         OtherLine=showingLines&&!Current&&onLine!="";
@@ -188,9 +242,15 @@ public sealed class ProfileRow:Observable
         Recommended=showingLines&&Data.Recommended.Contains(slot);
         rankSlot=slot;
         Priority=Recommended?0:Current?1:onLine!=""?2:3;
-        Explanation=showingLines?Data.Notes.GetValueOrDefault(slot,"").TrimStart('★',' '):"";
+        // Most rows have no note. A params char[] for each row and each
+        // SIM switch generated more allocations than the actual changes.
+        string note=showingLines?Data.Notes.GetValueOrDefault(slot,""):"";
+        var text=note.AsSpan().TrimStart("★ ");
+        if(!text.SequenceEqual(Explanation))
+            Explanation=text.Length==note.Length?note:text.ToString();
         Favorite=favorite;
-        if(previous!=Marker){Changed(nameof(Marker));Changed(nameof(Description));}
+        if(previous!=Marker)Changed(nameof(Marker));
+        if(old!=(Current,OtherLine,InPlan,Recommended))Changed(nameof(Description));
     }
 }
 public enum ProfileFilter { All, Suggested, Saved, Starred, Global, Pending, Included, Problems, Cached, Remote, Marked }
@@ -211,6 +271,34 @@ public sealed class CatalogModel
     public IReadOnlyDictionary<string,ProfileRow> Index=>byKey;
     public ProfileRow? Row(string? key)=>key!=null?byKey.GetValueOrDefault(key):null;
     public List<ProfileRow> Marked=>rows.Where(x=>x.Marked&&x.CanMark).ToList();
+    // Marked was read on this UI thread. The live view may differ from
+    // the filter expression during a batch, so count actual membership.
+    internal int HiddenMarks(IReadOnlyList<ProfileRow> marked)
+    {
+        if(marked.Count==0||View.Count==rows.Count)return 0;
+        if(marked.Count<=32)return OutsideView(marked);
+        int outside=marked.Count;
+        foreach(ProfileRow row in View)if(row.Marked&&row.CanMark)outside--;
+        return outside;
+    }
+    internal int OutsideView(IReadOnlyList<ProfileRow> chosen)
+    {
+        if(chosen.Count==0||View.Count==0)return chosen.Count;
+        if(View.Count==rows.Count)return chosen.Count(r=>Row(r.Key)!=r);
+        if(chosen.Count<=32)
+        {
+            int missing=0;
+            for(int i=0;i<chosen.Count;i++)if(!View.Contains(chosen[i]))missing++;
+            return missing;
+        }
+        // Arbitrary selections (wizard, queue or review), not necessarily
+        // all the marked rows. Never infer visibility from the key alone.
+        var visible=new HashSet<ProfileRow>(View.Count);
+        foreach(ProfileRow row in View)visible.Add(row);
+        return chosen.Count(r=>!visible.Contains(r));
+    }
+    public List<ProfileRow> RemovalSelection=>Filter==ProfileFilter.Cached
+        ?View.Cast<ProfileRow>().Where(r=>r.RemoveMarked&&r.CanRemove).ToList():[];
     public int Included=>rows.Count(x=>x.Bundled);
     public int Available=>rows.Count(x=>x.Available);
     public int Saved=>rows.Count(x=>x.State=="saved");
@@ -219,8 +307,10 @@ public sealed class CatalogModel
     public int Total=>rows.Count;
     public int Dynamic=>rows.Count-Included;
 
-    public CatalogModel(HashSet<string> favorites,bool smart=false)
+    readonly bool offline;
+    public CatalogModel(HashSet<string> favorites,bool smart=false,bool offline=false)
     {
+        this.offline=offline;
         this.favorites=favorites;
         Sort=smart?OrderByProfile.Smart:OrderByProfile.Name;
         View=new ListCollectionView(rows){Filter=Match,CustomSort=new ProfileOrder(Sort,false)};
@@ -232,8 +322,14 @@ public sealed class CatalogModel
         bool keep=Filter switch{
             ProfileFilter.Suggested=>r.Recommended,ProfileFilter.Saved=>r.Available,
             ProfileFilter.Starred=>r.Favorite,ProfileFilter.Global=>r.Region.International,
-            ProfileFilter.Marked=>r.Marked&&r.CanFetch,ProfileFilter.Pending=>r.CanFetch,ProfileFilter.Cached=>r.State=="saved",ProfileFilter.Remote=>r.State=="cloud",ProfileFilter.Included=>r.Bundled,ProfileFilter.Problems=>r.State=="error",_=>true};
+            ProfileFilter.Marked=>r.Marked&&r.CanFetch,ProfileFilter.Pending=>r.Missing,ProfileFilter.Cached=>r.State=="saved",ProfileFilter.Remote=>r.State=="cloud",ProfileFilter.Included=>r.Bundled,ProfileFilter.Problems=>r.State=="error",_=>true};
         return keep&&tokens.Match(r.Index);
+    }
+    void KeepVisibleRemoval(ProfileRow row)
+    {
+        // A recheck can change the matching region or service while the
+        // text remains unchanged. Hidden deletion choices never reappear.
+        if(row.RemoveMarked&&(Filter!=ProfileFilter.Cached||!Match(row)))row.RemoveMarked=false;
     }
     public bool Query(string text,ProfileFilter filter)
     {
@@ -242,6 +338,8 @@ public sealed class CatalogModel
         Filter=filter;
         tokens=new(text);
         View.Refresh();
+        // Never carry destructive picks into a different list or a hidden search result.
+        foreach(var row in rows)KeepVisibleRemoval(row);
         return true;
     }
     public void Order(OrderByProfile key)
@@ -257,20 +355,13 @@ public sealed class CatalogModel
     public bool HasSameRows(CatalogData next)
     {
         if(Target?.Same(next.Target)!=true||rows.Count!=next.Rows.Length)return false;
-        static bool EqualMap(Dictionary<string,string> a, Dictionary<string,string> b)
-        {
-            if(a.Count!=b.Count)return false;
-            foreach(var (key,value) in a)
-                if(!b.TryGetValue(key,out var current)||value!=current)return false;
-            return true;
-        }
         for(int i=0;i<rows.Count;i++)
         {
             var a=rows[i].Data;var b=next.Rows[i];
             if(a.Key!=b.Key||a.Name!=b.Name||a.Version!=b.Version||a.Source!=b.Source||a.State!=b.State||
                a.Original!=b.Original||a.PreviewFacts!=b.PreviewFacts||a.Eligible!=b.Eligible||a.GlobalFlag!=b.GlobalFlag||a.Compatibility!=b.Compatibility||
                !a.Recommended.AsSpan().SequenceEqual(b.Recommended)||
-               !EqualMap(a.Notes,b.Notes)||!EqualMap(a.Features,b.Features))return false;
+               !a.SameDetails(b)||!PackageData.EqualMap(a.Notes,b.Notes)||!PackageData.EqualMap(a.Features,b.Features))return false;
         }
         return true;
     }
@@ -287,7 +378,8 @@ public sealed class CatalogModel
                d.State is not ("saved" or "checking" or "cloud" or "error" or "included")||
                d.State!="checking"&&((d.State=="included")!=(d.Source=="app"))||
                d.Recommended==null||d.Notes==null||d.Features==null||
-               d.Notes.ContainsValue(null!)||d.Features.ContainsValue(null!))
+               d.Notes.ContainsValue(null!)||d.Features.ContainsValue(null!)||
+               d.VoiceModes is {Length:>8}||d.VoiceModes?.Any(v=>v==null)==true)
                 throw new InvalidDataException("Неполные сведения о профиле. Обновите каталог.");
             if(!keys.Add(d.Key))throw new InvalidDataException("Профили дублируются в каталоге.");
             if(reuse&&byKey.TryGetValue(d.Key,out var old)&&
@@ -300,6 +392,41 @@ public sealed class CatalogModel
         if(feed.Lines==null||feed.Lines.ContainsValue(null!)||feed.Excluded==null)
             throw new InvalidDataException("Неполные данные о линиях. Обновите устройство.");
         ValidateRows(feed.Rows,Target?.Same(feed.Target)==true);
+    }
+    // Phone views may be filtered by compatibility. A finished disk or online
+    // inventory must account for each remotely sourced row exactly once.
+    internal static void ValidateInventory(CatalogData feed,bool filtered=false)
+    {
+        if(!feed.Ready&&feed.Summary==null&&(feed.Rows.Length==0||
+            filtered&&feed.Rows.All(x=>x.State=="included")))return;
+        int cached=0,missing=0,errors=0;
+        foreach(var row in feed.Rows)
+        {
+            switch(row.State)
+            {
+                case "included":continue;
+                case "saved":cached++;break;
+                case "cloud":missing++;break;
+                case "error":errors++;break;
+                default:throw new InvalidDataException("Проверка каталога не завершена. Повторите её.");
+            }
+        }
+        int total=cached+missing+errors;
+        // A phone view can omit incompatible rows, never invent a
+        // locally checked row or a pending one. Avoid 32-bit wraparound.
+        // A complete tablet catalog can have no installable rows for a
+        // specific board. Never accept this exception in a file inventory
+        // or with any active write permission.
+        bool blocked=feed.Restriction is "tablet-compatibility" or "tablet-return";
+        bool passive=filtered&&feed.Target?.Tablet==true&&feed.Handle==""&&feed.Context==""&&
+            !string.IsNullOrWhiteSpace(feed.Warning)&&feed.Lines.Values.All(line=>!line.Usable);
+        bool none=feed.Restriction=="tablet-compatibility";
+        if(!feed.Ready||feed.Summary is not {Total:>0} stats||
+           (total==0)!=none||none&&feed.Rows.Length!=0||blocked&&!passive||
+           (long)stats.Cached+stats.Missing+stats.Errors!=stats.Total||
+           cached>stats.Cached||missing>stats.Missing||errors>stats.Errors||
+           !filtered&&total!=stats.Total)
+            throw new InvalidDataException("Список профилей и счётчики не совпали. Обновите каталог.");
     }
     public bool Update(CatalogData feed)
     {
@@ -315,9 +442,10 @@ public sealed class CatalogModel
             rows.Clear();byKey.Clear();
             foreach(var data in source)
             {
-                if(!old.TryGetValue(data.Key,out var row))row=new ProfileRow(data);
+                if(!old.TryGetValue(data.Key,out var row))row=new ProfileRow(data,offline);
                 else row.Replace(data);
                 if(!row.CanFetch)row.Marked=false;
+                KeepVisibleRemoval(row);
                 row.Rank(feed);
                 row.Favorite=favorites.Contains(row.Name);
                 byKey.Add(data.Key,row);
@@ -335,15 +463,17 @@ public sealed class CatalogModel
                 bool updated=row.Replace(d);
                 if(row.Rank(feed)&&Sort==OrderByProfile.Smart)refresh=true;
                 if(!row.CanFetch)row.Marked=false;
+                KeepVisibleRemoval(row);
                 if(updated && (eligible!=Match(row)||Sort==OrderByProfile.Status||country!=row.Country && Sort==OrderByProfile.Region))refresh=true;
             }
             if(refresh)View.Refresh();
         }
         return same;
     }
+    internal void ValidatePatch(PackageData[] items)=>ValidateRows(items,true);
     public void Apply(PackageData[] items)
     {
-        ValidateRows(items,true);
+        ValidatePatch(items);
         bool refresh=false;
         foreach(var item in items)
         {
@@ -353,6 +483,7 @@ public sealed class CatalogModel
             if(row.Replace(item,true)&&(matched!=Match(row)||Sort==OrderByProfile.Status||country!=row.Country&&Sort==OrderByProfile.Region))
                 refresh=true;
             if(!row.CanFetch)row.Marked=false;
+            KeepVisibleRemoval(row);
         }
         if(refresh)View.Refresh();
     }
@@ -371,8 +502,13 @@ public sealed class CatalogModel
     }
     public void MarkAll(bool value)
     {
-        foreach(ProfileRow r in View)if(r.CanMark||!value)r.Marked=value;
+        foreach(ProfileRow r in View)
+        {
+            if(Filter==ProfileFilter.Cached)r.RemoveMarked=value;
+            else if(r.CanMark||!value)r.Marked=value;
+        }
     }
+    public void ClearRemoval(){foreach(var r in rows)r.RemoveMarked=false;}
     public void UnmarkAll(){foreach(var r in rows)r.Marked=false;}
     public void Clear(){if(rows.Count>0){rows.Clear();View.Refresh();}byKey.Clear();Target=null;}
     sealed class ProfileOrder(OrderByProfile sort,bool descending):IComparer

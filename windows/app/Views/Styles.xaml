@@ -38,8 +38,12 @@
        TextElement.Foreground="{TemplateBinding Foreground}" IsHitTestVisible="False"/>
      </Grid>
     </Border>
+    <Border x:Name="Flag" Width="16" Height="2" CornerRadius="1" SnapsToDevicePixels="True"
+       Margin="0,0,0,2" IsHitTestVisible="False" ui:Motion.Level="0" Background="{DynamicResource Accent}"
+       VerticalAlignment="Bottom" HorizontalAlignment="Center"/>
    </Grid>
    <ControlTemplate.Triggers>
+    <Trigger Property="ChoiceIndicator" Value="True"><Setter TargetName="Flag" Property="ui:Motion.Level" Value="1"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="ui:Motion.Level" Value=".48"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
     <Trigger Property="Face" Value="Caption"><Setter TargetName="Wash" Property="Margin" Value="2,3"/></Trigger>
    </ControlTemplate.Triggers>
@@ -61,8 +65,8 @@
   <Setter Property="MinHeight" Value="32"/>
  </Style>
  <Style TargetType="{x:Type ui:ActionButton}" x:Key="AlertButton" BasedOn="{StaticResource Basic}">
-  <Setter Property="Background" Value="#C83D4B"/><Setter Property="BorderThickness" Value="0"/>
-  <Setter Property="HotBrush" Value="#AE2236"/><Setter Property="Foreground" Value="White"/>
+  <Setter Property="Background" Value="{DynamicResource Alert}"/><Setter Property="BorderThickness" Value="0"/>
+  <Setter Property="HotBrush" Value="{DynamicResource OverAlert}"/><Setter Property="Foreground" Value="{DynamicResource CloseInk}"/>
  </Style>
  <Style TargetType="{x:Type ui:ActionButton}" x:Key="IconButton" BasedOn="{StaticResource QuietButton}">
   <Setter Property="Foreground" Value="{DynamicResource Icon}"/><Setter Property="Padding" Value="6"/>
@@ -190,6 +194,12 @@
   <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Height" Value="12"/><Setter Property="Width" Value="Auto"/></Trigger></Style.Triggers>
  </Style>
  <ui:PickerCaption x:Key="PickerCaption"/>
+ <DataTemplate x:Key="GuideSourceChoice">
+  <StackPanel>
+   <TextBlock Text="{Binding Device}" TextWrapping="Wrap" FontWeight="SemiBold"/>
+   <TextBlock Text="{Binding Release}" TextWrapping="Wrap" Foreground="{DynamicResource Secondary}"/>
+  </StackPanel>
+ </DataTemplate>
  <DataTemplate x:Key="iOSChoice">
   <TextBlock TextTrimming="CharacterEllipsis"><Run Text="iOS&#32;"/><Run Text="{Binding DisplayLabel, Mode=OneWay}"/><Run Foreground="{DynamicResource Secondary}" Text="{Binding BuildSuffix, Mode=OneWay}"/></TextBlock>
  </DataTemplate>
@@ -223,7 +233,7 @@
     <Border x:Name="body" BorderThickness="1" ui:Motion.Edge="{TemplateBinding BorderBrush}" ui:Motion.Fill="{TemplateBinding Background}" CornerRadius="8">
      <DockPanel Margin="12,0,9,0">
       <ui:Vector x:Name="Arrow" Symbol="down" Foreground="{DynamicResource Secondary}" Width="16" Height="16" DockPanel.Dock="Right" Margin="5,0,0,0"/>
-      <TextBlock VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" TextTrimming="CharacterEllipsis">
+      <TextBlock x:Name="caption" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" TextTrimming="CharacterEllipsis">
        <TextBlock.Text><MultiBinding Converter="{StaticResource PickerCaption}" Mode="OneWay">
         <Binding Path="SelectionBoxItem" RelativeSource="{RelativeSource TemplatedParent}"/>
         <Binding Path="ActualWidth" RelativeSource="{RelativeSource TemplatedParent}"/>
@@ -235,6 +245,8 @@
     <ToggleButton ClickMode="Press" Focusable="False" Cursor="Hand" IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
     </ToggleButton>
+    <Border x:Name="underline" Height="1" VerticalAlignment="Bottom" Margin="7,0" CornerRadius="1"
+            IsHitTestVisible="False" ui:Motion.Fill="{DynamicResource Scroll}"/>
     <Popup Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="{DynamicResource PopupEffect}">
      <Border MinWidth="{TemplateBinding ActualWidth}" BorderBrush="{DynamicResource Frame}" BorderThickness="1" Background="{DynamicResource Raised}"
        Padding="1,4,0,4" Margin="0,3" CornerRadius="10" MaxHeight="{TemplateBinding MaxDropDownHeight}">
@@ -248,13 +260,24 @@
     </Popup>
    </Grid>
    <ControlTemplate.Triggers>
+    <Trigger Property="Tag" Value="GuideSource">
+     <Setter TargetName="caption" Property="TextWrapping" Value="Wrap"/>
+     <Setter TargetName="caption" Property="Margin" Value="0,3"/>
+    </Trigger>
     <Trigger Property="IsDropDownOpen" Value="True">
      <Setter TargetName="Arrow" Property="ui:Motion.Angle" Value="180"/>
      <Setter TargetName="body" Property="ui:Motion.Fill" Value="{DynamicResource Surface}"/>
     </Trigger>
     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="body" Property="ui:Motion.Edge" Value="{DynamicResource Scroll}"/></Trigger>
-    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="body" Property="ui:Motion.Edge" Value="{DynamicResource Accent}"/></Trigger>
-    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="body" Property="ui:Motion.Level" Value=".56"/></Trigger>
+    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+     <Setter TargetName="body" Property="ui:Motion.Edge" Value="{DynamicResource Accent}"/>
+     <Setter TargetName="underline" Property="ui:Motion.Fill" Value="{DynamicResource Accent}"/>
+     <Setter TargetName="underline" Property="Height" Value="2"/>
+    </Trigger>
+    <Trigger Property="IsEnabled" Value="False">
+     <Setter TargetName="body" Property="ui:Motion.Level" Value=".56"/>
+     <Setter TargetName="underline" Property="Visibility" Value="Hidden"/>
+    </Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>

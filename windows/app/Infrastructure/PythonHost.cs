@@ -48,6 +48,7 @@ internal static class PythonHost
         var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan);
         try
         {
+            AdapterFiles.RequirePrivate(stream);
             if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(sha256,StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Проверка компонентов не пройдена.");
             return stream;

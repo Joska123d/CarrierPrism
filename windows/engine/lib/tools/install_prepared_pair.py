@@ -16,14 +16,14 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import ntpath
 import os
-import plistlib
 import re
 import stat
-from typing import Callable
 import sys
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 from collections.abc import Iterator
 
@@ -32,13 +32,19 @@ from pymobiledevice3.exceptions import (
 )
 
 if __package__:
-    from tools.build_selector_ipcc import BuildError, make_private_dir, normalized_selector, verify_apple_signatures
+    from tools.build_selector_ipcc import BuildError, inspect_bundle, make_private_dir, normalized_selector, verify_apple_signatures
     from tools.device_lock import device_operation_lock
-    from tools.read_phone_carrier_state import read_state, scrub
+    from tools.read_phone_carrier_state import close_device, close_transport, read_state, scrub, valid_serial, profile_name, profile_version
 else:
-    from build_selector_ipcc import BuildError, make_private_dir, normalized_selector, verify_apple_signatures
+    from build_selector_ipcc import BuildError, inspect_bundle, make_private_dir, normalized_selector, verify_apple_signatures
     from device_lock import device_operation_lock
-    from read_phone_carrier_state import read_state, scrub
+    from read_phone_carrier_state import close_device, close_transport, read_state, scrub, valid_serial, profile_name, profile_version
+    sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+
+from storage_safety import (
+    local_tree, private_file, private_bytes, receipt as read_private_receipt, receipt_bytes,
+    PROFILE_COUNT, PROFILE_DEPTH, PROFILE_FILE, PROFILE_TOTAL,
+)
 
 
 DIRECTIONS = ("forward", "revert")
@@ -47,7 +53,6 @@ DIRECTIONS = ("forward", "revert")
 CONNECT_TIMEOUT = 75
 RESTART_CONNECT_TIMEOUT = 90
 CONNECT_RETRY_DELAY = 2
-VERIFY_POLL_INTERVAL = 3
 
 
 class PreTransferConnectionError(BuildError):
@@ -80,9 +85,8 @@ class RestartRefusedError(BuildError):
 
 INSTALL_ERROR_HINTS = {
     "InstallProhibited": (
-        "установка запрещена ограничениями iPhone. Проверьте: Настройки → Экранное время → "
-        "Контент и конфиденциальность → Покупки в iTunes и App Store → Установка приложений → "
-        "«Разрешить». Если iPhone управляется организацией (MDM), снять запрет может только она."
+        "Установка запрещена на устройстве. Проверьте ограничения в «Экранном времени». "
+        "Для устройства организации обратитесь к администратору."
     ),
 }
 
@@ -92,39 +96,80 @@ def _explicit_install_error(exc: BaseException) -> BaseException | None:
 
     pymobiledevice3 deletes the staging folder in a ``finally`` block, so a
     clear refusal can be wrapped by a later cleanup/connection error.
-    An AppInstallError without text means the socket closed: ambiguous.
+    New drivers populate even an empty AppInstallError with a docstring.
+    Only the explicit service code format or a known code is a refusal.
     """
     seen: set[int] = set()
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
-        if isinstance(current, AppInstallError) and str(current).strip():
-            return current
+        if isinstance(current, AppInstallError):
+            message = current.args[0] if len(current.args)==1 else None
+            if isinstance(message,str) and (message in INSTALL_ERROR_HINTS or
+                    re.match(r"[A-Za-z][A-Za-z0-9._-]{0,80}: ",message)):
+                return current
+            # The closest response was ambiguous. Do not recover a rejection
+            # from an unrelated earlier exception in its implicit context.
+            return None
         current = current.__cause__ or current.__context__
     return None
 
 
 def describe_install_error(exc: BaseException) -> str:
-    text = str(exc).strip()
-    for code, hint in INSTALL_ERROR_HINTS.items():
-        if code in text:
-            return f"{hint} (код iOS: {code})"
-    return text
+    code = str(exc).partition(":")[0].strip()
+    if code in INSTALL_ERROR_HINTS:
+        return f"{INSTALL_ERROR_HINTS[code]} ({code})"
+    return "Проверьте совместимость пакета и версию системы."
 
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _package_name(name: object) -> bool:
+    return bool(isinstance(name,str) and 5<len(name)<=255 and name.isprintable()
+                and name.lower().endswith('.ipcc') and not name.startswith(('~',' '))
+                and not any(ch in name for ch in ('/', '\\', ':')) and not ntpath.isreserved(name))
+
+
+def _entry_role(entry: dict):
+    if 'role' in entry:
+        return entry['role']
+    return {'vodafone-ro-forward.ipcc':'forward','mts-ru-revert.ipcc':'revert'}.get(entry.get('file'))
+
+
 def load_manifest(pair: Path) -> dict[str, object]:
     try:
-        manifest = json.loads((pair / "manifest.json").read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise BuildError("prepared pair manifest is unavailable") from exc
-    if manifest.get("method") not in ("paired-ipcc-outer-selector", "selector-ipcc"):
-        raise BuildError("unexpected prepared-package method")
+        manifest=read_private_receipt(pair/"manifest.json",1<<20)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise BuildError("Не удалось прочитать описание подготовленного пакета.") from exc
+    method=manifest.get("method")
+    if method not in ("paired-ipcc-outer-selector", "selector-ipcc"):
+        raise BuildError("Неизвестный тип подготовленного пакета.")
+    expected=1 if method=="paired-ipcc-outer-selector" else 2
+    fmt=manifest.get('format',expected)
+    selector=manifest.get('selector_sha256')
+    if type(fmt) is not int or fmt!=expected or not isinstance(selector,str) or not re.fullmatch('[a-f0-9]{64}',selector):
+        raise BuildError("Повреждено описание подготовленного пакета.")
     if manifest.get("selector_fields") != ["IMSI", "ICCID"]:
         raise BuildError("prepared pair is not the reviewed no-GID selector")
+    entries=manifest.get('packages')
+    roles=DIRECTIONS if expected==1 else ('forward',)
+    if not isinstance(entries,list) or len(entries)!=len(roles):
+        raise BuildError("Неожиданный состав подготовленного пакета.")
+    names=set()
+    seen=set()
+    for entry in entries:
+        if (not isinstance(entry,dict) or not _package_name(entry.get('file'))
+                or not profile_name(entry.get('bundle_identifier')) or not profile_version(entry.get('bundle_version'))
+                or not isinstance(entry.get('sha256'),str) or not re.fullmatch('[a-f0-9]{64}',entry['sha256'])):
+            raise BuildError("Неполные сведения о подготовленном пакете.")
+        name=entry['file'].casefold()
+        role=_entry_role(entry)
+        if name in names or role not in roles or role in seen:
+            raise BuildError("Неоднозначный состав подготовленного пакета.")
+        seen.add(role)
+        names.add(name)
     return manifest
 
 
@@ -139,13 +184,10 @@ def package_path(pair: Path, filename: object) -> Path:
     the resolved pair folder itself.
     """
     name = filename if isinstance(filename, str) else ""
-    if not name or "\x00" in name:
+    if not _package_name(name):
         raise BuildError("prepared pair package name is empty or damaged")
-    if name in (".", "..") or name.startswith("~"):
-        raise BuildError("prepared pair package name points outside the pair folder")
-    separators = {"/", "\\"} | ({os.altsep} if os.altsep else set())
-    if any(separator in name for separator in separators):
-        raise BuildError("prepared pair package name must be a plain file name")
+    if not private_file(pair/name):
+        raise BuildError("Путь к подготовленному пакету перенаправлен.")
     try:
         root = pair.resolve(strict=True)
     except OSError as exc:
@@ -164,38 +206,71 @@ def package_path(pair: Path, filename: object) -> Path:
     return resolved
 
 
+def _prepared_files(archive: zipfile.ZipFile, selector_digest: object) -> dict[str, bytes]:
+    """Check all declared sizes and paths before inflating even the first plist."""
+    entries=archive.infolist()
+    if not entries or len(entries)>2*PROFILE_COUNT+1:
+        raise BuildError("ZIP: неверное число записей в пакете.")
+    root=entries[0].filename
+    if (not root.startswith("Payload/") or root.count("/")!=2 or not root.endswith(".bundle/")
+            or ntpath.isreserved(root[8:-1])):
+        raise BuildError("ZIP: неверный корневой каталог пакета.")
+    if sha256(root[8:-1].encode("utf-8"))!=selector_digest:
+        raise BuildError("prepared package selector does not match its manifest")
+    items={}
+    seen=set()
+    parents=set()
+    total=0
+    for entry in entries:
+        name=entry.filename
+        folder=entry.is_dir()
+        if (not name.startswith(root) or name!=entry.orig_filename or "\\" in name
+                or entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_DEFLATED,zipfile.ZIP_STORED)
+                or stat.S_IFMT(entry.external_attr>>16) not in (0,stat.S_IFDIR if folder else stat.S_IFREG)):
+            raise BuildError("ZIP: недопустимый тип записи или имя файла.")
+        rel=name[len(root):].removesuffix("/")
+        parts=rel.split("/") if rel else []
+        key=rel.casefold()
+        if (len(parts)>PROFILE_DEPTH or (not parts and name!=root)
+                or any(not part or part in (".","..") or ntpath.isreserved(part) for part in parts)
+                or key in seen):
+            raise BuildError("ZIP: имя файла повторяется или не поддерживается.")
+        seen.add(key)
+        parents.update("/".join(parts[:i]).casefold() for i in range(1,len(parts)))
+        total+=entry.file_size
+        if not 0<=entry.file_size<=PROFILE_FILE or total>PROFILE_TOTAL or (folder and entry.file_size):
+            raise BuildError("ZIP: превышен размер данных профиля.")
+        if not folder:
+            items[rel]=entry
+    if len(items)>PROFILE_COUNT or any(k.casefold() in parents for k in items):
+        raise BuildError("ZIP: неверный состав файлов пакета.")
+    return {name:archive.read(item) for name,item in items.items()}
+
+
 def inspect_package(pair: Path, direction: str, manifest: dict[str, object], *,
-                    original: bytes | None = None) -> bytes:
+                    original: bytes | None = None, target: dict | None = None) -> bytes:
     package_entry = package_entry_for(manifest, direction)
     filename = str(package_entry["file"])
     expected_identifier = str(package_entry["bundle_identifier"])
     path = package_path(pair, package_entry.get("file"))
-    payload = path.read_bytes()
+    payload = private_bytes(path, 2*PROFILE_TOTAL)
     if sha256(payload) != package_entry.get("sha256"):
         raise BuildError(f"prepared package digest changed: {filename}")
-    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        names = archive.namelist()
-        if len(names) != len(set(names)):
-            raise BuildError("prepared package has duplicate ZIP entries")
-        if not names or not names[0].startswith("Payload/") or not names[0].endswith(".bundle/"):
-            raise BuildError("prepared package has an invalid outer directory")
-        root = names[0]
-        if any(not name.startswith(root) for name in names):
-            raise BuildError("prepared package contains data outside its selector directory")
-        if any(part in (".", "..", "") for name in names[1:]
-               for part in name[len(root):].rstrip("/").split("/")):
-            raise BuildError("prepared package has an unsafe ZIP entry")
-        selector = root.removeprefix("Payload/").removesuffix("/")
-        if sha256(selector.encode("utf-8")) != manifest.get("selector_sha256"):
-            raise BuildError("prepared package selector does not match its manifest")
-        info = plistlib.loads(archive.read(root + "Info.plist"))
-        files = {name[len(root):]: archive.read(name) for name in names
-                 if name.startswith(root) and not name.endswith("/")}
-        if original is not None:
-            from carrier_cdn.reference import fingerprint
-            if fingerprint(files)!=original:
-                raise BuildError("Состав или содержимое профиля отличается от оригинала Apple для этой сборки.")
-        verify_apple_signatures(files)
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            files=_prepared_files(archive, manifest.get("selector_sha256"))
+    except (zipfile.BadZipFile, OverflowError, EOFError, ValueError, zlib.error, NotImplementedError) as exc:
+        raise BuildError("ZIP: подготовленный файл повреждён или имеет неизвестный формат.") from exc
+    files,info=inspect_bundle(files)
+    if original is not None:
+        from carrier_cdn.reference import fingerprint
+        if fingerprint(files)!=original:
+            raise BuildError("Состав или содержимое профиля отличается от оригинала Apple для этой сборки.")
+    verify_apple_signatures(files)
+    if target is not None and str(target.get('product', '')).startswith('iPad'):
+        from carrier_cdn.index import tablet_files_match
+        if not tablet_files_match(files, target):
+            raise BuildError("В проверенных файлах профиля нет подходящих настроек для этого iPad.")
     if (info.get("CFBundleIdentifier") != expected_identifier
             or info.get("CFBundleVersion") != package_entry.get("bundle_version")):
         raise BuildError("prepared package has an unexpected carrier identity/version")
@@ -230,13 +305,13 @@ def version_tuple(value: object) -> tuple[int, ...]:
 
 
 def package_entry_for(manifest: dict[str, object], direction: str) -> dict[str, object]:
-    entry = next((p for p in manifest.get("packages", []) if p.get("role") == direction), None)
-    if entry is None:
-        legacy_file = "vodafone-ro-forward.ipcc" if direction == "forward" else "mts-ru-revert.ipcc"
-        entry = next((p for p in manifest.get("packages", []) if p.get("file") == legacy_file), None)
-    if not isinstance(entry, dict):
+    entries=manifest.get('packages')
+    if direction not in DIRECTIONS or not isinstance(entries,list):
+        raise BuildError("Не удалось определить назначение пакета.")
+    matches=[p for p in entries if isinstance(p,dict) and _package_name(p.get('file')) and _entry_role(p)==direction]
+    if len(matches)!=1:
         raise BuildError(f"manifest does not contain a {direction} package")
-    return entry
+    return matches[0]
 
 
 def safe_state(state: dict[str, object]) -> dict[str, object]:
@@ -289,61 +364,83 @@ def _without_install_progress_bar() -> Iterator[None]:
         installation_proxy.ProgressBar = original
 
 
-async def send_once(payload: bytes, expected_serial: str | None = None) -> None:
+async def _open_selected_usb(expected_serial: str | None, *, restart: bool):
+    """Retry only opening the chosen device. Never retry a command or a refusal."""
     from pymobiledevice3.lockdown import create_using_usbmux
-    from pymobiledevice3.services.installation_proxy import InstallationProxyService
     from pymobiledevice3.usbmux import list_devices
+    from pymobiledevice3.exceptions import UserDeniedPairingError
 
-    # Applying the first carrier package can briefly remove the phone from
-    # usbmux after it has already passed the caller's read-only state check.
-    # Retry only this pre-transfer connection phase.  install_from_bytes below
-    # is still called exactly once, so an ambiguous completed transfer is never
-    # sent again.
-    deadline = asyncio.get_running_loop().time() + CONNECT_TIMEOUT
-    last_error: BaseException | None = None
-    device = None
-    while asyncio.get_running_loop().time() < deadline:
+    if not valid_serial(expected_serial):
+        raise PreTransferConnectionError("Сначала прочитайте подключённое устройство по USB.")
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + (RESTART_CONNECT_TIMEOUT if restart else CONNECT_TIMEOUT)
+    last_error = None
+    while (remaining := deadline - loop.time()) > 0:
         try:
-            devices = await asyncio.wait_for(list_devices(), 12)
-            usb = [candidate for candidate in devices if candidate.connection_type == "USB"]
-            if expected_serial:
-                usb = [candidate for candidate in usb if candidate.serial == expected_serial]
-            elif len(usb) > 1:
-                raise BuildError("подключено несколько iPhone по USB; оставьте один")
+            devices = await asyncio.wait_for(list_devices(), min(12, remaining))
+            usb = [dev for dev in devices if getattr(dev, "connection_type", "") == "USB"]
             if not usb:
-                raise DeviceNotFoundError("iPhone temporarily absent from usbmux")
-            device = await asyncio.wait_for(
-                create_using_usbmux(
-                    serial=usb[0].serial,
-                    connection_type="USB",
-                    autopair=True,
-                    pair_timeout=25,
-                ),
-                35,
+                raise DeviceNotFoundError("USB")
+            if len(usb) != 1 or getattr(usb[0], "serial", None) != expected_serial:
+                raise PreTransferConnectionError(
+                    "Подключите по USB только то устройство, на котором подтвердили план.")
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            return await asyncio.wait_for(
+                create_using_usbmux(serial=expected_serial, connection_type="USB", autopair=not restart,
+                                    pair_timeout=min(15 if restart else 25, remaining)),
+                min(25 if restart else 35, remaining),
             )
-            break
-        except BuildError:
+        except PreTransferConnectionError:
             raise
+        except UserDeniedPairingError as exc:
+            raise PreTransferConnectionError("На устройстве выбрано «Не доверять».") from exc
         except (PyMobileDevice3Exception, OSError, asyncio.TimeoutError) as exc:
             if password_required(exc):
-                # Retrying cannot succeed until the owner unlocks the phone.
-                # Report the proven pre-transfer refusal at once, keeping the
-                # underlying error as the cause so ROLLBACK can wait for the
-                # unlock inside its own 180-second budget.
-                raise PreTransferConnectionError(
-                    "iPhone заблокирован; пакет не отправлялся: " + type(exc).__name__
-                ) from exc
+                raise PreTransferConnectionError("Устройство заблокировано.") from exc
             last_error = exc
-            await asyncio.sleep(CONNECT_RETRY_DELAY)
-    if device is None:
-        detail = f": {type(last_error).__name__}: {last_error}" if last_error else ""
-        raise PreTransferConnectionError(
-            "iPhone не вернулся в usbmux до начала отправки; пакет не отправлялся" + detail
-        ) from last_error
-    transfer_started = False
-    transfer_completed = False
+            await asyncio.sleep(min(CONNECT_RETRY_DELAY, max(0, deadline - loop.time())))
+    raise PreTransferConnectionError("Нет подключения к выбранному устройству по USB.") from last_error
+
+
+@contextlib.asynccontextmanager
+async def _usb_service(factory, expected_serial, *, restart, not_after=None):
+    """Keep opening, command and cleanup deadlines separate for both services."""
+    loop = asyncio.get_running_loop()
+    limit = loop.time() + (RESTART_CONNECT_TIMEOUT if restart else CONNECT_TIMEOUT)
+    if not_after is not None:
+        limit = min(limit, not_after)
+    if loop.time() >= limit:
+        raise PreTransferConnectionError("Время ожидания подключения истекло. Команда не отправлена.")
+    device = None
+    stack = contextlib.AsyncExitStack()
     try:
-        async with InstallationProxyService(device) as service:
+        try:
+            async with asyncio.timeout_at(limit):
+                device = await _open_selected_usb(expected_serial, restart=restart)
+                service = await stack.enter_async_context(factory(device))
+        except TimeoutError as exc:
+            raise PreTransferConnectionError("Время ожидания подключения истекло. Команда не отправлена.") from exc
+        if loop.time() >= limit:
+            raise PreTransferConnectionError("Время ожидания подключения истекло. Команда не отправлена.")
+        yield service
+    finally:
+        try:
+            # Closing the diagnostics channel is part of requesting a restart.
+            # Wait for it before closing lockdown or observing the USB link.
+            await close_transport(stack.aclose)
+        finally:
+            if device is not None:
+                await close_device(device)
+
+
+async def send_once(payload: bytes, expected_serial: str | None = None, *,
+                    not_after: float | None = None) -> None:
+    from pymobiledevice3.services.installation_proxy import InstallationProxyService
+    transfer_started = False
+    try:
+        async with _usb_service(InstallationProxyService,expected_serial,restart=False,not_after=not_after) as service:
             transfer_started = True
             # pymobiledevice3 draws a rich progress bar for installation_proxy.
             # installd reports PercentComplete for apps, but not for a carrier
@@ -354,138 +451,74 @@ async def send_once(payload: bytes, expected_serial: str | None = None) -> None:
             # state of the SIM, read after the restart.
             with _without_install_progress_bar():
                 await asyncio.wait_for(service.install_from_bytes(payload), 75)
-            transfer_completed = True
     except Exception as exc:
-        if transfer_completed:
-            # install_from_bytes explicitly reported completion; a later
-            # service-close error does not make a second transfer necessary.
-            return
+        if not transfer_started and isinstance(exc, PreTransferConnectionError):
+            raise
         explicit = _explicit_install_error(exc)
         if explicit is not None:
             # installd answered with an explicit Error/ErrorDescription.  The
             # package was refused, so there is nothing to reboot or verify.
             raise InstallRejectedError(
-                f"iPhone отклонил пакет: {describe_install_error(explicit)}"
+                f"Устройство отклонило пакет. {describe_install_error(explicit)}"
             ) from exc
         if transfer_started:
             raise InstallResultUnknownError(
-                f"соединение прервалось после начала отправки: {type(exc).__name__}: {exc}"
+                "Связь прервалась после начала отправки. Не отправляйте пакет повторно до проверки."
             ) from exc
         raise PreTransferConnectionError(
-            f"служба установки недоступна до начала отправки; пакет не отправлялся: "
-            f"{type(exc).__name__}: {exc}"
+            "Служба установки недоступна. Пакет не отправлен. Проверьте подключение по USB."
         ) from exc
-    finally:
-        with contextlib.suppress(Exception):
-            await device.close()
 
 
 async def restart_once(expected_serial: str | None = None) -> None:
-    from pymobiledevice3.lockdown import create_using_usbmux
     from pymobiledevice3.services.diagnostics import DiagnosticsService
-    from pymobiledevice3.usbmux import list_devices
-
-    deadline = asyncio.get_running_loop().time() + RESTART_CONNECT_TIMEOUT
-    last_error: BaseException | None = None
-    device = None
-    while asyncio.get_running_loop().time() < deadline:
-        try:
-            devices = await asyncio.wait_for(list_devices(), 12)
-            usb = [candidate for candidate in devices if candidate.connection_type == "USB"]
-            if expected_serial:
-                usb = [candidate for candidate in usb if candidate.serial == expected_serial]
-            elif len(usb) > 1:
-                raise BuildError("подключено несколько iPhone по USB; оставьте один")
-            if not usb:
-                raise DeviceNotFoundError("iPhone temporarily absent from usbmux")
-            device = await asyncio.wait_for(
-                create_using_usbmux(
-                    serial=usb[0].serial, connection_type="USB", autopair=False, pair_timeout=15
-                ),
-                25,
-            )
-            break
-        except BuildError:
-            raise
-        except (PyMobileDevice3Exception, OSError, asyncio.TimeoutError) as exc:
-            last_error = exc
-            await asyncio.sleep(CONNECT_RETRY_DELAY)
-    if device is None:
-        detail = f": {type(last_error).__name__}: {last_error}" if last_error else ""
-        raise PreTransferConnectionError(
-            "iPhone не вернулся в usbmux до команды перезагрузки; команда не отправлялась" + detail
-        ) from last_error
     restart_started = False
-    restart_completed = False
     try:
-        async with DiagnosticsService(device) as service:
+        async with _usb_service(DiagnosticsService,expected_serial,restart=True) as service:
             restart_started = True
             await asyncio.wait_for(service.restart(), 15)
-            restart_completed = True
     except Exception as exc:
-        if restart_completed:
-            return
+        if not restart_started and isinstance(exc, PreTransferConnectionError):
+            raise
         if (isinstance(exc, PyMobileDevice3Exception)
                 and "failed the restart" in str(exc).casefold()):
             # The phone answered "not Success": it will not reboot by itself.
             raise RestartRefusedError(
-                f"iPhone отказался перезагружаться по команде: {exc}"
+                "Устройство отклонило команду перезагрузки."
             ) from exc
         if restart_started:
             raise RestartResultUnknownError(
-                f"соединение закрылось после команды перезагрузки: {type(exc).__name__}: {exc}"
+                "Связь прервалась после команды перезагрузки. Дождитесь повторного подключения."
             ) from exc
         raise PreTransferConnectionError(
-            f"служба перезагрузки недоступна до отправки команды: {type(exc).__name__}: {exc}"
+            "Служба перезагрузки недоступна. Команда не отправлена."
         ) from exc
-    finally:
-        with contextlib.suppress(Exception):
-            await device.close()
 
 
-async def wait_for_verified_state(
-    args: argparse.Namespace,
-    manifest: dict[str, object],
-    desired_identifier: str,
-    desired_version: str,
-    expected_serial: str | None = None,
-    clock: Callable[[], float] | None = None,
-) -> dict[str, object] | None:
-    from pymobiledevice3.usbmux import list_devices
-
-    if not expected_serial:
+async def wait_for_verified_state(args, manifest, entry, original) -> dict[str, object] | None:
+    # Observe the same USB device, slot, network, OS, profile and exact version
+    # as the graphical operation. A version ordering is never proof of a send.
+    app = app_module()
+    serial = str(original.get("udid") or "")
+    if not valid_serial(serial):
         return None
     loop = asyncio.get_running_loop()
-    # Часы можно подменить: тест управляет временем сам и не зависит от
-    # загрузки машины. По умолчанию — часы работающего цикла.
-    now = clock or loop.time
-    deadline = now() + args.verify_timeout
-    disconnected = False
-    while now() < deadline:
-        try:
-            remaining = deadline - now()
-            devices = await asyncio.wait_for(list_devices(), min(10, remaining))
-            present = any(getattr(device, "connection_type", "") == "USB"
-                          and str(getattr(device, "serial", "")) == expected_serial for device in devices)
-            if not present:
-                disconnected = True
-            elif disconnected:
-                remaining = deadline - now()
-                if remaining <= 0:
-                    break
-                state = await asyncio.wait_for(read_state(args.slot), min(20, remaining))
-                if str(state.get("udid", "")) == expected_serial:
-                    check_state(state, manifest, args.direction)
-                    if (state.get("bundle_identifier") == desired_identifier
-                            and version_tuple(state.get("bundle_version")) >= version_tuple(desired_version)):
-                        return state
-        except (BuildError, OSError, asyncio.TimeoutError, RuntimeError, PyMobileDevice3Exception):
-            pass
-        await asyncio.sleep(min(VERIFY_POLL_INTERVAL, max(0, deadline - now())))
-    return None
+    deadline = loop.time() + args.verify_timeout
+    try:
+        if not await app.wait_for_reboot({serial}, timeout=min(args.verify_timeout, app.REBOOT_DOWN_TIMEOUT)):
+            return None
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return None
+        with app.reconnect.only_device(serial):
+            verified, _ = await app.wait_for_plan(
+                [{"state":original, "entry":entry, "manifest":manifest}], timeout=remaining)
+        return verified.get(manifest["selector_sha256"])
+    except app.reconnect.WaitEnded:
+        return None
 
 
-def auxiliary_receipt(path: Path, receipt: dict[str, object]) -> str | None:
+def auxiliary_receipt(path: Path | None, receipt: dict[str, object]) -> str | None:
     """Best-effort operational receipt; returns the failure text, never raises.
 
     The switch log lives next to the markers, not in the binding folder.  If the
@@ -495,25 +528,36 @@ def auxiliary_receipt(path: Path, receipt: dict[str, object]) -> str | None:
     failure in its own words instead of letting an OSError escape after the
     phone was already changed.
     """
+    if path is None:
+        return "Не удалось создать файл журнала операции."
     try:
         write_receipt(path, receipt)
-    except OSError as exc:
-        return scrub(exc) or "ошибка записи"
+    except OSError:
+        return "Не удалось записать журнал операции."
     return None
 
 
 def write_receipt(path: Path, receipt: dict[str, object]) -> None:
-    data = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
-    fd, name = tempfile.mkstemp(prefix=".receipt-", dir=path.parent)
+    data=receipt_bytes(receipt)
+    if not private_file(path):
+        raise OSError("Проверьте доступ к файлу восстановления.")
+    name=None
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(data)
+        with tempfile.NamedTemporaryFile(prefix=".receipt-", dir=path.parent,delete=False) as handle:
+            name=handle.name
+            if handle.write(data)!=len(data):
+                raise OSError("Файл восстановления записан не полностью.")
             handle.flush()
             os.fsync(handle.fileno())
+        if not private_file(path) or not private_file(Path(name)):
+            raise OSError("Путь к файлу восстановления изменился.")
         os.replace(name, path)
+        name=None
     finally:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(name)
+        if name is not None:
+            with contextlib.suppress(OSError):
+                if private_file(Path(name)):
+                    os.unlink(name)
 
 
 def app_module():
@@ -546,10 +590,9 @@ async def run(args: argparse.Namespace) -> int:
 
 
 async def _run(args: argparse.Namespace) -> int:
+    if not local_tree(args.pair):
+        raise BuildError("Папка подготовленного пакета перенаправлена. Выберите исходную папку.")
     pair = args.pair.resolve()
-    state_dir = (args.state_dir or pair).resolve()
-    make_private_dir(state_dir)
-    os.chmod(state_dir, stat.S_IRWXU)
     manifest = load_manifest(pair)
     # Validate every package present before considering an install.
     inspect_package(pair, "forward", manifest)
@@ -563,10 +606,10 @@ async def _run(args: argparse.Namespace) -> int:
     desired_version = str(entry["bundle_version"])
 
     print(
-        "Preflight passed: matching private SIM selector and verified Apple-signed package."
+        "Предварительная проверка пройдена. SIM совпадает, подпись пакета Apple проверена."
     )
     if args.command == "preflight":
-        print("Read-only preflight complete; no install or reboot attempted.")
+        print("Чтение завершено. Установка и перезагрузка не выполнялись.")
         return 0
     # This standalone write path must obey the same install policy as the
     # interactive/GUI workers. Read-only preflight remains available.
@@ -589,7 +632,6 @@ async def _run(args: argparse.Namespace) -> int:
         ],
     }
     pair_key = sha256(json.dumps(marker_material, sort_keys=True).encode())[:16]
-    marker = state_dir / f".{pair_key}-{args.direction}-{marker_suffix}.once"
     label = f"{desired_identifier.removeprefix('com.apple.')} {desired_version}"
     # The already-active shortcut is a no-op, but it must not destroy evidence:
     # when the previous attempt is still unresolved the one-shot marker stays on
@@ -598,18 +640,21 @@ async def _run(args: argparse.Namespace) -> int:
     unresolved = app.has_unresolved_attempt(state)
     if (state.get("bundle_identifier") == desired_identifier
             and version_tuple(state.get("bundle_version")) >= version_tuple(desired_version)):
-        if args.command == "switch" and not unresolved:
-            marker.unlink(missing_ok=True)
-        print(f"Already active: {desired_identifier} {state.get('bundle_version')}; no install or reboot attempted.")
+        print(f"На устройстве уже есть {desired_identifier} {state.get('bundle_version')}. Установка и перезагрузка не выполнялись.")
         if unresolved:
-            print("Previous attempt is unresolved: the one-shot marker and the pending record are kept.")
-            print("Check the phone (menu item 4) and, if needed, run a confirmed reset (menu item 3).")
+            print("Результат прошлой попытки не подтверждён. Служебные записи сохранены.")
+            print(app._binding_steps(state))
         return 0
     if not args.execute:
-        raise BuildError("installation requires the explicit --execute flag")
+        raise BuildError("Для установки нужен явный параметр --execute.")
 
+    if not local_tree(args.state_dir or pair):
+        raise BuildError("Выберите неперенаправленную папку для записей об операции.")
+    state_dir = (args.state_dir or pair).resolve()
+    make_private_dir(state_dir)
+    marker = state_dir / f".{pair_key}-{args.direction}-{marker_suffix}.once"
     if marker.exists():
-        raise BuildError("one-shot marker already exists; inspect phone state before any retry")
+        raise BuildError("Сохранилась отметка прошлой попытки. Сначала проверьте устройство по USB.")
     # Same authoritative rules as the menu: the downgrade guard runs before the
     # marker and before the first byte, and the pre-send binding record is
     # required — an unpersisted state must stop the send, not be ignored.
@@ -620,11 +665,25 @@ async def _run(args: argparse.Namespace) -> int:
     if args.direction == "forward":
         app.refuse_downgrade_over_own_package(
             state, desired_identifier, desired_version, label)
-    app.save_binding(
-        state, app.BINDING_PENDING,
-        identity={"bundle_identifier": desired_identifier, "bundle_version": desired_version},
-        live_before=app._protected_predecessor(previous_binding, state, state),
-        reason=f"standalone-{args.command}", required=True)
+    attempt=app._new_attempt()
+    pending={}
+    previous_check=app.load_verified_evidence(state)
+    row={"state":state,"pending_record":pending,"check_record":previous_check,"binding_attempt":attempt}
+    marker_token=None
+    def restore_before_transfer():
+        if marker_token:
+            app._release_marker(marker,marker_token)
+        app.restore_binding(row["state"],previous_binding,attempt=attempt,expected=pending or None)
+    try:
+        app.save_binding(
+            state, app.BINDING_PENDING,
+            identity={"bundle_identifier": desired_identifier, "bundle_version": desired_version},
+            live_before=app._protected_predecessor(previous_binding, state, state),
+            reason=f"standalone-{args.command}", required=True,attempt=attempt,
+            device=state,snapshot=pending)
+    except BaseException:
+        restore_before_transfer()
+        raise
     # Re-read immediately before the only transfer: a build/SIM change after
     # preflight must abort, not send an old pair.
     try:
@@ -639,29 +698,33 @@ async def _run(args: argparse.Namespace) -> int:
             'static_only': manifest.get('static_only', False),
         }, current)
         check_state(current, manifest, args.direction)
+        if (not app.valid_line(current) or app.network_key(current) != app.network_key(state)
+                or any(current.get(k) != state.get(k) for k in
+                       ("slot","mcc","mnc","bundle_identifier","bundle_version"))):
+            raise BuildError("SIM или её текущий профиль изменились. Сначала прочитайте устройство заново.")
+        app.require_pending([row])
         state = current
-        marker.write_text("One IPCC send attempted; do not retry blindly.\n", encoding="utf-8")
-        os.chmod(marker, stat.S_IRUSR | stat.S_IWUSR)
+        marker_token=app._reserve_marker(marker)
+        app.require_pending([row])
     except BaseException:
         # Nothing reached the phone in this block; do not leave a false pending
         # attempt that would block every later operation.
-        with contextlib.suppress(OSError):
-            marker.unlink(missing_ok=True)
-        app.restore_binding(state, previous_binding)
+        restore_before_transfer()
         raise
     try:
         await send_once(payload, expected_serial=str(state.get("udid", "")) or None)
     except (InstallRejectedError, PreTransferConnectionError):
         # Refused before any byte reached the phone: the pre-send record is
         # rolled back.  An unknown outcome keeps it "pending" on purpose.
-        marker.unlink(missing_ok=True)
-        app.restore_binding(state, previous_binding)
+        restore_before_transfer()
         raise
     if args.command == "install":
-        print("Installation proxy reported completion. No reboot was requested; reboot the phone manually once.")
+        print("Служба установки сообщила о завершении. Перезагрузите устройство вручную один раз.")
         return 0
 
-    receipt_path = state_dir / f"{pair_key}-{args.direction}-switch-result.json"
+    receipt_path = None
+    with contextlib.suppress(OSError, app.BuildError):
+        receipt_path = app._reserve_receipt(f"{pair_key}-{args.direction}",switch_folder=state_dir)
     receipt = {
         "operation": "paired-ipcc-switch",
         "direction": args.direction,
@@ -675,22 +738,27 @@ async def _run(args: argparse.Namespace) -> int:
     # best-effort, because an auxiliary receipt must never decide whether the
     # observed profile becomes durable.
     receipt_problem = auxiliary_receipt(receipt_path, receipt)
-    print("Installation proxy reported completion. Requesting one normal restart...")
-    await restart_once(expected_serial=str(state.get("udid", "")) or None)
+    print("Служба установки сообщила о завершении. Запрашиваю одну перезагрузку…")
+    try:
+        await restart_once(expected_serial=str(state.get("udid", "")) or None)
+    except RestartResultUnknownError as exc:
+        if app.reconnect.trust_declined(exc):
+            print("Доверие отклонено. Повторных обращений к устройству не будет.")
+            return 3
+        # The link may drop as the device starts its restart. Never reissue it.
     receipt["phase"] = "restart_requested"
     receipt_problem = auxiliary_receipt(receipt_path, receipt) or receipt_problem
-    print("Waiting for the same phone and carrier state after reboot...")
-    after = await wait_for_verified_state(args, manifest, desired_identifier, desired_version,
-                                          expected_serial=str(state.get("udid", "")) or None)
+    print("Проверяю устройство и состояние SIM после перезагрузки…")
+    after = await wait_for_verified_state(args, manifest, entry, state)
     if after is None:
         receipt["phase"] = "unconfirmed_after_restart"
         receipt["finished_utc"] = datetime.now(timezone.utc).isoformat()
         receipt_problem = auxiliary_receipt(receipt_path, receipt) or receipt_problem
-        print("UNCONFIRMED: no second install or restart was sent. Unlock the phone and run preflight.")
+        print("Результат пока не подтверждён. Повторных команд не было. Проверьте устройство по USB.")
         if receipt_problem:
             print(f"ВНИМАНИЕ: служебная квитанция не сохранена ({receipt_problem}); телефон уже изменён.")
         return 3
-    receipt["phase"] = "verified"
+    receipt["phase"] = "observed"
     receipt["after"] = safe_state(after)
     receipt["finished_utc"] = datetime.now(timezone.utc).isoformat()
     receipt_problem = auxiliary_receipt(receipt_path, receipt) or receipt_problem
@@ -705,20 +773,21 @@ async def _run(args: argparse.Namespace) -> int:
     # the threshold.  Only a fully persisted pair is a success.
     evidence_problem = None
     try:
-        app.record_verified_evidence(after, after)
+        app.stage_observation(row, after)
     except app.BuildError as exc:
         evidence_problem = str(exc)
     bound_problem = None
     try:
-        app.save_binding(after, app.BINDING_BOUND, identity=after,
-                         reason="install-verified", required=True, after_send=True)
+        app.publish_observation(row, after, state, staged=evidence_problem is None)
     except app.BuildError as exc:
         bound_problem = str(exc)
-    if bound_problem is None:
-        app.discard_verified_evidence(after)
-    print(f"Verified after reboot: {desired_identifier} {after.get('bundle_version')}.")
+    receipt["phase"] = ("verified" if evidence_problem is None and bound_problem is None
+                        else "verified_binding_not_saved")
+    receipt_problem = auxiliary_receipt(receipt_path, receipt) or receipt_problem
+    print(f"После перезагрузки устройство показало {desired_identifier} {after.get('bundle_version')}.")
     if evidence_problem is None and bound_problem is None:
-        marker.unlink(missing_ok=True)
+        if not app._release_marker(marker,marker_token):
+            print("Служебная отметка изменилась. Данные оставлены для проверки.")
         if receipt_problem:
             # The authoritative records are durable; only the switch log is missing.
             print("ВНИМАНИЕ: служебная квитанция не сохранена "
@@ -727,37 +796,15 @@ async def _run(args: argparse.Namespace) -> int:
         return 0
     # Post-send failure: never report success, never claim the phone is
     # untouched, and keep the marker so the next run cannot resend blindly.
-    print("ВНИМАНИЕ: iPhone уже изменён — после перезагрузки он показал "
-          f"{desired_identifier} {after.get('bundle_version')}, но локальные записи "
-          "сохранены не полностью.")
-    # Each combination says exactly what is durable, so the user is never told
-    # to reset when protection survived, and never told the SIM is free when
-    # nothing proves the outcome.
-    if bound_problem is not None and evidence_problem is not None:
-        print("  записи привязки НЕТ и квитанции проверки НЕТ: исход этой установки "
-              "не подтверждён ничем, поэтому следующая установка на эту SIM будет "
-              "считаться неразрешённой. Проверьте профиль (preflight) и выполните "
-              "подтверждённый сброс (пункт 3 меню).")
-    elif bound_problem is not None:
-        print("  записи привязки НЕТ, но квитанция проверки сохранена: наблюдённый "
-              f"профиль {after.get('bundle_identifier')} {after.get('bundle_version')} "
-              "защищён — более старая версия на эту SIM не установится. Сброс не "
-              "требуется; запись привязки восстановится следующей подтверждённой "
-              "проверкой.")
-    elif evidence_problem is not None:
-        print("  запись привязки сохранена: пакет привязан к этой SIM, защита от более "
-              "старой версии действует. Квитанция проверки — резервное подтверждение, "
-              "её отсутствие само по себе сброса не требует.")
-    # Neutral causes only: the lower-level messages carry generic advice written
-    # for the case where nothing was saved, and repeating it here would
-    # contradict the summary above when the other record did survive.
+    print("Не удалось подтвердить сохранение всех данных на компьютере.")
     if bound_problem is not None:
-        print("  причина: запись привязки не записалась или не совпала при перечитывании.")
+        print("Запись привязки не подтверждена.")
     if evidence_problem is not None:
-        print("  причина: квитанция проверки не записалась или не совпала при перечитывании.")
+        print("Отдельное подтверждение результата сохранить не удалось.")
     if receipt_problem:
-        print(f"  служебная квитанция тоже не сохранена ({receipt_problem}).")
-    print("Повторную отправку не выполняйте; сначала проверьте состояние телефона.")
+        print(receipt_problem)
+    print("Сохраните папку Data. Проверьте свободное место и доступ к ней. "
+          "Не отправляйте пакет повторно до проверки устройства по USB.")
     return 3
 
 

@@ -3,6 +3,9 @@
 Keep evidence in memory only. Verification of a sample never replaces validation of
 each individual requested bundle. Errors on a new build leave earlier ones usable.
 """
+from copy import deepcopy
+from datetime import datetime
+from threading import Lock
 import json
 import os
 import http.client
@@ -15,28 +18,60 @@ import urllib.request
 from . import reference
 from .signing_formats import candidate, STANDARD
 from .download_retry import check_read, ReadStopped
-from .errors import IntegrityError, NetworkError
+from .errors import NetworkError
 from .util import board_component, require
 
 _CONTROL = ('ATT_US.bundle','TMobile_US.bundle','Verizon_LTE_US.bundle',
             'MTN_cy.bundle','MTS_ru.bundle','Vodafone_uk.bundle')
 _reports = {}
+_report_lock = Lock()
+_MAX_REPORTS = 12
 _UPDATE = 'https://api.github.com/repos/Joska123d/CarrierPrism/releases/latest'
 _last_update = None
+
+
+def _unique_fields(pairs):
+    row=dict(pairs)
+    if len(row)!=len(pairs):
+        raise ValueError('Ambiguous release metadata')
+    return row
 
 
 def _public_release(value):
     """A stable release is useful to Windows users once the portable ZIP is ready."""
     version = value.get('tag_name')
     if (value.get('prerelease') is not False or value.get('draft') is not False or
-            not value.get('published_at') or not isinstance(version, str) or
+            not isinstance(value.get('published_at'),str) or not isinstance(version, str) or
+            not isinstance(value.get('assets'),list) or
             not re.fullmatch(r'v(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}', version)):
         raise ValueError('Unexpected public release')
-    name = f'CarrierPrism-{version[1:]}-Portable-Windows-x64.zip'
-    ready = any(isinstance(asset, dict) and asset.get('name') == name and
-                asset.get('state') == 'uploaded' and type(asset.get('size')) is int
-                and asset['size'] > 0 for asset in value['assets'])
-    return dict(state='ready' if ready else 'pending', version=version[1:])
+    if datetime.fromisoformat(value['published_at']).tzinfo is None:
+        raise ValueError('Expected release date with time zone')
+    stem = f'CarrierPrism-{version[1:]}-Portable-Windows-x64'
+    matches={}
+    for asset in value['assets']:
+        if not isinstance(asset,dict) or not isinstance(asset.get('name'),str):
+            continue
+        token=re.fullmatch(re.escape(stem)+r'(?:-r([1-9][0-9]{0,2}))?\.zip',asset['name'])
+        if not token or token[1]=='1':
+            continue
+        revision=int(token[1] or '1')
+        if revision in matches:
+            raise ValueError('Ambiguous release asset')
+        matches[revision]=asset
+    result=dict(state='pending',version=version[1:])
+    if not matches:
+        return result
+    revision=max(matches)
+    asset=matches[revision]
+    size=asset.get('size')
+    if asset.get('state')!='uploaded' or type(size) is not int or not 0<size<=2**31:
+        return result
+    result['state']='ready'
+    digest=asset.get('digest')
+    if isinstance(digest,str) and re.fullmatch(r'sha256:[a-f0-9]{64}',digest):
+        result.update(revision=revision,size=size,sha256=digest[7:])
+    return result
 
 
 def check_app_release(*, fresh=True):
@@ -54,7 +89,8 @@ def check_app_release(*, fresh=True):
         req = urllib.request.Request(_UPDATE, headers={'User-Agent':'CarrierPrism',
                                                      'Accept':'application/vnd.github+json'})
         with opener.open(req, timeout=6) as response:
-            result = _public_release(json.loads(_bounded_response(response, 192 << 10, 'Release')))
+            result = _public_release(json.loads(_bounded_response(response, 192 << 10, 'Release'),
+                                                object_pairs_hook=_unique_fields))
     except (OSError,ValueError,TypeError,AttributeError,RecursionError,KeyError,http.client.HTTPException):
         result = dict(state='unavailable', version='')
     _last_update = (now, dict(result))
@@ -81,6 +117,25 @@ def _report_key(data):
     import hashlib
     encoded=json.dumps(_rows(data),ensure_ascii=True,sort_keys=True,separators=(',',':')).encode()
     return _identity(data)+(hashlib.sha256(encoded).digest(),)
+
+
+def _remember(key,result):
+    # One report can carry an entire list of partial failures. Never share
+    # mutable diagnostics with either the caller or another screen.
+    entry=time.monotonic(),deepcopy(result)
+    with _report_lock:
+        _reports.pop(key,None)
+        _reports[key]=entry
+        while len(_reports)>_MAX_REPORTS:
+            del _reports[next(iter(_reports))]
+
+
+def _lookup(key):
+    with _report_lock:
+        found=_reports.pop(key,None)
+        if found is not None:
+            _reports[key]=found
+    return found
 
 
 def _status(state,checked=0,groups=0,matched=0):
@@ -223,7 +278,7 @@ def _catalog(image,data,result,samples):
     signature format. No aliases, drafts or bytes from the local cache.
     """
     import hashlib
-    from . import origin,catalog_facts
+    from . import origin,catalog_facts,index
     from tools.build_selector_ipcc import verify_apple_signatures, BuildError
     rows=data['profiles']
     require(0<len(rows)<=2500,'Неожиданный размер каталога Apple.')
@@ -248,7 +303,8 @@ def _catalog(image,data,result,samples):
             checked+=1
             groups+=len(verified)
             if result['state'] in ('ready','ota','adapted','rotated'):
-                catalog_facts.collect(facts,name,meta,files,data['hardware'],value)
+                index.record_device_scope(meta,files)
+                catalog_facts.collect(facts,name,meta,files,data['hardware'],value,data['device'])
     check_read()
     catalog_facts.publish(data,facts)
     result.update(total=len(rows),verified=checked,allGroups=groups,fingerprint=full.hexdigest())
@@ -292,7 +348,7 @@ def assess(image,data,*,authenticated=False):
     if authenticated or result['state']=='ota':
         # A migration hint, never a signer or evidence that files are genuine.
         data['catalogReview']=1
-    _reports[_report_key(data)]=(time.monotonic(),result)
+    _remember(_report_key(data),result)
     # A disk hint may cause a new *online* check. It cannot provide a signer.
     if result['state'] in ('rotated','adapted','format','unconfirmed','invalid','pending'):
         data['recheck']=True
@@ -301,9 +357,9 @@ def assess(image,data,*,authenticated=False):
 
 def report(data):
     if data:
-        found=_reports.get(_report_key(data))
+        found=_lookup(_report_key(data))
         if found:
-            return dict(found[1])
+            return deepcopy(found[1])
     return _status('pending')
 
 
@@ -313,11 +369,11 @@ def refresh(data, *, offline=False, force=False, publish=None):
     from .discovery import Discovery,valid_ota_url
     identity=_identity(data)
     report_key=_report_key(data)
-    found=_reports.get(report_key)
+    found=_lookup(report_key)
     if offline or (found and ((found[1]['state'] in ('ready','ota','rotated','adapted') and not force)
                    or (not force and time.monotonic()-found[0]<180)
                    or (force and time.monotonic()-found[0]<2))):
-        return report(data)
+        return deepcopy(found[1]) if found else _status('pending')
     device,hardware,version,build,url=identity
     if not url or not (reference._official(url,device,build,version) or valid_ota_url(url)):
         return _status('pending')
@@ -345,5 +401,5 @@ def refresh(data, *, offline=False, force=False, publish=None):
         raise
     except Exception:
         result=_status('pending')
-        _reports[report_key]=(time.monotonic(),result)
+        _remember(report_key,result)
         return result

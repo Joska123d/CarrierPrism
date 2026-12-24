@@ -11,13 +11,13 @@ permitted.update("https://4pda.to/forum/index.php?showtopic=1055886&amp;view=fin
 permitted.add('https://4pda.to/forum/index.php?showtopic=1131653&amp;view=findpost&amp;p=146578638')
 project='https://github.com/Joska123d/CarrierPrism'
 permitted.add('https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1')
-permitted.update(project+tail for tail in ('','/tree/v8.9.0/windows','/releases/tag/v8.9.0',
-    '/releases/download/v8.9.0/CarrierPrism-8.9.0-Portable-Windows-x64.zip',
-    '/releases/download/v8.9.0/CarrierPrism-8.9.0-StartCheck-x64.zip',
-    '/releases/download/v8.9.0/CarrierPrism-8.9.0-Guide.html','/blob/v8.9.0/CHANGELOG.md',
-    '/blob/v8.9.0/docs/portable/Compatibility.md','/blob/v8.9.0/docs/portable/Signatures.md'))
+permitted.update(project+tail for tail in ('','/tree/v8.10.0/windows','/releases/tag/v8.10.0',
+    '/releases/download/v8.10.0/CarrierPrism-8.10.0-Portable-Windows-x64.zip',
+    '/releases/download/v8.10.0/CarrierPrism-8.10.0-StartCheck-x64.zip',
+    '/releases/download/v8.10.0/CarrierPrism-8.10.0-Guide.html','/blob/v8.10.0/CHANGELOG.md',
+    '/blob/v8.10.0/docs/portable/Compatibility.md','/blob/v8.10.0/docs/portable/Signatures.md'))
 post=(out/'4PDA-post.txt').read_text('utf-8-sig')
-zipname='CarrierPrism-8.9.0-Portable-Windows-x64.zip'
+zipname='CarrierPrism-8.10.0-Portable-Windows-x64.zip'
 folder='Вложения'
 attach=out/folder
 size=(attach/zipname).stat().st_size/1048576
@@ -240,10 +240,10 @@ page=f"""<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
 <meta name="referrer" content="no-referrer">
-<title>CarrierPrism 8.9.0 — пост для 4PDA</title>
+<title>CarrierPrism 8.10.0 — пост для 4PDA</title>
 <style>{css}</style></head>
 <body>
-<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Черновик для 4PDA<small>CarrierPrism 8.9.0 · 20.12.2026</small></div></div>
+<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Черновик для 4PDA<small>CarrierPrism 8.10.0 · 24.12.2026</small></div></div>
 <button type="button" class="action" id="copy">{clip}Скопировать BBCode</button></header></div>
 <main class="wrap">
 <section class="card" aria-label="Сообщение для форума">
@@ -255,7 +255,7 @@ page=f"""<!doctype html>
 <aside class="card">
 <h2>Вложения к посту</h2>
 <p>Готовый BBCode, проверенный архив и четыре снимка из папки «Вложения».</p>
-<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.9.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МиБ</small></span></a>
+<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.10.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МиБ</small></span></a>
 <div class="grid">{''.join(gallery)}</div>
 <a class="folder" href="{quote(folder)}/">Открыть папку вложений ↗</a>
 <p class="foot">Перед отправкой соберите снимки под спойлером. Архив доступен по ссылке на выпуск. <a href="https://4pda.to/forum/index.php?showtopic=1073338" rel="noopener noreferrer" target="_blank">Справка 4PDA</a></p>

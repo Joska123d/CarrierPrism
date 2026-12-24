@@ -70,6 +70,9 @@ def libraries(data,analysis):
         if name.lower().startswith('api-ms-win-') or name.lower()=='ucrtbase.dll':continue
         if name.startswith('pymobiledevice3/') and name!='pymobiledevice3/resources/notifications.txt':continue
         if name.endswith(('/INSTALLER','/REQUESTED','/RECORD','/WHEEL','/py.typed')):continue
+        # Ship the complete importable IANA package inside the pinned adapter.
+        # Avoid extracting, reopening and locking hundreds of tiny resources.
+        if name.startswith('tzdata/'):continue
         src=Path(file).resolve(strict=True)
         allowed=src.is_relative_to(kit) or (name=='base_library.zip' and src==analysis.parent/'base_library.zip')
         if not allowed or src.suffix.lower() in {'.py','.pyc','.exe','.cmd','.bat','.pth'}:
@@ -79,10 +82,31 @@ def libraries(data,analysis):
         save(path,src.read_bytes())
         files[name]=sha(path)
     return files
+
+def timezones(z,data):
+    root=(kit/'Lib/site-packages/tzdata').resolve(strict=True)
+    if not root.is_relative_to(kit):raise ValueError('Unexpected tzdata root')
+    names=set()
+    for path in sorted(root.rglob('*')):
+        relative=path.relative_to(root)
+        if '__pycache__' in relative.parts or path.is_dir():continue
+        if path.resolve(strict=True)!=path or path.is_symlink():raise ValueError(relative)
+        if relative.name.endswith('.py') and relative.name!='__init__.py':raise ValueError(relative)
+        name='tzdata/'+relative.as_posix()
+        names.add(name)
+        put(z,name,path.read_bytes())
+    inventory={name.replace('\\','/') for name,_,_ in data['datas'] if name.replace('\\','/').startswith('tzdata/')}
+    if not inventory or not inventory<=names:raise ValueError('Incomplete time zone inventory')
+    # All entries and importable modules must be readable through the same
+    # zipimport resource loader. A split namespace silently loses nested zones.
+    for key in (root/'zones').read_text('utf-8').splitlines():
+        if not key or 'tzdata/zoneinfo/'+key not in names:raise ValueError('Missing zone')
+
 def pack(data):
     rows=[];code={}
     modules=dist/'Modules.pyz'
     for name,file,kind in sorted(data['pure']):
+        if name=='tzdata' or name.startswith('tzdata.'):continue
         if file=='-':
             rows.append((name,'-',kind));continue
         src=Path(file).resolve(strict=True)
@@ -94,10 +118,20 @@ def pack(data):
     ZlibArchiveWriter(str(modules),rows,code)
     reader=ZlibArchiveReader(str(modules))
     assert set(reader.toc)=={r[0] for r in rows}
-    essential={'carrier_app','device_reconnect','carrier_cdn.tablets','carrier_cdn.provider','carrier_cdn.ota_archive','profile_info'}
+    # Check every local library. A new lazily imported provider is easy to
+    # omit from the frozen build even if the source tests imported it.
+    essential=set()
+    for path in (source/'lib').rglob('*.py'):
+        parts=path.relative_to(source/'lib').with_suffix('').parts
+        essential.add('.'.join(parts[:-1] if parts[-1]=='__init__' else parts))
     missing=essential-set(reader.toc)
     if missing:raise RuntimeError('Refresh module inventory before packaging: '+', '.join(sorted(missing)))
+    for name in essential:
+        expected=code[name]
+        if reader.extract(name)!=expected:
+            raise RuntimeError('Wrong module in compiled archive: '+name)
     assert not {'gui_app','catalog_ui','tkinter','appearance','ui_checks'}&set(reader.toc)
+    if any(n=='PIL' or n.startswith('PIL.')for n in reader.toc):raise RuntimeError('Legacy image codecs included')
     items={'struct.py':kit/'Lib/struct.py'}
     for p in (Path(PyInstaller.__file__).parent/'loader').glob('py*.py'):items[p.name]=p
     for p in source.glob('*.py'):
@@ -111,6 +145,7 @@ def pack(data):
             val=p.read_bytes()
             compile(val,key,'exec')
             put(z,key,val,True)
+        timezones(z,data)
     with archive.open('rb') as f:
         f.seek(41);assert f.read(4)==b'PYZ\0'
     with zipfile.ZipFile(archive) as z:assert not z.testzip() and z.read('Modules.pyz')==modules.read_bytes()
@@ -135,6 +170,18 @@ def notices():
                 md=d.read_text('METADATA') or ''
                 put(z,name+'/METADATA.txt',md.encode('utf-8'))
         put(z,'Versions.txt',('\n'.join(versions)+'\n').encode())
+def payload(files):
+    """Keep the pinned adapter seekable, with one stable order across builds."""
+    bundle=dist/'EnginePayload.zip'
+    with zipfile.ZipFile(bundle,'w') as archive:
+        for path,expected in sorted(files.items()):
+            raw=(runtime/path).read_bytes()
+            if hashlib.sha256(raw).hexdigest()!=expected:raise ValueError(path)
+            put(archive,path,raw,store=path.endswith('.zip'))
+    with zipfile.ZipFile(bundle) as archive:
+        if archive.testzip() or set(archive.namelist())!=set(files):
+            raise RuntimeError('Adapter archive incomplete')
+
 def build():
     if not __debug__ or sys.version_info[:3]!=(3,15,3) or PyInstaller.__version__!='6.22.3' or os.environ.get('PYTHONHASHSEED')!='0':
         raise RuntimeError('CPython 3.15.3, PyInstaller 6.22.3, PYTHONHASHSEED=0 required')
@@ -153,6 +200,7 @@ def build():
     if {p.relative_to(runtime).as_posix() for p in runtime.rglob('*') if p.is_file()} != set(files):
         raise ValueError('Unexpected files inside the generated CarrierEngine directory')
     save(dist/'engine.json',json.dumps(files,sort_keys=True,indent=1).encode('utf-8'))
+    payload(files)
     notices()
     print(len(files),'runtime files, archive sha256',files['Adapter.zip'])
 if __name__=='__main__':build()

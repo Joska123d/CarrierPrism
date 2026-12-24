@@ -30,20 +30,42 @@ internal sealed partial class ShellWindow
     void SetStorageAccess()
     {
         reloadSets.IsEnabled=ready&&!busy;
-        clearSets.IsEnabled=ready&&!busy&&sets.Length>0;
+        clearSets.IsEnabled=ready&&!busy&&sets.Any(s=>s.HasPackages);
         foreach(var b in statefulStorage)b.IsEnabled=ready&&!busy;
+    }
+    // A successful listing is local to this page. Keep genuine failures
+    // visible until resolved, and never replace a newer operation's status.
+    (long Revision,string Previous,string Tone,bool Failed)? inventoryNotice;
+    void LeaveStorage()
+    {
+        if(inventoryNotice is not {Failed:false} notice)return;
+        inventoryNotice=null;
+        if(strip.Revision==notice.Revision)strip.Idle(notice.Previous,notice.Tone);
     }
     async Task LoadStorage(bool quiet=false)
     {
         if(!ready||busy||closing)return;
         storageDeferred=false;
-        string prior=strip.Message;string tone=strip.Tone;
+        string prior=strip.FullMessage,tone=strip.Tone;
+        if(inventoryNotice is {} previous&&previous.Revision==strip.Revision)
+            (prior,tone)=(previous.Previous,previous.Tone);
+        inventoryNotice=null;
         var list=await Run<DiskSet[]>("inventory","Читаем хранилище",quiet:quiet);
-        if(list==null||closing)return;
+        if(closing)return;
+        if(list==null)
+        {
+            if(strip.Tone=="Danger"&&lastError!="")
+                inventoryNotice=(strip.Revision,prior,tone,true);
+            return;
+        }
         sets=StorageOrder(list);
         RenderStorage();SetStorageAccess();
-        if(quiet)strip.Idle(prior,tone);
-        else strip.Idle("Список файлов обновлён","Good");
+        if(quiet||current!=Section.Storage)strip.Idle(prior,tone);
+        else
+        {
+            strip.Idle("Список файлов обновлён","Good");
+            inventoryNotice=(strip.Revision,prior,tone,false);
+        }
     }
     DiskSet[] StorageOrder(IEnumerable<DiskSet> list)
     {
@@ -58,15 +80,18 @@ internal sealed partial class ShellWindow
         if(sets.Length==0)
         {
             storageTitle.Text="Сохранённых пакетов пока нет";
-            storageNote.Text="Здесь появятся пакеты, скачанные из каталога Apple. Встроенные профили хранятся отдельно.";
-            var go=setsPanel.Put(Btn("Перейти к загрузкам",()=>Navigate(Section.Downloads),"download","Primary"));
+            storageNote.Text=LocalOnly?"Откройте встроенный справочник. Для скачивания пакетов запустите программу без --offline.":"Здесь появятся пакеты, скачанные из каталога Apple. Встроенные профили хранятся отдельно.";
+            var go=setsPanel.Put(LocalOnly?Btn("Гид по профилям",()=>Navigate(Section.Library),"book","Primary"):
+                Btn("Перейти к загрузкам",()=>Navigate(Section.Downloads),"download","Primary"));
             go.HorizontalAlignment=HorizontalAlignment.Left;return;
         }
         int files=sets.Sum(s=>s.Count),partial=sets.Sum(s=>s.Incomplete);
         string size=sets.All(s=>s.Bytes.HasValue)?"   ·   "+SizeString(sets.Sum(s=>s.Bytes!.Value)):"";
-        storageTitle.Text=$"{files} {Files(files)} на диске"+size;
-        storageNote.Text=(partial>0?$"Отдельно показаны неполные копии ({partial}). ":"")+
-            "Размер включает файлы пакетов и их описания. Встроенные профили и ZIP не учитываются. Для сверки подписей нажмите «Проверить».";
+        bool onlyBackups=sets.All(s=>!s.HasPackages);
+        storageTitle.Text=onlyBackups?"Сохранённые папки":$"{files} {Files(files)} на диске"+size;
+        storageNote.Text=onlyBackups?"Скачанных пакетов нет. После ремонта остались прежние папки. Программа не использует и не очищает их.":
+            (partial>0?$"Отдельно показаны неполные копии ({partial}). ":"")+
+            "Нажмите «Профили», чтобы проверить файлы и выбрать копии для удаления. Встроенные профили и ZIP не учитываются.";
         foreach(var s in sets)
         {
             var g=Cols(0,-1,0);
@@ -85,11 +110,13 @@ internal sealed partial class ShellWindow
             details.Put(Text(name+"   ·   "+SystemTitle(s.Target),16,"Ink",true,true));
             string count=s.Matched is {} m?$"{m} из {s.Total} по каталогу":s.Count+" "+Files(s.Count);
             string amount=s.Bytes is {} b?SizeString(b):"Размер недоступен";
-            var measure=details.Put(Text(count+"   ·   "+amount,13.4,"Secondary",false,true).Pad(0,4));
+            var measure=details.Put(Text(count+"   ·   "+amount,13.4,"Secondary",false,true).Pad(0,4)).Show(s.HasPackages);
             if(s.Bytes.HasValue)measure.Hint($"{s.Bytes.Value:N0} байт с описаниями пакетов");
-            if(s.Incomplete>0||s.Outside>0||s.Total is null)
+            if(s.HasPackages&&(s.Incomplete>0||s.Outside>0||s.Total is null))
                 details.Put(Body(s.Note,13,s.Incomplete>0?"Warning":"Muted").Pad(0,4));
-            if(s.Total>0)
+            if(s.Preserved>0)
+                details.Put(Body($"Сохранено при ремонте · {s.Preserved} {FolderWord(s.Preserved)}. Имена начинаются с «.previous-». Эти копии в объём кеша не входят.",13,"Secondary").Pad(0,6));
+            if(s.Total>0&&s.HasPackages)
             {
                 var track=Card(null,0,"Field",3,null);track.Height=5;track.MaxWidth=350;track.ClipToBounds=true;
                 var loaded=Card(null,0,s.Incomplete>0?"Warning":"Action",3,null);
@@ -109,39 +136,91 @@ internal sealed partial class ShellWindow
                 actions.Margin=new Thickness(narrow?0:14,narrow?10:0,0,0);
             }
             Fit(ActualWidth-385);g.SizeChanged+=(_,e)=>Fit(e.NewSize.Width);
-            if(s.Total>0)
+            if(s.Preserved>0)
+                statefulStorage.Add(actions.Put(Btn("Папка",()=>ShowStorageLocation(s),"folder")
+                    .Hint("Открыть папку сборки в Проводнике").Pad(0,0,8)));
+            if(s.Total>0&&s.HasPackages)
             {
-                var open=actions.Put(Btn("Проверить",()=>{
-                    if(busy)return;
-                    UseTarget(s.Target,true,picked:true);
-                    Navigate(Section.Downloads);
-                    _=OpenCatalog(true);
-                },"verified")).Hint("Открыть в загрузках и проверить содержимое и подписи.");
+                var open=actions.Put(Btn("Профили",()=>_=OpenStoredProfiles(s.Target),"package"))
+                    .Hint("Проверить подписи и открыть скачанные профили в «Загрузках»");
                 statefulStorage.Add(open);
             }
-            var delete=actions.Put(Icon("remove","Удалить файлы этой сборки",()=>_=RemoveSet(s)).Pad(8));
-            delete.Ink("Danger");delete.VerticalAlignment=VerticalAlignment.Center;statefulStorage.Add(delete);
+            if(s.HasPackages)
+            {
+                var delete=actions.Put(Icon("remove","Удалить все скачанные профили этой сборки",()=>_=RemoveSet(s)).Pad(8));
+                delete.Ink("Danger");delete.VerticalAlignment=VerticalAlignment.Center;statefulStorage.Add(delete);
+            }
             setsPanel.Put(Card(g,19).Pad(0,0,0,11));
         }
     }
+    static string FolderWord(int count)=>count%100 is >=11 and <=14?"папок":(count%10) switch
+        {1=>"папка",2 or 3 or 4=>"папки",_=>"папок"};
+
+    static string? StoragePath(DiskSet set)
+    {
+        static bool Match(string? text,string pattern)=>text is {Length:>0 and <=32}&&
+            System.Text.RegularExpressions.Regex.IsMatch(text,pattern);
+        if(!Match(set.Product,@"\Ai(?:Phone|Pad)[0-9]{1,3},[0-9]{1,3}\z")||
+           !Match(set.Build,@"\A[0-9]+[A-Z][0-9]+[a-z]?\z")||
+           !Match(set.Hardware,@"\A[a-zA-Z][0-9]+[a-zA-Z]*\z"))return null;
+        string board=set.Hardware.ToLowerInvariant();
+        if(board.EndsWith("ap",StringComparison.Ordinal))board=board[..^2];
+        return System.IO.Path.Combine(AdapterFiles.LocalRoot,"cdn",set.Product,set.Build,board);
+    }
+
+    void ShowStorageLocation(DiskSet set)
+    {
+        if(!sets.Contains(set)||set.Preserved<1||StoragePath(set) is not {} path)return;
+        try
+        {
+            AdapterFiles.RequireLocal(path,true);
+            if(!System.IO.Directory.Exists(path))throw new System.IO.DirectoryNotFoundException();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path){UseShellExecute=true,Verb="open"});
+        }
+        catch(Exception ex) when(ex is System.IO.IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            Say("Папка сборки недоступна. Обновите список хранилища.","Warning");
+        }
+    }
+
+    async Task OpenStoredProfiles(Firmware target)
+    {
+        if(busy||closing||!ready)return;
+        UseTarget(target,true,picked:true);
+        if(!target.Same(SelectedTarget)){Say("Модель или сборка недоступна. Обновите список выпусков.","Warning");return;}
+        Navigate(Section.Downloads);
+        if(!await OpenCatalog(true))return;
+        if(closing||current!=Section.Downloads||!HasIndex||!target.Same(downloads.Model.Target))return;
+        downloads.QueryBox.Clear();
+        downloads.Filter(downloads.Model.Saved==0&&downloads.Model.Errors>0?ProfileFilter.Problems:ProfileFilter.Cached);
+    }
+    string? storageConfirmation;
     async Task RemoveSet(DiskSet? choice)
     {
-        if(busy||!ready||closing)return;
-        var result=await Run<DeviceResult>("delete","Очистка кеша",new{all=choice==null,target=choice?.Target});
+        if(busy||!ready||closing||storageConfirmation!=null)return;
+        storageConfirmation=choice==null?"CLEAR":"DELETE_CACHE";
+        DeviceResult? result;
+        try{result=await Run<DeviceResult>("delete","Очистка кеша",new{all=choice==null,target=choice?.Target});}
+        finally{storageConfirmation=null;}
         if(result==null||closing)return;
-        if(result.Status=="verified")
+        if(result.Status is "verified" or "changed" or "unchanged")
         {
-            if(choice==null||choice.Target.Same(downloads.Model.Target))
+            InvalidateCacheNotice(choice?.Target);
+            bool reread=HasIndex&&downloads.Model.Target is {} open&&(choice==null||
+                choice.Product==open.Product&&choice.Build==open.Build&&
+                string.Equals(choice.Hardware,open.Hardware,StringComparison.OrdinalIgnoreCase));
+            if(reread)
             {
-                downloads.Sync(downloads.Model.Clear,true);
+                downloads.ClearCatalog();
                 ChangedFirmware();
             }
-            if(Connected)
+            if(Connected&&result.Status!="unchanged")
             {
                 Disconnect("Нужно обновить","После удаления пакетов обновите сведения об устройстве.");
                 lastUsb="";
             }
-            await LoadStorage(true);
+            if(reread&&!closing)await OpenCatalog(true,true);
+            if(!closing)await LoadStorage(true);
         }
         Say(result.Message,result.Status switch{"verified"=>"Good","cancelled"=>"Muted",_=>"Warning"});
     }

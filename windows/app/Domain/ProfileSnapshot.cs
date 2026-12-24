@@ -8,13 +8,7 @@ namespace CarrierSelector;
 internal sealed record WatchedProfile(int Slot,string Network,string Profile,string Version)
 {
     [JsonIgnore] public bool Known=>Profile!=""&&Version!="";
-    [JsonIgnore] public string Operator=>Handbook.Manual.ById(Network) switch
-    {
-        {Id:"mtsby"}=>"МТС Беларусь",
-        {Id:"mts"}=>"МТС Россия",
-        {} op=>op.Name,
-        _=>"Оператор не определён"
-    };
+    [JsonIgnore] public string Operator=>OperatorIdentity.KnownName(Network)??"Оператор не определён";
     [JsonIgnore] public string Caption=>Profile==""?"Профиль не распознан":
         Version==""?Profile+" · версия неизвестна":Profile+" "+Version;
 }

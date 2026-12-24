@@ -1,15 +1,26 @@
 """Verify all model-specific menus against Discovery using a disposable Data directory."""
 from client import Client,ROOT,sha,save
 from pathlib import Path
-import argparse,collections,shutil,sys,re,json,time
+import argparse,collections,shutil,sys,re,json,time,hashlib
 sys.path[:0]=[str(ROOT/'engine'),str(ROOT/'engine/lib')]
 import cs_releases as nw
 
-def expected(folder,models):
+def expected(folder,models,*,live=False):
     reader=nw.Discovery(folder)
     index=reader.load(offline=True)
     apple,_=nw.apple_feed.cached(reader)
-    return {p:nw._merged(reader.records(index,p),nw.apple_feed.record(apple.get(p),p)) for p in models}
+    result={}
+    for product in models:
+        row,previous=nw.apple_feed.for_model(apple,product)
+        result[product]=nw._merged(reader.records(index,product),nw.apple_feed.record(row,product),
+                                    stale_apple=not live or previous is not None)
+    return result
+
+
+def display_digest(table):
+    # Counts alone cannot identify a changed build, channel or release date.
+    raw=json.dumps(table,sort_keys=True,ensure_ascii=True,separators=(',',':')).encode('ascii')
+    return hashlib.sha256(raw).hexdigest()
 
 def verify(config):
     assert re.fullmatch('[a-z0-9_]+',config.tag)
@@ -47,7 +58,7 @@ def verify(config):
             assert not response['fresh'] and not response['newer'] and before==hashes()
             assert response['versionLists']==hello['versionLists']
         table=response['versionLists']
-        assert table==expected(directory,products)
+        assert table==expected(directory,products,live=response['apple']=='live')
         assert not any((directory.parent).rglob('*.bundle.entry'))
         assert not any((directory.parent).rglob('*.ipsw'))
         assert not any((directory.parent).rglob('*.zip'))
@@ -56,13 +67,16 @@ def verify(config):
         phone=table['iPhone18,1']
         assert phone==response['versions'] and any(x['build']=='24B156' for x in phone)
         distribution=collections.Counter(x['channel'] for x in phone)
-        result.update(sha256=sha(client.exe),apple=response['apple'],archive=response['archive'],
+        result.update(sha256=sha(client.exe),menu_sha256=display_digest(table),
+                      apple=response['apple'],archive=response['archive'],
                       per_model={k:len(v) for k,v in table.items()},sample=dict(distribution),
                       ios_numbers=len({x['version'] for x in phone}),sample_builds=len({x['build'] for x in phone}))
         print('PASS all-model equivalence, no packages, no USB',len(table),sum(len(z) for z in table.values()),dict(distribution))
     with Client(home,False,config.exe) as restarted:
         seen=restarted.command('hello',includeVersions=True)
-        assert seen['versionLists']==table
+        assert seen['versionLists']==expected(directory,products)
+        assert {k:{(r['version'],r['build']) for r in v} for k,v in seen['versionLists'].items()}=={
+            k:{(r['version'],r['build']) for r in v} for k,v in table.items()}
         print('PASS offline restart shows the full list for each model')
     save(home/'version-proof.json',result)
 

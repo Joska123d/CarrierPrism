@@ -94,26 +94,29 @@ def is_os_junk(relative: str) -> bool:
 
 
 def read_bundle(directory: Path) -> tuple[dict[str, bytes], dict[str, object]]:
+    if not __package__ and str(Path(__file__).resolve().parent.parent) not in sys.path:
+        sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+    from storage_safety import profile_files
     if directory.is_symlink() or getattr(directory,'is_junction',lambda:False)():
         raise BuildError("carrier bundle directory must not be a link")
     if not directory.is_dir():
         raise BuildError(f"carrier bundle directory does not exist: {directory}")
     files: dict[str, bytes] = {}
-    for path in sorted(directory.rglob("*")):
+    for path,entry in sorted(profile_files(directory,invalid=BuildError),key=lambda pair:pair[0]):
         relative = path.relative_to(directory).as_posix()
         if is_os_junk(relative):
             # AppleDouble "._*" files and .DS_Store appear when the folder is
             # copied through macOS or a FAT/exFAT drive.  They are not part of
             # the Apple-signed bundle and must not reach the IPCC.
             continue
-        if path.is_symlink() or getattr(path,"is_junction",lambda:False)():
-            raise BuildError(f"symbolic links are not accepted: {path}")
-        if not path.is_file():
-            continue
         pure = PurePosixPath(relative)
         if pure.is_absolute() or ".." in pure.parts:
             raise BuildError(f"unsafe bundle path: {relative}")
-        files[relative] = path.read_bytes()
+        with path.open('rb') as source:
+            data=source.read(entry.st_size+1)
+        if len(data)!=entry.st_size:
+            raise BuildError("Содержимое профиля изменилось во время чтения.")
+        files[relative] = data
 
     return inspect_bundle(files)
 
@@ -574,6 +577,9 @@ def build_pair(args: argparse.Namespace) -> int:
 
 def build_selection(args: argparse.Namespace) -> int:
     """Build one SIM-specific carrier package for the interactive selector."""
+    from storage_safety import local_tree, private_file
+    if not local_tree(args.output) or not re.fullmatch(r"[a-z0-9-]+",args.donor_slug):
+        raise BuildError("Проверьте путь к папке подготовки.")
     try:
         state = getattr(args, "state", None)
         if state is None:
@@ -626,10 +632,11 @@ def build_selection(args: argparse.Namespace) -> int:
         )
         os.chmod(manifest_path, stat.S_IRUSR | stat.S_IWUSR)
     except Exception:
-        for child in output.iterdir():
-            if child.is_file():
-                child.unlink()
-        output.rmdir()
+        for name in (args.donor_slug+".ipcc","manifest.json"):
+            if private_file(output/name):
+                (output/name).unlink(missing_ok=True)
+        try:output.rmdir()
+        except OSError:pass
         raise
     print("Профиль подготовлен, подпись Apple проверена.")
     return 0

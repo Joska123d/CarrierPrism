@@ -10,8 +10,13 @@ namespace CarrierSelector;
 // Examples are read-only. Only a selected live catalog can save a verified file, never change the SIM plan.
 internal sealed partial class ShellWindow
 {
-    sealed record BookSource(GuideSet Set,CatalogPane? Pane,string Label)
+    sealed record BookSource(GuideSet Set,CatalogPane? Pane,string Label):IPickerLines
     {
+        int Split=>Math.Max(Label.LastIndexOf(" · iOS ",StringComparison.Ordinal),
+                            Label.LastIndexOf(" · iPadOS ",StringComparison.Ordinal));
+        public string Device=>Split>=0?Label[..Split]:Label;
+        public string Release=>Split>=0?Label[(Split+3)..]:"";
+        public string Caption=>Release==""?Label:Device+"\n"+Release;
         public override string ToString()=>Label;
     }
     readonly Grid bookLayout=Cols(280,-1);
@@ -20,6 +25,11 @@ internal sealed partial class ShellWindow
     readonly ComboBox bookSource=Picker("Откуда взять параметры профилей");
     readonly List<(ActionButton Button,string Id)> bookRows=[];
     readonly Dictionary<string,string> bookChoices=[];
+    // Query previews are discarded on the next search and never recorded as
+    // a user's actual choice, let alone added to an installation plan.
+    readonly Dictionary<string,GuideChoice> bookPreviews=[];
+    GuideChoice BookChoice(GuideOperator op)=>bookPreviews.GetValueOrDefault(op.Id)??
+        op.Choices.FirstOrDefault(x=>x.Key==bookChoices.GetValueOrDefault(op.Id))??op.Choices[0];
     ActionButton bookNetworks=null!,bookFiles=null!,bookBack=null!;
     TextBox bookQuery=null!;
     Border bookNav=null!;
@@ -36,10 +46,15 @@ internal sealed partial class ShellWindow
     {
         var tools=Line();
         tools.Put(bookSource.Pad(0,0,9));
+        bookSource.FontSize=13;
+        bookSource.MinHeight=46;
+        bookSource.Tag="GuideSource";
+        bookSource.SetResourceReference(ItemsControl.ItemTemplateProperty,"GuideSourceChoice");
         bookSource.IsSynchronizedWithCurrentItem=false;
         bookSource.SelectionChanged+=(_,_)=>{
             if(bookSuppress||bookSource.SelectedItem is not BookSource selected)return;
             AdaptCriteria(bookActive.Set.Target,selected.Set.Target);
+            if(!ReferenceEquals(bookActive.Set,selected.Set))bookDescriptions.Clear();
             bookActive=selected;
             string requested=bookKey==""?bookUnavailable:bookKey;
             if(bookPackages&&requested!="")
@@ -54,8 +69,9 @@ internal sealed partial class ShellWindow
                 bookUnavailable="";
                 bookKey=requested;
             }
-            BookList(bookPackages);
-            if(!bookPackages)BookDraw();
+            bool filter=bookPackages||bookQuery.Text.Length>0;
+            BookList(filter);
+            if(!filter)BookDraw();
         };
         tools.Put(Icon("info","Как читать гид и обозначения",BookHelp,20));
         pageButtons[Section.Library]=tools;
@@ -72,11 +88,11 @@ internal sealed partial class ShellWindow
         bookFilter=searchRow.Put(Icon("sliders","Подбор по параметрам",BookFilterDialog,17).Pad(6),1);
         bookClear=searchAndFilter.Put(Btn("Сбросить фильтры",BookClearFilter,"close","QuietButton").Pad(0,6));
         bookClear.Ink("AccentInk");
-        bookQuery.Hint("Название, регион или домен сервера проверки услуг. Можно искать в русской и английской раскладках.");
         bookQuery.PreviewKeyDown+=(_,e)=>{
-            if(e.Key!=Key.Enter||bookRows.Count==0)return;
+            if(e.Key is not (Key.Enter or Key.Down)||bookRows.Count==0)return;
             e.Handled=true;
             var button=bookRows[0].Button;
+            if(e.Key==Key.Down){button.Focus();return;}
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         panel.Put(bookTotal.Pad(5,13,0,6),0,2);
@@ -93,7 +109,7 @@ internal sealed partial class ShellWindow
     {
         bool thin=BookTight;
         double w=bookLayout.ActualWidth;
-        bookSource.Width=Math.Clamp(w-(ActualWidth<610?139:309),173,411);
+        bookSource.Width=Math.Clamp(w-(ActualWidth<610?139:309),173,348);
         bookLayout.ColumnDefinitions[0].Width=Size(thin?0:w<900?247:w>1350?300:275);
         bookLayout.ColumnDefinitions[1].Width=Size(-1);
         Grid.SetColumn(bookNav,thin?1:0);
@@ -104,10 +120,16 @@ internal sealed partial class ShellWindow
     }
     void BookFocus()
     {
-        BookBackToList();
+        BookShowList();
         bookQuery.Focus();bookQuery.SelectAll();
     }
     void BookBackToList()
+    {
+        BookShowList();
+        var current=bookRows.FirstOrDefault(b=>b.Id==(bookPackages?bookKey:bookId)).Button;
+        if(current?.Focus()!=true)bookQuery.Focus();
+    }
+    void BookShowList()
     {
         bookHasDetails=false;BookLayout();
         if(BookTight)Motion.Fade(bookNav,false,true,135);
@@ -131,6 +153,7 @@ internal sealed partial class ShellWindow
         bookSuppress=true;
         bookSource.ItemsSource=all;
         if(previous!=null)AdaptCriteria(previous.Set.Target,chosen.Set.Target);
+        if(!ReferenceEquals(previous?.Set,chosen.Set))bookDescriptions.Clear();
         bookSource.SelectedItem=bookActive=chosen;
         bookSuppress=false;
     }
@@ -178,7 +201,7 @@ internal sealed partial class ShellWindow
         bookPackages=packages;bookUnavailable="";
         if(packages&&Handbook.Manual.ById(bookId) is {} network)
         {
-            var key=bookChoices.GetValueOrDefault(bookId)??network.Choices[0].Key;
+            var key=BookChoice(network).Key;
             bookKey=BookSet.Find(BookSet.Target.Tablet||key==""?network.Native:key)?.Id??"";
         }
         bookReturn="";
@@ -230,13 +253,15 @@ internal sealed partial class ShellWindow
     {
         if(bookPackages){bookKey=id;bookUnavailable="";}else bookId=id;
         BookSelection();BookDraw();
+        if(BookTight)bookBack.Focus();
     }
     void BookSelection()
     {
         foreach(var (button,id) in bookRows)
         {
             bool yes=id==(bookPackages?bookKey:bookId);
-            OnOff(button,yes);
+            // The whole card has an outline, unlike the two tabs above it.
+            button.Paint(Control.BackgroundProperty,yes?"Tint":"Clear");
             button.Paint(Control.BorderBrushProperty,yes?"Accent":"Clear");
             button.Paint(ActionButton.HotBrushProperty,yes?"Tint":"Hover");
             System.Windows.Automation.AutomationProperties.SetItemStatus(button,yes?"Выбрано":"");

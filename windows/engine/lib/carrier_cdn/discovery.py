@@ -5,6 +5,7 @@ bundles themselves are always fetched from an allowlisted Apple HTTPS host.
 """
 
 import re
+from urllib.error import HTTPError
 from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -14,7 +15,8 @@ from .errors import DynamicError, IntegrityError, NetworkError
 from .http import request_json
 from .download_retry import read_firmware, ReadStopped
 from .paths import cdn_data_root, ensure_private_dir
-from .util import atomic_write_json, read_json, require
+from .util import atomic_write_json, read_json, require, sha256_bytes
+from storage_safety import data_lock, private_bytes
 
 APPLE_DB_URL = (
     "https://raw.githubusercontent.com/"
@@ -22,6 +24,20 @@ APPLE_DB_URL = (
 )
 IPSW_HOST = "updates.cdn-apple.com"
 MAX_INDEX = 64 << 20
+
+
+def _history_request(headers):
+    try:
+        return read_firmware(lambda: request_json(
+            APPLE_DB_URL, headers=headers, max_bytes=MAX_INDEX, timeout=30
+        ), history=True)
+    except HTTPError as exc:
+        # Only the conditional request may delegate 304 handling to the
+        # validator. An error on the directory is never a withdrawn IPSW.
+        if exc.code == 304 and headers:
+            raise
+        exc.close()
+        raise NetworkError("Не удалось получить список выпусков AppleDB.") from exc
 
 
 def _version_tuple(value: object) -> tuple[int, ...]:
@@ -32,13 +48,28 @@ def _version_tuple(value: object) -> tuple[int, ...]:
     return tuple(int(part) for part in match.group(1).split("."))
 
 
-def _channel(item: dict) -> str:
-    version = str(item.get("version", "")).casefold()
-    if item.get("rc") or re.search(r"\brc\b|release candidate", version):
-        return "rc"
-    if item.get("beta") or "beta" in version:
-        return "beta"
-    return "stable"
+_DEVICE_RELEASE = re.compile(
+    r"[1-9][0-9]{0,2}(?:\.[0-9]{1,3}){1,3}"
+    r"(?: (beta|rc|release candidate)(?: [0-9]{1,3}(?:\.[0-9]{1,3})?)?)?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def _channel(item: dict) -> str | None:
+    # The directory also lists SDKs, simulators and supplemental updates.
+    # An unrecognised suffix must not imply a public device release.
+    version = item.get("version")
+    if not isinstance(version, str) or not (match := _DEVICE_RELEASE.fullmatch(version)):
+        return None
+    rc, beta = item.get("rc", False), item.get("beta", False)
+    if type(rc) is not bool or type(beta) is not bool:
+        return None
+    name = (match[1] or "").lower()
+    rc = rc or name in ("rc", "release candidate")
+    beta = beta or name == "beta"
+    if rc and beta:
+        return None
+    return "rc" if rc else "beta" if beta else "stable"
 
 
 def valid_ipsw_url(url: str, device: str, build: str, expected_version: str | None = None) -> bool:
@@ -97,6 +128,42 @@ def valid_ota_url(url: str) -> bool:
         r"com_apple_MobileAsset_SoftwareUpdate/[0-9a-f]{40}\.zip", url))
 
 
+def _by_product(index,products):
+    """Partition the shared directory once. Discovery still validates all download links."""
+    groups={device:[] for device in products}
+    for row in index:
+        if not isinstance(row,dict) or row.get('osStr') not in ('iOS','iPadOS'):continue
+        ver=str(row.get('version',''))
+        if len(ver)>90 or not ver.isprintable() or _version_tuple(ver)<(18,):continue
+        sources=row.get('sources',[])
+        if not isinstance(sources,list):continue
+        devices=set()
+        def include(seq):
+            if isinstance(seq,list):devices.update(m for m in seq if isinstance(m,str) and m in groups)
+        hints=row.get('devices')
+        if isinstance(hints,dict) and supported_ota_release(ver,row.get('build')):
+            candidates=row.get('deviceMap')
+            if isinstance(candidates,list):
+                devices.update(k for k in candidates if isinstance(k,str) and k in groups
+                               and isinstance(hints.get(k),dict) and valid_ota_url(hints[k].get('ota')))
+        for src in sources:
+            if isinstance(src,dict) and src.get('type')=='ipsw':include(src.get('deviceMap'))
+        for m in devices:groups[m].append(row)
+    return groups
+
+
+def _coverage(data):
+    """Count distinct supported builds, not raw rows, URLs, or SDK records."""
+    from .tablets import TABLETS, PHONE_BOARDS
+    from .download_retry import check_read
+    result={}
+    for product,rows in _by_product(data,(*PHONE_BOARDS,*TABLETS)).items():
+        if rows:
+            check_read()
+            result[product]=len({r["build"] for r in Discovery.records(rows,product)})
+    return result
+
+
 class Discovery:
     def __init__(self, root: Path | None = None):
         import os
@@ -107,6 +174,7 @@ class Discovery:
         self.state_path = base / "http-state.json"
         self.checked = False
         self.fallback = None
+        self.partial = []
 
     def _index_stamp(self):
         # Only coordinates HTTP caching between processes. Package integrity
@@ -122,6 +190,40 @@ class Discovery:
         # Older portable installations do not yet have a file stamp.
         return stamp is not None and ("index_stamp" not in state or state["index_stamp"]==stamp)
 
+    @staticmethod
+    def _revision(path):
+        try:
+            s=path.stat()
+            return s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns
+        except OSError:
+            return None
+
+    def _generation(self):
+        return self._revision(self.index_path),self._revision(self.state_path)
+
+    def _commit(self,observed,data,state,*,unchanged=False):
+        from .download_retry import check_read
+        # Never hold the write lock across a remote request.
+        with data_lock(self.index_path.parent,"ReleaseDirectory",timeout_ms=3500) as lock:
+            check_read()
+            require(lock in ("ok","abandoned"),"Список выпусков сейчас обновляется. Повторите проверку позже.")
+            if self._generation()!=observed:
+                self.fallback=IntegrityError("Release directory changed")
+                return self._cached()
+            if not unchanged:
+                atomic_write_json(self.index_path,data,before_replace=check_read)
+            selected=self._generation()
+            state["index_stamp"]=self._index_stamp()
+            state["checked_at"]=datetime.now(timezone.utc).isoformat()
+            if not unchanged or "index_digest" not in state:
+                state["index_digest"]=sha256_bytes(private_bytes(self.index_path,MAX_INDEX))
+            def stable():
+                check_read()
+                require(self._generation()==selected,"Release directory changed during update")
+            atomic_write_json(self.state_path,state,before_replace=stable)
+            self.checked=True
+            return data
+
     def checked_at(self):
         try:
             state = read_json(self.state_path,max_bytes=1<<20)
@@ -132,19 +234,21 @@ class Discovery:
             pass
         return None
 
-    def _cached(self):
-        data = read_json(self.index_path, max_bytes=MAX_INDEX)
+    def _cached(self, *, recover_rows=True):
+        data = read_json(self.index_path, max_bytes=MAX_INDEX,recover_rows=recover_rows)
         require(isinstance(data, list) and data, "Invalid AppleDB cache")
         return data
 
     def load(self, *, offline: bool = False):
         self.checked=False
         self.fallback=None
+        self.partial=[]
         if offline:
             if not self.index_path.is_file():
                 raise DynamicError("AppleDB index is not cached")
             return self._cached()
         headers = {}
+        observed=self._generation()
         if self.index_path.is_file() and self.state_path.is_file():
             try:
                 state = read_json(self.state_path, max_bytes=1 << 20)
@@ -156,32 +260,29 @@ class Discovery:
                 if isinstance(state.get("last_modified"),str) and state["last_modified"].isascii() and state["last_modified"].isprintable() and len(state["last_modified"])<160:
                     headers["If-Modified-Since"] = str(state["last_modified"])
         try:
-            data, response = read_firmware(lambda: request_json(
-                APPLE_DB_URL, headers=headers, max_bytes=MAX_INDEX, timeout=30
-            ))
+            data, response = _history_request(headers)
         except ReadStopped:
             raise
         except Exception as exc:
-            import urllib.error
-            if isinstance(exc, urllib.error.HTTPError) and exc.code == 304 and headers:
+            if isinstance(exc, HTTPError) and exc.code == 304 and headers:
                 exc.close()
+                if self._generation()!=observed:
+                    self.fallback=IntegrityError("Release directory changed")
+                    return self._cached()
                 try:
-                    result=self._cached()
+                    if "index_digest" in state:
+                        require(state["index_digest"]==sha256_bytes(private_bytes(self.index_path,MAX_INDEX)),
+                                "Cached release list changed")
+                    result=self._cached(recover_rows=False)
                     require(self._same_copy(state) and self._usable(result),"Invalid cached release list")
                 except (OSError,ValueError,TypeError,RecursionError):
                     # 304 describes the remote file. The local one may have
                     # been truncated or deleted. Retry once without validators.
-                    data, response=read_firmware(lambda: request_json(
-                        APPLE_DB_URL,headers={},max_bytes=MAX_INDEX,timeout=30))
+                    data, response = _history_request({})
                 else:
-                    self.checked=True
-                    state["index_stamp"]=self._index_stamp()
-                    state["checked_at"]=datetime.now(timezone.utc).isoformat()
-                    atomic_write_json(self.state_path,state)
-                    return result
+                    return self._commit(observed,result,state,unchanged=True)
             # A metadata outage must not discard a previously verified cache.
-            elif isinstance(exc, (NetworkError,urllib.error.HTTPError)) and self.index_path.is_file():
-                if isinstance(exc,urllib.error.HTTPError):exc.close()
+            elif isinstance(exc, NetworkError) and self.index_path.is_file():
                 self.fallback=exc
                 return self._cached()
             else:
@@ -193,16 +294,36 @@ class Discovery:
                 self.fallback=IntegrityError("Invalid AppleDB response")
                 return self._cached()
             raise IntegrityError("Invalid AppleDB response")
-        atomic_write_json(self.index_path, data)
-        self.checked=True
-        atomic_write_json(self.state_path, {
+        coverage=_coverage(data)
+        if self.index_path.is_file():
+            # A syntactically valid 200 can contain just the newest build.
+            # Keep the older searchable history in that case, without hiding
+            # fresh individual links or treating them as a complete refresh.
+            cached=None
+            try:
+                cached_state=state if headers else {}
+                previous=cached_state.get("coverage") if self._same_copy(cached_state) else None
+                if (not isinstance(previous,dict) or not previous or
+                        not all(type(n) is int and 0<=n<=100000 for n in previous.values())):
+                    cached=self._cached()
+                    previous=_coverage(cached)
+                if any(count>=3 and coverage.get(product,0)*2<count for product,count in previous.items()):
+                    cached=cached or self._cached()
+                    if self._usable(cached):
+                        self.fallback=IntegrityError("Incomplete AppleDB response")
+                        self.partial=data
+                        return cached
+            except ReadStopped:
+                raise
+            except (OSError,ValueError,TypeError,RecursionError):
+                # A damaged prior copy cannot prevent a usable rebuild.
+                pass
+        return self._commit(observed,data,{
             "url": APPLE_DB_URL,
-            "index_stamp": self._index_stamp(),
+            "coverage": coverage,
             "etag": response.get("ETag"),
             "last_modified": response.get("Last-Modified"),
-            "checked_at": datetime.now(timezone.utc).isoformat(),
         })
-        return data
 
     @staticmethod
     def _usable(data):
@@ -240,9 +361,10 @@ class Discovery:
             version = str(item.get("version", ""))
             released = str(item.get("released", ""))
             if (not re.fullmatch(r"[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?",build)
-                    or not version.isprintable() or not _version_tuple(version)):
+                    or not version.isprintable() or _version_tuple(version)<(18,)):
                 continue
-            if not isinstance(item.get("sources",[]),list):
+            channel = _channel(item)
+            if channel is None or not isinstance(item.get("sources",[]),list):
                 continue
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", released) or released > today:
                 continue
@@ -276,7 +398,7 @@ class Discovery:
             if urls:
                 records.append({
                     "device": device, "version": version, "build": build,
-                    "released": released, "channel": _channel(item),
+                    "released": released, "channel": channel,
                     "urls": sorted(urls),
                 })
         # AppleDB may publish the same final archive twice as RC and stable.
@@ -301,14 +423,17 @@ class Discovery:
         ), reverse=True)
 
     def find(self, device: str, build: str, version: str | None = None,
-             *, offline: bool = False) -> dict:
+             *, offline: bool = False, package_hardware: str | None = None) -> dict:
         from . import apple_feed
         from .download_retry import ReadStopped
         def exact(row):
-            return row and row["build"]==build and (
+            return row and _version_tuple(row["version"])>=(18,) and row["build"]==build and (
                 not version or _version_tuple(row["version"])==_version_tuple(version))
         def official(mapping):
-            return apple_feed.record(mapping.get(device),device)
+            # A prior exact URL is still a discovery hint, never a proof
+            # that the build is current or the requested package is authentic.
+            item,_=apple_feed.for_model(mapping,device)
+            return apple_feed.record(item,device)
         candidate=official(apple_feed.cached(self)[0])
         if exact(candidate):
             return candidate
@@ -320,15 +445,39 @@ class Discovery:
                 if len(local)==1:return local[0]
             except (OSError,ValueError,TypeError):
                 if offline:raise
+        # A first visit to a current stable build needs only Apple's small
+        # current-release list. A stale copy, beta or OTA still has the full
+        # directory route. A listing is never used as signature evidence.
+        from . import build_card
+        if not self.index_path.is_file():
+            known=build_card.lookup(self,device,build,version,local=True,offline=offline)
+            if known:return known
+            # This route is specifically requested by the download queue.
+            # Do not promote historical URLs to current release records.
+            if package_hardware and not offline and version:
+                from .snapshot import package_source
+                hint=package_source(device,build,package_hardware,version)
+                if hint:return dict(urls=[hint],surveyed=True)
+        looked_up=False
+        if not offline and not self.index_path.is_file() and re.fullmatch(r"[0-9]{2,3}[A-Z][0-9]{1,5}",build):
+            candidate=official(apple_feed.lookup(self,force=True)[0])
+            looked_up=True
+            if exact(candidate):
+                return candidate
+        if not offline and not self.index_path.is_file():
+            one=build_card.lookup(self,device,build,version)
+            if one:return one
         error=None
         try:
             matches=[row for row in self.records(self.load(offline=offline),device) if exact(row)]
+            if not matches and self.partial:
+                matches=[row for row in self.records(self.partial,device) if exact(row)]
         except ReadStopped:
             raise
         except (OSError,NetworkError) as exc:
             matches=[]
             error=exc
-        if not matches and not offline:
+        if len(matches) != 1 and not offline and not looked_up:
             candidate=official(apple_feed.lookup(self,force=True)[0])
             if exact(candidate):
                 return candidate

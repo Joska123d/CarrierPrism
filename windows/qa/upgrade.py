@@ -1,16 +1,26 @@
-"""Black-box upgrade from the public 8.4.2 / 8.5.0 / 8.6.0 / 8.6.1 / 8.6.2 / 8.6.3 / 8.6.4 / 8.6.5 / 8.7.0 / 8.8.0 portable archives.
+"""Black-box upgrade from pinned portable releases and the local 8.9.1 maintenance build.
 No device access, downloaded code or real settings. Both ZIPs are supplied by the tester.
 """
 import argparse
 from pathlib import Path
 import shutil
 import time
-import uuid
+import tempfile
 import zipfile
 from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    'b31414fb162ff122dac3b880f285a1c641fcf7e93d3394a00fd45df7196195fb':
+        ('8.3.0', 'CarrierSelector.exe', '78e9d4adaaf5a557515473fcb053b918635a8fe8250d7547e66fca0d08a8783b'),
+    '1c01819106b892fe290af94d792f93975b1c14a79f70408d21f3d148fbeb34ab':
+        ('8.4.0', 'CarrierSelector.exe', '2036e7acee7e3982c737add24eeeb89ced3da8cdf64abfdd7ba94a4a1a9a8d20'),
+    'f4159cf625eb1ee0825feab8a4815d6af3210e2d8f75fa318c15f9f66767789c':
+        ('8.4.1', 'CarrierSelector.exe', '3ba3f612826cb5a52c9a5c3c86a60e57078719ccc2aa53c1a9c1130d3816075b'),
+    'bc968a5aca7f2ba93d227ef37d86dad7451a7b30b310ee65b40054d8d4f63aa6':
+        ('8.9.1', 'CarrierPrism.exe', 'fc740984c6f6d38acf4b33cce150f2dcd38e54be438fa3a8118c320a8ba85f0f'),
+    '9a7df16c486aca352a9cf521fe540318b0b43a47e25fa1ba6a99bc0f78cac1d2':
+        ('8.9.0', 'CarrierPrism.exe', '1649dd7730cd5a3acdac853bdbae82838c3e5751fe4ab9dac73a8fef1cd87bb4'),
     '9efe9ac39fc59fff905e2ea21bf79404dab8610504f3e6b12222f527d4f45f1a':
         ('8.8.0', 'CarrierPrism.exe', '72ed0238139ce3fe1adf5b5beca74585b170ae13957b3429ac845828925806cf'),
     '3d3af1f14ea163c300b5ef3b132b9d88493fb603d1cde7238554aa677fe50bb3':
@@ -58,11 +68,15 @@ def replace_test_exe(src, dest):
 def upgrade(old, new):
     reference=KNOWN.get(sha(old))
     if not __debug__ or not reference:
-        raise ValueError('Expected a verified v8.4.2/v8.5.0/v8.6.0/v8.6.1/v8.6.2/v8.6.3/v8.6.4/v8.6.5/v8.7.0/v8.8.0 Windows ZIP and enabled assertions')
+        raise ValueError('Use a pinned portable archive and enable Python assertions')
     version,filename,digest=reference
     if not new.resolve(strict=True).is_relative_to(ROOT/'artifacts'):
         raise ValueError('Use this build from artifacts/package')
-    folder=ROOT/'tmp'/('upgrade_'+uuid.uuid4().hex)
+    with tempfile.TemporaryDirectory(dir=ROOT/'tmp',prefix='upgrade_') as folder:
+        roundtrip(old,new,Path(folder),version,filename,digest)
+
+
+def roundtrip(old,new,folder,version,filename,digest):
     home=folder/'Проверка переноса'
     home.mkdir(exist_ok=False,parents=True)
     with zipfile.ZipFile(old) as src:
@@ -77,7 +91,8 @@ def upgrade(old, new):
                     watchProduct='iPhone18,1',favorites=['MTN_cy','MobiCom_mn','Tele2_ru'])
         assert app.command('settings',**config)==config
     # Inert sentinels. Do not copy real subscriber records into any tests.
-    for path in ('cdn/checks/keep.txt','state/keep.txt','Backups/keep.txt'):
+    for path in ('cdn/checks/keep.txt','state/keep.txt','Backups/keep.txt',
+                 'Originals/Сохранённый архив.zip','state/Журнал профилей/проверка № 1.txt'):
         marker=data/path
         marker.parent.mkdir(exist_ok=True,parents=True)
         marker.write_text('fixture-'+path,encoding='utf-8')
@@ -99,7 +114,7 @@ def upgrade(old, new):
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.9.0 -> {version} -> 8.9.0, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.10.0 -> {version} -> 8.10.0, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the two new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
     extra=new_settings | dict(betas=True, autoPackages=False)
@@ -111,7 +126,12 @@ def upgrade(old, new):
             assert app.command('hello')['settings']==options
             assert app.command('settings',**options)==options
     print('PASS preferences round trip')
-    print('Original file count',len(baseline),'unchanged')
+    final=inventory(data)
+    sentinel={name:h for name,h in baseline.items() if name.startswith('Profiles/') or
+              name.endswith('keep.txt') or name in ('Originals/Сохранённый архив.zip',
+                                                   'state/Журнал профилей/проверка № 1.txt')}
+    assert len(sentinel)==166 and all(final.get(name)==h for name,h in sentinel.items())
+    print('PASS 161 profile files and 5 sentinels unchanged after preference writes')
 
 if __name__=='__main__':
     args=argparse.ArgumentParser()

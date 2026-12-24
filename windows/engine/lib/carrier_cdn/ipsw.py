@@ -8,22 +8,25 @@ signature on the extracted bundle.
 
 import base64
 import functools
-import gzip
 import hashlib
 import hmac
+import http.client
 import io
 import json
+import operator
 import plistlib
 import re
 import stat
 import struct
 import tempfile
+import time
 import uuid
 import zipfile
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from typing import NamedTuple
+from urllib.error import HTTPError
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -33,12 +36,13 @@ try:
 except ImportError:  # fail closed only when an AEA image is actually opened
     AEADId = CipherSuite = KDFId = KEMId = KEMKey = None
 
-from storage_safety import local_tree
+from storage_safety import local_tree, PROFILE_FILE, PROFILE_COUNT, PROFILE_DEPTH, PROFILE_TOTAL
 from .tablets import TABLETS
+from . import catalog_attempt, partial_index
 from .discovery import Discovery, valid_ipsw_url, valid_ota_url
-from .errors import (DynamicError, IntegrityError, PackageReadError, PackageStorageError,
-                     storage_problem)
-from .download_retry import read_firmware, ReadStopped, FirmwareUnavailable, ShortRange
+from .errors import (DynamicError, IntegrityError, PackageReadError, PackageStorageError, UnsupportedImage,
+                     TransferLimit, storage_problem)
+from .download_retry import check_read, read_firmware, ReadStopped, FirmwareUnavailable, ShortRange
 from .http import _validate, apple_open, apple_read
 from .lzfse import decode as lzfse_decode
 from .util import require, safe_child
@@ -55,12 +59,71 @@ _range_observer = ContextVar('carrier_range_observer', default=None)
 
 
 @contextmanager
-def observe_ranges(notify):
-    token = _range_observer.set(notify)
+def observe_ranges(notify, fragment=None):
+    token = _range_observer.set((notify, fragment))
     try:
         yield
     finally:
         _range_observer.reset(token)
+
+
+def _range_headers(response, start, end, total=None, etag=None):
+    """Stop the whole queue if the common archive cannot supply a valid range."""
+    try:
+        return _validated_headers(response, start, end, total, etag)
+    except FirmwareUnavailable:
+        raise
+    except DynamicError as exc:
+        raise FirmwareUnavailable("range") from exc
+
+
+@contextmanager
+def _apple_interval(url, headers):
+    try:
+        with apple_open(url, headers=headers) as response:
+            yield response
+    except HTTPError as exc:
+        if exc.code != 412 or "If-Match" not in headers:
+            raise
+        exc.close()
+        raise FirmwareUnavailable("changed") from exc
+
+
+def _validated_headers(response, start, end, total=None, etag=None):
+    """Validate a single representation and interval before consuming a body."""
+    require(response.status == 206, "Сервер не поддержал частичную загрузку прошивки.")
+    headers = response.headers
+    def field(name):
+        values = headers.get_all(name, []) if hasattr(headers,"get_all") else (
+            [headers[name]] if name in headers else [])
+        require(len(values) <= 1, "Повторяющийся заголовок при загрузке прошивки.")
+        return values[0] if values else None
+    encoding = field("Content-Encoding")
+    length = field("Content-Length")
+    transfer = field("Transfer-Encoding")
+    require(encoding is None or encoding.lower() == "identity", "Неверная кодировка данных прошивки.")
+    require(transfer is None or (transfer.lower() == "chunked" and length is None),
+            "Неоднозначная длина данных прошивки.")
+    require(length is None or length == str(end-start+1), "Длина ответа не совпадает с запрошенной частью прошивки.")
+    part = field("Content-Range")
+    if total is None:
+        match = re.fullmatch(r"bytes 0-0/([1-9][0-9]{0,10})", part or "")
+        require(match is not None, "Invalid Content-Range")
+        total = int(match[1])
+        require(total <= MAX_IMAGE, "Invalid IPSW size")
+    else:
+        require(part == f"bytes {start}-{end}/{total}", "Invalid Content-Range")
+    tag = field("ETag")
+    require(tag is None or re.fullmatch(r'(?:W/)?"[\x21\x23-\x7e\x80-\xff]{0,512}"', tag),
+            "Неверная метка файла прошивки.")
+    if etag is not None and tag != etag:
+        raise FirmwareUnavailable("changed")
+    return total, tag
+
+
+def _check_transfer(total):
+    if not total <= MAX_TRANSFER:
+        raise TransferLimit()
 
 
 class RemoteRange(io.RawIOBase):
@@ -76,73 +139,130 @@ class RemoteRange(io.RawIOBase):
         self.requests = 0
         self.transferred = 0
         self._requested = 0
+        self._catalog = catalog_attempt.bind(url)
+        window = self._catalog.window if self._catalog else None
 
         def probe():
             with apple_open(url, headers={"Range": "bytes=0-0"}) as response:
-                require(response.status in (200, 206), "IPSW range probe failed")
-                content_range = response.headers.get("Content-Range", "")
-                if response.status == 206:
-                    match = re.fullmatch(r"bytes 0-0/(\d+)", content_range)
-                    require(match is not None, "Invalid Content-Range")
-                    length = int(match.group(1))
-                else:
-                    length = int(response.headers["Content-Length"])
-                return length, response.headers.get("ETag")
-        self.length, self.etag = read_firmware(probe)
-        require(0 < self.length <= (32 << 30), "Invalid IPSW size")
+                length, tag = _range_headers(response,0,0)
+                return length, tag, window is not None and partial_index.permits(response)
+        self.length, self.etag, allowed = read_firmware(probe)
+        if window is not None:
+            window.begin(url, self.etag, self.length, allowed)
 
     def readable(self):
+        self._checkClosed()
         return True
 
     def seekable(self):
+        self._checkClosed()
         return True
 
     def tell(self):
+        self._checkClosed()
         return self.pos
 
     def seek(self, offset, whence=0):
-        self.pos = (0, self.pos, self.length)[whence] + offset
-        if self.pos < 0:
+        self._checkClosed()
+        whence=operator.index(whence)
+        if whence not in (0,1,2):
+            raise ValueError("Invalid seek origin")
+        position = (0, self.pos, self.length)[whence] + operator.index(offset)
+        if position < 0:
             raise DynamicError("Negative IPSW offset")
+        self.pos = position
         return self.pos
 
     def read(self, size=-1):
+        state = self._catalog
+        if state is None or state.complete:
+            return self._read_interval(size)
+        return state.read(self._read_interval, size)
+
+    def _read_interval(self, size):
+        self._checkClosed()
+        size = -1 if size is None else operator.index(size)
         size = min(size if size >= 0 else self.length,
                    max(0, self.length - self.pos))
         if not size:
             return b""
         require(size <= MAX_RANGE, "IPSW range too large")
-        require(self.transferred + size <= MAX_TRANSFER, "IPSW transfer budget exceeded")
-        end = self.pos + size - 1
-        headers = {"Range": f"bytes={self.pos}-{end}"}
-        if self.etag and not self.etag.startswith("W/"):
-            headers["If-Match"] = self.etag
-        # Never advance the reader, count bytes or reuse a partial body until
-        # the same interval and object have been received in full.
+        _check_transfer(self.transferred + size)
+        start = self.pos
+        end = start + size - 1
+        window = self._catalog.window if self._catalog else None
+        if window is not None:
+            payload = window.lookup(start, size)
+            if payload is not None:
+                # Count the logical read against the same budget, never as
+                # a new network transfer or proof of authenticity.
+                _check_transfer(self._requested + size)
+                self._requested += size
+                self.pos = end + 1
+                return payload
+        strong = self.etag is not None and not self.etag.startswith("W/")
+        data = bytearray()
+        due = time.monotonic() + 6
+        # RFC 9110 §15.3.7.3. A short response is private to this read and
+        # this object. Only an exact 206, known length and matching strong
+        # ETag permit a suffix request. It never survives a failed read.
         def block():
+            nonlocal due
+            if len(data) >= size:
+                # The final read or response close failed after the complete
+                # advertised length. Never synthesize an empty retry.
+                data.clear()
+            offset = start + len(data)
+            remaining = size - len(data)
+            headers = {"Range": f"bytes={offset}-{end}"}
+            if strong:
+                headers["If-Match"] = self.etag
             # A failed GET can already have consumed bytes. Charge the upper
             # bound per attempt without presenting partial data as verified.
-            require(self._requested + size <= MAX_TRANSFER, "IPSW transfer budget exceeded")
-            self._requested += size
-            with apple_open(self.url, headers=headers) as response:
-                require(response.status == 206, "IPSW server ignored Range")
-                require(response.headers.get("Content-Range") ==
-                        f"bytes {self.pos}-{end}/{self.length}", "Invalid Content-Range")
-                if "If-Match" in headers and response.headers.get("ETag") is not None:
-                    require(response.headers["ETag"] == self.etag, "Changed IPSW ETag")
-                raw = response.read(size + 1)
-            if len(raw) < size:
-                raise ShortRange("Short IPSW range")
-            require(len(raw) == size, "Oversized IPSW range")
-            return raw
-        data = read_firmware(block)
-        self.pos += size
+            _check_transfer(self._requested + remaining)
+            self._requested += remaining
+            with _apple_interval(self.url, headers) as response:
+                _range_headers(response,offset,end,self.length,self.etag)
+                if window is not None and not partial_index.permits(response):
+                    window.forget()
+                resumable = strong and response.headers.get("Content-Length") is not None
+                reader = getattr(response,"read1",None) or response.read
+                try:
+                    check_read(network=True)
+                    while len(data) <= size:
+                        chunk = reader(min(64 << 10, size+1-len(data)))
+                        check_read(network=True)
+                        if not chunk:
+                            break
+                        data.extend(chunk)
+                        now = time.monotonic()
+                        if now >= due and len(data) < size:
+                            observer = _range_observer.get()
+                            if observer is not None and observer[1] is not None:
+                                observer[1](len(data), size)
+                            else:
+                                check_read(f"Получаем часть прошивки Apple · {len(data)//1024} из {(size+1023)//1024} КБ")
+                            check_read(network=True)
+                            due = now + 10
+                    if len(data) < size:
+                        raise ShortRange("Short IPSW range")
+                    require(len(data) == size, "Oversized IPSW range")
+                except (OSError, ShortRange, http.client.IncompleteRead):
+                    if not resumable:
+                        data.clear()
+                    raise
+        read_firmware(block, progress=lambda: len(data) if strong and len(data) < size else 0)
+        check_read(network=True)
+        payload = bytes(data)
+        if window is not None:
+            window.add(start, payload)
+        self.pos = end + 1
         self.requests += 1
         self.transferred += size
-        notify = _range_observer.get()
-        if notify is not None:
-            notify(size)
-        return data
+        observer = _range_observer.get()
+        if observer is not None:
+            observer[0](size)
+        return payload
 
 
 def _identities(manifest: dict) -> list[dict]:
@@ -253,7 +373,9 @@ class AEAImage:
 
     def _parse(self):
         header = self._read_at(0, 12)
-        require(header[:4] == b"AEA1", "Not an AEA image")
+        if len(header) == 12 and header[:4] != b"AEA1":
+            raise UnsupportedImage()
+        require(len(header) == 12, "Truncated AEA header")
         profile, auth_size = struct.unpack_from("<II", header, 4)
         require(profile & 0xFFFFFF == 1 and auth_size <= 1 << 20, "Unsupported AEA profile")
         auth = self._read_at(12, auth_size)
@@ -379,9 +501,11 @@ class AEAImage:
             size -= count
         return b"".join(chunks)
 
-    def apfs_reader(self):
+    def apfs_reader(self, status=None):
         offset, size = self._partitions
         outer = self
+        if status is None:
+            status = catalog_attempt.ReadStatus()
 
         class Reader(io.RawIOBase):
             def __init__(self):
@@ -404,18 +528,19 @@ class AEAImage:
                 require(value <= 16 << 20, "APFS read limit")
                 if not value:
                     return b""
-                data = outer.read_plain(offset + self.pos, value)
+                data = status.read(outer.read_plain, offset + self.pos, value)
                 self.pos += len(data)
                 return data
 
         return Reader()
 
-    def container(self):
+    def container(self, status=None):
         try:
             import pyfsapfs  # type: ignore
         except ImportError as exc:
             raise DynamicError("APFS reader is unavailable on this platform") from exc
-        return pyfsapfs.open_file_object(self.apfs_reader())
+        with status or catalog_attempt.ReadStatus() as active:
+            return pyfsapfs.open_file_object(self.apfs_reader(active))
 
     @property
     def carrier_path(self):
@@ -423,8 +548,11 @@ class AEAImage:
             return "/System/Library/Carrier Bundles/iPad"
         return BASE_PATH
 
-    def carrier_directory(self):
-        container = self.container()
+    def carrier_directory(self, status=None):
+        if status is None:
+            with catalog_attempt.ReadStatus() as active:
+                return self.carrier_directory(active)
+        container = self.container(status)
         matches = []
         for index in range(container.get_number_of_volumes()):
             volume = container.get_volume(index)
@@ -448,7 +576,11 @@ class AEAImage:
         return value
 
     def index(self) -> dict:
-        container, directory = self.carrier_directory()
+        with catalog_attempt.ReadStatus() as status:
+            return self._index(status)
+
+    def _index(self, status) -> dict:
+        container, directory = self.carrier_directory(status)
         count = directory.get_number_of_sub_file_entries()
         require(0 < count <= 20000, "Unexpected carrier bundle count")
         rows, aliases, physical = {}, {}, set()
@@ -542,8 +674,14 @@ class AEAImage:
         return self._read_bundle(bundle, None)
 
     def _read_bundle(self, bundle: str, destination: Path | None) -> dict[str, bytes]:
+        # A single batch can keep the image alive across several bundles.
+        # Keep each traversal independent, including in-memory comparisons.
+        with catalog_attempt.ReadStatus() as status:
+            return self._copy_bundle(bundle, destination, status)
+
+    def _copy_bundle(self, bundle, destination, status) -> dict[str, bytes]:
         require(re.fullmatch(r"[A-Za-z0-9_.+-]+\.bundle", bundle), "Invalid bundle name")
-        container, directory = self.carrier_directory()
+        container, directory = self.carrier_directory(status)
         entry = self._volume.get_file_entry_by_path(self.carrier_path + "/" + bundle)
         require(entry is not None and stat.S_ISDIR(entry.get_file_mode()),
                 "Bundle not found")
@@ -559,7 +697,7 @@ class AEAImage:
         # not have the same spelling as TEMP (or a relative staging root).
         def copy(item, target: Path | None, parts: tuple[str, ...] = ()):
             nonlocal files, total
-            require(len(parts) <= 16, "Bundle tree too deep")
+            require(len(parts) <= PROFILE_DEPTH, "Bundle tree too deep")
             mode = item.get_file_mode()
             if stat.S_ISDIR(mode):
                 if target is not None and parts:
@@ -574,10 +712,10 @@ class AEAImage:
                     copy(child, output, (*parts, name))
             elif stat.S_ISREG(mode):
                 size = item.get_size()
-                require(0 <= size <= 8 << 20, "Bundle file too large")
+                require(0 <= size <= PROFILE_FILE, "Bundle file too large")
                 files += 1
                 total += size
-                require(files <= 4096 and total <= 16 << 20, "Bundle too large")
+                require(files <= PROFILE_COUNT and total <= PROFILE_TOTAL, "Bundle too large")
                 data = item.read_buffer(size) if size else b""
                 require(len(data) == size, "Short bundle file")
                 relative = "/".join(parts)
@@ -663,16 +801,38 @@ def staging_directory(bundle: str) -> Path:
 
 def check_bundle_failure(exc):
     """Keep cancellation and verification failures intact across all mirrors."""
-    if isinstance(exc, (ReadStopped, IntegrityError, PackageStorageError)):
+    if isinstance(exc, (ReadStopped, IntegrityError, PackageStorageError, UnsupportedImage)):
         raise exc
     problem = storage_problem(exc)
     if problem is not None:
         raise problem from exc
 
 
+class ExtractedBundle(NamedTuple):
+    """Result of one completed image read, before validating the signed bundle."""
+    path: Path
+    url: str
+
+    def __fspath__(self):
+        return str(self.path)
+
+    def receipt_url(self, device: str, build: str, version: str) -> str:
+        # Keep a historical note only for public, conventional firmware paths.
+        # Unknown layouts can still be read under the normal transport rules.
+        # Do not publish a query, fragment or private path to metadata.json.
+        if valid_ota_url(self.url):
+            return self.url
+        if (valid_ipsw_url(self.url,device,build,version) and
+                re.fullmatch(r"https://updates\.cdn-apple\.com/[0-9]{4}[A-Za-z0-9]{2,28}/"
+                             r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/"
+                             r"(?:[A-Za-z0-9.,_+-]|%2[cC])+\.ipsw", self.url)):
+            return self.url
+        return ""
+
+
 def fetch_bundle(*, device: str, build: str, version: str, bundle: str,
                  identifier: str, hardware: str = "", offline: bool = False,
-                 metadata_offline: bool | None = None) -> Path:
+                 metadata_offline: bool | None = None) -> ExtractedBundle:
     if offline:
         raise DynamicError("Bundle is not cached and network is disabled")
     require(hardware, "HardwareModel is required to select the system image")
@@ -688,7 +848,7 @@ def fetch_bundle(*, device: str, build: str, version: str, bundle: str,
             with apple_image(url, device, hardware, build, version) as (image, _):
                 directory = staging_directory(bundle)
                 image.extract_bundle(bundle, directory / bundle)
-            return directory / bundle
+            return ExtractedBundle(directory / bundle, url)
         except Exception as exc:
             if directory is not None:
                 import shutil
@@ -712,16 +872,21 @@ def fetch_index(*, device: str, hardware: str, build: str, version: str,
     for url in firmware["urls"]:
         try:
             from .origin import apple_image
-            with apple_image(url, device, hardware, build, version) as (image, reader):
-                data = image.index()
-                from .probe import assess
-                assess(image,data,authenticated=reader is not None)
-                if reader is not None:
-                    data['downloaded_bytes']=getattr(reader,'transferred',0)
-                    data['http_requests']=getattr(reader,'requests',0)
+            key = (device, hardware, build, version)
+            with partial_index.primary(key) as window, catalog_attempt.inventory(url, window) as attempt:
+                with apple_image(url, device, hardware, build, version) as (image, reader):
+                    data = image.index()
+                    attempt.finish_directory()
+                    if window is not None and window.used and isinstance(image, AEAImage):
+                        image._segment.cache_clear()
+                    from .probe import assess
+                    assess(image,data,authenticated=reader is not None)
+                    if reader is not None:
+                        data['downloaded_bytes']=getattr(reader,'transferred',0)
+                        data['http_requests']=getattr(reader,'requests',0)
             data["channel"] = str(firmware.get("channel", "stable"))
             return data
-        except ReadStopped:
+        except (ReadStopped, IntegrityError, PackageStorageError, UnsupportedImage):
             raise
         except Exception as exc:
             if isinstance(exc, FirmwareUnavailable) and url == firmware["urls"][-1]:

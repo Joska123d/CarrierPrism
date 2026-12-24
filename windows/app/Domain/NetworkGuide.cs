@@ -24,6 +24,26 @@ internal sealed record NetworkGuide(RadioClass Radio,string Equipment,string Men
         _=>RadioClass.Unlisted
     };
 
+    static string CountryNote(Firmware target,string op)
+    {
+        var matches=Handbook.Countries.Where(row=>row.Target.Same(target)).Take(2).ToArray();
+        if(matches.Length!=1)return "";
+        var sample=matches[0];
+        var (label,state)=op switch
+        {
+            "a1" or "life" or "mtsby"=>("Беларусь",sample.Belarus),
+            "t2" or "mts" or "mega" or "beeline" or "sber" or "yota" or "tm" or "rt" or "vtb" or "gpb"=>
+                ("Россия",sample.Russia),
+            _=>("","")
+        };
+        return state switch
+        {
+            "off"=>$"\nФайл страны «{label}» · переключатель, 5G и «5G Авто» по умолчанию выключены. Применённые системой настройки на устройстве могут отличаться.",
+            "missing"=>$"\nФайл страны «{label}» · для этой платы явных значений трёх параметров 5G не найдено. Это не означает запрет.",
+            _=>""
+        };
+    }
+
     internal static NetworkGuide Read(Firmware t,GuideFile? file,string operatorId)
     {
         var radio=For(t.Product);
@@ -58,15 +78,25 @@ internal sealed record NetworkGuide(RadioClass Radio,string Equipment,string Men
         }:"Параметры пакета для этой модели и сборки не прочитаны. Выберите профиль с доступными данными.";
         if(file?.Field("5G Авто по умолчанию")=="Включено")
             menu+=" Включён режим «5G Авто» по умолчанию.";
-        bool mts=operatorId=="mts";
-        string service;
-        if(mts)
+        if(radio==RadioClass.FiveG)menu+=CountryNote(t,operatorId);
+        if(operatorId=="mts")refs.AddRange(["mtsNr","mts5g"]);
+        if(!t.Tablet&&operatorId=="beeline")refs.Add("beeNr");
+        if(!t.Tablet&&operatorId=="t2")refs.Add("t2nr");
+        string service=operatorId switch
         {
-            refs.AddRange(["mtsNr","mts5g"]);
-            service="В России МТС сообщает о n1 (2100 МГц) и n79 (4900 МГц). n78 (около 3500 МГц) — другой диапазон. Уточните покрытие, поддержку вашей модели и доступ для SIM.";
-        }
-        else
-            service="Узнайте у своего оператора, какие частоты доступны по адресу и поддерживаются ли модель и тариф. n78 и n79 — разные диапазоны.";
+            "mts"=>"В России МТС сообщает о n1 (2100 МГц) и n79 (4900 МГц), в том числе в Москве. n78 (около 3500 МГц) — другой диапазон. "+
+                (t.Tablet?"Проверьте доступность для вашего iPad и тарифа.":
+                    "По данным оператора, на iPhone в России 5G недоступен. Название сети MTS 5G может отображаться и при передаче данных по 4G."),
+            "beeline" when !t.Tablet=>"билайн не заявляет поддержку 5G на iPhone в России. По одному названию сети или изменению скорости нельзя подтвердить подключение к 5G.",
+            "t2" when !t.Tablet=>"t2 предлагает проверить совместимость модели, покрытие и доступ к 5G на своём номере. Для отдельных устройств есть ограничения производителя. Уточните условия для своего тарифа.",
+            "mega" when !t.Tablet=>"В списке Apple для России поддержка 5G на iPhone в сети МегаФона не указана. Уточните доступ для своей SIM. Название сети и скорость не подтверждают подключение к 5G.",
+            "mtsby" or "life" or "a1"=>t.Tablet?
+                "В Беларуси уточните доступ для тарифа вашего iPad Cellular. Проверка смартфона не подтверждает совместимость планшета.":
+                "В списке Apple для Беларуси 5G на iPhone не указан. Сверьте у оператора поддержку модели и условия доступа для SIM. Охват сети в России к этой линии не относится.",
+            "yota" or "sber" or "tm" or "rt" or "vtb" or "gpb"=>
+                "Даже при покрытии 5G у базовой сети услуга может быть недоступна на вашей SIM. Проверьте условия у своего оператора, в том числе для этой модели.",
+            _=>"Узнайте у своего оператора, какие частоты доступны по адресу и поддерживаются ли модель и тариф. n78 и n79 — разные диапазоны."
+        };
         string action;
         if(radio==RadioClass.LteOnly)
             action="Проверьте мобильный интернет, APN и раздачу по LTE. Искать профиль ради 5G на этом iPad не нужно.";

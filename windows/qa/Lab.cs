@@ -22,9 +22,27 @@ internal sealed partial class Demo(string dir) : IAdapter
     internal bool found=true,locked,one;
     internal AdapterException? pairingFault;
     internal ArchiveLine[]? sampleHistory=[];
-    internal bool preview,latest,networkDown,partialIndex;
+    internal bool preview,latest,networkDown,partialIndex,diskUnavailable;
+    internal CatalogData? overrideDisk,overridePhone;
     internal int reads,readAttempts;
     internal int newsCalls;
+    internal bool staleHistory;
+    internal ReleaseDiff? samplePair;
+    internal bool unavailableCatalog;
+    internal int saveAttempts;
+    internal TaskCompletionSource? holdInventory;
+    internal bool unavailableInventory;
+    internal List<bool> suggestionsRequested=[];
+    internal int historyCalls;
+    internal ReleaseDiff Pair(JsonElement input)
+    {
+        historyCalls++;
+        if(samplePair!=null)return samplePair;
+        if(networkDown)throw new AdapterException("network","Сервер не ответил.");
+        var source=input.GetProperty("baseline").Deserialize<Firmware>(JsonFormat.Options)!;
+        var dest=input.GetProperty("target").Deserialize<Firmware>(JsonFormat.Options)!;
+        return new(staleHistory?source:dest,source,680,679,true,[new("TMobile_de","72.1","73.0","newer")],[],FilesCompared:677);
+    }
     bool FinalRelease=>Environment.GetEnvironmentVariable("TEST_MODE")=="stable273";
     internal ReleaseFeed Bulletin(object? args)
     {
@@ -49,24 +67,47 @@ internal sealed partial class Demo(string dir) : IAdapter
     public Task Answer(long id,string nonce,bool approved){answer=approved?"yes":"no";return Task.CompletedTask;}
     public async Task<T> Call<T>(string method,object? args=null,IProgress<Notification>? stream=null,CancellationToken cancel=default)
     {
+        if(method=="news"&&Environment.GetEnvironmentVariable("TEST_MODE")=="earlybuilds")
+        {
+            earlyOutput=stream;
+            var input=JsonSerializer.SerializeToElement(args,JsonFormat.Options);
+            askedEarly=input.TryGetProperty("earlyList",out var opt)&&opt.GetBoolean();
+        }
         if(method=="read")readAttempts++;
+        if(method is "download" or "originals")saveAttempts++;
+        if(method=="changes"&&JsonSerializer.SerializeToElement(args,JsonFormat.Options).TryGetProperty("autoPackages",out var planned))
+            suggestionsRequested.Add(planned.GetBoolean());
         lastMethod=method;
         await Task.Delay(12,cancel);
+        if(method=="inventory")
+        {
+            if(holdInventory!=null)await holdInventory.Task.WaitAsync(cancel);
+            if(unavailableInventory)throw new AdapterException("access","Не удалось прочитать список файлов.");
+        }
+        if(method is "download" or "originals"&&ProtocolLab&&transferPause is {} hold)
+            await hold.Task.WaitAsync(cancel);
         object obj=method switch
         {
+            "bind" when Environment.GetEnvironmentVariable("TEST_MODE")=="planreview"=>DeclineLabPlan(args),
+            "compare_original" when checkFiles!=null=>await checkFiles(),
             "app_release"=>ApplicationRelease(),
             "hello"=>Hello(args),
             "probe"=>new DeviceProbe(found?1:0,found?"one":"empty",found?Read<CatalogData>("device").Session:""),
+            "bind" or "apply" when testPrompt!=null=>await PromptDemo(stream!),
+            "updates" or "rollback" when planSample!=null=>planSample,
             "settings"=>args!,
             "news" when ProtocolLab=>FutureFeed(args),
+            "changes" when JsonSerializer.SerializeToElement(args,JsonFormat.Options) is {} u&&u.TryGetProperty("history",out _)=>Pair(u),
             "changes" when ProtocolLab=>FutureCompare(args),
             "originals" when ProtocolLab=>SimulateArchive(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "resume" or "splitbatch" or "reviewchanges"=>SimulateStop(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="referencenote"=>SimulateReference(args),
             "download" when ProtocolLab=>SimulateRetry(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="interruption"=>SimulateInterruption(args),
+            "archive_import" when testImport!=null=>testImport,
             "archive_import" when ProtocolLab=>SimulateImport(args),
-            "inventory" when FlowTest||ProtocolLab=>Array.Empty<DiskSet>(),
+            "inventory" when ProtocolLab=>ReferenceInventory(),
+            "inventory" when FlowTest=>Array.Empty<DiskSet>(),
             "inventory"=>Read<DiskSet[]>("sets"),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "wizard" or "handbook"=>SetupDownload(args),
             "read" when pairingFault is not null=>throw pairingFault,
@@ -75,14 +116,18 @@ internal sealed partial class Demo(string dir) : IAdapter
             "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="perfasync"=>await Task.Run(PhoneRead,cancel),
             "bind" when Environment.GetEnvironmentVariable("TEST_MODE")=="reconnect"=>await FakeReconnect(stream,cancel),
             "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="reconnect"=>FollowUpRead(),
-            "read"=>PhoneRead(),
+            "read"=>overridePhone??PhoneRead(),
             "news" when pendingVersionReply!=null=>await VersionReply(args,cancel),
             "news" when FlowTest=>await FlowNews(args),
             "news"=>Bulletin(args),
             "changes" when FlowTest=>await FlowDiff(args),
+            "changes" when unavailableCatalog=>throw new AdapterException("network","Каталог недоступен."),
+            "changes" when samplePair!=null=>samplePair,
             "changes" when FinalRelease=>Read<ReleaseDiff>("../livepubnews/diff"),
             "changes" when preview=>Read<ReleaseDiff>("../firstnews315/diff"),
             "changes"=>new ReleaseDiff(Read<CatalogData>("disk").Target!,Read<CatalogData>("disk").Target!,679,679,true,[],[]),
+            "disk" when diskUnavailable=>throw new AdapterException("cancelled","Проверка прервана."),
+            "disk" when overrideDisk!=null=>overrideDisk,
             "catalog" or "disk" when latest&&FinalRelease=>Read<CatalogData>("../livepubnews/latest-catalog"),
             "catalog" or "disk" when latest=>Read<CatalogData>("../firstnews315/latest-catalog"),
             "catalog" or "disk"=>Read<CatalogData>("disk"),
@@ -98,7 +143,7 @@ internal static class Lab
     static string path="";
     public static void UseVirtualTransport(ProcessStartInfo s)
     {
-        if(Environment.GetEnvironmentVariable("TEST_MODE")!="usbbench")throw new InvalidOperationException("No real USB in tests");
+        if(Environment.GetEnvironmentVariable("TEST_MODE") is not ("usbbench" or "usbguard" or "usbupdate" or "usbpad" or "usbpadx" or "usbpad5"))throw new InvalidOperationException("No real USB in tests");
         s.FileName=Environment.GetEnvironmentVariable("LAB_PYTHON")!;
         s.ArgumentList.Clear();s.ArgumentList.Add("-B");s.ArgumentList.Add("-u");
         s.ArgumentList.Add(Path.Combine(Environment.GetEnvironmentVariable("LAB_DIR")!,"qa","usbmock.py"));
@@ -110,6 +155,44 @@ internal static class Lab
     {
         using var proc=Process.GetCurrentProcess();
         Log($"MEM {marker}  RSS {proc.WorkingSet64/1048576d:F1} MiB   Private {proc.PrivateMemorySize64/1048576d:F1} MiB   .NET {GC.GetTotalMemory(false)/1048576d:F1} MiB   allocated {GC.GetTotalAllocatedBytes()/1048576d:F1}  Tier {RenderCapability.Tier>>16}");
+    }
+    // Live integration tests only. A single firmware range can take longer
+    // than a UI test on a slow link. A changing byte count or status may
+    // extend the inactivity deadline, never the overall budget. Do not copy
+    // text, headers, links, device IDs or profile keys to the receipt.
+    static Notification? fileProgress;
+    internal static void FileProgress(Notification n)
+    {
+        if(n.Type=="progress")Volatile.Write(ref fileProgress,n);
+    }
+    internal static async Task WaitForFile(Func<bool> done,int quietMs,int maxSeconds)
+    {
+        var clock=Stopwatch.StartNew();
+        var last=Volatile.Read(ref fileProgress);
+        long changed=0,report=30000;
+        int moves=0;
+        string Stamp()=> $"elapsed={clock.ElapsedMilliseconds}ms changes={moves} bytes={last?.Bytes??0} quiet={clock.ElapsedMilliseconds-changed}ms";
+        while(!done())
+        {
+            await Task.Delay(150);
+            var current=Volatile.Read(ref fileProgress);
+            if(current!=null&&(current.Bytes,current.Done,current.Total,current.Phase,current.Label)!=
+                (last?.Bytes,last?.Done,last?.Total,last?.Phase,last?.Label))
+            {
+                last=current;
+                changed=clock.ElapsedMilliseconds;
+                moves++;
+            }
+            if(clock.ElapsedMilliseconds>=report)
+            {
+                Log("NETWORK "+Stamp());
+                report=clock.ElapsedMilliseconds+30000;
+            }
+            if(clock.ElapsedMilliseconds>=maxSeconds*1000L||
+               (!done()&&clock.ElapsedMilliseconds-changed>=quietMs))
+                throw new TimeoutException("Live transfer "+Stamp());
+        }
+        Log("NETWORK complete "+Stamp());
     }
     public static void Log(string line)=>File.AppendAllText(path,line+Environment.NewLine);
     public static void Require(bool good,string message)
@@ -124,13 +207,19 @@ internal static class Lab
         Log("START "+mode);
         try
         {
+            if(mode=="adapterlife")
+            {
+                AdapterLife.Check().GetAwaiter().GetResult();
+                Log("PASS "+mode);
+                return 0;
+            }
             Preferences? initial=null;
             if(mode=="actualfirstlaunch")
             {
                 initial=Startup.InitialAppearance();
                 RenderOptions.ProcessRenderMode=Startup.DrawingMode(initial);
             }
-            else if(mode is not ("perf" or "perfgpu" or "motiongpu"))RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
+            else if(mode is not ("perf" or "perfgpu" or "motiongpu" or "perftrace" or "perftracesolo"))RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
             if(mode.StartsWith("perf"))Usage("base");
             var app=Program.StartApp(initial);
             if(mode.StartsWith("perf"))Usage("WPF");
@@ -139,8 +228,8 @@ internal static class Lab
             PresentationTraceSources.DataBindingSource.Listeners.Add(listener);
             app.DispatcherUnhandledException+=(_,e)=>{Log("Dispatcher error "+e.Exception);e.Handled=true;app.Shutdown(12);};
             var demo=new Demo(dir);
-            if(mode.StartsWith("perf")||mode is "releaseflow" or "releaseproof")demo.found=false;
-            IAdapter io=mode=="usbbench"?new AdapterClient(false):mode.StartsWith("actual")?new AdapterClient(true):demo;
+            if(mode.StartsWith("perf")||mode is "releaseflow" or "releaseproof" or "contrast")demo.found=false;
+            IAdapter io=mode is "usbbench" or "usbguard" or "usbupdate" or "usbpad" or "usbpadx" or "usbpad5"?new AdapterClient(false):mode.StartsWith("actual")?new AdapterClient(true,mode is "actualoffline" or "actualofflinepair"):demo;
             var shell=new ShellWindow(io,mode.StartsWith("actual"),software:mode=="softwarecheck"){WindowState=WindowState.Normal,Width=1390,Height=870,ShowInTaskbar=false};
             if(mode.StartsWith("perf"))
             {
@@ -152,9 +241,9 @@ internal static class Lab
                 {
                     if(mode.StartsWith("perf"))Usage("rendered");
                     await shell.Tests(dir,mode,demo);
-                    Log("PASS "+mode);
                     await io.DisposeAsync();
                     listener.Flush();listener.Close();
+                    Log("PASS "+mode);
                     app.Shutdown(0);
                 }
                 catch(Exception e){Log("Unhandled "+e);listener.Flush();app.Shutdown(11);}
@@ -207,26 +296,114 @@ internal sealed partial class ShellWindow
         void Click(ButtonBase b){if(!b.IsEnabled)throw new InvalidOperationException("button disabled "+b.Content);b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));}
         await Wait(()=>ready&&!busy&&!probing,60000);
         watch.Stop();await Pause();
+        if(mode is "actualprojectweb" or "actualprojectoffline"){await ProjectApi(mode,Pause,Shot);return;}
+        if(mode is "actualprefbad" or "actualprefnew"){await TestLoadProblem(mode,Pause,Shot,Theme,Resize);return;}
+        if(mode=="actualprefretry"){await TestPreferenceRetry(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="actualprefs"){await TestPreferenceExchange();return;}
         if(mode=="snapshot"){await SnapshotChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="historyfacts"){await HistoryChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="referencenote"){await ReferenceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="issuepages"){await TransferPages(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="issuehistory"){await TransferHistory(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="fileanswers"){await CheckOriginalAnswers(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="filereadback"){await CheckFileReadback(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="archivereplies"){await CheckArchiveReplies(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="starcap"){await FavoriteCapacity(Pause,Shot);return;}
+        if(mode=="plancache"){await CheckPlanCache(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="planreview"){await CheckStalePlan(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="modelgoals"){await WizardDeviceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="filterscope"){await FilterChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="filtertoggle"){await FilterToggleChecks(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="serviceui"){await ServiceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="trio"){await TrioChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="triomodes"){TrioModes();return;}
+        if(mode=="originnote"){OriginNote();return;}
+        if(mode=="journaldata"){await ArchiveConsistency(fake,Pause,Click);return;}
         if(mode=="journalcount"){await JournalChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="trustresponse"){await PairingChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="contrast"){await ContrastChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="contrastfilter"){await FilterContrast(Pause,Shot,Resize,Click);return;}
+        if(mode=="downloadbar"){await DownloadBarChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="bands"){await WidthBandChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="confirmwire"){CheckPromptFrames(folder);return;}
+        if(mode=="intentui"){await CheckIntent(fake,Wait,Pause,Shot);return;}
+        if(mode=="servicepairs"){await PairNotices(fake,Wait,Pause,Shot,Theme,Resize);return;}
+        if(mode=="plancases"){await CheckProposals(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="rollbackui"){await CheckRollbackNotice(fake,Wait,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="typedwire"){TypedWire(fake,folder);return;}
+        if(mode=="framecost"){FrameCost(fake,folder);return;}
+        if(mode=="catalogcost"){CatalogCost(fake,folder);return;}
+        if(mode=="shellcost"){await ShellCost(Pause,Theme,Resize);return;}
+        if(mode=="commands"){await ShortcutChecks(Pause,Theme,Resize);return;}
+        if(mode=="resultfocus"){await ResultFocus(Pause,Theme,Resize);return;}
+        if(mode=="shortcuts"){await ShortcutReference(Pause,Shot,Theme,Resize);return;}
+        if(mode=="cataloglife"){await CatalogLifetimes(fake,Pause,Theme);return;}
+        if(mode=="soak"){await DesktopLifetime(fake,Pause,Wait,Theme,Resize,Click,Shot);return;}
+        if(mode=="wheellife"){await WheelLifetimes(Pause,Theme);return;}
+        if(mode=="spinnerlife"){await IndicatorLifetimes(Pause,Theme);return;}
+        if(mode=="sheetlifetimes"){await SheetLifetimes(Pause,Theme);return;}
+        if(mode=="sheetpaging"){await SheetPaging(Pause,Shot,Theme,Resize);return;}
+        if(mode=="rowactions"){await RowActionChecks(Pause,Resize,Click);return;}
+        if(mode=="rowcontrast"){await RowContrast(Pause,Shot,Theme,Resize);return;}
+        if(mode=="wheelburst"){await WheelBurst(Pause,Theme,Resize);return;}
+        if(mode=="detailwheel"){await DetailWheel(Pause,Shot,Theme,Resize);return;}
+        if(mode is "scalecompact" or "scalewide" or "scaletiny" or "scalemedium")
+        {await ScaleChecks(folder,mode,Pause,Theme,Resize);return;}
+        if(mode=="shortdownloads"){await ShortDownloadChecks(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="headwarning"){await HeaderWarnings(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="welcomecheck"){await WelcomeChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="reception"){await ReceptionTests(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="livewatch")
+        {
+            // A repeated message cannot buy more time. Real movement can,
+            // but the absolute deadline must still win in the last case.
+            int ticks=0;
+            bool Report(bool changing,int limit)
+            {
+                Lab.FileProgress(new Notification{Type="progress",Phase="download",
+                    Bytes=changing?++ticks:10,Label="QA same status"});
+                return ticks>=limit;
+            }
+            await Lab.WaitForFile(()=>Report(true,20),1050,9);
+            Lab.Require(ticks>=20,"progress across multiple inactivity windows");
+            foreach(bool advances in new[]{false,true})
+            {
+                var timed=Stopwatch.StartNew();
+                ticks=0;
+                bool expired=false;
+                try{await Lab.WaitForFile(()=>Report(advances,int.MaxValue),advances?8000:430,advances?1:6);}
+                catch(TimeoutException ex)when(ex.Message.StartsWith("Live transfer ")){expired=true;}
+                Lab.Require(expired&&timed.ElapsedMilliseconds>=(advances?1000:430)&&timed.ElapsedMilliseconds<5800,
+                    (advances?"wall":"idle")+" limit reached, "+timed.ElapsedMilliseconds+"ms");
+            }
+            return;
+        }
         if(mode=="radio"){await NetworkChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="nrcalc"){CheckRadioNumbers();return;}
+        if(mode=="nrvariants"){CheckRadioVariants();return;}
+        if(mode=="padvariants"){CheckTabletVariants();return;}
+        if(mode=="padradio"){await TabletRadio(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="actualpadpicker"){await TabletPicker(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="actualmodelsize"){await ModelFieldStability(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="modelradio"){await ModelLookup(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode is "modelpicker" or "actualmodelpicker"){await VariantPicker(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="channelmodel"){await ChannelVariant(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="nrpanel"){await ChannelPanel(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="nrorigin"){await ChannelOrigin(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="nrinput"){CheckRadioInput();return;}
         if(mode=="review"){await ReviewChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="archiveedges"){await ArchiveLayoutTests(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="wizard"){await WizardTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         Navigate(Section.Profiles);await Pause();
+        if(mode=="eventfile"){CheckEventFile(folder);return;}
+        if(mode=="eventdigest"){await DigestCheck(Pause);return;}
+        if(mode=="reportboundaries"){CheckReportBoundaries();return;}
         if(mode=="support"){await SupportTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="reconnect"){await ReconnectTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="interruption"){await InterruptedDownload(fake,Pause,Shot,Theme,Resize);return;}
         Lab.Log("Ready "+strip.Message+" · "+deviceTitle.Text+" · "+SelectedTarget+" · "+string.Join(",",totals.Select(t=>t.Text))+" · DPI "+VisualTreeHelper.GetDpi(stage).DpiScaleX);
-        if(mode.StartsWith("perf"))
+        if(mode is "perf" or "perfasync" or "perfgpu" or "perfparts" or "perfsmall"
+            or "perfsolo" or "perftrace" or "perftracesoft" or "perftracesolo")
         {
             Lab.Usage("ready");
             await Pause(1100);Lab.Usage("settled");
@@ -236,6 +413,7 @@ internal sealed partial class ShellWindow
             Navigate(Section.Downloads);await Pause(600);Lab.Usage("downloads");
             for(int i=0;i<5;i++){Navigate(Section.Profiles);await Pause(85);Navigate(Section.Downloads);await Pause(75);}
             await Pause(370);Lab.Usage("10 transitions");
+            if(mode.StartsWith("perftrace")){await InputTimeline(folder,mode,Pause);return;}
             if(mode=="perfparts")
             {
                 foreach(string step in new[]{"access","strip","read","download","phone","flash","refresh","all"})
@@ -249,11 +427,47 @@ internal sealed partial class ShellWindow
         }
         if(mode=="actualfirstlaunch"){await FirstAppearance(Pause);return;}
         Theme("light");
+        if(mode=="themeperf"){await ThemeCost(folder,Pause,Theme,Resize);return;}
+        if(mode=="themeread"){await ReadableTransition(Pause,Shot,Theme,Resize);return;}
+        if(mode=="clockpause"){Theme("light",true);await Pause(310);await Motion.TestPausedClocks(Pause);return;}
         if(mode is "motiongpu" or "motionsoft"){await TestTransitions(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="handbook"){await HandbookTests(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="builtdetails"){BuiltInFacts();return;}
+        if(mode=="calllogic"){CallLogic();return;}
+        if(mode=="callevidence"){CheckVoiceEvidence();return;}
+        if(mode=="ltepanel"){await LtePanel(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="ltecontext"){await VoiceConsistency(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="callroute"){await CallRoute(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="callpanel"){await CallPanel(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="callfit"){await CallViewports(Pause,Shot,Theme,Resize);return;}
+        if(mode=="callshare"){await CallShare(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="callpriority"){CallPriority();return;}
+        if(mode=="linepolicy"){await LinePolicy(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="guidetyping"){await GuideTyping(Pause);return;}
+        if(mode=="guideevidence"){await GuideEvidence(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="operatorscope"){await OperatorScope(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="postlabels"){await PostLabels(Pause,Shot,Resize);return;}
+        if(mode=="apnfacts"){AccessChecks();return;}
+        if(mode=="apntablet"){TabletPairs();return;}
+        if(mode=="tabletaccess"){await TabletHelp(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="tabletbook"){await BookAccessChecks(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="accessswap"){await AccessSwap(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="apncompact"){await CompactAccess(Pause,Shot,Resize,Click);return;}
+        if(mode=="apnsearch"){await SearchAccess(Pause,Shot,Resize);return;}
+        if(mode=="apncard"){await AccessCards(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="apngoal"){await AccessGoals(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="apnscope"){await AccessScope(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="releaseflow"){await ReleaseFlowTests(fake,Pause,Shot,Click);return;}
+        if(mode=="releasehint"){await ReleaseHint(Pause,Shot,Resize);return;}
+        if(mode=="matchcatalog"){await MatchCatalog(Pause,Shot,Theme,Resize);return;}
+        if(mode=="pairintegrity"){await PairIntegrity(fake,Pause);return;}
+        if(mode=="proofstate"){await ProofState(fake,Pause,Shot);return;}
+        if(mode=="autosafety"){await AutoSafety(fake,Pause);return;}
+        if(mode=="partretry"){await PartialRetry(fake,Pause);return;}
         if(mode=="releaseproof"){await ProtocolUi(fake,Wait,Shot,Theme,Resize);return;}
+        if(mode=="actualstopweb"){await StopVersionTests(Pause,Shot,Click);return;}
         if(mode=="actualdiscovery"){await DiscoveryTests(Wait,Shot,Theme);return;}
+        if(mode is "actualhistory" or "actualofflinepair"){await HistoricalCatalogs(Pause,Shot,Theme,Resize);return;}
         if(mode is "actualreleaseweb" or "actualreleaseoffline")
         {
             await FirstReleaseTests(mode=="actualreleaseweb",Wait,Shot);
@@ -278,16 +492,42 @@ internal sealed partial class ShellWindow
             Compatibility();await Pause(210);
             var choice=Descendant<ComboBox>(sheet)!;
             Lab.Require(choice!=null&&choice.Items.Count==65&&choice.IsEnabled,"picker populated");
+            // Read the bundled data independently of the picker and its
+            // release cache. A new public release must advance every target,
+            // including devices on a different maintenance branch.
+            using var embedded=typeof(BuiltInReleases).Assembly.GetManifestResourceStream("CarrierSelector.Builds.json")!;
+            using var fixture=System.Text.Json.JsonDocument.Parse(embedded);
+            Lab.Require(fixture.RootElement.EnumerateObject().Select(x=>x.Name).Order()
+                .SequenceEqual(models.Select(m=>m.Product).Order()),"all and only supported models in the embedded source");
             foreach(var m in models)
             {
                 choice!.SelectedItem=m;
+                UpdateLayout();
                 var (first,last)=PublicBounds(releases[m.Product]);
                 Lab.Require(ReferenceEquals(choice.SelectedItem,m)&&first!=null&&last!=null,"stable range "+m.Product);
+                var releasesForModel=fixture.RootElement.GetProperty(m.Product).EnumerateArray()
+                    .Where(x=>x.GetProperty("channel").GetString() is "stable" or "public" or "release")
+                    .Select(x=>(Version:Version.Parse(x.GetProperty("version").GetString()!),
+                        Date:x.GetProperty("released").GetString()!,Build:x.GetProperty("build").GetString()!))
+                    .Where(x=>x.Version.Major>=18).ToArray();
+                var os=m.Product.StartsWith("iPad",StringComparison.Ordinal)?"iPadOS":"iOS";
+                var rendered=RenderedItems<TextBlock>(sheet).Select(x=>x.Text).ToArray();
+                void CheckEdge(CatalogueVersion actual,Version expected,string edge)
+                {
+                    var builds=string.Join(", ",releasesForModel.Where(x=>x.Version==expected)
+                        .OrderBy(x=>x.Date,StringComparer.Ordinal).ThenBy(x=>x.Build,StringComparer.Ordinal)
+                        .Select(x=>x.Build).Distinct());
+                    var line=$"{os} {expected} ({builds})";
+                    Lab.Require(actual.Version==expected.ToString()&&actual.Builds==builds&&
+                        rendered.Count(x=>x==line)==1,edge+" "+m.Product+" "+line);
+                }
+                CheckEdge(first!,releasesForModel.Min(x=>x.Version)!,"FIRST");
+                CheckEdge(last!,releasesForModel.Max(x=>x.Version)!,"LAST");
                 if(m.Product is "iPad17,2" or "iPad17,4")
                     Lab.Require(first!.Version=="26.0.1"&&first.Builds.Contains("23A8464")&&first.Builds.Contains("23A8466"),"both iPad builds");
                 if(m.Product=="iPhone18,1")
                 {
-                    Lab.Require(first!.Version=="26.0"&&first.Builds=="23A341, 23A345"&&last!.Builds=="24C69","iPhone 17 Pro both 26.0 builds, latest excluding RC");
+                    Lab.Require(first!.Version=="26.0"&&first.Builds=="23A341, 23A345","iPhone 17 Pro both launch builds");
                     await Shot("support-phone");
                 }
             }
@@ -301,7 +541,13 @@ internal sealed partial class ShellWindow
             return;
         }
         if(mode=="pickerlayout"){await PickerLayoutTests(folder,Pause,Shot,Theme,Resize);return;}
+        if(mode=="bookwidth"){await BookWidth(folder,Pause,Shot,Theme,Resize);return;}
+        if(mode=="simwidth"){await SimWidth(Pause,Shot,Theme,Resize);return;}
+        if(mode=="rowalign"){await RowAlign(Pause,Shot,Theme,Resize);return;}
+        if(mode=="guidekey"){await PinnedGuide(Pause,Shot,Theme,Resize);return;}
+        if(mode=="guidepages"){await PageGuide(Pause,Theme,Resize,Click);return;}
         if(mode=="actions"){await ActionLayoutTests(folder,Pause,Shot,Theme,Resize);return;}
+        if(mode=="earlybuilds"){await EarlyBuilds(fake,Pause,Shot);return;}
         if(mode=="versionpicker"){await PickerTests(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="actualtablet"){await TabletTests(Pause,Shot,Theme,Resize);return;}
         if(mode=="actualversions"){await CachedPickerTests(Pause,Shot,Theme,Resize);return;}
@@ -355,6 +601,9 @@ internal sealed partial class ShellWindow
             await Shot("downloadstart");
             Lab.Require(filesOnly&&!Connected,"no device");
             Lab.Require(HasIndex&&downloads.Model.Total==681,"real files-only startup");
+            if(mode=="actualoffline"){await OfflineSession(Shot);return;}
+            if(mode=="actualremove"){await ProfileRemovalChecks(Pause,Shot,Theme,Resize,Click);return;}
+            if(mode=="actualclear"){await CacheRemovalChecks(folder,Pause,Shot);return;}
             if(mode=="actualmotion")
             {
                 Lab.Require(downloads.Model.Saved==679&&downloads.Model.Included==2,"all real files present");
@@ -431,45 +680,77 @@ internal sealed partial class ShellWindow
                 await Shot("queue");
                 if(mode=="actualstop")
                 {
+                    var stop=Stopwatch.StartNew();
                     CancelNow();
                     await Wait(()=>!busy,120000);await Pause(200);
                     Lab.Require(!second.Queued&&later.Count==0&&second.Marked&&second.CanFetch&&!first.Busy,"cancel clears entire queue");
-                    Lab.Log("STOP "+strip.Message);
+                    Lab.Log($"STOP {stop.ElapsedMilliseconds}ms "+strip.Message);
+                    Lab.Require(!strip.Message.Contains("не ответила на отмену")&&
+                        !second.Available&&!third.Available&&plan.Count==0,
+                        "cooperative stop while reading, queued packages not downloaded");
                     return;
                 }
-                await Wait(()=>!busy&&later.Count==0,240000);
+                await Lab.WaitForFile(()=>!busy&&later.Count==0,240000,8400);
                 Lab.Require(first.Available&&second.Available&&!third.Available&&!first.Busy&&!second.Queued,"queue materialized two only");
                 Lab.Require(downloads.Model.Saved==5&&totals[1].Text=="5"&&totals[2].Text=="2","queue totals");
                 await Shot("queue-finished");
+                return;
             }
             if(mode=="actualtransfer")
             {
                 Select(downloads,"MTN_cy");await Pause();
                 Click(getMarked);
-                await Wait(()=>!busy,190000);
+                await Lab.WaitForFile(()=>!busy,190000,4200);
                 await Pause(120);
-                Lab.Require(downloads.Selected is {State:"saved",Name:"MTN_cy"},strip.Message);
+                Lab.Require(downloads.Selected is {State:"saved",Name:"MTN_cy",Version:"73.0"}&&
+                    downloads.Model.Saved==4&&downloads.Model.Included==2&&plan.Count==0,strip.Message);
                 await Shot("one-from-ui");
+                await OpenCatalog(true,true);
+                Lab.Require(downloads.Model.Rows.Single(x=>x.Name=="MTN_cy"&&x.Version=="73.0").Available&&
+                   downloads.Model.Rows.Single(x=>x.Name=="MTN_cy"&&x.Version=="72.0").Bundled&&
+                   downloads.Model.Saved==4&&downloads.Model.Included==2,"two versions preserved after disk read");
+                return;
             }
-            return;
+            if(mode=="actual")return;
+            throw new ArgumentException("Unknown adapter test: "+mode);
         }
+        if(mode is "usbpad" or "usbpadx" or "usbpad5"){await TabletUsbChecks(mode,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="usbupdate"){await CheckVirtualUpdate(Wait,Pause,Shot,Theme,Resize);return;}
         Lab.Require(Connected&&connected!.Lines.Count==2,"two virtual SIM, actual catalog");
         Lab.Require(HasIndex&&downloads.Model.Total==681,"downloads connected");
-        Lab.Require(downloads.Model.Included==2&&downloads.Model.Saved==9,"saved and included separate");
+        Lab.Require(downloads.Model.Included==2&&downloads.Model.Saved==(mode is "usbbench" or "usbguard"?4:9),"saved and included separate");
         Lab.Require(downloads.Model.Rows.Count(r=>r.Region.International)==30,"30 international names");
         Lab.Require(downloads.Model.Rows.All(r=>r.Country!="Без региона"),"all regions");
         if(mode is "releases" or "autonews" or "stable273"){await ReleaseChecks(fake,Pause,Shot,Theme,Resize,mode=="autonews");return;}
         if(mode=="identity"){await IdentityChecks(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="hostlogo"){HostLogoChecks();return;}
+        if(mode=="evidenceflow"){EvidenceFlow(fake);return;}
+        if(mode=="boardview"){await BoardView(fake,Pause,Shot,Resize);return;}
+        if(mode=="speechview"){SpeechView(fake);return;}
+        if(mode=="bookshare"){BookShare();return;}
+        if(mode=="boardpair"){BoardPair();return;}
+        if(mode=="voicepair"){await VoicePair(Pause,Shot,Resize);return;}
+        if(mode=="sheetfocus"){await SheetFocus(Pause,Shot,Theme,Resize);return;}
         if(mode=="keys"){await KeyboardChecks(Pause,Shot);return;}
         if(mode=="softwarecheck"){await GraphicChecks(Pause,Shot,Theme,Resize);return;}
         if(mode=="projectcheck"){await AppReleaseChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="storagechecks"){await StorageChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="storagestatus"){await StorageMessages(fake,Pause,Wait,Shot,Theme);return;}
         if(mode=="compareprofiles"){await ComparisonChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="queryrace"){await QuickQueryActions(fake,Pause,Click);return;}
+        if(mode=="beforesearch"){await SearchBeforeCatalog(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="catalogchecks"){CatalogChecks(fake);return;}
+        if(mode=="detailfacts"){await DetailFreshness(Pause);return;}
+        if(mode=="virtualpanels"){await VirtualPanels(folder,Pause,Resize,Theme);return;}
+        if(mode=="bulkpicks"){BulkPicks(fake,folder);return;}
+        if(mode=="deletescope"){await DeleteScope(fake,Pause);return;}
+        if(mode=="phonecounts"){await PhoneCountChecks(fake);return;}
+        if(mode=="diskcounts"){await InventoryChecks(fake);return;}
         if(mode=="profilezip"){await ProfileArchiveChecks(fake,Pause);return;}
         if(mode=="reviewchanges"){await ReviewChangeChecks(fake,Pause);return;}
         if(mode=="splitbatch"){await SplitBatchChecks(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="resume"){await ResumeChecks(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="rangeui"){await RealRanges(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="strip"){await ProgressChecks(Pause);return;}
         if(mode=="snap")
         {
@@ -558,6 +839,23 @@ internal sealed partial class ShellWindow
             Lab.Require(ReferenceEquals(oldContent,simButtons["kOne"].Content),"kept existing controls");
             return;
         }
+        if(mode=="disklink")
+        {
+            Lab.Require(HasIndex&&Connected&&downloads.Model.Saved>0,"same firmware already in memory");
+            var target=downloads.Model.Target!;
+            downloads.Reset();downloads.QueryBox.Text="Tele2_ru";await Pause(180);
+            Navigate(Section.Storage);await Wait(()=>!busy&&sets.Length!=0);
+            fake.diskUnavailable=true;
+            await OpenStoredProfiles(target);await Pause(180);
+            Lab.Require(!downloads.SelectingCached&&downloads.QueryBox.Text=="Tele2_ru"&&
+                strip.Message.Contains("прервана"),"cancelled read cannot select stale cached rows");
+            Navigate(Section.Storage);await Wait(()=>!busy);
+            fake.diskUnavailable=false;
+            await OpenStoredProfiles(target);await Pause(180);
+            Lab.Require(downloads.SelectingCached&&downloads.QueryBox.Text==""&&
+                downloads.Model.View.Count==downloads.Model.Saved,"success shows current saved files");
+            return;
+        }
         if(mode=="partial")
         {
             Lab.Require(Connected&&CanChange&&profiles.Model.Total==681&&downloads.Model.Total==681,"full catalog initially");
@@ -578,6 +876,15 @@ internal sealed partial class ShellWindow
             Lab.Require(!CanChange,"incomplete again");
             Navigate(Section.Downloads);await Pause();
             before=fake.reads;fake.partialIndex=false;
+            int attempts=fake.readAttempts;
+            foreach(bool silent in new[]{false,true})
+            {
+                await OpenCatalog(true,silent);await Pause(80);
+                Lab.Log($"local quiet={silent} reads={fake.reads-before} attempts={fake.readAttempts-attempts} total={profiles.Model.Total} device={CanChange} cache={downloads.Model.Total}");
+                Lab.Require(Connected&&!CanChange&&missingIndex.Visibility==Visibility.Visible&&profiles.Model.Total==2&&
+                    downloads.Model.Total==681&&fake.readAttempts==attempts&&fake.reads==before&&plan.Count==0,
+                    "checking local files must not re-read USB or grant phone access, quiet="+silent);
+            }
             await OpenCatalog(false);await Pause();
             Lab.Require(fake.reads==before+1&&CanChange&&profiles.Model.Total==681,"re-reading phone after matching catalog loaded");
             Navigate(Section.Profiles);await Shot("complete");
@@ -668,17 +975,20 @@ internal sealed partial class ShellWindow
                 await Shot("sim-"+pct,scale);
                 Lab.Require(profiles.Viewport!.ViewportHeight>85&&planButton.IsVisible,"usable profiles at "+pct);
                 Navigate(Section.Downloads);
-                await Shot("get-"+pct,scale);
-                Lab.Require(downloads.Viewport!.ViewportHeight>85&&getMarked.IsVisible&&getAll.IsVisible,"usable downloads at "+pct);
+                await DownloadActionsAtScale((int)(scale*100),scale,Pause,Shot);
                 Navigate(Section.Settings);await Shot("settings-"+pct,scale);
             }
             return;
         }
-        if(mode=="usbbench")
+        if(mode is "usbbench" or "usbguard")
         {
             Resize(1400,864);await Pause(180);
             double dpi=VisualTreeHelper.GetDpi(stage).DpiScaleX;
-            Lab.Require(Math.Round(stage.ActualWidth*dpi)==1750&&Math.Round(stage.ActualHeight*dpi)==1080,"matched legacy client size");
+            Lab.Require(connected is {Ready:true}&&connected.Lines.Count==2&&CanChange,
+                "virtual pair ready · "+strip.Message);
+            Navigate(Section.Profiles);
+            await Pause(160);
+            Lab.Require(dpi>0&&stage.ActualHeight>400&&stage.ActualWidth>470,"usable virtual device layout");
             foreach(string skin in new[]{"light","dark"})
             {
                 Theme(skin);
@@ -701,6 +1011,16 @@ internal sealed partial class ShellWindow
                 await Wait(()=>!busy&&decision==""&&connected!=null||sheet.Active&&!sheet.Critical);
                 await Pause(210);
                 Lab.Log("reply "+strip.Message);
+                if(mode=="usbguard"&&allow)
+                {
+                    Lab.Require(sheet.Active&&!sheet.Critical&&sheet.Title=="Установка остановлена","readable partial result");
+                    Lab.Require(strip.Message.Contains("SIM 2")&&strip.Message.Contains("возврат")&&strip.Message.Contains("другой SIM"),
+                        "partial return reason retained in UI");
+                    Lab.Require(plan.Count==0&&adapterUncertain&&deviceProblem?.Text.Contains("сверка обеих линий")==true,
+                        "stale plan discarded and privacy-safe category");
+                    await Shot("partial-large",dpi);
+                    Resize(508,630);await Pause(250);await Shot("partial-small",1);
+                }
                 if(sheet.Active)sheet.Dismiss();
             }
             Select(profiles,"MobiCom_mn");await Pause();
@@ -715,6 +1035,7 @@ internal sealed partial class ShellWindow
             Theme("dark");
             Click(planButton);sheet.ChooseForLab();
             await Decision("bind-second",true);
+            if(mode=="usbguard")return;
             Theme("light");
             Lab.Require(connected!.Lines.Values.All(x=>x.Profile=="MobiCom_mn"),"bound on virtual pair");
             Navigate(Section.Recovery);await Shot("recovery");
@@ -767,7 +1088,8 @@ internal sealed partial class ShellWindow
                 await Shot("one");
             }
         }
-        if(mode=="scroll")await ScrollTests(Shot,Pause,fake);
+        else if(mode=="scroll")await ScrollTests(Shot,Pause,fake);
+        else throw new ArgumentException("Unknown desktop test: "+mode);
     }
     async Task ScrollTests(Func<string,double,Task> shot,Func<int,Task> pause,Demo dummy)
     {

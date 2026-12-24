@@ -26,26 +26,22 @@ internal static class Program
 #if QA
                 Console.Error.WriteLine(ex.ToString());
 #endif
-                var cause=ex switch
-                {
-                    UnauthorizedAccessException=>"access",
-                    AdapterFiles.RedirectedPath=>"redirect",
-                    PathTooLongException=>"path",
-                    InvalidDataException or FileNotFoundException=>"integrity",
-                    _=>"worker"
-                };
+                var cause=Startup.ComponentCode(ex);
                 Console.Error.WriteLine("ADAPTER:"+cause);
                 return 2;
             }
         }
         try
         {
+            PortablePath.PrepareTemporary();
+            if(PortablePath.OpenSameFile(args) is int status)return status;
             if(args is ["--self-test"])return Test().GetAwaiter().GetResult();
 #if QA
             if(args is ["--lab",var path])return Lab.Run(path);
+            if(args is ["--lab-pipe"])return AdapterLife.Respond();
 #endif
             if(!Startup.LaunchOptions(args,out bool filesOnly,out bool software))return 64;
-            return Startup.Open(filesOnly,software);
+            return Startup.Open(filesOnly,software,args.Contains("--offline"));
         }
         catch(Exception ex)
         {
@@ -56,7 +52,11 @@ internal static class Program
             // launches. A WinExe user normally cannot see stderr.
             if(!Startup.LaunchOptions(args,out _,out bool software))
             {
-                if(args is ["--self-test"]&&ex is AdapterException failure)
+                if(args is ["--self-test"]&&ex is PortablePath.TemporaryPathError)
+                    Console.Error.WriteLine("CarrierPrism/temp-path");
+                else if(args is ["--self-test"]&&ex is PathTooLongException or AdapterFiles.RedirectedPath)
+                    Console.Error.WriteLine("CarrierPrism/"+Startup.ComponentCode(ex));
+                else if(args is ["--self-test"]&&ex is AdapterException failure)
                     Console.Error.WriteLine("CarrierPrism/"+AdapterClient.TestCode(failure.Code));
                 else Console.Error.WriteLine(ex.GetType().Name);
             }

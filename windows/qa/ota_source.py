@@ -104,6 +104,33 @@ class Directory(unittest.TestCase):
 
 
 class Manifest(unittest.TestCase):
+    def test_exact_device_table_in_future_full_manifests(self):
+        from carrier_cdn.tablets import TABLETS, PHONE_BOARDS
+        models={**PHONE_BOARDS,**{k:v[0] for k,v in TABLETS.items()}}
+        for key,board in models.items():
+            with self.subTest(product=key):
+                build='25A123'
+                version='28.0'
+                top=dict(Build=build,OSVersion=version,SupportedDevices=[key],SupportedDeviceModels=[board])
+                item=dict(Build=build,ProductVersion=version,ProductType=key,HardwareModel=board,
+                          DeviceClass='iPad' if key in TABLETS else 'iPhone')
+                info=dict(DeviceClass=board.lower(),BuildNumber=build,
+                          Variant='Customer Software Update',RestoreBehavior='Update')
+                manifest=dict(ProductBuildVersion=build,ProductVersion=version,
+                              SupportedProductTypes=[key],BuildIdentities=[{'Info':info}])
+                raw=io.BytesIO()
+                with ZipFile(raw,'w') as archive:
+                    archive.writestr('Info.plist',plistlib.dumps({'MobileAssetProperties':top}))
+                    archive.writestr('AssetData/Info.plist',plistlib.dumps(item))
+                    archive.writestr('AssetData/boot/BuildManifest.plist',plistlib.dumps(manifest))
+                with ZipFile(raw) as z:
+                    confirm_target(z,key,board,build,version)
+                    other=next(k for k in models if k!=key and k[:3]==key[:3])
+                    with self.assertRaises(DynamicError):
+                        confirm_target(z,key,models[other],build,version)
+                    with self.assertRaises(DynamicError):
+                        confirm_target(z,other,models[other],build,version)
+
     def test_shared_archive_distinct_update_boards(self):
         validate()
         validate(B,'D53PAP')

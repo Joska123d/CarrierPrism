@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import struct
 import sys
+from types import MappingProxyType
 import zipfile
 
 from .util import board_component
@@ -50,7 +51,33 @@ def catalog(device,build,board):
         return None
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         rows=z.read(path)
-    return {names[n]:hashes[k*32:k*32+32] for n,k in struct.iter_unpack('>HI',rows)}
+    return MappingProxyType({names[n]:hashes[k*32:k*32+32] for n,k in struct.iter_unpack('>HI',rows)})
+
+
+@lru_cache(maxsize=1)
+def _source_map():
+    raw,paths,_,_=_load()
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        urls=json.loads(z.read('sources.json'))
+    return MappingProxyType({k:v for k,v in urls.items() if 'targets/'+k+'.bin' in paths})
+
+
+def package_source(device,build,board,version):
+    """A historical IPSW address, never evidence of freshness or authenticity."""
+    from .reference import _official
+    if not all(isinstance(s,str) and s and '_' not in s for s in (device,build,board,version)):
+        return None
+    source=_source_map().get(device+'_'+board_component(board)+'_'+build)
+    return source if _official(source,device,build,version) else None
+
+
+def covers(data):
+    """Can an index skip an online survey? Never authorizes an individual row."""
+    profiles=data.get('profiles')
+    if not isinstance(profiles,dict) or not profiles:
+        return False
+    expected=catalog(data['device'],data['build'],data['hardware'])
+    return expected is not None and expected.keys()==profiles.keys()
 
 
 def lookup(device,build,board,bundle):

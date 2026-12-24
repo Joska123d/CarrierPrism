@@ -6,9 +6,10 @@ import json
 from pathlib import Path
 import re
 from client import Client, ROOT, sha, save
+from reference_fields import check_complete, public_details
 
 
-def survey(source, output, exe):
+def survey(source, output, exe, *, include_bundled=False):
     # The input is only a target. Never supply its local files to the new EXE.
     target = json.loads(source.read_bytes())['target']
     assert set(target) == {'product', 'hardware', 'build', 'version'}
@@ -23,21 +24,25 @@ def survey(source, output, exe):
         assert app.command('health')['filesOnly']
         scan = app.command('changes', target=target, autoPackages=False, favorites=[])
         proof = scan['sigcheck']
-        assert proof['state'] in ('ready','rotated','adapted'), proof
-        rows = [r for r in app.command('catalog', target=target)['rows'] if r['source']=='apple']
+        check_complete(proof, scan['total'])
+        catalog = app.command('catalog', target=target)['rows']
+        rows = [r for r in catalog if r['source']=='apple']
         assert len(rows) == proof['verified'] == proof['total'] == scan['total']
         assert len(rows) == len({(r['name'],r['version']) for r in rows})
         assert all(r['state']=='cloud' and r.get('previewFacts') and list(r['features'])==fields for r in rows)
         assert not list(output.rglob('*.bundle.entry')) and not list(output.rglob('*.ipsw'))
         files = []
-        for r in sorted(rows,key=lambda x:x['name']+'@'+x['version']):
+        bundled = [r for r in catalog if r['source']=='app'] if include_bundled else []
+        assert all(r['state']=='included' and list(r['features'])==fields for r in bundled)
+        for r in sorted(rows+bundled,key=lambda x:x['name']+'@'+x['version']):
             values = list(r['features'].values())
             assert all(isinstance(v,str) and len(v)<115 and not re.search(r'https?://|[A-Za-z]:[\\/]|[\r\n\x00]',v) for v in values)
-            files.append(dict(name=r['name'], version=r['version'], bundled=False, international=r['globalFlag'], values=values))
+            files.append(dict(name=r['name'], version=r['version'], bundled=r['source']=='app',
+                              international=r['globalFlag'], values=values, **public_details(r)))
     sample = dict(target=target, files=files)
     save(output/'facts.json',sample)
     save(output/'proof.json', dict(exe=sha(exe), proof=proof, file=sha(output/'facts.json')))
-    print('PASS',target, len(files), 'files. Every row authenticated.', sha(output/'facts.json'),flush=True)
+    print('PASS',target, len(rows), 'Apple files,', len(bundled),'included. Every row authenticated.', sha(output/'facts.json'),flush=True)
 
 
 if __name__ == '__main__':

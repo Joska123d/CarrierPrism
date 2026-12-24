@@ -59,6 +59,34 @@ class LocalFiles(unittest.TestCase):
     def scoped(self):
         return self.disk.find_identities(self.ident,self.args[2],device=self.args[0],hardware=self.board)
 
+    def test_receipt_compatibility_and_structure_across_all_readers(self):
+        dest=self.put()
+        meta=dest.parent/'metadata.json'
+        original=json.loads(meta.read_bytes())
+        def shape():
+            return cache.inspect_entry(dest.parent,self.args[0],self.args[1],self.board,self.args[2])[0]
+        for value in ('','https://updates.cdn-apple.com/old','https://source.invalid/private',None):
+            with self.subTest(source=value):
+                row=dict(original,source_url=value)
+                if value is None:
+                    del row['source_url'],row['format']
+                meta.write_text(json.dumps(row),encoding='utf-8')
+                before=meta.read_bytes()
+                with patch('socket.create_connection',side_effect=AssertionError('unexpected network')):
+                    self.assertTrue(shape())
+                    self.assertEqual(self.get(),dest)
+                    self.assertEqual(self.scoped(),[dest])
+                self.assertEqual(before,meta.read_bytes())
+        for row in [dict(original,format=n) for n in (False,True,None,1.0,2,'1')]+[
+                dict(original,source_url=n) for n in (['url'],{},True)]:
+            with self.subTest(format=repr(row['format']),address=row['source_url']):
+                meta.write_text(json.dumps(row),encoding='utf-8')
+                before=meta.read_bytes()
+                self.assertFalse(shape())
+                with self.assertRaises(IntegrityError):self.get()
+                with self.assertRaises(IntegrityError):self.scoped()
+                self.assertEqual(before,meta.read_bytes())
+
     def test_duplicate_or_excessive_metadata_is_invalid(self):
         dest=self.put()
         meta=dest.parent/'metadata.json'
@@ -140,6 +168,32 @@ class LocalFiles(unittest.TestCase):
             item=inventory()
             self.assertEqual((item['count'],item['incomplete'],item['bytes']),(0,1,None))
 
+    def test_preserved_data_is_discoverable_but_never_counted_as_active_or_opened(self):
+        from gui_polish import cache_inventory
+        import storage_safety as st
+        dest=self.put()
+        models=[(self.args[0],self.board)]
+        root=self.disk.root.resolve()
+        saved=dest.parents[1]/('.previous-'+'b'*32)
+        saved.mkdir()
+        note=saved/'личное.txt'
+        note.write_bytes(b'owner')
+        (saved.parent/'.previous-unknown').mkdir()
+        normal=os.scandir
+        def guarded(folder):
+            if not isinstance(folder,int) and Path(folder).is_relative_to(saved):
+                raise AssertionError('unmanaged data opened')
+            return normal(folder)
+        with patch.object(os,'scandir',side_effect=guarded):
+            row,=cache_inventory(root,self.root/'indexes',models)
+            self.assertEqual((row['count'],row['incomplete'],row.get('preserved')),(1,0,1))
+            st.remove_selection(root,models,st.cache_selection(root,models))
+            row,=cache_inventory(root,self.root/'indexes',models)
+            self.assertEqual((row['count'],row['incomplete'],row['bytes'],row['preserved']),(0,0,0,1))
+            self.assertNotIn(str(saved),str(row))
+            self.assertFalse(st.cache_selection(root,models))
+        self.assertEqual(note.read_bytes(),b'owner')
+
     def test_selective_cache_removal_ignores_neighbours_and_denies_races(self):
         import storage_safety as st
         dest=self.put()
@@ -173,13 +227,92 @@ class LocalFiles(unittest.TestCase):
         with self.assertRaises(OSError):
             st.remove_selection(root,models,refresh,board)
         check_neighbours()
+        self.assertFalse(st.manual_only(root))
         refresh=st.cache_selection(root,models,board)
         self.assertEqual(st.remove_selection(root,models,refresh,board),1)
+        self.assertEqual(len(st.manual_only(root)),1)
         self.assertFalse(dest.exists())
         self.assertTrue(other.is_dir())
         self.assertEqual(st.remove_selection(root,models,st.cache_selection(root,models)),1)
         self.assertFalse(other.exists())
+        self.assertEqual(len(st.manual_only(root)),2)
+        meta=(root/'metadata'/'manual-only.json').read_bytes()
+        self.assertFalse(any(value in meta for value in (b'iPhone',b'24B157',b'.bundle')))
         check_neighbours()
+
+    def test_bulk_selection_excludes_unowned_payload_and_mismatched_metadata(self):
+        import storage_safety as st
+        dest=self.put()
+        root=self.disk.root.resolve()
+        models=[(self.args[0],self.board)]
+        for item in (dest/'моя заметка.txt',dest/'signatures'/'other.zip',dest/'empty'):
+            if item.name=='empty':item.mkdir()
+            else:item.write_bytes(b'owner')
+            with self.subTest(item=item.name),self.assertRaises(OSError):
+                st.cache_selection(root,models)
+            self.assertTrue(item.exists())
+            item.rmdir() if item.is_dir() else item.unlink()
+        meta=dest.parent/'metadata.json'
+        original=meta.read_bytes()
+        for payload in (b'{',json.dumps(dict(json.loads(original),build='99Z100')).encode()):
+            meta.write_bytes(payload)
+            with self.assertRaises(OSError):st.cache_selection(root,models)
+        meta.write_bytes(original)
+        unrelated=self.root/'owner.plist'
+        os.link(dest/'carrier.plist',unrelated)
+        with self.assertRaises(OSError):st.cache_selection(root,models)
+        self.assertTrue(unrelated.is_file())
+        unrelated.unlink()
+        self.assertEqual(len(st.cache_selection(root,models)),1)
+        locale=dest/'es_419.lproj'
+        locale.mkdir()
+        self.assertEqual(len(st.cache_selection(root,models)),1)
+        (locale/'документ.txt').write_bytes(b'owner')
+        with self.assertRaises(OSError):st.cache_selection(root,models)
+
+    def test_cache_approval_binds_same_size_same_time_files(self):
+        import storage_safety as st
+        dest=self.put()
+        root=self.disk.root.resolve()
+        models=[(self.args[0],self.board)]
+        original=st.cache_selection(root,models)
+        old=dest/'carrier.plist'
+        saved=old.stat()
+        data=old.read_bytes().replace(b'First',b'Other')
+        self.assertNotEqual(data,old.read_bytes())
+        old.write_bytes(data)
+        os.utime(old,ns=(saved.st_atime_ns,saved.st_mtime_ns))
+        with self.assertRaises(OSError):st.remove_selection(root,models,original)
+        self.assertEqual(old.read_bytes(),data)
+        current=st.cache_selection(root,models)
+        self.assertEqual(st.remove_selection(root,models,current),1)
+        self.assertFalse(dest.exists())
+
+    def test_legacy_clear_never_requests_a_phone_or_removes_model_contents(self):
+        from carrier_cdn import paths
+        from contextlib import nullcontext
+        dest=self.put()
+        root=self.disk.root.resolve()
+        assert root.is_relative_to(self.root.resolve())
+        personal=(root/self.args[0]/'отчёт.txt')
+        personal.write_bytes(b'owner')
+        self.enterContext(patch.object(paths,'cdn_cache_root',return_value=root))
+        self.enterContext(patch.object(paths,'cdn_data_root',return_value=root))
+        self.enterContext(patch.object(core,'device_operation_lock',return_value=nullcontext()))
+        usb=self.enterContext(patch.object(core,'read_states',return_value=None))
+        self.enterContext(patch.object(core,'log'))
+        self.enterContext(patch.object(core,'print',create=True))
+        self.enterContext(patch.dict(os.environ,dict(CARRIER_CDN_CACHE_ROOT='',CARRIER_CDN_METADATA_ROOT='',
+                          CARRIER_CDN_INDEX_ROOT='',CARRIER_CDN_BUNDLE_ROOT='')))
+        with patch.object(core,'input',return_value='',create=True):
+            self.assertEqual(core.cache_management_interactive({}),0)
+        self.assertTrue(dest.exists())
+        with patch.object(core,'input',return_value='CLEAR',create=True):
+            self.assertEqual(core.cache_management_interactive({}),0)
+        self.assertFalse(dest.exists())
+        self.assertTrue(personal.exists())
+        self.assertEqual(personal.read_bytes(),b'owner')
+        usb.assert_not_called()
 
     def test_gui_cache_confirmation_covers_every_removal(self):
         from gui_backend import Engine
@@ -213,6 +346,224 @@ class LocalFiles(unittest.TestCase):
             self.assertEqual(gui.clear_cache().status,'verified')
             self.assertFalse(dest.exists())
             self.assertEqual(gui.ask.call_count,4)
+            self.put()
+            gui.ask.return_value=False
+            self.assertEqual(gui.clear_cache_after_prompt().status,'cancelled')
+            self.assertEqual(gui.ask.call_count,5)
+            self.assertTrue(dest.exists())
+            gui.ask.return_value=True
+            with patch.object(st,'remove_selection',side_effect=PermissionError('locked file')):
+                for action in (gui.clear_cache,lambda:gui.delete_cache_set(target)):
+                    result=action()
+                    self.assertEqual(result.status,'changed')
+                    self.assertNotIn(str(root),result.message)
+                    self.assertIn('файл',result.message)
+                    self.assertTrue(dest.exists())
+
+    def selection_fixture(self):
+        from contextlib import nullcontext
+        from carrier_cdn import paths,index
+        from cs_operations import Workspace
+        from cs_packages import public_id
+        from gui_backend import Engine
+        dest=self.put()
+        sibling=self.disk.put(self.src,self.args[0],'24B157',*self.args[2:],'',hardware=self.board)
+        other=self.root/'second.bundle'
+        import shutil
+        shutil.copytree(self.src,other)
+        second='com.apple.Other_test'
+        (other/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier=second,CFBundleVersion='73.0')))
+        other=self.disk.put(other,*self.args[:3],'Other_test.bundle',second,'',hardware=self.board)
+        root=self.disk.root.resolve()
+        self.assertTrue(root.is_relative_to(self.root.resolve()))
+        board=self.board
+        t=dict(product=self.args[0],hardware=board,build=self.args[1],version='27.2.1')
+        data=dict(format=1,device=t['product'],build=t['build'],hardware=board,ios=t['version'],
+                  profiles={self.args[3]:dict(identifier=self.ident,version='73.0'),
+                            'Other_test.bundle':dict(identifier=second,version='73.0')})
+        manifest=root/'indexes'/'iPhone18,1_24B156_v53.json'
+        manifest.parent.mkdir()
+        manifest.write_text(json.dumps(data),encoding='utf-8')
+        keys=[public_id(r) for r in index.profile_rows(data,t)]
+        gui=Engine.__new__(Engine)
+        gui.core=core
+        gui.device_models=lambda:[(self.args[0],board)]
+        self.enterContext(patch.object(paths,'cdn_cache_root',return_value=root))
+        self.enterContext(patch.object(paths,'cdn_data_root',return_value=root))
+        self.enterContext(patch.object(core,'device_operation_lock',return_value=nullcontext()))
+        self.enterContext(patch.dict(os.environ,dict(CARRIER_CDN_CACHE_ROOT='',CARRIER_CDN_METADATA_ROOT='',
+                          CARRIER_CDN_INDEX_ROOT='',CARRIER_CDN_BUNDLE_ROOT='')))
+        wk=Workspace(files_only=True,engine=gui)
+        req=Mock()
+        req.ask.return_value=True
+        def run(picks=None,**extra):
+            return wk.execute('delete_profiles',dict(target=t,keys=keys if picks is None else picks,**extra),req)
+        return dest,other,sibling,manifest,keys,req,run
+
+    def test_single_profile_cancel_then_delete_never_touches_siblings(self):
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        guard=[self.root/'recovery'/'receipt.json',self.root/'Originals'/'sample.zip',
+               self.root/'gui-settings.json',self.disk.root/'metadata'/'releases.json']
+        for path in guard:
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b'owner')
+        req.ask.return_value=False
+        self.assertEqual(run([keys[0]])['status'],'cancelled')
+        self.assertTrue(dest.exists() and other.exists())
+        self.assertEqual(req.ask.call_args.args[0],'DELETE_PROFILES')
+        self.assertIn('27.2.1 (24B156)',req.ask.call_args.args[1])
+        self.assertEqual(req.ask.call_args.kwargs['profile_keys'],[keys[0]])
+        req.ask.return_value=True
+        result=run([keys[0]])
+        self.assertEqual(result['status'],'verified')
+        self.assertEqual([(i['key'],i['state']) for i in result['items']],[(keys[0],'cloud')])
+        self.assertFalse(dest.parent.exists())
+        self.assertTrue(other.is_dir() and sibling.is_dir() and manifest.is_file())
+        self.assertTrue(all(path.read_bytes()==b'owner' for path in guard))
+        self.assertEqual(run([keys[0]])['status'],'changed')
+        self.assertEqual(req.ask.call_count,2)
+        self.assertTrue(self.put().is_dir())
+        self.assertEqual(self.get(),dest)
+
+    def test_exact_batch_and_nothing_else(self):
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        result=run(keys[::-1])
+        self.assertEqual(result['status'],'verified')
+        self.assertEqual([i['key'] for i in result['items']],keys[::-1])
+        self.assertIn('2 профиля · ',req.ask.call_args.args[1])
+        self.assertEqual(req.ask.call_count,1)
+        self.assertFalse(dest.parent.exists() or other.parent.exists())
+        self.assertTrue(sibling.exists() and manifest.exists())
+
+    def test_no_fallback_to_clearing_or_network(self):
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        for picks in ([],['0'*32],[keys[0],keys[0]],['../x'],[''],[None],[keys[0],'/'],keys[0]):
+            with self.subTest(picks=picks),self.assertRaises(core.BuildError):run(picks)
+        with self.assertRaises(core.BuildError):run(keys,all=True)
+        with patch.dict(os.environ,{'CARRIER_CDN_INDEX_ROOT':str(self.root)}),self.assertRaises(core.BuildError):
+            run(keys)
+        manifest.unlink()
+        with patch('carrier_cdn.ipsw.fetch_index',side_effect=AssertionError('network')),self.assertRaises(core.BuildError):
+            run(keys)
+        req.ask.assert_not_called()
+        self.assertTrue(dest.exists() and other.exists() and sibling.exists())
+
+    def test_recheck_all_before_first_removal(self):
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        def change(*a,**kw):
+            (other/'carrier.plist').write_bytes(b'changed during prompt')
+            return True
+        req.ask.side_effect=change
+        result=run()
+        self.assertEqual(result['status'],'changed')
+        self.assertEqual([(i['key'],i['state']) for i in result['items']],[(keys[1],'error')])
+        self.assertTrue(dest.exists() and other.exists() and sibling.exists())
+        self.assertEqual(req.ask.call_count,1)
+
+    def test_unrelated_files_and_redirects_block_target_only(self):
+        import storage_safety as st
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        stranger=dest.parent/'личный файл.txt'
+        stranger.write_bytes(b'personal')
+        self.assertEqual(run()['status'],'changed')
+        req.ask.assert_not_called()
+        self.assertTrue(dest.exists() and other.exists())
+        stranger.unlink()
+        check=st.redirected
+        with patch.object(st,'redirected',side_effect=lambda x:x==dest.parent or check(x)):
+            self.assertEqual(run()['status'],'changed')
+            req.ask.assert_not_called()
+        self.assertTrue(dest.exists() and other.exists() and sibling.exists())
+
+    def test_late_files_and_late_replacements_are_not_removed(self):
+        import storage_safety as st
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        root=self.disk.root.resolve()
+        read=st._entry_identity
+        for folder,relative in [(dest,'мой файл.txt'),(other,'signatures/common.plist')]:
+            board=folder.parents[2]
+            approved=st.profile_selection(root,board,[folder.parent])
+            observed=[]
+            path=folder/relative
+            def after_scan(target,entry):
+                result=read(target,entry)
+                observed.append(entry)
+                if len(observed)==2:path.write_bytes(b'changed after confirmation')
+                return result
+            with self.subTest(relative=relative),patch.object(st,'_entry_identity',side_effect=after_scan):
+                with self.assertRaises(OSError):st.remove_profiles(root,board,approved)
+                self.assertEqual(path.read_bytes(),b'changed after confirmation')
+                self.assertTrue((folder.parent/'metadata.json').is_file())
+        self.assertTrue(sibling.exists() and manifest.exists())
+
+    @unittest.skipUnless(os.name=='nt','Windows file sharing')
+    def test_busy_or_read_only_final_file_prevents_the_entire_batch(self):
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        def contents():
+            return {f:f.read_bytes() for root in (dest.parent,other.parent,sibling.parent)
+                    for f in root.rglob('*') if f.is_file()}
+        signed=contents()
+        last=other.parent/'metadata.json'
+        with last.open('rb') as reader:
+            result=run()
+            self.assertEqual(result['status'],'changed')
+            self.assertEqual(reader.read(),signed[last])
+            self.assertEqual(contents(),signed)
+        import stat
+        last.chmod(stat.S_IREAD)
+        try:
+            result=run()
+            self.assertEqual(result['status'],'changed')
+            self.assertEqual(contents(),signed)
+            self.assertTrue(last.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY)
+        finally:
+            last.chmod(stat.S_IWRITE)
+        self.assertEqual(run()['status'],'verified')
+        self.assertTrue(sibling.exists() and manifest.exists())
+
+    def test_interrupted_removal_reports_only_missing_rows(self):
+        dest,other,sibling,manifest,keys,req,run=self.selection_fixture()
+        original=Path.unlink
+        def block(path):
+            if path.is_relative_to(other):raise PermissionError('busy')
+            return original(path)
+        with patch.object(Path,'unlink',block):
+            result=run()
+        self.assertEqual(result['status'],'changed')
+        self.assertEqual([(i['key'],i['state']) for i in result['items']],[(keys[0],'cloud')])
+        self.assertFalse(dest.exists())
+        self.assertTrue(other.exists() and sibling.exists())
+
+    def test_repair_keeps_unrelated_files_out_of_the_active_directory(self):
+        from carrier_cdn.download_retry import firmware_download
+        dest=self.put()
+        extra=dest/'signatures'/'новое.txt'
+        extra.write_bytes(b'owner')
+        (dest/'carrier.plist').write_bytes(b'damaged')
+        notices=[]
+        with firmware_download(lambda:False,notices.append):
+            self.assertEqual(self.put(),dest)
+        self.assertEqual(self.get(),dest)
+        self.assertFalse(extra.exists())
+        kept=list(dest.parent.parent.glob('.previous-*'))
+        self.assertEqual(len(kept),1)
+        self.assertEqual((kept[0]/dest.name/'signatures'/extra.name).read_bytes(),b'owner')
+        self.assertIn('сохранена отдельно',' '.join(notices))
+        self.assertNotIn(str(self.root),' '.join(notices))
+        (dest/'carrier.plist').write_bytes(b'damaged')
+        self.assertEqual(self.put(),dest)
+        self.assertEqual(list(dest.parent.parent.glob('.previous-*')),kept)
+
+    def test_invalidate_never_sweeps_unrecognized_entries(self):
+        dest=self.put()
+        extra=dest.parent/'мои данные.txt'
+        extra.write_bytes(b'owner')
+        self.assertFalse(self.disk.invalidate(*self.args[:4],hardware=self.board))
+        self.assertEqual(extra.read_bytes(),b'owner')
+        extra.unlink()
+        (dest/'carrier.plist').write_bytes(b'bad')
+        self.assertTrue(self.disk.invalidate(*self.args[:4],hardware=self.board))
+        self.assertFalse(dest.exists())
 
     def test_hash_and_verifier_see_same_bytes_once(self):
         dest=self.put()
@@ -360,6 +711,55 @@ class LocalFiles(unittest.TestCase):
                 prov.transfer_for_display(item)
             self.assertIsNone(provider.displayed_plists(item['path'],dest))
 
+    def test_parallel_preview_verified_once_then_read_back_again(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        rows=[dict(item,path='cdn/batch/'+str(i)) for i in range(72)]
+        for row in rows:
+            prov._rows[row['path']]=row
+        self.verify.reset_mock()
+        with prov.display_snapshot(rows,single_pass=True) as ready:
+            for i,row in enumerate(ready):
+                self.assertIs(row,rows[i])
+                self.assertEqual(prov.transfer_for_display(row),dest)
+                self.assertEqual(prov.cached_bundle(row['path'],strict=True),dest)
+        self.assertEqual(self.verify.call_count,len(rows))
+        (dest/'carrier.plist').write_bytes(b'changed between passes')
+        with self.assertRaises(IntegrityError):
+            prov.materialize(item)
+        with prov.display_snapshot(rows,single_pass=True,include_settings=False) as fresh:
+            for row in fresh:
+                with self.assertRaises(IntegrityError):
+                    prov.cached_bundle(row['path'],strict=True)
+
+    def test_parallel_preview_expires_after_one_row(self):
+        dest=self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        with prov.display_snapshot([item]+[{} for _ in range(63)],single_pass=True) as ready:
+            row=next(ready)
+            self.assertEqual(prov.transfer_for_display(row),dest)
+            (dest/'Info.plist').unlink()
+            with self.assertRaises(IntegrityError):
+                prov.transfer_for_display(row)
+        self.assertIsNone(provider._inventory.get())
+
+    def test_parallel_preview_cannot_cross_identity_or_board(self):
+        self.put()
+        prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
+        item=self.display_item(prov)
+        for key in ('identifier','hardware','version'):
+            with self.subTest(key=key):
+                row=dict(item,cdn=dict(item['cdn']))
+                prov._rows[row['path']]=row
+                with prov.display_snapshot([row]+[{} for _ in range(63)],single_pass=True) as ready:
+                    self.assertIs(next(ready),row)
+                    container=row if key=='identifier' else row['cdn']
+                    container[key]='V58' if key=='hardware' else '72.5'
+                    with self.assertRaises(DynamicError):
+                        prov.transfer_for_display(row)
+
     def test_independent_parallel_readback_preserves_order(self):
         dest=self.put()
         prov=provider.DynamicProvider(cache_root=self.disk.root,offline=True)
@@ -419,6 +819,26 @@ class LocalFiles(unittest.TestCase):
                 st.redirected(folder)
             self.assertEqual(stat.call_count,6)
 
+    def test_recent_parameters_are_shared_but_old_rows_are_released(self):
+        # The GUI reuses the same row for two SIM cards. It never needs a
+        # complete parsed catalogue after delivering the table.
+        core.bundle_settings.cache_clear()
+        self.addCleanup(core.bundle_settings.cache_clear)
+        with patch.object(core,'bundle_path',return_value=self.src) as lookup:
+            for i in range(90):
+                key=f'example-{i}.bundle'
+                raw, evidence=core.profile_snapshot(key,'V53')
+                self.assertEqual(raw['Label'],'First')
+                self.assertIs(core.bundle_settings(key,'V53'),raw)
+                self.assertIsNot(core.bundle_settings(key,'V57'),raw)
+            self.assertEqual(lookup.call_count,180)
+            self.assertLessEqual(core.profile_snapshot.cache_info().currsize,32)
+            (self.src/'carrier.plist').write_bytes(plistlib.dumps({'Label':'Again'}))
+            self.assertEqual(core.bundle_settings('example-0.bundle','V53')['Label'],'Again')
+            self.assertEqual(lookup.call_count,181)
+            core.bundle_settings.cache_clear()
+            self.assertEqual(core.bundle_settings('example-89.bundle','V53')['Label'],'Again')
+
     def test_display_budget(self):
         display=provider._Display()
         display.remaining=12
@@ -450,6 +870,35 @@ class LocalFiles(unittest.TestCase):
         with patch.object(cache,'MAX_FILES',1),self.assertRaises(DynamicError):
             list(cache._regular_files(self.src))
 
+    def test_same_size_boundary_for_loaded_cached_and_recovery_files(self):
+        from carrier_semantics import bundle_digest
+        import shutil
+        first=self.src/'extra'
+        other=self.src/'second'
+        readers=[apple.read_bundle,cache._files,bundle_digest]
+        for case in ('one','sum','depth','link'):
+            if case in ('one','sum'):
+                with first.open('wb') as h:h.truncate(cache.MAX_FILE+(case=='one'))
+                if case=='sum':
+                    with other.open('wb') as h:h.truncate(cache.MAX_FILE)
+            elif case=='depth':
+                directory=first.joinpath(*['d']*16)
+                directory.mkdir(parents=True)
+                (directory/'extension').write_bytes(b'data')
+            elif case=='link':os.link(self.src/'carrier.plist',first)
+            for fn in readers:
+                with self.subTest(case=case,reader=fn.__name__):
+                    with self.assertRaises((OSError,ValueError,DynamicError)):
+                        fn(self.src)
+            if first.is_dir():shutil.rmtree(first)
+            else:first.unlink()
+            other.unlink(missing_ok=True)
+        with first.open('wb') as h:h.truncate(cache.MAX_FILE)
+        files,_=apple.read_bundle(self.src)
+        self.assertEqual(len(files['extra']),cache.MAX_FILE)
+        self.assertEqual(len(cache._files(self.src)),4)
+        self.assertEqual(len(bundle_digest(self.src)),64)
+
 class ReadbackTotals(unittest.TestCase):
     def simulate(self, missing, fetched):
         import contextlib
@@ -471,6 +920,48 @@ class ReadbackTotals(unittest.TestCase):
               patch.object(packs.core,'device_operation_lock',return_value=contextlib.nullcontext()),
               patch.object(packs,'single_status',side_effect=lambda engine,t,row:dict(key=row['key']))):
             return packs.download(client,{},dict(mode='all',keys=[]),req)
+
+    def test_explicit_download_stops_during_listing_and_keeps_completed_rows(self):
+        import contextlib,io
+        from carrier_cdn import http
+        from carrier_cdn.download_retry import check_read
+        import cs_packages as packs
+        for offset in range(3):
+            with self.subTest(finished=offset):
+                source=Mock(fetcher=Mock())
+                source.display_snapshot.side_effect=contextlib.nullcontext
+                rows=[dict(label=k,key=k*32) for k in ('a','b','c')]
+                source.profiles.return_value=rows
+                class Parts(io.BytesIO):
+                    def read1(self,limit):
+                        return super().read(min(limit,3))
+                stream=Parts(b'{"firmwares":[]}')
+                stream.headers={}
+                saved=[]
+                def materialize(item):
+                    if item==rows[offset]:
+                        http._bounded_response(stream,100,'Apple catalog',allow_gzip=True)
+                    saved.append(item)
+                source.materialize.side_effect=materialize
+                client=Mock()
+                def checked(row):
+                    # Only network reads may break mid-package. Verification
+                    # of already committed rows must finish after Stop.
+                    check_read()
+                    return 'Проверен'
+                client.cache_status.side_effect=checked
+                req=Mock(amount=48)
+                req.stopped.side_effect=lambda:stream.tell()>=3
+                with (patch.object(packs.integration,'provider',return_value=source),
+                      patch.object(packs,'public_id',side_effect=lambda row:row['key']),
+                      patch.object(packs,'batch_bundle_fetcher',return_value=contextlib.nullcontext()),
+                      patch.object(packs.core,'device_operation_lock',return_value=contextlib.nullcontext()),
+                      patch.object(packs,'single_status',side_effect=lambda engine,t,row:dict(key=row['key']))):
+                    result=packs.download(client,{},dict(mode='all',keys=[]),req)
+                self.assertEqual((stream.tell(),saved),(3,rows[:offset]))
+                self.assertEqual(('cancelled',[],offset,offset),
+                                 (result['status'],result['issues'],result['saved'],client.cache_status.call_count))
+                self.assertEqual(result['items'],[dict(key=r['key']) for r in rows[:offset]])
 
     def test_only_final_verified_files_are_counted(self):
         for missing in ('', 'a', 'b', 'ac', 'abc'):
@@ -524,6 +1015,36 @@ class ProjectRelease(unittest.TestCase):
                 self.assertEqual(self.probe.check_app_release()['state'],'pending')
                 self.assertEqual(self.probe._version_hint(),'')
 
+    def test_exact_windows_file_and_numeric_revisions(self):
+        tagged=dict(self.asset, digest='sha256:'+'5f'*32)
+        name=tagged['name'][:-4]
+        second=dict(tagged,name=name+'-r2.zip',size=304)
+        tenth=dict(tagged,name=name+'-r10.zip',size=305,digest='sha256:'+'3e'*32)
+        for items in ([tenth,second,tagged],[second,tagged,tenth],[tenth]):
+            self.post['assets']=[*items,dict(tenth,name='../'+name+'-r11.zip'),
+                                 dict(tenth,name=name+'-r12.zip.exe')]
+            self.assertEqual(self.probe.check_app_release(),
+                dict(state='ready',version='8.10.2',revision=10,size=305,sha256='3e'*32))
+        self.post['assets']=[tagged,dict(second,state='new')]
+        self.assertEqual(self.probe.check_app_release(),dict(state='pending',version='8.10.2'))
+        self.post['assets']=[tagged,tagged]
+        self.assertEqual(self.probe.check_app_release()['state'],'unavailable')
+
+    def test_never_offer_an_ambiguous_digest(self):
+        for digest in ('a'*64, 'sha256:'+'f'*63, 'sha512:'+'f'*128, 'sha256:'+'0'*64+'\n', 5,{},None):
+            self.post['assets']=[dict(self.asset,digest=digest)]
+            self.assertNotIn('sha256',self.probe.check_app_release())
+        self.post['assets']=[dict(self.asset,digest='sha256:'+'a'*64)]
+        for date in (True, 'not a date', '2026-02-29T05:10:50Z'):
+            self.post['published_at']=date
+            self.assertEqual(self.probe.check_app_release()['state'],'unavailable')
+        import io
+        response=io.BytesIO(('{"tag_name":"v3.3.3",'+
+            json.dumps(dict(self.post,published_at='2026-03-10T00:00:00Z'))[1:]).encode())
+        response.headers={}
+        self.open.side_effect=lambda *a, **k:response
+        self.assertEqual(self.probe.check_app_release()['state'],'unavailable')
+
     def test_invalid_or_unreachable_is_not_a_current_version(self):
         good=self.post
         for attr in [dict(draft=True),dict(prerelease=True),dict(tag_name='v8.02.1'),
@@ -546,6 +1067,87 @@ class RecoveryReceipts(unittest.TestCase):
         self.line=dict(imsi='001010000000001',iccid='890100000000000001')
         self.original=dict(bundle_identifier='com.apple.Example_xy',bundle_version='70.0')
         self.digest=core.selector_digest(self.line)
+
+    def test_owner_is_checked_after_upgrade_without_saving_raw_serial(self):
+        from gui_backend import Engine
+        owner=dict(udid='00000000-0000000000AABBCC',product='iPhone18,1',hardware='V53AP',version='27.3',build='24C69')
+        data=dict(device=owner)
+        src=self.home/'example'
+        src.mkdir()
+        (src/'payload').write_bytes(b'local sample')
+        core.save_recovery_bundle(self.line,src,'com.apple.Example_xy','70.0',pending=True,metadata=data)
+        root=core.recovery_dir(self.line)
+        def verify(record):
+            self.assertEqual(record['format'],2)
+            self.assertEqual(set(record['device']),{'proof'})
+            self.assertEqual(record['device']['proof'],core.device_proof(owner))
+            for value in (owner['udid'],self.line['imsi'],self.line['iccid']):
+                self.assertNotIn(value,json.dumps(record))
+            self.assertTrue(Engine._recovery_belongs_to_device(core,record,dict(owner,version='28.0',build='25A100')))
+            for key,other in [('udid','other'),('hardware','V54AP'),('product','iPhone18,2'),('udid',None)]:
+                self.assertFalse(Engine._recovery_belongs_to_device(core,record,{**owner,key:other}))
+        before=core.load_pending_recovery_bundle(self.line)
+        verify(before)
+        self.assertIn('udid',data['device'])
+        core.commit_recovery_bundle(self.line,expected=before)
+        after=core.load_recovery_bundle(self.line)
+        verify(after)
+        for file in root.rglob('*.json'):
+            self.assertNotIn(owner['udid'],file.read_text('utf-8'))
+        for broken in (None,{},owner,{'proof':'a'*63},{'proof':'B'*64},{'proof':1234},
+                       {'proof':core.device_proof(owner),'udid':'other'}):
+            altered=dict(after,device=broken)
+            self.assertEqual(core.recovery_owner(altered)[0],'damaged')
+            self.assertFalse(Engine._recovery_belongs_to_device(core,altered,owner))
+        missing=dict(after);missing.pop('device')
+        self.assertEqual(core.recovery_owner(missing)[0],'damaged')
+        self.assertEqual(core.recovery_owner(dict(after,format=1))[0],'damaged')
+        legacy=dict(after,format=1,device=owner)
+        self.assertTrue(Engine._recovery_belongs_to_device(core,legacy,owner))
+        self.assertFalse(Engine._recovery_belongs_to_device(core,legacy,dict(owner,udid='different')))
+        core.write_receipt(root/'metadata.json',legacy)
+        self.assertEqual(core.load_recovery_bundle(self.line)['format'],1)
+        self.assertEqual(core.read_private_receipt(root/'metadata.json'),legacy)
+
+    def test_identical_contents_do_not_make_foreign_pending_copies_reusable(self):
+        source=self.home/'example'
+        source.mkdir()
+        (source/'payload').write_bytes(b'test')
+        phone=dict(udid='device-one',product='iPhone18,1',hardware='V53AP',version='27.3',build='24C69')
+        target=dict(identifier='com.apple.Example_xy',version='71.0',digest='c'*64)
+        def save(device,goal):
+            details={'preparation':'a'*32}
+            if device is not None:details['device']=device
+            if goal is not None:details['target']=goal
+            return core.save_recovery_bundle(self.line,source,'com.apple.Example_xy','70.0',
+                                             pending=True,metadata=details)
+        path=save(phone,target)
+        folder=core.recovery_dir(self.line)
+        record=folder/'pending-metadata.json'
+        start=record.read_bytes()
+        saved=json.loads(start)
+        for value in (None,'d'*63,'g'*64,False,333):
+            entry=dict(saved,target=dict(saved['target'],digest=value))
+            self.assertFalse(core._recovery_header(entry))
+        omitted=dict(saved,target=dict(saved['target']))
+        omitted['target'].pop('digest')
+        self.assertFalse(core._recovery_header(omitted))
+        for owner,goal in ((dict(phone,udid='device-two'),target),(None,target),
+                           (phone,dict(target,version='72.0')),(phone,None),
+                           (phone,dict(target,digest='e'*64)),
+                           (phone,dict(target,identifier='com.apple.Other_xy'))):
+            with self.subTest(case=str((owner,goal))):
+                with self.assertRaises(core.BuildError):save(owner,goal)
+                self.assertEqual(record.read_bytes(),start)
+        self.assertEqual(save(dict(phone,version='28.0',build='25A123'),target),path)
+        self.assertEqual(record.read_bytes(),start)
+        old=dict(omitted,format=1,device=phone)
+        core.write_receipt(record,old)
+        previous=record.read_bytes()
+        self.assertEqual(save(phone,target),path)
+        with self.assertRaises(core.BuildError):save(dict(phone,hardware='V54AP'),target)
+        self.assertEqual(record.read_bytes(),previous)
+        self.assertEqual((self.home/path/'payload').read_bytes(),b'test')
 
     def _generation(self,phase,existing=True,same=False):
         root=core.recovery_dir(self.line)
@@ -581,6 +1183,142 @@ class RecoveryReceipts(unittest.TestCase):
     def _snapshot(self,path):
         return {f.relative_to(path).as_posix():f.read_bytes() for f in path.rglob('*') if f.is_file()}
 
+    def test_receipt_identity_checked_at_load_repeat_and_commit(self):
+        root=self._generation('prepared')
+        path=root/'pending-metadata.json'
+        info=core.read_private_receipt(path)
+        for field,value in [('format',True),('format',2),('version','71..0'),
+                            ('identifier','com.apple.'+self.line['iccid']),('device',{}),
+                            ('source',{'identifier':'com.apple.Other','version':'71.0'}),
+                            ('target',{'identifier':'com.apple.Ab','version':None}),
+                            ('selector','different')]:
+            with self.subTest(field=field):
+                core.write_receipt(path,info|{field:value})
+                snapshot=self._snapshot(root)
+                self.assertEqual(core.pending_recovery_bundle_state(self.line)[0],'damaged')
+                with self.assertRaises(core.BuildError):
+                    core.save_recovery_bundle(self.line,self.home/'example',info['identifier'],info['version'],pending=True)
+                with self.assertRaises(core.BuildError):core.commit_recovery_bundle(self.line)
+                self.assertEqual(snapshot,self._snapshot(root))
+        info.pop('format')
+        core.write_receipt(path,info)
+        self.assertEqual(core.pending_recovery_bundle_state(self.line)[0],'valid')
+        core.commit_recovery_bundle(self.line)
+        self.assertEqual(core.recovery_bundle_state(self.line)[1]['version'],'71.0')
+
+    def test_invalid_ready_copy_never_promoted_to_pending(self):
+        root=self._generation('prepared')
+        ready=root/'.ready-pending'
+        ready.mkdir()
+        (root/'pending').rename(ready/'data')
+        info=core.read_private_receipt(root/'pending-metadata.json')
+        (root/'pending-metadata.json').unlink()
+        core.write_receipt(ready/'record.json',dict(info,version='wrong'))
+        snap=self._snapshot(root)
+        with self.assertRaises((core.BuildError,OSError)):core.pending_recovery_bundle_state(self.line)
+        self.assertEqual(snap,self._snapshot(root))
+        core.write_receipt(ready/'record.json',info)
+        self.assertEqual(core.pending_recovery_bundle_state(self.line)[0],'valid')
+        self.assertFalse(ready.exists())
+
+    def test_staged_copy_only_resumes_reachable_states(self):
+        for folder in ('pending','bundle'):
+            for case in ('initial','data-published','done','reversed','journal','both','foreign-entry'):
+                self.home=Path(self.enterContext(tempfile.TemporaryDirectory()))
+                with self.subTest(case=case,folder=folder),patch.object(core,'state_root',return_value=self.home):
+                    root=self._generation('prepared')
+                    meta=root/('metadata.json' if folder=='bundle' else 'pending-metadata.json')
+                    ready=root/('.ready-'+folder)
+                    ready.mkdir()
+                    if case not in ('data-published','done'):(root/folder).rename(ready/'data')
+                    if case not in ('reversed','done'):meta.rename(ready/'record.json')
+                    if case=='journal':core._write_recovery_journal(root,'archiving',root/'archive'/'70.0')
+                    if case=='both':(root/('.ready-'+('pending' if folder=='bundle' else 'bundle'))).mkdir()
+                    if case=='foreign-entry':(ready/'unexpected').write_text('keep')
+                    if case in ('initial','data-published','done'):
+                        core._recover_recovery_commit(root)
+                        self.assertFalse(ready.exists())
+                        self.assertEqual(core.recovery_bundle_state(self.line)[1]['case'],'older')
+                        self.assertEqual(core.pending_recovery_bundle_state(self.line)[1]['case'],'newer')
+                    else:
+                        snapshot=self._snapshot(root)
+                        with self.assertRaises((core.BuildError,OSError)):core._recover_recovery_commit(root)
+                        self.assertEqual(self._snapshot(root),snapshot)
+                        self.assertTrue(ready.exists())
+
+    def test_cancel_only_removes_the_preparation_that_was_checked(self):
+        root=self._generation('prepared')
+        previous=(root/'metadata.json').read_bytes()
+        pending=core.load_pending_recovery_bundle(self.line)
+        path=root/'pending-metadata.json'
+        original=path.read_bytes()
+        for event in ('same-content-different-preparation','different-owner','missing-metadata','payload-changed'):
+            with self.subTest(event=event):
+                if event=='same-content-different-preparation':
+                    core.write_receipt(path,dict(core.read_private_receipt(path),preparation='b'*32))
+                elif event=='different-owner':
+                    core.write_receipt(path,dict(core.read_private_receipt(path),device=dict(udid='another',product='iPhone18,1',hardware='V53AP')))
+                elif event=='missing-metadata':path.unlink()
+                else:(root/'pending'/'payload').write_bytes(b'another package')
+                snapshot=self._snapshot(root)
+                with self.assertRaises(core.BuildError):core.discard_recovery_pending(self.line,expected=pending)
+                self.assertEqual(self._snapshot(root),snapshot)
+                path.write_bytes(original)
+                (root/'pending'/'payload').write_bytes(b'new')
+        core.discard_recovery_pending(self.line,expected=pending)
+        self.assertEqual(core.pending_recovery_bundle_state(self.line)[0],'absent')
+        self.assertEqual(previous,(root/'metadata.json').read_bytes())
+
+    def test_discard_interrupted_before_or_after_logical_removal(self):
+        for case in ('record-locked','failure-in-data','new-file'):
+            self.home=Path(self.enterContext(tempfile.TemporaryDirectory()))
+            with self.subTest(case=case),patch.object(core,'state_root',return_value=self.home):
+                root=self._generation('prepared')
+                expected=core.load_pending_recovery_bundle(self.line)
+                previous=self._snapshot(root/'bundle')
+                record=root/'pending-metadata.json'
+                unlink=Path.unlink
+                def intercepted(path,*args,**kwargs):
+                    if path==record:
+                        if case=='record-locked':raise OSError('metadata is locked')
+                        if case=='new-file':
+                            for item in root.iterdir():
+                                if item.name.startswith('.cancel-'):(item/'user').write_bytes(b'keep')
+                    if path.name=='payload' and case=='failure-in-data':raise OSError('busy')
+                    return unlink(path,*args,**kwargs)
+                with patch.object(Path,'unlink',intercepted):
+                    try:core.discard_recovery_pending(self.line,expected=expected)
+                    except OSError:pass
+                self.assertEqual(self._snapshot(root/'bundle'),previous)
+                self.assertEqual(core.recovery_bundle_state(self.line)[1]['case'],'older')
+                if case=='record-locked':
+                    self.assertEqual(core.load_pending_recovery_bundle(self.line),expected)
+                    core.discard_recovery_pending(self.line,expected=expected)
+                self.assertEqual(core.pending_recovery_bundle_state(self.line)[0],'absent')
+                if case=='new-file':self.assertEqual([p.read_bytes() for p in root.glob('.cancel-*/user')],[b'keep'])
+                if case=='failure-in-data':
+                    self.assertEqual([p.read_bytes() for p in root.glob('.cancel-*/payload')],[b'new'])
+                if case=='record-locked':self.assertFalse(list(root.glob('.cancel-*')))
+
+    @unittest.skipUnless(os.name=='nt','Windows file sharing semantics')
+    def test_windows_lock_during_discard(self):
+        src=self.home/'example'
+        (src/'ru.lproj').mkdir(parents=True)
+        (src/'en.lproj').mkdir()
+        (src/'ru.lproj'/'names').write_bytes(b'test')
+        (src/'metadata.json').write_bytes(b'sample')
+        core.save_recovery_bundle(self.line,src,'com.apple.Example_xy','70.0',pending=True)
+        root=core.recovery_dir(self.line)
+        point=core.load_pending_recovery_bundle(self.line)
+        tree=self._snapshot(root)
+        for held in (root/'pending'/'ru.lproj'/'names',root/'pending-metadata.json'):
+            with held.open('rb'),self.assertRaises(OSError):
+                core.discard_recovery_pending(self.line,expected=point)
+            self.assertEqual(core.load_pending_recovery_bundle(self.line),point)
+            self.assertEqual(self._snapshot(root),tree)
+        core.discard_recovery_pending(self.line,expected=point)
+        self.assertFalse(list(root.iterdir()))
+
     def test_every_interrupted_publish_boundary(self):
         phases=('before-move','moved','before-write','written','journaled','cleaned')
         for existing in (True,False):
@@ -598,6 +1336,34 @@ class RecoveryReceipts(unittest.TestCase):
                         after=self._snapshot(root)
                         core._recover_recovery_commit(root)
                         self.assertEqual(self._snapshot(root),after)
+
+    def test_missing_draft_does_not_commit_ambiguous_metadata(self):
+        root=self._generation('before-write',same=True)
+        (root/'pending-metadata.json').rename(root/'held-draft')
+        before=self._snapshot(root)
+        for _ in range(2):
+            with self.assertRaises(core.BuildError):core._recover_recovery_commit(root)
+            self.assertEqual(self._snapshot(root),before)
+        (root/'held-draft').rename(root/'pending-metadata.json')
+        self.assertFalse(core._recover_recovery_commit(root))
+        self.assertEqual(core.recovery_bundle_state(self.line)[1]['case'],'older')
+        self.assertEqual(core.pending_recovery_bundle_state(self.line)[1]['case'],'newer')
+
+    def test_interruption_inside_repair_after_metadata_write(self):
+        root=self._generation('written',same=True)
+        journal=core._recovery_journal(root)
+        unlink=Path.unlink
+        def held(path,*args,**kwargs):
+            if path==journal:raise OSError('busy')
+            return unlink(path,*args,**kwargs)
+        with patch.object(Path,'unlink',held),self.assertRaises(OSError):
+            core._recover_recovery_commit(root)
+        self.assertEqual(core.read_private_receipt(journal)['state'],'metadata-written')
+        self.assertFalse((root/'pending-metadata.json').exists())
+        self.assertTrue(core._recover_recovery_commit(root))
+        self.assertEqual(core.recovery_bundle_state(self.line)[1]['case'],'newer')
+        self.assertEqual((root/'archive'/'70.0'/'payload').read_bytes(),b'old')
+        self.assertFalse(journal.exists())
 
     def test_damaged_publish_does_not_consume_journal(self):
         for case in ('foreign','duplicate','changed','missing','other-draft','bad-journal'):
@@ -622,6 +1388,45 @@ class RecoveryReceipts(unittest.TestCase):
                 with self.assertRaises((core.BuildError,OSError)):
                     core._recover_recovery_commit(root)
                 self.assertEqual(self._snapshot(root),before)
+
+    def test_repair_binds_both_generations_to_actual_interrupted_operation(self):
+        cases=('metadata-pending','metadata-written','pending-moved','archiving')
+        for phase in cases:
+            for change in ('unchanged','archive','missing-field','different-draft','unexpected'):
+                self.home=Path(self.enterContext(tempfile.TemporaryDirectory()))
+                with self.subTest(phase=phase,change=change),patch.object(core,'state_root',return_value=self.home):
+                    root=self._generation('prepared')
+                    journal=core._recovery_journal(root)
+                    write=core.write_receipt
+                    def until_cut(path,data):
+                        write(path,data)
+                        if path==journal and data['state']==phase:raise OSError('test crash')
+                    with patch.object(core,'_recover_recovery_commit',return_value=False),\
+                            patch.object(core,'write_receipt',side_effect=until_cut),self.assertRaises(OSError):
+                        core.commit_recovery_bundle(self.line)
+                    if change=='unchanged':
+                        done=phase=='metadata-written'
+                        self.assertEqual(core._recover_recovery_commit(root),done)
+                        self.assertFalse(journal.exists())
+                        self.assertEqual(core.recovery_bundle_state(self.line)[1]['case'],'newer' if done else 'older')
+                        continue
+                    if change=='archive':
+                        location=root/'archive'/'70.0'
+                        if phase=='archiving':
+                            write(journal,dict(core.read_private_receipt(journal),archive='archive/99.0'))
+                        else:(location/'payload').write_bytes(b'wrong')
+                    if change=='missing-field':
+                        obj=core.read_private_receipt(journal)
+                        obj.pop('archive')
+                        write(journal,obj)
+                    if change=='different-draft':
+                        path=root/'pending-metadata.json'
+                        write(path,dict(core.read_private_receipt(path),preparation='e'*32))
+                    if change=='unexpected':
+                        write(journal,dict(core.read_private_receipt(journal),vNext=True))
+                    snapshot=self._snapshot(root)
+                    with self.assertRaises((core.BuildError,OSError)):core._recover_recovery_commit(root)
+                    self.assertEqual(snapshot,self._snapshot(root))
 
     def test_ordinary_commit_and_orphan_metadata(self):
         root=self._generation('prepared')
@@ -653,10 +1458,38 @@ class RecoveryReceipts(unittest.TestCase):
                             core.commit_recovery_bundle(self.line)
                     else:
                         core.commit_recovery_bundle(self.line)
-                self.assertEqual(len(attempts),fail)
+                self.assertEqual(len(attempts),fail+(fail==5))
+                if fail==5:self.assertEqual(attempts[-2:],['commit-journal.json']*2)
                 self.assertEqual(core.recovery_bundle_state(self.line)[1]['case'],'older' if fail<5 else 'newer')
                 self.assertEqual(core.pending_recovery_bundle_state(self.line)[0],'valid' if fail<5 else 'absent')
                 self.assertFalse(core._recovery_journal(root).exists())
+
+    def test_rollback_temp_lifetime_covers_every_preparation_step(self):
+        from carrier_semantics import bundle_digest
+        import shutil
+        src=self.home/'prepared-source'
+        src.mkdir()
+        (src/'part').write_bytes(b'original')
+        entry=dict(path='recovery/source',key='test',identifier='com.apple.A',
+                   version='70.0',package_digest=bundle_digest(src))
+        def partial(source,dest,**kwargs):
+            dest.mkdir()
+            (dest/'part').write_bytes(b'partial')
+            raise OSError('disk full')
+        with patch.object(tempfile,'tempdir',str(self.home)),patch.object(core,'bundle_path',return_value=src):
+            with patch.object(shutil,'copytree',side_effect=partial),self.assertRaises(OSError):
+                core.prepare_package(entry,self.line)
+            self.assertFalse(list(self.home.glob('cs-rollback-*')))
+            for damaged in (dict(entry,package_digest='e'*64),{k:v for k,v in entry.items() if k!='key'}):
+                with self.assertRaises((core.BuildError,KeyError)):
+                    core.prepare_package(damaged,self.line)
+                self.assertFalse(list(self.home.glob('cs-rollback-*')))
+            with patch.object(core,'package_cache_roots',return_value=[]),self.assertRaises(core.BuildError) as err:
+                core.prepare_package(entry,self.line)
+            self.assertNotIn('удалите',str(err.exception))
+            self.assertNotIn(str(self.home),str(err.exception))
+            self.assertFalse(list(self.home.glob('cs-rollback-*')))
+        self.assertEqual((src/'part').read_bytes(),b'original')
 
     def test_digest_keeps_legacy_order_and_does_not_skip_unreadable_files(self):
         import hashlib
@@ -722,6 +1555,126 @@ class RecoveryReceipts(unittest.TestCase):
         core.write_receipt(proof,dict(verified,observed=dict(self.original,bundle_identifier=None)))
         with self.assertRaises(core.BindingRecordError):core.load_verified_evidence(self.line)
 
+    def test_new_binding_requires_exact_readback_but_old_optional_fields_stay_optional(self):
+        target=core.binding_path(self.line)
+        target.parent.mkdir(parents=True,exist_ok=True)
+        old=dict(status=core.BINDING_PENDING,selector_sha256=self.digest,identity=self.original)
+        core.write_receipt(target,old)
+        self.assertEqual(core.load_binding(self.line),old)
+        for field,value in (('device_proof','a'*63),('device_proof',False),('device_proof','G'*64),
+                            ('reason',[]),('reason',{'name':'fake'})):
+            with self.subTest(field=field,value=value):
+                core.write_receipt(target,dict(old,**{field:value}))
+                snap=target.read_bytes()
+                with self.assertRaises(core.BindingRecordError):core.load_binding(self.line)
+                self.assertEqual(target.read_bytes(),snap)
+        write=core.write_receipt
+        for after in (False,True):
+            for alteration in ('reason','changed_utc','format','live_before','proof'):
+                def revise(path,record):
+                    copy=dict(record)
+                    if alteration in ('changed_utc','format'):copy.pop(alteration)
+                    elif alteration=='reason':copy['reason']='reset-confirmed'
+                    elif alteration=='proof':copy['device_proof']='b'*64
+                    else:copy['live_before']=self.original
+                    write(path,copy)
+                with self.subTest(after=after,field=alteration),patch.object(core,'write_receipt',side_effect=revise):
+                    with self.assertRaises(core.BuildError) as failure:
+                        core.save_binding(self.line,core.BINDING_BOUND,identity=self.original,reason='install-verified',
+                                          required=True,after_send=after,attempt='case-1')
+                    self.assertEqual('уже изменён' in str(failure.exception),after)
+        for field in ('observed_utc','extra'):
+            def observed(path,record):
+                copy=dict(record)
+                if field=='extra':copy['other']='old'
+                else:copy.pop(field)
+                write(path,copy)
+            with self.subTest(field=field),patch.object(core,'write_receipt',side_effect=observed),\
+                    self.assertRaises(core.BuildError):
+                core.record_verified_evidence(self.line,self.original,attempt='case-1')
+        self.assertTrue(core.save_binding(self.line,core.BINDING_PENDING,identity=self.original,
+                         reason='install-started',required=True,attempt='case-2'))
+        self.assertEqual(core.record_verified_evidence(self.line,self.original,attempt='case-2'),'case-2')
+
+    def test_unstarted_attempt_restores_only_its_own_predecessor(self):
+        path=core.binding_path(self.line)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        base=dict(format=1,selector_sha256=self.digest,identity=self.original)
+        pending=dict(base,status=core.BINDING_PENDING,attempt='sent-by-this-plan',reason='reset-started')
+        previous=dict(base,status=core.BINDING_UNBOUND,attempt='previous',reason='reset-confirmed',
+                      changed_utc='2025-01-02T03:04:05+00:00',device_proof='a'*64)
+        for predecessor in (previous,None):
+            def rollback():return core.restore_binding(self.line,predecessor,attempt=pending['attempt'])
+            for other in (dict(pending,attempt='different'),dict(pending,status=core.BINDING_BOUND),
+                          dict(pending,selector_sha256='e'*64),dict(pending,attempt=3)):
+                with self.subTest(previous=bool(predecessor),other=other['attempt'],status=other['status']):
+                    core.write_receipt(path,other)
+                    initial=path.read_bytes()
+                    self.assertFalse(rollback())
+                    self.assertTrue(path.is_file())
+                    self.assertEqual(path.read_bytes(),initial)
+            with self.subTest(restore=bool(predecessor)):
+                core.write_receipt(path,pending)
+                self.assertTrue(rollback())
+                self.assertEqual(core.load_binding(self.line),predecessor)
+                self.assertTrue(rollback())
+                self.assertEqual(core.load_binding(self.line),predecessor)
+
+    def test_two_identical_installs_during_one_clock_tick_have_distinct_history(self):
+        key='c'*16
+        old=self.home/(key+'-install-result.json')
+        core.write_receipt(old,dict(attempt='old',started_utc='2025-01-01T10:00:00+00:00'))
+        previous=old.read_bytes()
+        from datetime import datetime,timezone
+        fixed=datetime(2026,1,1,tzinfo=timezone.utc)
+        with patch.object(core,'datetime') as clock:
+            clock.now.return_value=fixed
+            for attempt in range(5):
+                path=core._reserve_receipt(key)
+                core.write_receipt(path,dict(attempt=attempt,started_utc=f'2026-01-01T00:00:00.00000{attempt}+00:00'))
+        self.assertEqual(len(list(self.home.glob('*-install-result.json'))),6)
+        self.assertEqual(core.latest_receipt(key)['attempt'],4)
+        self.assertEqual(previous,old.read_bytes())
+
+    def test_marker_survives_collision_and_is_owned_by_only_one_attempt(self):
+        path=self.home/'.install.once'
+        first=core._reserve_marker(path)
+        with self.assertRaises((core.BuildError,OSError)):core._reserve_marker(path)
+        self.assertEqual(path.read_bytes(),first)
+        path.write_bytes(b'other attempt')
+        self.assertFalse(core._release_marker(path,first))
+        self.assertEqual(path.read_bytes(),b'other attempt')
+        os.link(path,self.home/'alias')
+        self.assertFalse(core._release_marker(path,b'other attempt'))
+        (self.home/'alias').unlink()
+        self.assertTrue(core._release_marker(path,b'other attempt'))
+        self.assertFalse(path.exists())
+        with patch.object(os,'fsync',side_effect=OSError('full')),self.assertRaises(OSError):
+            core._reserve_marker(path)
+        self.assertFalse(path.exists())
+
+    def test_receipt_replace_cannot_make_current_data_unreadable(self):
+        path=self.home/'тест записи.json'
+        core.write_receipt(path,self.original)
+        old=path.read_bytes()
+        for value in (float('nan'),float('inf'),'\ud800','Ж'*(2<<20),{1:'integer key'}):
+            with self.subTest(kind=type(value).__name__):
+                with self.assertRaises(OSError):
+                    core.write_receipt(path,{'extension':value})
+                self.assertEqual(path.read_bytes(),old)
+        for stage in ('fsync','replace'):
+            with patch.object(os,stage,side_effect=OSError('aborted')),self.assertRaises(OSError):
+                core.write_receipt(path,dict(self.original,extra='Ж'))
+            self.assertEqual(path.read_bytes(),old)
+            self.assertFalse(list(self.home.glob('.receipt-*')))
+        os.link(path,self.home/'alias')
+        with self.assertRaises(OSError):core.write_receipt(path,dict(self.original,extra='Ж'))
+        self.assertEqual(path.read_bytes(),old)
+        (self.home/'alias').unlink()
+        valid=dict(self.original,extra='Ж'*128)
+        core.write_receipt(path,valid)
+        self.assertEqual(core.read_private_receipt(path),valid)
+
     def test_multi_name_records_not_replaced_or_unlinked(self):
         path=core.binding_path(self.line)
         path.parent.mkdir(parents=True)
@@ -737,6 +1690,56 @@ class RecoveryReceipts(unittest.TestCase):
         for file in (path,proof):
             self.assertEqual(file.read_bytes(),b'{}')
             self.assertEqual((self.home/file.name).read_bytes(),b'{}')
+
+    def test_baseline_rejects_unknown_present_format(self):
+        path=core.baseline_path(self.line)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        for value in (True,False,1.0,2,None,'1',[]):
+            with self.subTest(value=value):
+                row=dict(selector_sha256=self.digest,original=self.original,format=value)
+                path.write_text(json.dumps(row),encoding='utf-8')
+                with self.assertRaises(core.BuildError):core.load_baseline(self.line)
+                self.assertEqual(json.loads(path.read_text(encoding='utf-8')),row)
+
+    def test_baseline_change_during_resolution_preserves_newer_record(self):
+        path=core.baseline_path(self.line)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        row=dict(format=1,selector_sha256=self.digest,original=self.original)
+        changed=dict(row,original=dict(self.original,bundle_version='76.1'))
+        def intervene(*_):
+            core.write_receipt(path,changed)
+            return '71.0'
+        core.write_receipt(path,row)
+        with patch.object(core,'native_firmware_version',intervene),patch.object(core,'log'),\
+                self.assertRaises(core.BuildError):
+            core.remember_baseline(self.line)
+        self.assertEqual(core.read_private_receipt(path),changed)
+
+    def test_baseline_upgrade_preserves_prior_evidence_once(self):
+        path=core.baseline_path(self.line)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        row=dict(format=1,selector_sha256=self.digest,original=self.original,
+                 rollback=dict(self.original,package='packages/demo/'+self.digest[:16]))
+        core.write_receipt(path,row)
+        with patch.object(core,'native_firmware_version',return_value='72.0'),patch.object(core,'log'):
+            for _ in range(2):
+                self.assertEqual(core.remember_baseline(self.line)['bundle_version'],'72.0')
+        self.assertNotIn('rollback',core.read_private_receipt(path))
+        history=list((path.parent/'history'/path.stem).glob('*.json'))
+        self.assertEqual(len(history),1)
+        self.assertEqual(core.read_private_receipt(history[0]),row)
+
+    def test_baseline_archive_unwritable_does_not_replace_active(self):
+        path=core.baseline_path(self.line)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        row=dict(format=1,selector_sha256=self.digest,original=self.original)
+        core.write_receipt(path,row)
+        previous=path.read_bytes()
+        with patch.object(core,'native_firmware_version',return_value='72.0'),patch.object(core,'log'),\
+                patch.object(core,'write_receipt',side_effect=OSError('no space left')),\
+                self.assertRaises((core.BuildError,OSError)):
+            core.remember_baseline(self.line)
+        self.assertEqual(path.read_bytes(),previous)
 
     def test_baseline_never_uses_last_of_conflicting_fields(self):
         path=core.baseline_path(self.line)
@@ -754,6 +1757,72 @@ class RecoveryReceipts(unittest.TestCase):
             with self.subTest(case=label),self.assertRaises(core.BuildError):
                 core.load_baseline(self.line)
             self.assertEqual(path.read_text(encoding='utf-8'),text)
+
+    def test_legacy_history_needs_an_unambiguous_pairing(self):
+        state=dict(self.line,slot='kTwo')
+        other=dict(self.original,bundle_identifier='com.apple.Other')
+        first=dict(self.original,bundle_identifier='com.apple.MTN_cy',slot='kOne')
+        second=dict(first,slot='kTwo')
+        path=self.home/'a-install-result.json'
+        history=dict(before=[self.original,other],desired=[first,second],
+                     selector_hashes=[self.digest,'b'*64])
+        for field,value in [
+                ('before',[self.original]),('desired',[first]),('desired',[first,first]),
+                ('before',[dict(self.original,slot='kTwo'),other]),
+                ('selector_hashes',[self.digest,self.digest]),('selector_hashes',[self.digest]),
+                ('selector_hashes',[self.digest,None]),('desired',[{},second]),
+                ('desired',[dict(first,slot='kThree'),second])]:
+            with self.subTest(field=field):
+                core.write_receipt(path,history|{field:value})
+                self.assertIsNone(core.recover_legacy_baseline(state,exact_only=True))
+        # A matching SIM may now live in a different slot from the one used
+        # when this receipt was saved.
+        core.write_receipt(path,history)
+        self.assertEqual(core.recover_legacy_baseline(state,exact_only=True),self.original)
+        core.write_receipt(path,history|dict(selector_hashes=['b'*64,self.digest]))
+        self.assertEqual(core.recover_legacy_baseline(state,exact_only=True),other)
+
+    def test_incomplete_selector_list_cannot_use_older_heuristic(self):
+        state=dict(self.line,slot='kOne',product='iPhone18,1',hardware='V53AP')
+        before=dict(self.original,product=state['product'],hardware=state['hardware'])
+        desired=dict(self.original,bundle_identifier='com.apple.MTN_cy')
+        manifest=dict(selector_sha256=self.digest,packages=[dict(desired,role='forward')],prepared_from=before)
+        core.write_receipt(self.home/'manifest.json',manifest)
+        path=self.home/'a-switch-result.json'
+        core.write_receipt(path,dict(before=before,desired=desired))
+        self.assertIsNone(core.recover_legacy_baseline(state,exact_only=True))
+        self.assertEqual(core.recover_legacy_baseline(state),self.original)
+        for ids in [[],[None],False,{},'invalid',None]:
+            core.write_receipt(path,dict(before=before,desired=desired,selector_hashes=ids))
+            self.assertIsNone(core.recover_legacy_baseline(state))
+
+    def test_receipt_lookup_does_not_visit_the_catalog(self):
+        state=dict(self.line,slot='kOne',product='iPhone18,1',hardware='V53AP')
+        before=dict(self.original,product=state['product'],hardware=state['hardware'])
+        desired=dict(self.original,bundle_identifier='com.apple.MTN_cy')
+        prepared=dict(selector_sha256=self.digest,packages=[dict(desired,role='forward')],prepared_from=before)
+        path=self.home/'a-switch-result.json'
+        cache=self.home/'cdn'
+        cache.mkdir()
+        core.write_receipt(cache/'manifest.json',prepared)
+        seen=[]
+        scan=os.scandir
+        def watch(path):
+            seen.append(Path(path))
+            return scan(path)
+        with patch.object(os,'scandir',watch):
+            self.assertIsNone(core.recover_legacy_baseline(state))
+            core.write_receipt(path,dict(before=before,desired=desired))
+            self.assertIsNone(core.recover_legacy_baseline(state))
+            self.assertNotIn(cache,seen)
+            dated=self.home/'packages-7'/'sample'/'prepared'
+            dated.mkdir(parents=True)
+            core.write_receipt(dated/'manifest.json',prepared)
+            self.assertEqual(core.recover_legacy_baseline(state),self.original)
+            seen.clear()
+            core.write_receipt(path,dict(before=before,desired=desired,selector_hashes=[self.digest]))
+            self.assertEqual(core.recover_legacy_baseline(state,exact_only=True),self.original)
+            self.assertTrue(all(visit==self.home for visit in seen))
 
     def test_invalid_legacy_contributes_no_record(self):
         path=self.home/'manifest.json'

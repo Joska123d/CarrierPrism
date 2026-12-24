@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using static CarrierSelector.Ui;
@@ -10,19 +9,32 @@ internal sealed partial class ShellWindow
     void BookReferences(IEnumerable<string> keys)
     {
         var s=Stack();
-        s.Put(Body("Отчёты на 4PDA описывают опыт отдельных пользователей. Условия тарифа и доступ к услуге уточняйте у своего оператора.",14,"Secondary").Pad(0,0,0,12));
-        foreach(var id in keys.Distinct())
+        var groups=keys.Distinct().Select(k=>Handbook.Manual.Sources.GetValueOrDefault(k))
+            .OfType<GuideLink>().Where(l=>l.Allowed).DistinctBy(l=>l.Url)
+            .GroupBy(l=>l.Category).OrderBy(g=>g.Key=="Отзывы на 4PDA").ToArray();
+        if(groups.Length==0)
+            s.Put(Body("Для этого примера нет доступных ссылок.",14,"Secondary"));
+        else if(LocalOnly)
+            s.Put(Body("В автономном режиме нажмите на источник, чтобы скопировать ссылку.",13,"AccentInk").Pad(0,0,0,9));
+        foreach(var group in groups)
         {
-            if(Handbook.Manual.Sources.GetValueOrDefault(id) is not {Allowed:true} link)continue;
+            if(groups.Length>1||group.Key=="Отзывы на 4PDA")
+                s.Put(Text(group.Key,15,"Ink",true,true).Pad(0,group==groups[0]?0:9,0,7));
+            if(group.Key=="Отзывы на 4PDA")
+                s.Put(Body("Это опыт отдельных пользователей. На вашей модели и в вашей сети результат может отличаться.",13,"Secondary").Pad(0,0,0,9));
+            foreach(var item in group)AddLink(item);
+        }
+        void AddLink(GuideLink link)
+        {
             var b=s.Put(Btn(link.Label,()=>{
-                try {Process.Start(new ProcessStartInfo(link.Url){UseShellExecute=true});}
-                catch(Exception){sheet.Explain("Не удалось открыть ссылку",link.Url);}
+                if(LocalOnly)CopyText(link.Url);else OpenProject(link.Url);
             },style:"SecondaryButton").Hint(link.Url).Pad(0,0,0,6));
             b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             var row=Cols(-1,0);
             row.Put(Text(link.Label,13.8,"Ink",true,true).Pad(0,2,9,2));
-            row.Put(Glyph("external",15,"AccentInk"),1);
+            row.Put(Glyph(LocalOnly?"copy":"external",15,"AccentInk"),1);
             b.Content=row;
+            b.NameAs((LocalOnly?"Скопировать ссылку на источник · ":"Открыть источник · ")+link.Label);
         }
         sheet.ShowContent("Источники",s,[Btn("Закрыть",sheet.Dismiss,style:"Primary")],"link",645);
     }
@@ -59,7 +71,8 @@ internal sealed partial class ShellWindow
         public string Title=>Source!=null?ReferenceOs+" · профиль "+File.Version:
             ReferenceOs!=""?File.Caption+" · "+ReferenceOs:File.Caption;
         public string Header=>Source==null?File.Caption:ReferenceOs.Split(" (")[0];
-        public string Origin=>Source?.Pane==null?"пример из гида":"открытый каталог";
+        public string Origin=>File.Preview?"проверенная прошивка Apple без сохранения пакета":
+            Source?.Pane==null?"пример из гида":"открытый каталог";
         public override string ToString()=>ReferenceOs!=""?Title:Detail.Length>0?File.Caption+" · "+Detail:Source is null?File.LongTitle:Title;
     }
 
@@ -172,14 +185,16 @@ internal sealed partial class ShellWindow
             rows.Children.Clear();
             result=null;visibleGroups=[];attempts++;
             copy.IsEnabled=table.IsEnabled=false;summary.Ink("AccentInk");
-            bool preview=l.Local?.PreviewFacts==true||r.Local?.PreviewFacts==true;
+            string originNote=GuideFile.PreviewNote(l.File,r.File);
+            bool preview=originNote!="";
             context.Show(history||preview);
-            if(!history&&preview)context.Text="«Из прошивки» — просмотр настроек без сохранения пакета. Для установки его нужно скачать.";
+            if(!history&&preview)context.Text=originNote+" Для установки нужен скачанный пакет.";
             if(history)context.Text=l.Origin!=r.Origin?$"Первый источник — {l.Origin}. Второй — {r.Origin}.":
+                preview?"Оба профиля прочитаны из проверенных прошивок Apple без сохранения пакетов.":
                 l.Source!.Pane==null?"Оба выпуска из примеров в гиде.":"Оба выпуска из открытых каталогов.";
             bool sameHeader=l.Header==r.Header;
             if(l==r){review.Update([]);summary.Text=history?"Выберите разные выпуски системы.":"Выберите разные профили.";return;}
-            result=new(l.File,r.File,l.Local,r.Local);
+            result=new(l.File,r.File,l.Local,r.Local,isPad);
             summary.Text=$"Различий   {result.Differences} из {result.Total}";
             var query=new ProfileSearch(searchText);
             visibleGroups=result.Filter(diff,query);

@@ -13,7 +13,7 @@ import zipfile
 
 HERE = Path(__file__).parent.resolve()
 WINDOWS = HERE.parents[2] / "windows"
-VERSION = "8.9.0"
+VERSION = "8.10.0"
 
 
 def sha(s):
@@ -56,9 +56,9 @@ def collect():
         assert len({r["build"] for r in records}) == len(records)
         assert any(b["channel"] == "stable" for b in records)
         packed.append([product, board, name, product in nr, items])
-    assert len(used) == len(sources) == 626, (len(used), sorted(set(sources) - used)[:6])
-    assert sum(map(len, builds.values())) == 7449 and sum(counts.values()) == 310396
-    print("PASS 65 models, 7449 build entries,", len(pool), "build labels, 626 reference sets")
+    assert len(used) == len(sources) == 627, (len(used), sorted(set(sources) - used)[:6])
+    assert sum(map(len, builds.values())) == 7571 and sum(counts.values()) == 310700
+    print("PASS 65 models, 7571 build entries,", len(pool), "build labels, 627 reference sets")
     return [packed, list(pool)]
 
 

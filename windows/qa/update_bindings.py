@@ -87,7 +87,8 @@ class BindingUpdates(unittest.TestCase):
             device_operation_lock=contextlib.nullcontext, require_supported_ios=Mock(),
             load_catalog=Mock(return_value=[]), native_profile=Mock(return_value=None),
             require_suitable=Mock(), refuse_unresolved_attempt=Mock(), explain_error=str,
-            pending_recovery_bundle_state=Mock(return_value=('missing', None, '')),
+            recovery_bundle_state=Mock(return_value=('absent',None,'')), recovery_owner=core.recovery_owner,
+            pending_recovery_bundle_state=Mock(return_value=('absent', None, '')),
             profile_compatibility=Mock(return_value=(400, 'ok')), UNSUITABLE_SCORE=50,
             load_binding=Mock(return_value=None), build_plan=Mock(return_value=[]),
             execute_plan=AsyncMock(side_effect=AssertionError('unexpected transport')))
@@ -231,11 +232,108 @@ class BindingUpdates(unittest.TestCase):
         self.stop(p, 'повреждена')
         self.c.remember_baseline.assert_not_called()
 
+    def test_existing_copy_rechecked_for_both_lines_before_updating(self):
+        plan=self.plan()
+        for damaged,message in [(('damaged',None,'ошибка чтения'),'повреждена'),
+                                (('valid',dict(device=dict(self.device,udid='foreign')),''),'другом'),
+                                (('unexpected',None,''),'прочитать')]:
+            with self.subTest(reason=message):
+                self.c.recovery_bundle_state.side_effect=lambda line: damaged if line['slot']=='kTwo' else ('absent',None,'')
+                self.assertEqual(self.plan(1)['updates'][0]['slot'],'kOne')
+                self.stop(plan,message)
+                self.c.remember_baseline.assert_not_called()
+                self.c.build_plan.assert_not_called()
+
+    def test_pending_point_must_cover_same_update(self):
+        p=self.plan()
+        row=p['updates'][0]
+        name=row['profile']['identifier']
+        pending=dict(device=self.device,identifier=name,version='73.0',digest=row['current_digest'],
+                     target=dict(identifier=name,version='74.0'))
+        self.c.pending_recovery_bundle_state.side_effect=lambda line: (
+            ('valid',pending,'') if line['slot']=='kOne' else ('absent',None,''))
+        self.plan()
+        pending['target']['digest']=row['candidate_digest']
+        self.plan()
+        pending['target']['digest']='e'*64
+        self.assertIn('другого обновления',self.plan(1)['blockers'][0])
+        self.stop(p,'другого обновления')
+        self.c.build_plan.assert_not_called()
+        pending['target'].pop('digest')
+        pending['target']['version']='75.0'
+        self.assertIn('другого обновления',self.plan(1)['blockers'][0])
+        self.stop(p,'другого обновления')
+        pending.pop('target')  # recovery remains readable, update destination is unknown
+        self.assertIn('цель обновления',self.plan(1)['blockers'][0])
+        self.stop(p,'цель обновления')
+        pending['digest']='changed'
+        self.assertEqual(self.plan(1)['updates'][0]['slot'],'kTwo')
+        self.stop(p,'другого обновления')
+        self.c.remember_baseline.assert_not_called()
+
+    def test_prepare_failure_cannot_discard_an_unreadable_or_existing_copy(self):
+        plan=self.plan()
+        c=self.c
+        c.build_plan.return_value=['line1','line2']
+        c.load_pending_recovery_bundle=Mock(return_value=None)
+        c.save_recovery_bundle=Mock(side_effect=core.BuildError('ошибка подготовки'))
+        c.discard_recovery_pending=Mock()
+        self.stop(plan,'ошибка подготовки')
+        c.discard_recovery_pending.assert_not_called()
+
+    def test_second_package_error_survives_independent_cleanup_errors(self):
+        c=self.c
+        plan=self.plan()
+        c.build_plan.return_value=['first','second']
+        created={}
+        def capture(line,current,identifier,version,*,pending,metadata):
+            slot=line['slot']
+            created[slot]=dict(metadata,path=slot,identifier=identifier,version=version,digest='d-'+str(current))
+            return slot
+        c.save_recovery_bundle=capture
+        c.load_pending_recovery_bundle=lambda line:created[line['slot']]
+        c.bundle_path=Path
+        c.prepare_package=lambda _,line:line
+        c.load_manifest=lambda line:line
+        c.check_state=Mock()
+        c._require_manifest_target=Mock()
+        c.package_entry_for=lambda line,_:line
+        c.inspect_package=Mock(side_effect=[None,core.BuildError('ошибка пакета второй SIM')])
+        c.discard_recovery_pending=Mock(side_effect=[OSError('private-file-name'),None])
+        messages=[]
+        self.engine.emit=messages.append
+        self.stop(plan,'ошибка пакета второй SIM')
+        self.assertEqual([x.args[0]['slot'] for x in c.discard_recovery_pending.call_args_list],['kOne','kTwo'])
+        for item in c.discard_recovery_pending.call_args_list:
+            self.assertIs(item.kwargs['expected'],created[item.args[0]['slot']])
+        self.assertNotIn('private-file-name',' '.join(messages))
+        self.assertIn('SIM 1',messages[-1])
+        self.assertIn('Восстановление',messages[-1])
+
     def test_native_profile_is_not_an_update_target(self):
         self.c.native_profile.side_effect = lambda _, line: dict(identifier=line['bundle_identifier'],
                                                                  version=line['bundle_version'])
         self.assertEqual(len(self.plan(0)['no_update']), 2)
         self.c.remember_baseline.assert_not_called()
+
+    def test_reject_plan_when_a_different_sim_replaces_a_visible_one(self):
+        self.engine.snapshot = self.engine.read()
+        self.lines[1]['iccid'] = '89' + '3'*17
+        ws = op.Workspace(engine=self.engine)
+        for action in ('updates','rollback'):
+            with self.subTest(action=action), self.assertRaises(core.BuildError):
+                ws.prepare(action)
+            self.assertIsNone(ws.pending)
+        self.provider.materialize.assert_not_called()
+        self.c.remember_baseline.assert_not_called()
+
+    def test_reordering_identical_slots_is_safe_but_slot_swaps_are_not(self):
+        self.engine.snapshot = self.engine.read()
+        self.lines.reverse()
+        self.plan()
+        self.lines[0]['slot'], self.lines[1]['slot'] = self.lines[1]['slot'], self.lines[0]['slot']
+        with self.assertRaises(core.BuildError):
+            self.engine.update_binding_plan()
 
     def test_cancel_does_not_record_either_line(self):
         ws = op.Workspace.__new__(op.Workspace)

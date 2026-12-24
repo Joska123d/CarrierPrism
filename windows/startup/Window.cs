@@ -14,6 +14,7 @@ internal sealed class StartupWindow : Window
 {
     readonly TextBlock file,headline,message,notice;
     readonly Border panel;
+    readonly ScrollViewer viewport;
     readonly Button test,select,open,copy;
     readonly CheckBox withoutUsb,software;
     readonly Brush ink,muted,blue,surface,subtle,good,attention;
@@ -54,7 +55,8 @@ internal sealed class StartupWindow : Window
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         Width=Math.Min(665,SystemParameters.WorkArea.Width);
         Height=Math.Min(645,SystemParameters.WorkArea.Height);
-        MinWidth=Math.Min(405,Width);MinHeight=Math.Min(415,Height);
+        MinWidth=Math.Min(340,Width);MinHeight=Math.Min(350,Height);
+        UseLayoutRounding=true;
         FontFamily=new FontFamily("Segoe UI");FontSize=14;
         bool hc=SystemParameters.HighContrast;
         Brush Pick(string light,string night,Brush highContrast)=>hc?highContrast:Color(dark?night:light);
@@ -67,10 +69,10 @@ internal sealed class StartupWindow : Window
         attention=Pick("#97500B","#FFCE88",SystemColors.WindowTextBrush);
         Background=Pick("#F2F5FB","#0F1929",SystemColors.WindowBrush);Foreground=ink;
         var body=new StackPanel{Margin=new Thickness(24,22,24,20)};
-        Content=new ScrollViewer{Background=Background,Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-        body.Children.Add(Label("CarrierPrism   /   "+Pinned.Version,13,blue,true));
+        Content=viewport=new ScrollViewer{Background=Background,Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        body.Children.Add(Label("CarrierPrism   ·   "+Pinned.Version,13,blue,true));
         body.Children.Add(Label("Проверка запуска",26,ink,true,5));
-        body.Children.Add(Label("Поможет, если основное окно не открывается. Проверка выполняется без интернета и подключения к устройству.",14,muted,false,6));
+        body.Children.Add(Label("Проверка работает без интернета и подключения по USB.",14,muted,false,6));
 
         var choose=new StackPanel();
         body.Children.Add(Box(choose,surface,18));
@@ -88,14 +90,17 @@ internal sealed class StartupWindow : Window
         headline=Label("2. Результат проверки",16,ink,true);
         AutomationProperties.SetLiveSetting(headline,AutomationLiveSetting.Polite);
         result.Children.Add(headline);
-        message=Label("Проверяется контрольная сумма EXE. Для теста используется отдельная временная папка в вашем профиле Windows. Системные настройки не меняются.",14,muted,false,5);
+        message=Label("Выберите файл. Сначала программа сверит контрольную сумму. Проверка запуска использует отдельную временную папку. Настройки Windows сохранятся.",14,muted,false,5);
+        AutomationProperties.SetLiveSetting(message,AutomationLiveSetting.Polite);
         result.Children.Add(message);
-        withoutUsb=new CheckBox{Content="Открыть без подключения по USB",Foreground=ink,
+        withoutUsb=new CheckBox{Content=Label("Открыть без подключения по USB",14,ink),Foreground=ink,
             IsChecked=true,Margin=new Thickness(0,12,0,0),Visibility=Visibility.Collapsed};
         result.Children.Add(withoutUsb);
-        software=new CheckBox{Content="Без графического ускорения",Foreground=ink,
+        software=new CheckBox{Content=Label("Без графического ускорения",14,ink),Foreground=ink,
             IsChecked=false,Margin=new Thickness(0,8,0,0),Visibility=Visibility.Collapsed,
             ToolTip="Только для этого запуска. Помогает проверить проблемы с отрисовкой окна."};
+        foreach(var option in new[]{withoutUsb,software})
+            AutomationProperties.SetName(option,((TextBlock)option.Content).Text);
         result.Children.Add(software);
         var extras=new WrapPanel();
         open=ActionButton("Открыть CarrierPrism",()=>Run(false),true);
@@ -105,6 +110,7 @@ internal sealed class StartupWindow : Window
         extras.Children.Add(open);extras.Children.Add(copy);
         result.Children.Add(extras);
         notice=Label("В сводке нет путей, имён пользователей и данных SIM.",13,muted,false,10);
+        AutomationProperties.SetLiveSetting(notice,AutomationLiveSetting.Polite);
         body.Children.Add(notice);
         string nearby=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"CarrierPrism.exe");
         if(File.Exists(nearby))SetFile(nearby);
@@ -159,6 +165,17 @@ internal sealed class StartupWindow : Window
         headline.Text="2. Проверьте файл";headline.Foreground=ink;
         message.Text="Будет запущена только известная версия CarrierPrism. При проверке телефон не используется.";
         notice.Text="Путь к файлу виден при наведении. В сводку он не попадёт.";
+        viewport.ScrollToTop();
+    }
+
+    // Request just the result area, after the new message and optional controls
+    // have been measured. A tall panel must start at the headline, not its end.
+    internal void RevealResult()
+    {
+        if(viewport.ViewportHeight<=0||viewport.ScrollableHeight<=0)return;
+        var top=panel.TranslatePoint(new Point(),viewport).Y;
+        if(top>=0&&top+panel.ActualHeight<=viewport.ViewportHeight)return;
+        viewport.ScrollToVerticalOffset(Math.Max(0,viewport.VerticalOffset+top-8));
     }
 
     internal void Display(Finding result)
@@ -189,7 +206,7 @@ internal sealed class StartupWindow : Window
         select.IsEnabled=test.IsEnabled=false;
         bool offline=withoutUsb.IsChecked==true;
         bool cpu=software.IsChecked==true;
-        var prior=verify?null:current.Version;
+        var prior=verify?null:current.VerifiedHash;
         var target=selected;
         Display(new Finding(State.Busy));
         if(!verify)
@@ -203,10 +220,11 @@ internal sealed class StartupWindow : Window
             var result=verify&&await Task.WhenAny(check,Task.Delay(95000))!=check?
                 new Finding(State.Waiting):await check;
             Display(result);
-            panel.BringIntoView();
+            await Dispatcher.InvokeAsync(ResolveLayout,System.Windows.Threading.DispatcherPriority.Loaded);
         }
         catch(Exception){Display(new Finding(State.Failed));}
         finally{checking=false;select.IsEnabled=true;test.IsEnabled=current?.Status!=State.Waiting;}
+        void ResolveLayout(){if(IsLoaded)RevealResult();}
     }
 
     void Copy()

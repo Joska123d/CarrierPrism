@@ -1,11 +1,48 @@
 """Verify the bundled reference values, version scope and privacy of new public data."""
-import json,re,sys
+import hashlib,json,re,sys
 from pathlib import Path
 from urllib.parse import urlparse
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'engine/lib'))
 from profile_info import address_kind,conference_address,describe,flag,label_text
+from reference_fields import public_details
 def asset(name):return json.loads((root/'app/Assets'/name).read_bytes())
+
+
+def check_details(data,examples):
+    """Offline regression fixture, scoped to the shipped examples only."""
+    if data.keys()!={'schema','sets','kinds'} or type(data['schema']) is not int or data['schema']!=1:
+        raise ValueError('Unknown handbook schema')
+    kinds=data['kinds']
+    if not 0<len(kinds)<=4096 or len(data['sets']) != len(examples):
+        raise ValueError('Unexpected handbook size')
+    for kind in kinds:
+        if public_details(kind)!=kind:
+            raise ValueError('Unexpected handbook data')
+    used=set()
+    for sample,mapping in zip(examples,data['sets'],strict=True):
+        if mapping.keys()!={'target','roster','indices'} or mapping['target']!=sample['target']:
+            raise ValueError('Wrong handbook target')
+        names=[row['name']+'@'+row['version']+'|'+('1' if row['bundled'] else '0') for row in sample['files']]
+        if hashlib.sha256('\n'.join(names).encode()).hexdigest()!=mapping['roster']:
+            raise ValueError('Unexpected package order')
+        if len(mapping['indices'])!=len(names):
+            raise ValueError('Unexpected index length')
+        for item in mapping['indices']:
+            if type(item) is not int or not 0<=item<len(kinds):
+                raise ValueError('Invalid handbook index')
+            used.add(item)
+            if sample['target']['product'].startswith('iPad') and 'voiceModes' in kinds[item]:
+                raise ValueError('Unexpected voice data on iPad')
+    if len(used)!=len(kinds):
+        raise ValueError('Unused handbook data')
+    # Frozen after matching all public cells with the original 16 scans.
+    # Does not participate in device, firmware or package authorization.
+    canonical=json.dumps(data,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
+    if hashlib.sha256(canonical).hexdigest()!='d7188820f14e78e4f685c3f1c442511f0983f303d9a719a099b5020a0db6b76a':
+        raise ValueError('Reference assignments changed; review guide_rescan output')
+
+
 def check_forum_name(manual):
  # Keep the displayed name distinct from the lowercase hostname.
  brand=re.compile(r'4[p\u041f][d\u0414][a\u0410](?!\.to\b)',re.I)
@@ -18,7 +55,8 @@ def check_forum_name(manual):
    assert match.group()=='4PDA',f'Check forum name in {path.name}'
  for source in manual['sources'].values():
   if urlparse(source['url']).hostname=='4pda.to':
-   assert '4PDA' in source['label'],source['label']
+   assert source['label'].startswith('4PDA · ') and not re.search(r'[№#]\s*\d',source['label']),source['label']
+   assert re.fullmatch(r'https://4pda\.to/forum/index\.php\?showtopic=(1055886|1131653|1131658)&view=findpost&p=[1-9]\d{0,9}',source['url'])
  print('PASS 4PDA labels and forum links')
 def check_original_credit(manual):
  source=manual['sources']['f6415']
@@ -38,7 +76,27 @@ def check_original_credit(manual):
  print('PASS CarrierSelector credit and operator guide source')
 def main():
  manual=asset('ProfileGuide.json')
+ variants=asset('RadioVariants.json')
+ assert len(variants)==len({r['model']for r in variants})==128
+ assert {r['product']for r in variants}=={p for p in asset('Builds.json') if p.startswith('iPhone')}
+ assert sum(len(v['bands'])for v in variants)==2857
+ assert all(v['bands']==sorted(set(v['bands'])) and
+    (v['source']=='https://www.apple.com/iphone/cellular/' or re.fullmatch(r'https://support\.apple\.com/[a-z]{2}-[a-z]{2}/[0-9]{6}',v['source']))for v in variants)
+ # Canonical row content, independent of line endings in Windows checkouts.
+ normalized=json.dumps(variants,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+ assert hashlib.sha256(normalized).hexdigest()=='2010b736b76403152c9473a7df16a3a449ede0b510b54b258e70b35057a0a902'
+ pads=asset('TabletVariants.json')
+ assert len(pads)==104 and len({r['model']for r in variants+pads})==232
+ assert {r[k]for r in pads for k in ('product','otherProduct')if r.get(k)}=={p for p in asset('Builds.json') if p.startswith('iPad')}
+ assert sum(not r['product']for r in pads)==30 and sum('otherProduct'in r for r in pads)==12
+ assert sum(len(v['bands'])for v in pads)==1054
+ normalized=json.dumps(pads,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+ assert hashlib.sha256(normalized).hexdigest()=='3871601302dc2f9585968578ea586089ca3fdc3882dd9911902d52316a173fcd'
  check_original_credit(manual)
+ countries=asset('CountryDefaults.json')
+ assert len({(e['target']['product'],e['target']['hardware'].lower(),e['target']['build']) for e in countries})==len(countries)==61
+ canonical=json.dumps(countries,separators=(',',':'),sort_keys=True).encode()
+ assert hashlib.sha256(canonical).hexdigest()=='bfe41e4074fc6e7efcfbb22fa78eaaa498cef16279349bf8994e145febc2859f'
  check_forum_name(manual)
  data=asset('GuideExamples.json')
  fields=data['fields'];entries=manual['entries'];notes=manual['notes'];ss=data['snapshots']
@@ -46,10 +104,16 @@ def main():
  assert [len(s['files']) for s in ss]==[681,684,684,315]
  assert [s['target']['build'] for s in ss]==['24B156','24C69','22H124','24C69']
  assert ss[-1]['target']['product']=='iPad17,2' and all(not row['bundled'] for row in ss[-1]['files'])
+ pad=manual['tabletApn']
+ assert len(pad['boards'])==len(set(pad['boards'].values()))==26
+ assert pad['boards']['iPad13,7']=='J518XAP' and pad['boards']['iPad13,6']=='J518AP'
+ assert all(pad[k]==ss[-1]['target'][k] for k in ('version','build'))
+ assert len(pad['profiles'])==8 and {r['name']:r['version'] for r in ss[-1]['files'] if r['name'] in pad['profiles']}==pad['profiles']
  assert all(x['target']['product'].startswith('iPhone') for x in ss[:3])
  names={x['name'] for s in ss[:3] for x in s['files']}
  assert len(names)==709
  ss.extend(json.loads(f.read_bytes()) for f in sorted((root/'app/Assets/Guides').glob('*.json')))
+ check_details(asset('GuideDetails.json'),ss)
  assert len(ss)==len({(s['target']['product'],s['target']['hardware'],s['target']['build']) for s in ss})==16
  for sample in ss:
   target=sample['target']
@@ -60,6 +124,10 @@ def main():
  phone=[r for s in ss if s['target']['product'].startswith('iPhone') for r in s['files']]
  tablet=[r for s in ss if s['target']['product'].startswith('iPad') for r in s['files']]
  assert len(phone)==9519 and len(set(p['name'] for p in phone))==715 and len(tablet)==623
+ # Distinct names on one service, independently reproduced on iOS and iPadOS.
+ assert sum(p['values'][25]=='internet.tele2.ee / mms.tele2.ee' for p in phone if p['name']=='Tele2_ee')==13
+ assert sum(p['values'][15]=='Несколько APN · sl2sfr / websfr · фиксирован' for p in tablet if p['name']=='SFR_fr')==2
+ assert sum(p['values'][15]=='Несколько APN · internet / tethering · фиксирован' for p in tablet if p['name']=='KTF_kr')==1
  assert {r['name'] for r in ss[2]['files']} >= {'eSIMGO','Cellcom_Golan_il','Claro_br'}
  us=next(s for s in ss if s['target']['product']=='iPhone19,3' and s['target']['build']=='24C69')
  rows={r['name']:dict(zip(fields,r['values'])) for r in us['files']}
@@ -74,7 +142,54 @@ def main():
  assert len([o for o in entries if o['native']])==9
  assert all(any(k in (f['name'],f['name']+'@'+f['version']) for s in ss for f in s['files']) for k in notes)
  sources=manual['sources']
+ ru=next(v for v in entries if v['id']=='mts')
+ assert 'оператора не указал' in ru['report'] and 'Пункте управления' in ru['check']
+ assert {'wifiSteps','conferenceApple','rotationTr','calls68'}<=set(ru['refs'])
+ assert {'mtsWifi','f7872'}<=set(ru['refs']) & set(notes['Vodafone_tr']['refs'])
+ assert 'Технологическая метка' in ru['voicePolicy'] and 'Мобильный интернет' in ru['voicePolicy']
+ assert 'iOS 27.3.1 (24C101)' in ru['report'] and 'Vodafone_tr 74.0' in ru['report'] and 'iPhone 16 Pro Max' in ru['report']
+ assert sources['mtsWifi']['url']=='https://moskva.mts.ru/personal/tehnologii/vowifi'
+ assert sources['f7872']['url'].endswith('?showtopic=1055886&view=findpost&p=146616028')
+ assert 'mtsWifi' not in next(op['refs'] for op in entries if op['id']=='mtsby')
+ assert 'rotationTr' in notes['Vodafone_tr']['refs'] and 'calls68' in notes['Telia_dk@68.0']['refs']
+ assert '68.0' in ru['report'] and 'Norlys' in ru['choices'][1]['risk']
+ assert sources['wifiSteps']['url']=='https://support.apple.com/ru-ru/108066'
+ t2=next(row for row in entries if row['id']=='t2')
+ assert 't2wifi' in t2['refs'] and 'не поддерживает VoWiFi на iPhone' in t2['voicePolicy']
+ assert sources['t2wifi']['url']=='https://msk.t2.ru/help/article/vowifi-technology'
+ assert 'Владимир' in t2['report'] and 'Новосибирск' in t2['report']
+ tm=next(row for row in entries if row['id']=='tm')
+ assert 'Т-Мобайл' in tm.get('voicePolicy','') and 'нет подтверждения' in tm['voicePolicy']
+ assert {'wifiSteps','f6436','tmWifi13','tmactivate','tm'}<=set(tm['refs'])
+ assert 'iPhone 13 Pro' in tm['report'] and 'iPhone 18 Pro Max' in tm['report'] and 'не подтвердил' in tm['report']
+ assert tm['choices'][0]['key']=='' and '250 62' in tm['base'] and tm['apn']=='tt'
+ rt=next(row for row in entries if row['id']=='rt')
+ assert 'в Москве' in rt.get('voicePolicy','') and 'iPhone' in rt['voicePolicy'] and 'VoWiFi' in rt['voicePolicy']
+ assert {'rtMoscow','wifiSteps','rt','rtmodem'}<=set(rt['refs'])
+ assert '2025' in rt['report'] and 'SMS' in rt['report'] and 'iPhone' in rt['report']
+ assert [row['key'] for row in rt['choices']]==[''] and rt['apn']=='internet.rtk.ru'
+ mega=next(row for row in entries if row['id']=='mega')
+ assert 'другой сети Wi-Fi' in mega.get('voicePolicy','') and 'МегаФон' in mega['voicePolicy']
+ assert {'wifiSteps','f6973','cs90mega','f7315','f7056'}<=set(mega['refs'])
+ assert 'Vodafone_hu 73.0' in mega['report'] and '27.2.1' in mega['report'] and 'SMS' in mega['report']
+ assert {'cs90mega','f7226','f7332'}<=set(notes['Vodafone_hu']['refs'])
+ assert 'две минуты' in mega['check'] and 'iMessage' in mega['check']
+ assert {'rtTwo440','rtWeak440','rtNone440'}<=set(rt['refs'])
+ assert 'тот же' in rt['report'] and 'Другой участник' in rt['report'] and 'венгерск' in rt['report']
  assert len({v['url'] for v in sources.values()})==len(sources)
+ advice={x['id']:x['manualApn'] for x in entries if 'manualApn'in x}
+ assert {'t2','mts','beeline','mega','rt','gpb','yota','tm','sber'}<=advice.keys()
+ assert 'modem' not in advice['gpb'] and 'modem' not in advice['yota']
+ assert advice['rt']['modem']=='internet.rtk.ru' and advice['sber']['modem']=='sberbank' and advice['tm']['modem']=='tt'
+ for n,row in advice.items():
+  op=next(x for x in entries if x['id']==n)
+  assert n==row['network'] and row['refs'] and set(row['refs'])<=set(op['refs'])
+  for key in row['refs']:
+   assert urlparse(sources[key]['url']).hostname not in {'4pda.to','github.com'}
+  assert set(row)<={'network','scope','refs','cellular','modem','login','other'}
+  assert all(set(field)=={'label','value'} for field in row.get('other',[]))
+ assert advice['t2']['modem']==advice['t2']['cellular']=='internet' and not advice['t2']['login']
+ assert advice['mega']['login']=='gdata' and 'cellular' not in advice['mega']
  for item in list(notes.values())+entries:
   assert item['refs'] and all(ref in sources for ref in item['refs'])
  for source in sources.values():
@@ -88,9 +203,9 @@ def main():
   assert len({(f['name'],f['version']) for f in s['files']})==len(s['files'])
  # Advice about a whole series must hold in every offline iPhone example.
  expected={
-  'MTS_ru':{3:'Wi-Fi',5:'Включено',9:'Нет данных'},
-  'Vodafone_ro':{3:'IMS',5:'Выключено',9:'Включено'},
-  'Vodafone_tr':{3:'Сотовая сеть',5:'Включено',9:'Нет данных'},
+  'MTS_ru':{3:'Wi-Fi',5:'Включено',9:'Нет данных',18:'По коду сети SIM'},
+  'Vodafone_ro':{3:'IMS',5:'Выключено',9:'Включено',18:'Задан в файле · MCC 226'},
+  'Vodafone_tr':{3:'Сотовая сеть',5:'Включено',9:'Нет данных',18:'Задан в файле · MCC 286'},
   'MegaFon_ru':{6:'До SWB',14:'internet · редактируется'},
   'MTN_cy':{0:'Включено',1:'Выключено',6:'До SWB',9:'Включено',14:'internet · редактируется',15:'internet · редактируется'},
   'MobiCom_mn':{6:'До SWB',11:'Включено',13:'Включено'},

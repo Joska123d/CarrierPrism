@@ -1,4 +1,5 @@
 using System.Windows.Media;
+using System.Text.RegularExpressions;
 using static CarrierSelector.Ui;
 
 namespace CarrierSelector;
@@ -23,22 +24,31 @@ internal sealed partial class ShellWindow
     {
         // A new portable copy has never downloaded an index. Ship only public
         // menu text, never URLs, claims of availability or device state.
+        releases.Clear();
         StoreVersionLists(BuiltInReleases.All,false);
-        if(cached!=null)StoreVersionLists(cached,true);
+        if(cached!=null)StoreVersionLists(cached,!LocalOnly);
+        if(LocalOnly)
+            foreach(var key in releases.Keys.ToArray())
+                if(cached==null||!cached.TryGetValue(key,out var rows)||rows.Length==0||!ValidChoices(rows))
+                    releases.Remove(key);
     }
 
-    void StoreVersionLists(Dictionary<string,IosChoice[]> lists,bool retain)
+    static readonly Dictionary<string,int> HistorySizes=BuiltInReleases.All
+        .ToDictionary(pair=>pair.Key,pair=>pair.Value.Length);
+
+    void StoreVersionLists(Dictionary<string,IosChoice[]> lists,bool retain,bool validated=false,
+                            string[]? incomplete=null)
     {
         foreach(var model in models)
         {
-            if(!lists.TryGetValue(model.Product,out var rows)||rows.Length==0)continue;
+            if(!lists.TryGetValue(model.Product,out var rows)||!validated&&!ValidChoices(rows)||rows.Length==0)continue;
             // A partial local index has only the numeric version. Do not lose a
             // known beta or RC name when this cache is the only source left.
             IEnumerable<IosChoice> choices=rows;
             if(releases.TryGetValue(model.Product,out var saved)&&rows.Any(x=>x.Channel=="local"))
                 choices=rows.Select(x=>x.Channel!="local"?x:
                     saved.FirstOrDefault(s=>s.Channel!="local"&&s.Version==x.Version&&s.Build==x.Build)??x);
-            if(retain&&saved!=null)
+            if((retain||incomplete?.Contains(model.Product)==true)&&saved!=null)
             {
                 var ids=rows.Select(v=>(v.Version,v.Build)).ToHashSet();
                 if(saved.Any(v=>!ids.Contains((v.Version,v.Build))))
@@ -46,15 +56,56 @@ internal sealed partial class ShellWindow
                     // A partial offline source can know just the installed build.
                     // Prefer described releases to a bare local build number.
                     choices=choices.Where(v=>v.Channel!="local").Concat(saved).Concat(rows.Where(v=>v.Channel=="local"))
-                        .DistinctBy(v=>(v.Version,v.Build))
+                        .DistinctBy(v=>v.Build,StringComparer.Ordinal)
                         .OrderByDescending(v=>Version.TryParse(v.Version,out var parsed)?parsed:null)
                         .ThenByDescending(v=>ChannelOrder(v.Channel))
                         .ThenByDescending(v=>v.Released,StringComparer.Ordinal);
                 }
             }
-            releases[model.Product]=choices.DistinctBy(v=>(v.Version,v.Build)).ToArray();
+            releases[model.Product]=choices.DistinctBy(v=>v.Build,StringComparer.Ordinal).ToArray();
         }
     }
+
+    static readonly Regex OsNumber=new(@"\A(?:1[89]|[2-9][0-9]|[1-9][0-9]{2})(?:\.[0-9]{1,3}){1,3}\z",RegexOptions.CultureInvariant);
+    static readonly Regex OsBuild=new(@"\A[0-9]{1,3}[A-Z][0-9]{1,6}[a-z]?\z",RegexOptions.CultureInvariant);
+    static readonly Regex SeedNumber=new(@"\A [1-9][0-9]{0,2}(?:\.[0-9]{1,3})?\z",RegexOptions.CultureInvariant);
+
+    // Label is public display text, never an identity. Its suffix must agree
+    // with the envelope, including when a channel has no published seed.
+    static bool ValidTitle(IosChoice row)
+    {
+        if(row.Label is not {Length:>0 and <=96}||!row.Label.StartsWith(row.Version,StringComparison.Ordinal))
+            return false;
+        var suffix=row.Label.AsSpan(row.Version.Length);
+        if(suffix.EndsWith(" · OTA",StringComparison.Ordinal))
+        {
+            if(row.Channel=="local")return false;
+            suffix=suffix[..^6];
+        }
+        if(suffix.IsEmpty)return true;
+        string? prefix=row.Channel switch{"beta"=>" beta","rc"=>" RC",_=>null};
+        if(prefix==null||!suffix.StartsWith(prefix,StringComparison.Ordinal))return false;
+        return suffix.Length==prefix.Length||SeedNumber.IsMatch(suffix[prefix.Length..]);
+    }
+
+    static bool ValidChoices(IosChoice[] rows)
+    {
+        if(rows is null)return false;
+        var identities=new Dictionary<string,IosChoice>(rows.Length,StringComparer.Ordinal);
+        foreach(var row in rows)
+        {
+            if(row is null||row.Version is null||!OsNumber.IsMatch(row.Version)||
+               row.Build is null||!OsBuild.IsMatch(row.Build)||
+               row.Channel is not ("beta" or "rc" or "stable" or "public" or "release" or "local")||
+               !ValidTitle(row)||row.Released is null||row.Released!=""&&
+               !DateOnly.TryParseExact(row.Released,"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,
+                                    System.Globalization.DateTimeStyles.None,out _))return false;
+            var id=row.Build;
+            if(!identities.TryAdd(id,row)&&identities[id]!=row)return false;
+        }
+        return true;
+    }
+    sealed class VersionListException : Exception { }
 
     // Never use the lexical order of Apple build IDs to infer the age of a
     // release. e.g. a beta can compare greater than its release candidate.
@@ -146,9 +197,38 @@ internal sealed partial class ShellWindow
 
     void ShowVersionCount()=>versionCount.Show(versionHeading.ActualWidth>=222&&ios.Items.Count>0);
 
+    // A current Apple restore list is a menu hint only. The history,
+    // comparison and any automatic download still await the final reply.
+    bool OfferCurrent(Notification notice)
+    {
+        if(LocalOnly||notice is not {Type:"progress",Phase:"versions",StableBuilds:{Count:>0} table}||
+           table.Count>models.Length)return false;
+        var entries=new Dictionary<string,IosChoice[]>();
+        foreach(var (product,row) in table)
+        {
+            if(row is not {Channel:"stable",Released:""}||row.Label!=row.Version||
+               !ValidChoices([row])||!models.Any(x=>x.Product==product))return false;
+            var saved=releases.GetValueOrDefault(product)??[];
+            if(saved.Any(x=>x.Build==row.Build&&
+               (x.Channel=="stable"||x.Version!=row.Version)))continue;
+            entries[product]=[row];
+        }
+        if(entries.Count==0)return true;
+        foreach(var (product,rows) in entries)newlyFound.Add((product,rows[0].Build));
+        StoreVersionLists(entries,true,validated:true);
+        pendingChoices=true;
+        ApplyOfferedChoices();
+        return true;
+    }
+
     void OfferVersions(ReleaseFeed response)
     {
         var tables=response.VersionLists??new Dictionary<string,IosChoice[]>{{response.Product,response.Versions}};
+        // Validate the entire reply before changing the first picker or its badges.
+        if(!ValidChoices(response.Versions)||tables.Values.Any(rows=>!ValidChoices(rows))||
+           response.Latest is {} latest&&(!response.Versions.Contains(latest)||
+               !tables.TryGetValue(response.Product,out var listed)||!listed.Contains(latest)))
+            throw new VersionListException();
         if(response.Archive!="offline"||response.Apple=="live")
         {
             foreach(var (product,rows) in tables)
@@ -158,8 +238,9 @@ internal sealed partial class ShellWindow
                     if(!known.Contains(row.Build)&&row.Channel!="local")newlyFound.Add((product,row.Build));
             }
         }
-        StoreVersionLists(tables,response.Archive=="offline");
-        if(response.Archive=="live")nextVersionCheck=DateTime.UtcNow.AddHours(1);
+        StoreVersionLists(tables,response.Archive=="offline",validated:true,incomplete:response.IncompleteModels);
+        if(response.Archive=="live"&&response.IncompleteModels is not {Length:>0})
+            nextVersionCheck=DateTime.UtcNow.AddHours(1);
         pendingChoices=true;
         ApplyOfferedChoices();
     }
@@ -178,18 +259,44 @@ internal sealed partial class ShellWindow
         else SetVersionAccess();
     }
 
+    string VersionButtonLabel=>versionRequest switch
+    {
+        {IsCancellationRequested:true}=>"Останавливаем обновление списка сборок…",
+        not null=>"Остановить обновление списка сборок",
+        _=>readingFeed?"Идёт проверка в разделе «Выпуски ОС»":"Обновить список сборок"
+    };
+
+    void ToggleVersionLookup()
+    {
+        if(versionRequest==null){_=Versions();return;}
+        if(versionRequest.IsCancellationRequested)return;
+        // Stop the separate file reader only. The cached choices, user
+        // selection and any independent package operation remain intact.
+        nextVersionCheck=DateTime.UtcNow.AddHours(1);
+        CancelVersions();
+        if(!busy&&!sheet.Active&&current==Section.Downloads)
+            Say("Обновление списка остановлено. Можно выбрать сборку или повторить проверку.","Muted");
+    }
+
     void SetVersionAccess()
     {
         bool updating=ListingVersions;
-        loadVersions.IsEnabled=ready&&!busy&&!closing&&iphone.SelectedIndex>=0&&!updating;
-        loadVersions.Hint(updating?"Фоновое обновление списка сборок":"Обновить список сборок");
-        if(loadVersions.Content is Vector icon)Motion.Spin(icon,updating);
+        loadVersions.Show(!LocalOnly);
+        bool canStop=versionRequest is {IsCancellationRequested:false};
+        loadVersions.IsEnabled=!LocalOnly&&ready&&!busy&&!closing&&!closed&&
+            (canStop||iphone.SelectedIndex>=0&&!updating);
+        loadVersions.NameAs(VersionButtonLabel).Hint(VersionButtonLabel);
+        if(loadVersions.Content is Vector icon)
+        {
+            Motion.Spin(icon,readingFeed&&versionRequest==null);
+            Motion.IconChange(icon,versionRequest!=null?"close":"refresh",false);
+        }
         iosPlaceholder.Text=updating?"Ищем версии…":"Список сборок";
     }
 
     void TryRefreshVersions(bool background=false)
     {
-        if((!background&&current!=Section.Downloads)||!preferences.AutoCheck||DateTime.UtcNow<nextVersionCheck||
+        if(LocalOnly||(!background&&current!=Section.Downloads)||!preferences.AutoCheck||DateTime.UtcNow<nextVersionCheck||
            !ready||closing||closed||waitingForClose||busy||checking!=null||versionRequest!=null||
            models.Length==0)return;
 #if QA
@@ -200,13 +307,16 @@ internal sealed partial class ShellWindow
 
     void CancelVersions()
     {
-        versionRequest?.Cancel();
-        if(versionWorker is AdapterClient client)_=client.DisposeAsync();
+        if(versionRequest is not {IsCancellationRequested:false} request)return;
+        var client=versionWorker as AdapterClient;
+        request.Cancel();
+        if(client!=null)_=client.ShutdownAsync();
+        if(!closing&&!closed)SetVersionAccess();
     }
 
     async Task Versions(bool manual=true)
     {
-        if(!ready||busy||closing||closed||ListingVersions)return;
+        if(LocalOnly||!ready||busy||closing||closed||ListingVersions)return;
         var model=iphone.SelectedItem as PhoneModel;
         // The metadata files cover every supported product. Preload without
         // implicitly choosing a phone or a firmware on a clean installation.
@@ -218,7 +328,7 @@ internal sealed partial class ShellWindow
         }
         using var cts=new CancellationTokenSource();
         versionRequest=cts;automaticVersions=!manual;
-        var worker=versionWorker=CreateReleaseWorker();
+        var worker=versionWorker=CreateFilesWorker();
         bool Live()=>!closing&&!closed&&!cts.IsCancellationRequested&&versionRequest==cts;
         void Notice(string message,bool warning)
         {
@@ -228,11 +338,16 @@ internal sealed partial class ShellWindow
         }
         SetVersionAccess();SetReleaseAccess();
         nextVersionCheck=DateTime.UtcNow.AddMinutes(2);
-        bool sharedDirectory=false;
+        bool sharedDirectory=false,acceptEarly=true;
         try
         {
-            var args=new{product=model.Product,force=true,allModels=true,preview=preferences.Preview,betas=preferences.Betas};
-            var response=await worker.Call<ReleaseFeed>("news",args,cancel:cts.Token);
+            var args=new{product=model.Product,force=true,allModels=true,earlyList=true,
+                         historySizes=HistorySizes,preview=preferences.Preview,betas=preferences.Betas};
+            var progress=new Progress<Notification>(note=>{
+                if(Live()&&acceptEarly)OfferCurrent(note);
+            });
+            var response=await worker.Call<ReleaseFeed>("news",args,progress,cts.Token);
+            acceptEarly=false;
             if(!Live())return;
             if(response.Product!=model.Product||!StringComparer.OrdinalIgnoreCase.Equals(model.Hardware,response.Hardware))
                 throw new InvalidOperationException("Модель не совпадает.");
@@ -240,8 +355,11 @@ internal sealed partial class ShellWindow
             // If Releases opened during this exact refresh, both model-wide
             // files are already current. Compute its own baseline and catalog
             // from those files; a partial or offline result still needs a retry.
-            sharedDirectory=response is {Apple:"live",Archive:"live"};
-            if(response.Archive=="offline")
+            bool incomplete=response.IncompleteModels is {Length:>0};
+            sharedDirectory=response is {Apple:"live",Archive:"live"}&&!incomplete;
+            if(incomplete)
+                Notice("Для части моделей получена неполная история. Прежние сборки остались в списке.",true);
+            else if(response.Archive=="offline")
                 Notice("Не удалось обновить историю выпусков. Показаны сохранённые сборки.",true);
             else if(manual)
                 Notice("Список сборок обновлён для всех доступных моделей.",false);
@@ -256,6 +374,7 @@ internal sealed partial class ShellWindow
         }
         finally
         {
+            acceptEarly=false;
             if(worker is AdapterClient client)await client.DisposeAsync();
             if(versionRequest==cts)
             {

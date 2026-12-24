@@ -34,9 +34,9 @@ doc=f"""<!doctype html>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.9.0</title>
+<title>Сравнение профилей для iPhone • Россия и Беларусь • CarrierPrism 8.10.0</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.9.0</b></div><div class="day">20 декабря 2026 г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.10.0</b></div><div class="day">24 декабря 2026 г.</div></div></header>
 <main class="wrap">
 <h1>Профили для SIM России и Беларуси</h1>
 <p class="lead">Выберите модель, сборку iOS и оператора. В таблице {len(d["s"])} каталогов для iPhone. Сравните до трёх профилей, откройте отзывы и посмотрите, какие настройки стоит проверить на своей SIM.</p>
@@ -52,7 +52,7 @@ doc=f"""<!doctype html>
 <div class="foot">
 <p><b>Как читать таблицу.</b> В таблице 31 параметр. Цвет выделяет отличия от штатного профиля. Чтобы добавить третий столбец, откройте оператора с двумя доступными вариантами. Число отличий не показывает качество связи. «Нет данных» означает, что приложение не нашло явное значение. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
 <p>Для четырёх сетей отдельного профиля по названию в этих каталогах нет. Посмотрите, какой пакет использует ваша SIM. Если связь устраивает, можно оставить текущий. Перед сменой сохраните параметры интернета и раздачи.</p>
-<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Данные профилей проверены в CarrierPrism 8.9.0. Отзывы собраны к 20 декабря 2026 года. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
+<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Данные профилей проверены в CarrierPrism 8.10.0. Отзывы собраны к 24 декабря 2026 года. Ссылки на отдельные проверки находятся в карточках. Для расчётов сеть не используется.</p>
 </div></main>
 <script type="application/json" id="records">{payload}</script><script>{js}</script></body></html>"""
 out=Path(sys.argv[1]);out.write_bytes(doc.encode('utf8'))

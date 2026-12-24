@@ -16,7 +16,8 @@ def isolate(home,online=False):
     env['USBMUXD_SOCKET_ADDRESS']='127.0.0.1:0'
     return env
 class Client:
-    def __init__(self,home,online=False,exe=None):
+    def approve_deletion(self,keys):return False
+    def __init__(self,home,online=False,exe=None,directory=None):
         self.home=home.resolve()
         self.exe=(exe or ROOT/'tmp/modern/CarrierPrism.exe').resolve()
         assert self.exe.is_relative_to(ROOT/'tmp') or self.exe.is_relative_to(ROOT/'artifacts')
@@ -28,6 +29,10 @@ class Client:
             if not dest.exists():shutil.copyfile(self.exe,dest)
             assert sha(self.exe)==sha(dest)
             self.exe=dest
+        if directory is not None:
+            spelled=directory/self.exe.name
+            assert not online and directory.resolve(strict=True)==self.home==self.exe.parent and spelled.samefile(self.exe)
+            self.exe=spelled
         self.p=subprocess.Popen([str(self.exe),'--adapter-files'],cwd=self.home.parent,creationflags=subprocess.CREATE_NO_WINDOW,
             env=isolate(self.home,online),stdout=subprocess.PIPE,stdin=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=-1)
         self.answers=queue.Queue();self.events=[];self.errors=[];self.count=0
@@ -61,7 +66,9 @@ class Client:
                 assert msg['success'],msg
                 return msg['data']
             if msg['type']=='confirm':
-                self.send('answer',dict(approved=False,nonce=msg['nonce']))
+                approve=(name=='delete_profiles' and msg.get('kindName')=='DELETE_PROFILES' and
+                         msg.get('profileKeys')==args.get('keys') and self.approve_deletion(args['keys']))
+                self.send('answer',dict(approved=approve,nonce=msg['nonce']))
             if not silent and msg['type']=='progress' and time.monotonic()-last>8:
                 print(msg['phase'],msg.get('label','')[:50],msg['done'],msg['total'],msg['bytes'],flush=True)
                 last=time.monotonic()

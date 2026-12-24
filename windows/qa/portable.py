@@ -69,8 +69,14 @@ def window(folder,exe,home,wd,early,software=False):
             modules=[Path(item.path) for member in group for item in member.memory_maps()
                      if Path(item.path).suffix.lower() in ('.pyd','.dll','.exe','.zip')]
             names={f.name.casefold() for f in modules}
-            essential={'python315.dll','carrierprism.dll','system.private.corelib.dll',
-                       'directwriteforwarder.dll','presentationframework.dll'}
+            essential={'python315.dll','wpfgfx_cor3.dll','presentationnative_cor3.dll'}
+            # The runtime maps managed assemblies directly from the portable EXE.
+            # Accept no additional managed runtime beside the portable app.
+            assert 'carrierprism.exe' in names
+            assert not {'carrierprism.dll','system.private.corelib.dll',
+                        'directwriteforwarder.dll','presentationframework.dll'}&names
+            assert not list((home/'bundles').rglob('CarrierPrism.dll'))
+            assert not any(f.startswith(('_imaging.', '_avif.'))for f in names)
             assert essential.issubset(names) and not {'python314.dll','_tkinter.pyd'}&names,essential-names
             for file in modules:
                 if file.name.casefold() in essential or file.suffix.lower()=='.pyd':assert file.is_relative_to(home/'bundles'),file
@@ -106,8 +112,8 @@ def selftest(path,home,cwd,good=True,expected="integrity"):
         return
     assert check.returncode==0
     data=json.loads(check.stdout)
-    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.9.0'
-    assert data['python']=='3.15.3' and data['transport']=='11.77.0' and data['cryptography']=='51.0.1'
+    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.10.0'
+    assert data['python']=='3.15.3' and data['transport']=='11.80.0' and data['cryptography']=='51.0.1'
     return data
 
 def child(path):
@@ -134,6 +140,8 @@ def child(path):
     print('standalone runtime, no local Python or .NET dependency')
     # Settings changed only in this throwaway copy of Data.
     with Client(base,False,exe) as app:
+        assert app.command('health',checkZones=True)['zoneOffsets']==[0,10800,10800,-18000]
+        print('PASS time zone data including nested IANA region')
         initial=app.command('hello')
         assert initial['settings']['theme']=='system' and not initial['settings']['preview']
         assert initial['settings']['conserve'] is False and initial['settings']['animations'] is True
@@ -194,6 +202,11 @@ def child(path):
     matches=list((home/'bundles').rglob('CarrierEngine/Adapter.zip'))
     assert len(matches)==1
     adapter=matches[0]
+    import win32file
+    handle=win32file.CreateFile(str(adapter),win32con.GENERIC_READ,0,None,win32con.OPEN_EXISTING,0,None)
+    try:selftest(exe,home,work,False,"file-busy")
+    finally:handle.Close()
+    print('PASS file in use is distinct from a failed digest')
     content=adapter.read_bytes()
     try:
         adapter.write_bytes(content+b' ')
@@ -210,14 +223,39 @@ def child(path):
     print('PASS portable')
 
 def main(tag,source):
-    assert re.fullmatch('[a-z0-9_]+',tag)
-    path=ROOT/'tmp'/tag;path.mkdir(exist_ok=False)
-    save(path/'test.json',dict(src=str(Path(source).resolve())))
-    env=launch_env(path/'launcher')
-    env['PATH']=os.environ['PATH'];env['PYTHONUTF8']='1';env['PYTHONIOENCODING']='utf-8'
-    status=run([sys.executable,'-B','-u',__file__,'child',path],path,env,230)
-    print((path/'report.log').read_text('utf-8')[-2180:])
-    return status
+    if not __debug__ or not re.fullmatch('[a-z0-9_]+',tag):
+        raise ValueError('Use a new label and enable Python assertions')
+    source=Path(source).resolve(strict=True)
+    path=ROOT/'tmp'/tag
+    path.mkdir(exist_ok=False)
+    # Test copies and unpacked runtime libraries can exceed 650 MiB. Keep
+    # only the report and the signed-off test results after the child exits.
+    with tempfile.TemporaryDirectory(prefix='run-', dir=path) as temp:
+        sandbox=Path(temp)
+        save(sandbox/'test.json',dict(src=str(source)))
+        env=launch_env(sandbox/'launcher')
+        env['PATH']=os.environ['PATH'];env['PYTHONUTF8']='1';env['PYTHONIOENCODING']='utf-8'
+        try:
+            status=run([sys.executable,'-B','-u',__file__,'child',sandbox],sandbox,env,230)
+        finally:
+            report=sandbox/'report.log'
+            if report.is_file():
+                shutil.copyfile(report,path/'report.log')
+                print(report.read_text('utf-8')[-2180:])
+        if status:
+            return status
+        record=json.loads((sandbox/'pass.json').read_bytes())
+        if report.read_text('utf-8').rstrip().splitlines()[-1]!='PASS portable' or len(record['starts'])!=4:
+            raise RuntimeError('Incomplete desktop test')
+        if source.suffix.lower()=='.zip':
+            with zipfile.ZipFile(source) as bundle, bundle.open('CarrierPrism.exe') as payload:
+                digest=hashlib.file_digest(payload,'sha256').hexdigest()
+        else:
+            digest=sha(source)
+        if digest!=record['digest']:
+            raise ValueError('Tested executable does not match the input')
+    save(path/'pass.json',record)
+    return 0
 if __name__=='__main__':
     if sys.argv[1]=='child':child(Path(sys.argv[2]))
     else:sys.exit(main(*sys.argv[1:]))

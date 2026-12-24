@@ -11,9 +11,11 @@ import re
 from pathlib import Path
 from typing import Iterable
 
-from .tablets import supported_product
+from tools.read_phone_carrier_state import home_plmn, virtual_network, profile_name, profile_version
+
+from .tablets import supported_product, TABLETS
 from .errors import IndexError
-from .util import board_component, require, safe_child
+from .util import board_component, build_component, bundle_component, require
 
 FORMAT = 1
 EXACT = 400
@@ -22,9 +24,63 @@ ADVISORY_MISS = 150
 OTHER_BOARD = 50
 
 
+def supported_score(value: object, *, tablet=False) -> bool:
+    """Only explicit compatibility results can qualify a candidate."""
+    return type(value) is int and (value in (EXACT, COMMON) or
+                                   (not tablet and value == ADVISORY_MISS))
+
+
+def record_device_scope(meta: dict, files: dict[str, bytes]) -> None:
+    """Persist only public hardware names, never conditional SIM metadata."""
+    from carrier_semantics import parse_device_rules
+    meta.pop('device_scope_error', None)
+    meta.pop('supported_devices', None)
+    if 'supported_devices.plist' in files:
+        try:
+            meta['supported_devices'] = sorted(parse_device_rules(files['supported_devices.plist'])[0])
+        except ValueError:
+            meta['device_scope_error'] = True
+    elif needs_device_list(meta):
+        # If the directory advertises the list, a missing member is not
+        # evidence that this is a universal bundle.
+        meta['device_scope_error'] = True
+
+
+def needs_device_list(meta: dict) -> bool:
+    """Older directories record only the file name, not the board list."""
+    names = meta.get('files')
+    return (isinstance(names, list) and 'supported_devices.plist' in names and
+            'supported_devices' not in meta and not meta.get('device_scope_error'))
+
+
+def has_legacy_scopes(data: dict) -> bool:
+    return any(needs_device_list(item) for item in data.get('profiles', {}).values())
+
+
+def tablet_files_match(files: dict[str, bytes], target: dict) -> bool:
+    """Check board scope in the final, separately authenticated payload."""
+    product = target.get('product')
+    hardware = target.get('hardware')
+    if (not isinstance(product, str) or product not in TABLETS or
+            not isinstance(hardware, str) or hardware.casefold() != TABLETS[product][0].casefold()
+            or not files.get('carrier.plist')):
+        return False
+    groups = []
+    for name in files:
+        if '/' not in name and name.startswith('overrides_') and name.endswith('.plist'):
+            parts = name.removeprefix('overrides_').removesuffix('.plist').split('_')
+            if not all(parts):
+                return False
+            groups.append(parts)
+    metadata = dict(override_groups=groups)
+    record_device_scope(metadata, files)
+    score, _ = compatibility(metadata, target)
+    return supported_score(score, tablet=True)
+
+
 def _as_version(value: object) -> tuple[int, ...]:
-    text = str(value or "")
-    if not re.fullmatch(r"\d+(?:\.\d+)*", text):
+    text = profile_version(value)
+    if not text:
         return ()
     return tuple(int(part) for part in text.split("."))
 
@@ -38,7 +94,7 @@ def _groups(row: dict) -> list[tuple[str, ...]]:
         if isinstance(group, (list, tuple)):
             boards = tuple(str(item).casefold().removesuffix("ap") for item in group)
         else:
-            boards = tuple(str(group).casefold().removesuffix("ap").split("_"))
+            boards = tuple(part.casefold().removesuffix("ap") for part in str(group).split("_"))
         boards = tuple(item for item in boards if item)
         if boards:
             result.append(boards)
@@ -56,58 +112,104 @@ def compatibility(row: dict, overview: dict | None) -> tuple[int, str]:
     """Return (score, human-readable reason) without touching a bundle."""
     if not overview:
         return 100, "плата устройства не определена"
-    hardware = str(overview.get("hardware", ""))
+    if row.get('device_scope_error'):
+        return OTHER_BOARD, "не удалось прочитать список совместимых устройств"
+    hardware = overview.get("hardware", "")
     product = str(overview.get("product", ""))
-    try:
-        board = board_component(hardware)
-    except Exception:
+    if not isinstance(hardware,str) or not re.fullmatch(r"[a-zA-Z][0-9][A-Za-z0-9]{0,30}",hardware):
         return OTHER_BOARD, "плата устройства не определена"
+    board = board_component(hardware)
     groups = _groups(row)
-    supported = {item.removesuffix("ap") for item in _supported(row)}
+    supported = _supported(row)
     if any(board in group for group in groups):
         return EXACT, f"точные настройки {board.upper()}"
     if groups:
-        return OTHER_BOARD, "общие настройки; override только для других плат"
-    if supported and board not in supported and product.casefold() not in {
-        item.casefold() for item in _supported(row)
-    }:
-        return ADVISORY_MISS, "общий профиль; плата не перечислена в справочном списке"
+        return OTHER_BOARD, "отдельные настройки есть только для других плат"
+    if needs_device_list(row):
+        if product.startswith('iPad'):
+            return OTHER_BOARD, "обновите каталог или скачайте пакет для проверки модели iPad"
+        return COMMON, "общие настройки, список моделей ещё не проверен"
+    if supported and not supported.intersection({board,board+"ap",product.casefold()}):
+        return ADVISORY_MISS, "общий профиль, плата не перечислена в справочном списке Apple"
+    if supported:
+        return COMMON, "общие настройки, устройство есть в списке Apple"
     return COMMON, "универсальные общие настройки"
 
 
-def _resolved_aliases(data: dict) -> dict[str, str]:
-    value = data.get("resolved_aliases")
-    if isinstance(value, dict):
-        return {str(key): str(target) for key, target in value.items() if isinstance(target, str)}
-    aliases = data.get("aliases")
+def _alias_for(data: dict, code: str) -> str | None:
+    """Resolve just one network without cloning the entire alias index."""
+    aliases = data.get("resolved_aliases")
     if not isinstance(aliases, dict):
-        return {}
-    result = {}
-    for name, target in aliases.items():
-        text = str(target)
-        if "/" in text:
-            text = text.rsplit("/", 1)[-1]
-        if text.endswith(".bundle"):
-            result[str(name)] = text
+        aliases = data.get("aliases")
+    numeric = data.get("numeric_aliases")
+    result=None
+    for source in (aliases,numeric):
+        if not isinstance(source,dict) or code not in source:
+            continue
+        raw=source[code]
+        if not isinstance(raw,str):
+            return None
+        target=raw.rsplit("/",1)[-1]
+        if not target.endswith(".bundle") or (result and target!=result):
+            return None
+        result=target
+    profiles=data.get("profiles")
+    row=profiles.get(result) if result and isinstance(profiles,dict) else None
+    if not isinstance(row,dict) or row.get("bundle",result)!=result:
+        return None
     return result
 
 
-def load_index(path: Path) -> dict:
+def load_index(path: Path, *, header_only=False) -> dict:
     from .util import read_json
 
     data = read_json(Path(path), max_bytes=16 << 20)
-    if not isinstance(data, dict) or data.get("format") != FORMAT:
+    return validate_index(data,header_only=header_only)
+
+
+def validate_index(data, *, header_only=False):
+    if (not isinstance(data, dict) or type(data.get("format")) is not int
+            or data.get("format") != FORMAT):
         raise IndexError("Unsupported dynamic index format")
     require(supported_product(data.get("device")), "Invalid index device")
-    require(isinstance(data.get("build"), str) and data["build"], "Invalid index build")
-    require(isinstance(data.get("ios"), (str, int, float)), "Invalid index iOS")
+    build_component(data.get('build'))
+    hardware=data.get('hardware')
+    require(isinstance(hardware,str) and re.fullmatch(r'[a-z][0-9][a-z0-9]{0,30}',hardware)
+            and board_component(hardware)==hardware, "Invalid index hardware")
+    require(type(data.get("ios")) in (str,int,float)
+            and re.fullmatch(r"[1-9][0-9]{0,2}(?:\.[0-9]{1,4}){0,3}",str(data["ios"])), "Invalid index iOS")
     profiles = data.get("profiles")
     require(isinstance(profiles, dict) and profiles, "Empty dynamic index")
     require(len(profiles) <= 5000, "Dynamic index is too large")
     # CBMessage.loctable can now be checked against the exact Apple bytes.
     # Its presence alone never grants an exception to signature checking.
     if "channel" in data:
-        require(str(data["channel"]) in ("stable", "beta", "rc"), "Invalid dynamic channel")
+        require(data["channel"] in ("stable", "beta", "rc"), "Invalid dynamic channel")
+    if 'catalogReview' in data:
+        require(type(data['catalogReview']) is int and data['catalogReview'] in (0,1),"Invalid review")
+    if 'recheck' in data:
+        require(type(data['recheck']) is bool,"Invalid recheck")
+    excluded=data.get("excluded",{})
+    require(isinstance(excluded,dict) and len(excluded)<=5000, "Invalid exclusion list")
+    if excluded:
+        known={k.casefold() for k in profiles if isinstance(k,str)}
+        for folder,reason in excluded.items():
+            bundle_component(folder)
+            require(folder.casefold() not in known and isinstance(reason,str) and 0<len(reason)<=128,
+                    "Conflicting or malformed catalog exclusion")
+            known.add(folder.casefold())
+    # A legacy header may supply an OS menu item, never a package selection.
+    if not header_only:
+        require(len({k.casefold() for k in profiles if isinstance(k,str)})==len(profiles),
+                "Ambiguous bundle directory")
+        for name,row in profiles.items():
+            bundle_component(name)
+            require(isinstance(row,dict) and row.get('bundle',name)==name
+                    and profile_name(row.get('identifier')) and profile_version(row.get('version')),
+                    "Invalid profile identity")
+            for label in ('name','public_name'):
+                if label in row:
+                    require(isinstance(row[label],str) and len(row[label])<=512,"Invalid profile label")
     return data
 
 
@@ -120,9 +222,9 @@ def entries(data: dict) -> Iterable[tuple[str, dict]]:
         bundle = str(row.get("bundle") or name)
         if not bundle.endswith(".bundle") or bundle.startswith("._"):
             continue
-        if not str(row.get("identifier", "")).startswith("com.apple."):
+        if bundle!=name or not profile_name(row.get("identifier")):
             continue
-        if not re.fullmatch(r"\d+(?:\.\d+)*", str(row.get("version", ""))):
+        if not profile_version(row.get("version")):
             continue
         yield bundle, row
 
@@ -172,24 +274,15 @@ def profile_rows(data: dict, overview: dict | None) -> list[dict]:
 
 
 def native_bundle(data: dict, line: dict) -> str | None:
-    mcc = str(line.get("mcc", ""))
-    mnc = str(line.get("mnc", ""))
-    if not mcc.isdigit() or not mnc.isdigit():
+    if line.get("conflict"):
         return None
-    codes = list(dict.fromkeys([mcc + mnc, mcc + mnc.zfill(2), mcc + mnc.zfill(3)]))
-    resolved = _resolved_aliases(data)
-    numeric = data.get("numeric_aliases")
-    if isinstance(numeric, dict):
-        for code in codes:
-            target = numeric.get(code)
-            if isinstance(target, str):
-                resolved.setdefault(code, target)
-    profiles = data["profiles"]
-    for code in codes:
-        target = resolved.get(code)
-        if target in profiles:
-            return target
-    return None
+    code = home_plmn(line.get("mcc"), line.get("mnc"))
+    if not code:
+        return None
+    special = virtual_network(line, code)
+    if special and _alias_for(data, special.key) == special.bundle:
+        return special.bundle
+    return _alias_for(data, code)
 
 
 def native_profile(data: dict, line: dict, overview: dict | None = None) -> dict | None:

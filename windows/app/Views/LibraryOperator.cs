@@ -58,9 +58,26 @@ internal sealed partial class ShellWindow
         if(active)System.Windows.Automation.AutomationProperties.SetItemStatus(b,"Выбрано");
         return b;
     }
+    void BookTabletAccess(GuideSet selected,GuideOperator op)
+    {
+        bool Current()=>current==Section.Library&&ReferenceEquals(BookSet,selected)&&
+            selected.Target.Tablet&&bookId==op.Id&&!bookPackages;
+        if(sheet.Active||!Current())return;
+        var card=Stack();
+        string text="";
+        var header=card.Put(Cols(-1,0));
+        header.Put(Text(TabletLabel(selected.Target),15,"Ink",true,true));
+        var copy=header.Put(Icon("copy","Скопировать настройки",()=>
+        {
+            if(sheet.Active&&card.IsVisible&&card.IsEnabled&&Current()&&text!="")CopyText(text);
+        }),1);
+        text=TabletAccess(card,op.Name,op.Country,op,selected.Target,copy);
+        sheet.ShowContent(op.Caption+" · APN для iPad",card,[Btn("Готово",sheet.Dismiss,style:"Primary")],"tablet",592);
+    }
+
     void BookOperator(GuideOperator op)
     {
-        var pick=op.Choices.FirstOrDefault(x=>x.Key==bookChoices.GetValueOrDefault(op.Id))??op.Choices[0];
+        var pick=BookChoice(op);
         BookCard(bookCanvas,out var panel);
         var header=panel.Put(Cols(0,-1,0));
         header.Put(BookLogo(op.Id,50).Pad(0,0,14));
@@ -78,12 +95,16 @@ internal sealed partial class ShellWindow
             if(file!=null)
             {
                 BookAction(panel,"Открыть "+file.Caption,()=>BookFile(file.Id),"package",true);
-                if(file.Values.Length>0)BookFacts(panel,file);
+                if(file.Values.Length>0)BookFacts(panel,file,tablet:true);
                 else panel.Put(Body("Скачайте этот пакет в «Загрузках», чтобы увидеть его параметры.").Pad(0,9));
             }
             else panel.Put(Body("В каталоге нет одноимённого пакета. Штатный профиль определяет iPadOS по активной SIM.").Pad(0,9));
-            BookAction(panel,"От чего зависит 5G",()=>ShowNetwork(BookSet,file,op),"signal");
-            BookAction(panel,"Все пакеты этой сборки",()=>BookTab(true),"arrow");
+            var tabletSet=BookSet;
+            var group=panel.Put(new WrapPanel());
+            if(op.Id=="t2"||TabletApnPair.Read(tabletSet.Target,op.Native)!=null)
+                BookAction(group,"APN для iPad",()=>BookTabletAccess(tabletSet,op),"globe");
+            BookAction(group,"От чего зависит 5G",()=>ShowNetwork(tabletSet,file,op),"signal");
+            BookAction(group,"Все пакеты этой сборки",()=>BookTab(true),"arrow");
             return;
         }
         title.Put(Text(op.Id=="other"?op.Goal:op.Country+"   ·   "+op.Goal,13.4,"Muted",false,true).Pad(0,3));
@@ -92,13 +113,15 @@ internal sealed partial class ShellWindow
         var native=BookSet.Find(op.Native);
         string label=op.Native.Length>0?"Штатный профиль · "+op.Native:"Текущий профиль";
         BookInfo(panel,"sim",label,op.Base,"Ink");
+        if(op.VoicePolicy.Length>0)panel.Put(BoxedInfo(op.VoicePolicy,"info","Warning","WarningTint").Pad(0,10));
         if(op.Alert.Length>0)panel.Put(BoxedInfo(op.Alert,"warning","Danger","DangerTint").Pad(0,10));
         panel.Put(Text(op.Choices.Length==1?"С чего начать":"Варианты для этой SIM",15,"Ink",true,true).Pad(0,16,0,9));
         var choices=panel.Put(new WrapPanel());
         foreach(var c in op.Choices)
         {
             var b=BookOption(choices,c.Label,()=>{
-                if(c==pick)return;
+                if(c==pick&&!bookPreviews.ContainsKey(op.Id))return;
+                bookPreviews.Remove(op.Id);
                 bookChoices[op.Id]=c.Key;
                 BookDraw();
             },c==pick);
@@ -124,8 +147,8 @@ internal sealed partial class ShellWindow
             panel.Put(Body("В выбранной сборке нет "+pick.Label+". Совместимость с вашей моделью не подтверждена.",13.4,"Warning").Pad(0,10));
         else if(native?.Values.Length==0||variant?.Values.Length==0)
             panel.Put(Body("Для сравнения нужно прочитать оба пакета. Скачайте их в разделе «Загрузки» или выберите пример из гида.",13.4,"Warning").Pad(0,10));
-        string evidenceLabel=native?.Values.Length>0&&variant?.Values.Length>0?
-            $"Различий в файлах — {BookDifferences(native,variant)} из {Handbook.Examples.Fields.Length}. ":"";
+        var comparison=native?.Values.Length>0&&variant?.Values.Length>0?new ProfileComparison(native,variant):null;
+        string evidenceLabel=comparison!=null?$"Различий в файлах — {comparison.Differences} из {comparison.Total}. ":"";
         string scope=BookSet.Target.Build is "24B156" or "24C65" or "24C69"?"":"Советы относятся к пакетам 73.0 и 74.0 с указанными исключениями. ";
         panel.Put(Body(evidenceLabel+scope+"Проверьте совместимость с вашим iPhone в разделе «Профили».",12.9).Pad(0,11));
         BookCard(bookCanvas,out var evidence);
@@ -135,11 +158,12 @@ internal sealed partial class ShellWindow
         var links=evidence.Put(new WrapPanel().Pad(0,5));
         if(op.Apn.Length>0)
         {
-            var apn=links.Put(Pill("APN  ·  "+op.Apn,"Secondary","Field").Pad(0,7,9));
-            apn.Hint("Сотовые данные · уточните условия своего тарифа");
+            var apn=links.Put(Pill("Справочный APN  ·  "+op.Apn,"Secondary","Field").Pad(0,7,9));
+            apn.Hint("Параметры для ручного ввода уточните в разделе «APN и MMS» и у своего оператора.");
         }
         if(operators.Any(x=>x.Id==op.Id))
-            BookAction(links,"APN и MMS",()=>{searchApn.Clear();Navigate(Section.Guide);OpenOperator(op.Id,true);},"globe");
+            BookAction(links,"APN и MMS",()=>OpenAccessHelp(op.Id),"globe");
+        BookAction(links,CallCheckTitle,ShowCallCheck,"wifi");
         BookAction(links,"Источники",()=>BookReferences(op.Refs),"external");
         BookStamp(bookCanvas);
     }

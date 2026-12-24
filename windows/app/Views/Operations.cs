@@ -22,6 +22,7 @@ internal sealed partial class ShellWindow
     const string TrustPauseHint="Вы выбрали «Не доверять». Можно скачивать и сравнивать профили без USB. Для новой попытки подключите устройство заново или нажмите «Повторить».";
     string lastError="",lastAttempt="",operation="",decision="";
     Task? pendingSave;
+    Preferences savedPreferences=new();
     DateTime retryAfter=DateTime.MinValue;
     int retries;
     bool Connected=>connected?.Target!=null&&!filesOnly;
@@ -30,6 +31,8 @@ internal sealed partial class ShellWindow
     static string ExplainError(Exception e)=>e switch
     {
         AdapterException x=>x.Message,
+        VersionListException=>"Сведения о сборках противоречат друг другу. Повторите проверку позже.",
+        InvalidDataException=>"Получены неполные или противоречивые данные. Повторите проверку.",
         UnauthorizedAccessException=>"Нет доступа к файлу. Проверьте права на папку.",
         OperationCanceledException=>"Операция отменена.",
         IOException=>"Файл занят или недоступен. Проверьте папку и свободное место.",
@@ -38,7 +41,7 @@ internal sealed partial class ShellWindow
     public void HandleFailure(Exception e)
     {
         var message=ExplainError(e);
-        if(writing){adapterUncertain=true;message="Проверьте результат на устройстве. "+message;}
+        if(writing&&operation is not ("delete" or "delete_profiles")){adapterUncertain=true;message="Проверьте результат на устройстве. "+message;}
         if(!closed)
         {
             Record(message,"error");
@@ -62,9 +65,12 @@ internal sealed partial class ShellWindow
         try
         {
             var startup=firstRun;firstRun=null;
-            init=await (startup??bridge.Call<Initialization>("hello",new{includeVersions=true}));
+            init=await (startup??bridge.Call<Initialization>("hello",new{includeVersions=true,onlyStored=LocalOnly}));
             if(closing)return;
-            preferences=init.Settings;favorites.Clear();
+            loadWarning=init.Warning;
+            preferences=init.Settings;
+            savedPreferences=preferences.Snapshot();
+            favorites.Clear();
             favorites.UnionWith(preferences.Favorites);
             models=init.Models.OrderBy(m=>m.Tablet)
                 .ThenByDescending(m=>int.TryParse(m.Product.Split(',')[0].Replace("iPhone","").Replace("iPad",""),out var family)?family:-1)
@@ -83,7 +89,8 @@ internal sealed partial class ShellWindow
             StartReleases();
             PaintConnection();
             if(init.Warning!="")Say(init.Warning,"Warning");
-            else strip.Idle(filesOnly?"Работа с файлами на компьютере":"Ожидаем подключения по USB");
+            else strip.Idle(LocalOnly?"Автономный режим · только сохранённые данные":
+                filesOnly?"Работа с файлами на компьютере":"Ожидаем подключения по USB");
         }
         catch(Exception ex)
         {
@@ -180,6 +187,8 @@ internal sealed partial class ShellWindow
     {
         ResetSetup();connected=null;slot="kOne";plan.Clear();canRetry=false;
         fallbackDevice=label;deviceInfo=help;
+        profiles.OnlyMessage(false);
+        profiles.Empty("Каталог ещё не загружен","Подключите устройство или выберите модель в разделе «Загрузки».","Выбрать прошивку");
         profiles.Sync(profiles.Model.Clear,true);
         if(downloads.Model.Total>0)
             downloads.Sync(()=>downloads.Model.SetLine("",null,null));
@@ -201,7 +210,7 @@ internal sealed partial class ShellWindow
         if(connected is not {Ready:true} previous||!next.Ready||next.Summary==null||
            adapterUncertain||previous.Session!=next.Session||previous.Handle!=next.Handle||
            previous.Context!=next.Context||next.Handle==""||previous.Summary!=next.Summary||
-           previous.Warning!=next.Warning||previous.Observation!=null||next.Observation!=null||
+           previous.Warning!=next.Warning||previous.Restriction!=next.Restriction||previous.Observation!=null||next.Observation!=null||
            !previous.Excluded.AsSpan().SequenceEqual(next.Excluded)||previous.Lines.Count!=next.Lines.Count)
             return false;
         foreach(var (id,line) in next.Lines)
@@ -266,8 +275,12 @@ internal sealed partial class ShellWindow
     void ReportPhone(CatalogData view)
     {
         if(!view.Ready||view.Summary==null)deviceProblem=RememberProblem(SupportReport.Issue("read",view.Target,"catalog"),true);
-        else if(!view.Lines.Values.Any(x=>x.Usable))deviceProblem=RememberProblem(SupportReport.Issue("read",view.Target,"no-lines"),true);
-        if(view.Warning!="")Say(view.Warning,"Warning");
+        else if(!view.Lines.Values.Any(x=>x.Usable))
+            deviceProblem=RememberProblem(SupportReport.Issue("read",view.Target,
+                view.Restriction is "tablet-compatibility" or "tablet-return"?view.Restriction:"no-lines"),true);
+        if(view.Restriction=="tablet-compatibility")Say("iPad · Доступен просмотр каталога","Warning");
+        else if(view.Restriction=="tablet-return")Say("iPad · Установка недоступна","Warning");
+        else if(view.Warning!="")Say(view.Warning,"Warning");
         else Say($"{deviceTitle.Text} · {view.Lines.Count(s=>s.Value.Usable)} SIM · {view.Rows.Length} {Files(view.Rows.Length)} в каталоге");
     }
     void PaintConnection()
@@ -275,16 +288,18 @@ internal sealed partial class ShellWindow
         var target=connected?.Target;
         var ok=Connected;
         deviceTitle.Text=ok?ModelName(target!.Product,models):"iPhone или iPad";
-        deviceStatus.Text=ok?"Подключён":filesOnly?"Без USB":fallbackDevice;
+        if(LocalOnly)deviceTitle.Text="Только файлы";
+        deviceStatus.Text=ok?"Подключён":LocalOnly?"Без сети и USB":filesOnly?"Без USB":fallbackDevice;
         deviceStatus.Ink(ok?"Good":"Muted");
         deviceLamp.Paint(Border.BackgroundProperty,ok?"Good":"Scroll");
         deviceOs.Text=ok?SystemTitle(target!,compact:true):"Подключение по USB";
-        if(filesOnly)deviceOs.Text="Работа с файлами";
+        if(filesOnly)deviceOs.Text=LocalOnly?"Автономный режим":"Работа с файлами";
         phonePicture.Source=ok&&!target!.Tablet?PhoneImage(target!.Product):null;
         if(phonePlaceholder.Child is Vector deviceSymbol)deviceSymbol.Symbol=ConnectedTablet?"tablet":"device";
         phonePicture.Show(phonePicture.Source!=null);phonePlaceholder.Show(phonePicture.Source==null);
-        deviceBox.Hint(ok?deviceTitle.Text+" · "+SystemTitle(target!)+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
+        deviceBox.Hint(LocalOnly?"Без сети и USB · об автономном режиме":ok?deviceTitle.Text+" · "+SystemTitle(target!)+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
         RefreshWelcome();
+        if(current==Section.Guide)SuggestOperator();
         if(current==Section.Journal)UpdateSupport();
     }
     void DeviceDetails()
@@ -299,7 +314,7 @@ internal sealed partial class ShellWindow
             b.Put(Fact("Плата",target.Hardware));
             foreach(var (id,sim) in connected.Lines)
             {
-                b.Put(Divider(12));b.Put(Text(Slot(id)+"   ·   "+sim.Operator,15,"Ink",true));
+                b.Put(Divider(12));b.Put(Text(Slot(id)+"   ·   "+sim.DisplayName,15,"Ink",true,true));
                 b.Put(Fact("По данным USB",sim.Now));
                 b.Put(Fact("Состояние",sim.Status));
                 b.Put(Fact("Сеть",(sim.Mcc+" "+sim.Mnc).Trim()));
@@ -308,6 +323,7 @@ internal sealed partial class ShellWindow
                 if(sim.History!="")b.Put(Body("История · "+sim.History,13.2,"Secondary").Pad(0,7));
             }
         }
+        else if(LocalOnly)b.Put(Body(OfflineDetails,14,"Secondary"));
         else if(filesOnly)b.Put(Body("В этом режиме доступна работа с файлами. Подключение по USB отключено.",14,"Secondary"));
         else if(deviceInfo==""||lastState=="empty")
             b.Put(Body("Подключите iPhone или iPad кабелем с передачей данных. Разблокируйте устройство и подтвердите доверие к компьютеру.",14,"Secondary"));
@@ -326,13 +342,15 @@ internal sealed partial class ShellWindow
         sheet.ShowContent(!filesOnly&&!Connected?"Диагностика USB":"Сведения об устройстве",b,buttons,"device",626);
     }
 
-    async Task<T?> Run<T>(string op,string title,object? args=null,bool quiet=false,Firmware? reportTarget=null,string? reportOperation=null) where T:class
+    async Task<T?> Run<T>(string op,string title,object? args=null,bool quiet=false,Firmware? reportTarget=null,
+        string? reportOperation=null,DeviceIntent? intent=null) where T:class
     {
         if(closing||!ready||busy)return null;
         bool cancellable=op is "read" or "catalog" or "disk" or "download" or "originals" or "archive_check" or "archive_import" or "compare_original";
-        bool change=op is "bind" or "reset" or "restore" or "apply" or "delete";
+        bool deviceChange=op is "bind" or "reset" or "restore" or "apply";
+        bool change=deviceChange||op is "delete" or "delete_profiles";
         operation=op;
-        if(change){lastReconnectPhase="";stoppedObservation=false;}
+        if(deviceChange){lastReconnectPhase="";stoppedObservation=false;}
         if(op is "restore" or "reset" or "bind" or "apply" or "updates" or "rollback")reportTarget??=connected?.Target;
         busy=true;writing=change;lastAttempt=title;lastError="";
         long rev=++turn;
@@ -344,7 +362,7 @@ internal sealed partial class ShellWindow
             switch(msg.Type)
             {
                 case "log":Record(msg.Text);break;
-                case "reconnect" when change&&op!="delete":
+                case "reconnect" when deviceChange:
                     observingRestart=msg.Phase!="end";
                     if(observingRestart)lastReconnectPhase=msg.Phase;
                     activeCancel=observingRestart?cts:null;
@@ -359,22 +377,27 @@ internal sealed partial class ShellWindow
                     }
                     break;
                 case "progress":strip.Report(msg);break;
-                case "confirm":_=Confirm(msg,rev);break;
+                case "confirm":_=Confirm(msg,rev,intent);break;
                 case "items":IndicateTransfer(msg.Items);break;
                 case "outline" when op is "disk" or "catalog":ShowOutline(msg.Outline);break;
             }
         });
         if(!quiet||op!="inventory")Record(title);
-        strip.Begin(title,cancellable);
+        strip.Begin(title,cancellable,op=="download");
         UpdateAccess();
         try
         {
             var result=await bridge.Call<T>(op,args,replies,cts.Token);
+            if(intent?.Mismatch==true)
+                throw new AdapterException("unknown","Запрос не совпал с выбранным действием, SIM или профилем. Обновите данные по USB и проверьте состояние линий.");
+            if(result is UpdatePlan plan && !ConfirmationCheck.ValidOffer(op,connected,plan))
+                throw new AdapterException("mismatch","План не совпал с данными SIM или содержит неполные сведения. Обновите устройство по USB и повторите проверку.");
             if(result is CatalogData feed)
             {
                 if(reportTarget!=null&&!reportTarget.Same(feed.Target))
                     throw new InvalidDataException("Каталог относится к другой сборке.");
                 downloads.Model.Validate(feed);
+                CatalogModel.ValidateInventory(feed,filtered:op=="read");
                 if(profiles.Model.Target?.Same(feed.Target)==true)profiles.Model.Validate(feed);
             }
             if(!closing)
@@ -386,8 +409,13 @@ internal sealed partial class ShellWindow
         }
         catch(Exception e)
         {
-            var stopped=e is OperationCanceledException or AdapterException{Code:"cancelled"};
+            var stopped=e is OperationCanceledException or AdapterException{Code:"cancelled" or "stopped_files"};
             lastError=ExplainError(e);
+            if(e is AdapterException{Code:"stopped_files"}&&!closing&&!filesOnly&&Connected)
+            {
+                Disconnect("Нужно обновить","После остановки модуля обновите данные устройства.");
+                lastUsb="";
+            }
             if(e is AdapterException{Code:"unknown"})adapterUncertain=true;
             if(!closing)
             {
@@ -427,7 +455,7 @@ internal sealed partial class ShellWindow
             }
         }
     }
-    bool storageDeferred,archiveDeferred,stopTransferRequested;
+    bool storageDeferred,archiveDeferred,stopTransferRequested,hadWaiting;
     void RefreshWhenIdle()
     {
         TryPendingRelease();
@@ -444,9 +472,10 @@ internal sealed partial class ShellWindow
     {
         if(!busy || activeCancel==null || activeCancel.IsCancellationRequested)return;
         strip.StopRequested();
+        if(autoTransfer){StopVisibleCheck();return;}
         if(observingRestart)stoppedObservation=true;
         activeCancel.Cancel();
-        if(transferring!=null){stopTransferRequested=true;ClearWaiting(transferring,true);}
+        if(transferring!=null){stopTransferRequested=true;hadWaiting=later.Count>0;ClearWaiting(transferring,true);}
         SetDownloadAccess();SetProfileAccess();
     }
     void UpdateAccess()
@@ -456,8 +485,8 @@ internal sealed partial class ShellWindow
         if(!ready&&!busy&&!closing)refresh.IsEnabled=menu.IsEnabled=true;
         if(Descendant<Vector>(menu) is {} a)Motion.Spin(a,busy&&operation=="read");
         if(refresh.Content is Vector icon)Motion.Spin(icon,busy&&operation=="read");
-        if(appCheck!=null)appCheck.IsEnabled=allow;
-        quickTheme.IsEnabled=ready&&!writing;
+        ProgramCheckAccess();
+        quickTheme.IsEnabled=ready&&!writing&&!Palette.Contrast;
         SetProfileAccess();
         SetDownloadAccess();
         SetStorageAccess();
@@ -471,18 +500,38 @@ internal sealed partial class ShellWindow
     void ToggleFavorite(ProfileRow r)
     {
         if(!ready||writing)return;
+        if(!favorites.Contains(r.FavoriteKey)&&favorites.Count>=2000)
+        {
+            const string text="Избранное заполнено. Уберите один из профилей.";
+            if(busy)Record(text,"warn");else Say(text,"Warning");
+            return;
+        }
         if(!favorites.Remove(r.FavoriteKey))favorites.Add(r.FavoriteKey);
         foreach(var item in new[]{profiles,downloads})
             item.Sync(()=>item.Model.SetLine(ActiveSim(item)==null?"":slot,ActiveSim(item),ActiveSim(item)==null?null:plan.GetValueOrDefault(slot)));
         QueueSettings();
     }
-    void ApplyPalette()
+    void ApplyPalette(FrameworkElement? source=null)
     {
         bool before=Palette.Animate;
-        Palette.Apply(preferences,ready&&IsVisible&&WindowState!=WindowState.Minimized);
+        bool priorContrast=Palette.Contrast;
+        bool changing=Palette.Dark!=Palette.UseDark(preferences);
+        bool reveal=changing&&BeginThemeTransition(source);
+        if(!preferences.Animations||!SystemParameters.ClientAreaAnimation||SystemParameters.HighContrast)EndThemeTransition();
+        Palette.Apply(preferences);
+        if(Palette.Contrast||priorContrast)
+        {
+            EndThemeTransition();
+            if(welcomeLayout.Parent is Grid hero&&hero.Children[0] is Spectrum spectrum)spectrum.InvalidateVisual();
+            LayoutShell();
+            if(priorContrast==Palette.Contrast)ShowSetup();
+        }
+        quickTheme.IsEnabled=ready&&!writing&&!Palette.Contrast;
+        quickTheme.Show(!Palette.Contrast);
         if(before!=Palette.Animate)strip.MotionChanged();
         SystemTheme();
         UpdateSettingsView();
+        if(reveal)RevealTheme();
     }
     void QueueSettings()
     {
@@ -492,30 +541,51 @@ internal sealed partial class ShellWindow
     }
     void QuickTheme()
     {
-        if(!ready)return;
+        if(!ready||Palette.Contrast)return;
         preferences.Theme=Palette.Dark?"light":"dark";
-        ApplyPalette();QueueSettings();
+        ApplyPalette(quickTheme);QueueSettings();
     }
     async Task FlushSettings()
     {
         settingsSave.Stop();
         if(saving&&pendingSave!=null)await pendingSave;
-        if(!pendingSettings||!ready||busy||closed||saving)return;
+        // An earlier sharing violation can have cleared by the time the
+        // window closes. Retry once, never restart the save timer on failure.
+        if(closing&&lastSettingsError.Length>0)pendingSettings=true;
+        if(!pendingSettings||!ready||closed||saving||writing||busy&&!closing)return;
         pendingSettings=false;
-        saving=true;preferences.Favorites=favorites.OrderBy(s=>s).ToList();
-        var copy=new Preferences{Animations=preferences.Animations,Theme=preferences.Theme,
-                                Favorites=preferences.Favorites,Compact=preferences.Compact,Conserve=preferences.Conserve,
-                                 AutoCheck=preferences.AutoCheck,Preview=preferences.Preview,Betas=preferences.Betas,AutoPackages=preferences.AutoPackages,WatchProduct=preferences.WatchProduct};
+        saving=true;UpdateSaveNotice();
+        preferences.Favorites=favorites.OrderBy(s=>s).ToList();
+        var copy=preferences.Snapshot();
         async Task Save()
         {
-            try{await bridge.Call<Preferences>("settings",copy);}
+            // A cancelled read can keep the main pipe occupied until shutdown.
+            // Use a file-only channel solely for a pending change on exit.
+            var writer=closing&&busy?CreateFilesWorker():bridge;
+            try
+            {
+                await writer.Call<Preferences>("settings",copy.ChangesFrom(savedPreferences));
+                // Baseline of the values shown in THIS window, not those
+                // merged on disk. A restarted adapter receives the same intent.
+                savedPreferences=copy;
+                if(lastSettingsError.Length>0&&!closing&&!busy&&!pendingSettings)
+                    Say("Настройки сохранены.","Good");
+                lastSettingsError="";
+            }
             catch(Exception e)
             {
                 RememberProblem(SupportReport.Failure("settings",null,e),true);
-                var msg="Параметры не сохранены. "+ExplainError(e);
+                lastSettingsError=ExplainError(e);
+                var msg=(current==Section.Settings?"Изменения действуют только в этом окне.":
+                    "Не удалось сохранить. Откройте «Настройки».")+"\n"+lastSettingsError;
                 if(!busy&&!closing)Say(msg,"Warning");else Record(msg,"warn");
             }
-            finally{saving=false;}
+            finally
+            {
+                if(!ReferenceEquals(writer,bridge))await writer.DisposeAsync();
+                saving=false;
+                UpdateSaveNotice();
+            }
         }
         pendingSave=Save();
         await pendingSave;
@@ -543,17 +613,17 @@ internal sealed partial class ShellWindow
             if(!ok||closing||which!=turn&&busy)return;
             if(busy)
             {
-                if(operation=="download"){waitingForClose=true;CancelNow();return;}
+                if(operation is "download" or "autopackages"){waitingForClose=true;CancelNow();return;}
                 // These operations only read device/firmware metadata. The child gets a
                 // cooperative stop, then the bounded DisposeAsync grace period. A
                 // suspended server must not prevent the window from closing.
                 CancelNow();
             }
         }
-        closing=true;watch.Stop();settingsSave.Stop();frame.IsEnabled=false;
+        closing=true;zipReading?.Cancel();watch.Stop();settingsSave.Stop();frame.IsEnabled=false;
         await StopReleases();
         await Dispatcher.Yield(DispatcherPriority.Background);
-        if(!busy)await FlushSettings();
+        await FlushSettings();
         await bridge.DisposeAsync();
         allowClosing=true;Close();
     }

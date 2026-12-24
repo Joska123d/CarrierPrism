@@ -12,6 +12,220 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    static bool FitsText(TextBlock actual)
+    {
+        var plain=new TextBlock{Text=actual.Text,FontFamily=actual.FontFamily,FontWeight=actual.FontWeight,
+            FontSize=actual.FontSize,TextWrapping=actual.TextWrapping,FontStyle=actual.FontStyle,
+            FontStretch=actual.FontStretch,LineHeight=actual.LineHeight,LineStackingStrategy=actual.LineStackingStrategy,
+            UseLayoutRounding=actual.UseLayoutRounding,FlowDirection=actual.FlowDirection};
+        // A detached block otherwise measures in Ideal mode at 96 dpi. At
+        // 125% WPF Display metrics can move a word onto a spurious new row.
+        VisualTreeHelper.SetRootDpi(plain,VisualTreeHelper.GetDpi(actual));
+        TextOptions.SetTextFormattingMode(plain,TextOptions.GetTextFormattingMode(actual));
+        plain.Measure(new Size(actual.TextWrapping==TextWrapping.NoWrap?double.PositiveInfinity:actual.ActualWidth,
+                               double.PositiveInfinity));
+        if(plain.DesiredSize.Width>actual.ActualWidth+1||plain.DesiredSize.Height>actual.ActualHeight+1)
+        {
+            Lab.Log($"Fit · {actual.Text} · standalone {plain.DesiredSize} actual {actual.ActualWidth} x {actual.ActualHeight} · last {actual.ContentEnd.GetCharacterRect(System.Windows.Documents.LogicalDirection.Backward)} · {TextOptions.GetTextFormattingMode(actual)} · {VisualTreeHelper.GetDpi(actual).PixelsPerDip}");
+            return false;
+        }
+        return true;
+    }
+    async Task RowAlign(Func<int,Task> wait,Func<string,double,Task> shot,
+                         Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        SetReleaseOptions(false,false);MinWidth=430;MinHeight=425;
+        int misplaced=0,labels=0,duplicates=0;
+        foreach(var pane in new[]{profiles,downloads})
+        {
+            theme(pane==profiles?"dark":"light",false,false);
+            Navigate(pane==profiles?Section.Profiles:Section.Downloads);
+            pane.Reset();
+            foreach(int width in new[]{430,520,760,1060,472})
+            {
+                resize(width,805);await wait(200);
+                bool inline=pane.ActualWidth<560;
+                foreach(var item in RenderedItems<ListBoxItem>(pane.List))
+                {
+                    if(item.DataContext is not ProfileRow r||AtStage(item).Height<38)continue;
+                    var texts=RenderedItems<TextBlock>(item).Where(t=>t.ActualWidth>3).ToArray();
+                    var versions=texts.Where(t=>t.Text==r.Version).ToArray();
+                    if(versions.Length>1)duplicates++;
+                    var version=versions.First();
+                    var name=texts.Single(t=>t.Text==r.Name);
+                    var v=AtStage(version);var n=AtStage(name);
+                    Lab.Require(v.Width>5&&v.Height>4,"version visible");
+                    if(inline?(Math.Abs(v.X-n.X)>1||v.Y<n.Bottom-.25):v.X<=n.X)misplaced++;
+                    labels++;
+                }
+                if(width==430)await shot(pane==profiles?"profiles":"downloads",1);
+            }
+        }
+        Lab.Log($"Profile rows {labels} · misplaced {misplaced} · duplicates {duplicates}");
+        Lab.Require(labels>=40&&misplaced==0&&duplicates==0,"version alignment");
+    }
+    async Task SimWidth(Func<int,Task> wait,Func<string,double,Task> shot,
+                         Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        MinWidth=430;MinHeight=425;
+        SetReleaseOptions(false,false);theme("dark",false,false);Navigate(Section.Profiles);
+        int clipped=0,labels=0,badNames=0;
+        var target=profiles.Model.Rows.First(x=>x.Name=="MTN_cy"&&!x.Bundled);
+        foreach(bool marked in new[]{false,true})
+        {
+            if(marked)foreach(string key in Slots)plan[key]=target.Key;
+            foreach(int w in new[]{430,480,555,609,715,762,1280})
+            {
+                resize(w,w<500?425:728);await wait(108);
+                foreach(string id in Slots)
+                {
+                    ChooseSim(id);RefreshSim();UpdateLayout();
+                    foreach(var (key,b) in simButtons)
+                    {
+                        var name=System.Windows.Automation.AutomationProperties.GetName(b);
+                        if(name.Contains("Выбрана")!=(key==id)||name.Contains("В плане")!=marked)badNames++;
+                        foreach(var text in RenderedItems<TextBlock>(b).Where(t=>t.Text.Length>0))
+                        {
+                            labels++;
+                            if(!FitsText(text)){clipped++;Lab.Log($"{w} · {text.Text} · {text.ActualWidth:F1}");}
+                        }
+                    }
+                }
+                if(w==430||w==715)await shot($"lines-{w}-{marked}",1);
+            }
+        }
+        var original=connected!;
+        try
+        {
+            foreach(var pair in new[]{("Газпромбанк Мобайл","Ростелеком"),("СберМобайл","ВТБ Мобайл"),("МТС","МТС")})
+            {
+                connected=original with{Lines=new(original.Lines){
+                    ["kOne"]=original.Lines["kOne"] with{Operator=pair.Item1,Mcc="250",Mnc="01"},
+                    ["kTwo"]=original.Lines["kTwo"] with{Operator=pair.Item2,Mcc=pair.Item2=="МТС"?"257":"250",Mnc="02"}}};
+                foreach(int w in new[]{430,480,555,620,715,762,965,1280})
+                {
+                    resize(w,w<500?435:728);await wait(90);
+                    RefreshSim();UpdateLayout();
+                    foreach(var (key,b) in simButtons)
+                    {
+                        var display=connected.Lines[key].DisplayName;
+                        var name=System.Windows.Automation.AutomationProperties.GetName(b);
+                        if(!name.Contains(display))badNames++;
+                        foreach(var text in RenderedItems<TextBlock>(b).Where(t=>t.Text.Length>0))
+                        {
+                            labels++;
+                            if(!FitsText(text)){clipped++;Lab.Log($"long {w} · {text.Text} · {text.ActualWidth:F1}");}
+                        }
+                    }
+                    if(w==430)await shot($"long-{pair.Item1.Length}",1);
+                    if(w==555)await shot($"mid-{pair.Item1.Length}",1);
+                }
+            }
+        }
+        finally{connected=original;RefreshSim();}
+        Lab.Log($"Labels {labels}, clipped {clipped}, incorrect names {badNames}");
+        Lab.Require(labels>=168&&clipped==0&&badNames==0,"line captions and plan");
+    }
+    async Task BookWidth(string folder,Func<int,Task> wait,Func<string,double,Task> shot,
+                         Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        MinWidth=430;MinHeight=425;
+        SetReleaseOptions(false,false);theme("dark",false,false);Navigate(Section.Library);
+        int clipped=0,labels=0;
+        foreach(int w in new[]{430,480,609,610,720,1280})
+        {
+            resize(w,w<500?425:728);await wait(130);
+            for(int i=0;i<bookSource.Items.Count;i++)
+            {
+                bookSource.SelectedIndex=i;bookSource.UpdateLayout();
+                var name=RenderedItems<TextBlock>(bookSource).First(t=>t.Text.Contains("iP"));
+                bool ok=FitsText(name)&&name.Text.Contains(bookActive.Set.Target.Build);
+                if(!ok){clipped++;Lab.Log($"{w} · {name.ActualWidth} · {name.Text}");}
+                Lab.Require(AtStage(bookSource).Left>AtStage(pageHeading).Left+pageHeading.DesiredSize.Width-1,"guide heading collision");
+                labels++;
+            }
+            if(w==430||w==1280)
+            {
+                await shot("guide-"+w,1);
+                bookSource.IsDropDownOpen=true;await wait(180);
+                var pop=(Popup)bookSource.Template.FindName("PART_Popup",bookSource);
+                var names=RenderedItems<TextBlock>(pop.Child).Where(x=>x.Text.Length>0).ToArray();
+                Lab.Require(names.Length>=bookSource.Items.Count&&names.All(FitsText),"guide menu labels");
+                DetailShot((FrameworkElement)pop.Child,folder,"open-"+w);
+                bookSource.IsDropDownOpen=false;
+            }
+        }
+        Lab.Log($"Sources {labels}, clipped {clipped}");
+        Lab.Require(labels>=24&&clipped==0,"truncated guide source");
+    }
+    async Task ShellCost(Func<int,Task> wait,Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        SetReleaseOptions(false,false);theme("light",true,false);Navigate(Section.Downloads);
+        resize(1240,805);await wait(320);
+        for(int i=0;i<16;i++)LayoutShell();
+        await wait(160);
+        int posted=0;
+        void Count(object? sender,System.Windows.Threading.DispatcherHookEventArgs e)
+        {
+            if(e.Operation.Priority==System.Windows.Threading.DispatcherPriority.Loaded)posted++;
+        }
+        Dispatcher.Hooks.OperationPosted+=Count;
+        try
+        {
+            for(int j=0;j<6;j++)
+            {
+                var watch=System.Diagnostics.Stopwatch.StartNew();
+                long old=GC.GetAllocatedBytesForCurrentThread();
+                for(int i=0;i<100;i++)LayoutShell();
+                var bytes=GC.GetAllocatedBytesForCurrentThread()-old;
+                watch.Stop();
+                Lab.Log($"ShellCost {j} {watch.Elapsed.TotalMilliseconds:F3} ms {bytes} B");
+            }
+        }
+        finally{Dispatcher.Hooks.OperationPosted-=Count;}
+        Lab.Log("Alignments "+posted);
+        await wait(160);
+        resize(555,698);await wait(120);
+        Lab.Require(pocket&&!rail.IsVisible&&main.IsEnabled,"pocket ready");
+        ToggleRail();await wait(85);HideDrawer();await wait(35);ToggleRail();await wait(310);
+        Lab.Require(drawer&&rail.IsVisible&&rail.IsEnabled&&!main.IsEnabled,"rapidly reversed drawer");
+        HideDrawer();resize(940,690);await wait(390);
+        Lab.Require(!pocket&&!drawer&&!drawerClosing&&collapsed&&rail.IsVisible&&main.IsEnabled&&
+            !dim.IsVisible&&Math.Abs(drawerShift.X)<.1,"desktop during drawer exit");
+        resize(1240,805);await wait(120);
+        bool before=collapsed;ToggleRail();await wait(290);
+        Lab.Require(before!=collapsed&&navLabels.Values.All(b=>b.IsVisible!=collapsed),"manual collapse");
+        ToggleRail();await wait(290);
+        Lab.Require(before==collapsed&&!drawer,"manual restore");
+        Lab.Require(posted is >0 and <4,"duplicate queued rail alignment");
+    }
+
+    async Task WidthBandChecks(Func<int,Task> wait,Func<string,double,Task> shot,
+                               Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        SetReleaseOptions(false,false);theme("light",false,false);Navigate(Section.Downloads);
+        int[] widths=[764,775,784,787,791,793,795,799,802,805,810,816];
+        int misses=0;
+        foreach(bool back in new[]{false,true})
+        {
+            foreach(int w in back?widths.Reverse():widths)
+            {
+                resize(w,745);await wait(78);
+                double body=ActualWidth-region.ColumnDefinitions[0].Width.Value-main.Margin.Left-main.Margin.Right-5;
+                bool stacked=Grid.GetRow(releaseField)==1;
+                bool brief=clearSets.Padding.Left==9;
+                if(stacked!=(body<682)||brief!=(body<690))
+                {
+                    misses++;Lab.Log($"Miss {back} body={body:F1} stacked={stacked} brief={brief}");
+                }
+                Lab.Require(AtStage(iphone).Width>120&&AtStage(ios).Width>=248,"both fields visible "+w);
+                if(!back&&w is 787 or 793)await shot($"choice-{w}",1);
+            }
+        }
+        Lab.Log("Missed bands "+misses);
+        Lab.Require(misses==0,"layout depends on resize direction");
+    }
+
     static void DetailShot(FrameworkElement element,string folder,string name)
     {
         var bitmap=new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth),(int)Math.Ceiling(element.ActualHeight),

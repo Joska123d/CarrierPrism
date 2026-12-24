@@ -39,17 +39,30 @@ internal sealed partial class ShellWindow
         pages[Section.About]=MakeAbout();
         RefreshWelcome();RefreshSim();RenderRecovery();
     }
+    // Keep the ranges in one place. In particular 682–689 is a single-row
+    // picker with short storage actions, 690–699 uses the long action.
+    readonly record struct PanelLayout(int WidthBand,int HeightBand,bool Pocket,bool CompactHeader,bool Contrast)
+    {
+        static int Band(double size,ReadOnlySpan<int> stops)
+        {
+            int band=0;
+            while(band<stops.Length&&size>=stops[band])band++;
+            return band;
+        }
+        public static PanelLayout For(double body,double width,double height,bool pocket,bool contrast)=>
+            new(Band(body,[515,586,660,682,690,700,760,775,800,830,870,996]),
+                Band(height,[525,650,665,695,725,805]),pocket,width<970,contrast);
+    }
+
     void ArrangePage()
     {
         double body=ActualWidth-(pocket?0:collapsed?74:232)-main.Margin.Left-main.Margin.Right-5;
-        int choice=(body>=996?2:body>=870?1:0)+(ActualHeight<725?4:0)+(ActualWidth<970?8:0)+(body<700?16:0)
-            +(ActualHeight<665?32:0)+(body<830?64:0)+(body<660?128:0)+(ActualHeight<695?256:0)
-            +(body<775?512:0)+(body<800?1024:0)+(body<760?2048:0)+(body<586?4096:0)+(body<515?8192:0)+(pocket?16384:0)
-            +(ActualHeight<805?32768:0)+(ActualHeight<650?65536:0);
-        if(orient!=choice)
+        var choice=PanelLayout.For(body,ActualWidth,ActualHeight,pocket,Palette.Contrast);
+        bool showDetails=body>=870&&connected?.Restriction!="tablet-compatibility";
+        if(orient!=choice||attachedDetails!=showDetails)
         {
             orient=choice;shortLayout=ActualHeight<725;
-            attachedDetails=body>=870;
+            attachedDetails=showDetails;
             if(body<586)
             {
                 moreDetails.Content=Glyph("info",18);
@@ -91,7 +104,7 @@ internal sealed partial class ShellWindow
         var actions=Line();
         pageButtons[Section.Profiles]=actions;
         goDownloads=actions.Put(Btn("Загрузки",()=>Navigate(Section.Downloads),"download","SecondaryButton").Pad(0,0,10));
-        moreDetails=actions.Put(Btn("О профиле",()=>{if(profiles.Selected is {} r)ViewProfile(profiles,r);},"info").Pad(0,0,9));
+        moreDetails=actions.Put(Btn("О профиле",()=>{if(profiles.CommandRow() is {} r)ViewProfile(profiles,r);},"info").Pad(0,0,9));
         planButton=actions.Put(Btn("План",ReviewPlan,"sim","Primary").Pad(0,0,10));
         planButton.Padding=new Thickness(14,8,14,8);
         planBadge.MinWidth=19;planBadge.MinHeight=19;
@@ -118,18 +131,22 @@ internal sealed partial class ShellWindow
         profiles.Details+=r=>ViewProfile(profiles,r);
         profiles.Favorite+=ToggleFavorite;
         profiles.Download+=r=>_ = Fetch(profiles,[r]);
-        profiles.EmptyClick+=()=>Navigate(Section.Downloads);
+        profiles.EmptyClick+=()=>{
+            if(connected?.Restriction=="tablet-compatibility")OpenTabletCatalog();
+            else Navigate(Section.Downloads);
+        };
         panes.Put(inspector,2);
         var detail=Rows(0,-1,0);
         inspector.Child=detail;
         detail.Put(detailHeader.Pad(18,16,16,0));
+        inspectorBody.Padding=new Thickness(0,0,9,0);
         detail.Put(Scroll(inspectorBody,true).Pad(18,0,4),0,1);
         detail.Put(inspectorFooter.Pad(17,0,17,17),0,2);
         inspectorFooter.Put(Divider().Pad(0,0,0,13));
         primaryAction=inspectorFooter.Put(Btn("Скачать пакет",PrimaryClick,"download","Primary"));
         primaryAction.MinHeight=39;
         secondaryAction=inspectorFooter.Put(Btn("Сравнить",()=>{
-            if(profiles.Selected is {} entry)Compare(profiles,entry);
+            if(profiles.CommandRow() is {} entry)Compare(profiles,entry);
         },"compare").Pad(0,8));
         return wrapper;
     }
@@ -142,14 +159,20 @@ internal sealed partial class ShellWindow
     }
     void AcceptProfiles(CatalogData view)
     {
+        profiles.OnlyMessage(view.Restriction=="tablet-compatibility");
+        ArrangePage();
         bool fresh=profiles.Model.Target?.Same(view.Target)!=true;
         var line=view.Lines.GetValueOrDefault(slot);
         var active=view.Rows.FirstOrDefault(r=>r.Recommended.Contains(slot))??view.Rows.FirstOrDefault(r=>r.Name==line?.Profile&&r.Version==line.Version);
+        if(view.Rows.Length==0)
+        {
+            if(view.Restriction=="tablet-compatibility")
+                profiles.Empty("Доступен только просмотр","Изучите и сравните все пакеты для этой версии iPadOS в «Загрузках».","Открыть каталог iPad");
+            else profiles.Empty("Каталог ещё не загружен","Выберите модель и версию системы в разделе «Загрузки».","Перейти в загрузки");
+        }
         profiles.Accept(view,active?.Key);
         if(view.Target is {} target)BookRefresh(target);
         if(view.Target?.Tablet==true&&profiles.Model.Filter==ProfileFilter.Suggested)profiles.Filter(ProfileFilter.All);
-        foreach(var key in plan.Keys.ToArray())
-            if(profiles.Model.Row(plan[key]) is not {Data.Eligible:true,Available:true}||view.Lines.GetValueOrDefault(key)?.Usable!=true)plan.Remove(key);
         MarkerUpdate();
         if(fresh && profiles.Selected is {} r)
         {
@@ -157,8 +180,29 @@ internal sealed partial class ShellWindow
         }
         RenderDetail();
     }
+    // A complete inventory replaces file facts, unlike a small transfer
+    // result. A file absent from the new list is no longer an approved choice.
+    void RefreshPhoneFiles(CatalogData data)
+    {
+        if(data.Target?.Same(profiles.Model.Target)!=true)return;
+        var known=data.Rows.Select(row=>row.Key).ToHashSet(StringComparer.Ordinal);
+        var missing=profiles.Model.Rows.Where(row=>row.Data.Source=="apple"&&!known.Contains(row.Key))
+            .Select(row=>row.Data.Rejected()).ToArray();
+        var items=missing.Length==0?data.Rows:[..data.Rows,..missing];
+        profiles.Sync(()=>profiles.Model.Apply(items));
+        MarkerUpdate();
+    }
+
     void MarkerUpdate()
     {
+        if(plan.Count>0)
+        {
+            int before=plan.Count;
+            foreach(var id in plan.Keys.ToArray())
+                if(profiles.Model.Row(plan[id]) is not {Data.Eligible:true,Available:true}||
+                    connected?.Lines.GetValueOrDefault(id)?.Usable!=true)plan.Remove(id);
+            if(before!=plan.Count)Record("Из плана убраны недоступные профили. Проверьте выбор для каждой SIM.","warn");
+        }
         foreach(var p in new[]{profiles,downloads})
             p.Sync(()=>p.Model.SetLine(slot,ActiveSim(p),connected?.Target?.Same(p.Model.Target)==true?plan.GetValueOrDefault(slot):null));
         RefreshSim();SetProfileAccess();ShowSetup();
@@ -191,34 +235,44 @@ internal sealed partial class ShellWindow
             b.Show(!only||id==first);
             Grid.SetColumn(b,only||id==Slots[0]?0:2);
             Grid.SetColumnSpan(b,only?3:1);
-            bool active=id==slot,compact=shortLayout||pocket;
+            bool tiny=orient is {WidthBand:0}&&!only;
+            bool active=id==slot,compact=shortLayout||pocket||tiny;
+            bool stackPlan=tiny||pocket||orient is {WidthBand:<3};
             var grid=Cols(0,-1,0);
             if(active&&!compact&&!plan.ContainsKey(id))grid.Put(new Resonance(),0,0,3);
-            grid.Put(CarrierMark(sim,compact).Pad(0,0,compact?11:14));
+            var logo=grid.Put(CarrierMark(sim,compact).Pad(0,0,tiny?7:compact?11:14));
+            if(tiny)logo.Width=logo.Height=28;
             var center=grid.Put(Stack(),1);
-            var heading=center.Put(Cols(0,-1));
-            heading.Put(Text(Slot(id),compact?13:14,active?"AccentInk":"Muted",true));
-            var title=sim==null?"Свободно":sim.Operator!=""?sim.Operator:"Оператор";
-            heading.Put(Text(title,compact?15:16.5,"Ink",true).Pad(10),1);
-            string label=sim==null?"Нет активной линии":sim.Usable?sim.Now:sim.Status;
-            if(sim?.Kind=="eSIM"&&!pocket)label+="   ·   eSIM";
-            center.Put(Text(label,13,sim is {Usable:false}?"Warning":"Secondary").Pad(0,compact?2:5)).Hint(label);
-            var tail=grid.Put(Line(),2);
+            var heading=center.Put(new WrapPanel());
+            heading.Put(Text(Slot(id),tiny?12.5:compact?13:14,active?"AccentInk":"Muted",true).Pad(0,0,tiny?6:10));
+            var title=sim?.DisplayName??"Свободно";
+            // Natural wrap keeps both national variants of МТС distinct even
+            // beside a plan badge. Never expand a card for an unbounded label.
+            heading.Put(Text(title,tiny?14:compact?15:16.5,"Ink",true,title.Length<=24));
+            bool readOnly=ConnectedTablet&&connected!.Restriction is "tablet-compatibility" or "tablet-return";
+            string label=sim==null?"Нет активной линии":sim.Usable||readOnly&&sim.Now!=""?sim.Now:sim.Status;
+            string kind=sim?.Kind=="eSIM"?" · eSIM":"";
+            string fullLabel=$"{Slot(id)} · {title} · {label}{kind}";
+            if(!stackPlan)label+=kind;
+            center.Put(Text(label,tiny?12.5:13,sim is {Usable:false}?"Warning":"Secondary").Pad(0,compact?2:5));
+            var tail=grid.Put(stackPlan?Stack():Line(),2);
+            tail.VerticalAlignment=VerticalAlignment.Center;
             if(plan.TryGetValue(id,out var item) && profiles.Model.Row(item) is {} marked)
             {
-                if(pocket)tail.Put(Glyph("sim",15,"Purple").Pad(3,0,5)).Hint("В плане · "+marked.Caption);
+                fullLabel+=" · В плане · "+marked.Caption;
+                if(stackPlan)tail.Put(Glyph("sim",15,"Purple").Pad(0,0,0,4));
                 else tail.Put(Pill("В плане","Purple","PurpleTint").Pad(4,0,10)).Hint(marked.Caption);
             }
             var check=tail.Put(Card(null,0,active?"Action":"Surface",12,active?"Action":"Frame"));
-            check.Width=check.Height=20;
+            check.Width=check.Height=tiny?17:20;
             if(active)check.Child=Glyph("check",13,"ActionText").Center();
             b.Content=grid;
             b.MinHeight=compact?66:86;
-            b.Padding=compact?new Thickness(13,9,13,9):new Thickness(17,13,17,13);
+            b.Padding=tiny?new Thickness(8,8,7,8):compact?new Thickness(13,9,13,9):new Thickness(17,13,17,13);
             b.BorderThickness=new Thickness(2);
             b.Paint(Control.BorderBrushProperty,active?"Accent":"Stroke");
             b.Paint(Control.BackgroundProperty,active?"Hint":"Surface");
-            b.NameAs($"{Slot(id)} · {title} · {label}"+(active?" · Выбрана":""));
+            b.NameAs(fullLabel+(active?" · Выбрана":"")).Hint(fullLabel);
             b.IsEnabled=sim!=null&&!writing;
         }
     }
@@ -230,7 +284,11 @@ internal sealed partial class ShellWindow
         retryIndex.Show(incomplete);
         if(ConnectedTablet&&!incomplete)
         {
-            indexExplanation.Text=tabletLine==null?"Для изменения профиля на iPad нужна одна активная SIM. Доступны просмотр и загрузка.":
+            indexExplanation.Text=connected!.Restriction=="tablet-compatibility"?
+                "Каталог получен. Совместимость с этой моделью iPad не подтверждена.":
+                connected.Restriction=="tablet-return"?
+                "Нет точной версии исходного профиля для возврата. Можно скачивать и сравнивать пакеты.":
+                tabletLine==null?"Для изменения профиля на iPad нужна одна активная SIM. Доступны просмотр и загрузка.":
                 !tabletLine.Usable?"iPad · "+tabletLine.Status+" Доступны просмотр и загрузка.":
                 "iPad Cellular · экспериментальная поддержка. Изменения касаются мобильного интернета и режима модема.";
             indexExplanation.Hint("Голосовые службы iPhone не переносятся. Перед записью программа проверит наличие точного исходного пакета.");
@@ -247,7 +305,7 @@ internal sealed partial class ShellWindow
         profiles.CloudAvailable=ready&&!closing&&(!busy||CanQueue(profiles));
         goDownloads.Show(!Connected&&!filesOnly);
         planButton.Show(Connected);
-        moreDetails.Show(Connected&&!attachedDetails);
+        moreDetails.Show(Connected&&!attachedDetails&&connected?.Restriction!="tablet-compatibility");
         moreDetails.IsEnabled=profiles.Selected!=null&&!writing;
         planButton.IsEnabled=!writing&&!incomplete&&(!ConnectedTablet||tabletLine?.Usable==true);
         planBadge.Show(plan.Count>0);
@@ -272,7 +330,7 @@ internal sealed partial class ShellWindow
     bool PlanPermitted(ProfileRow r)=>CanChange&&r.Data.Eligible&&r.Available&&!r.Current&&ActiveSim(profiles)?.Usable==true&&profiles.Model.Row(r.Key)==r;
     void PrimaryClick()
     {
-        if(profiles.Selected is not {} row)return;
+        if(profiles.CommandRow() is not {} row)return;
         if(row.CanFetch)_=Fetch(profiles,[row]);else Place(row);
     }
     void Place(ProfileRow row)

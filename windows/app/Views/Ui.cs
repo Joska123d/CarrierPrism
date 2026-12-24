@@ -22,6 +22,8 @@ public sealed class ActionButton:Button
     public static readonly DependencyProperty HotBrushProperty=DependencyProperty.Register(nameof(HotBrush),typeof(Brush),typeof(ActionButton));
     public static readonly DependencyProperty RadiusProperty=DependencyProperty.Register(nameof(Radius),typeof(CornerRadius),typeof(ActionButton),new PropertyMetadata(new CornerRadius(8)));
     public static readonly DependencyProperty FaceProperty=DependencyProperty.Register(nameof(Face),typeof(ButtonFace),typeof(ActionButton));
+    public static readonly DependencyProperty ChoiceIndicatorProperty=DependencyProperty.Register(nameof(ChoiceIndicator),typeof(bool),typeof(ActionButton));
+    public bool ChoiceIndicator {get=>(bool)GetValue(ChoiceIndicatorProperty);set=>SetValue(ChoiceIndicatorProperty,value);}
     public Brush HotBrush {get=>(Brush)GetValue(HotBrushProperty);set=>SetValue(HotBrushProperty,value);}
     public CornerRadius Radius {get=>(CornerRadius)GetValue(RadiusProperty);set=>SetValue(RadiusProperty,value);}
     public ButtonFace Face {get=>(ButtonFace)GetValue(FaceProperty);set=>SetValue(FaceProperty,value);}
@@ -62,7 +64,7 @@ public sealed class ActionButton:Button
         bool over=active&&(nativeHot||IsMouseOver);
         bool animate=transition&&Palette.Animate&&IsVisible&&IsLoaded;
         bool caption=Face!=ButtonFace.Normal;
-        bool contrast=SystemParameters.HighContrast;
+        bool contrast=Palette.Contrast;
         int ms=!animate?0:pressed?Motion.Press:over?Motion.Hover:Motion.Leave;
         // The entire hit target stays fixed. Only transparent pixels inside the
         // title bar change. In particular no scaling is applied to window glyphs.
@@ -230,7 +232,12 @@ internal static class Ui
         button.Paint(Control.BackgroundProperty,active?yes:normal);
         button.Paint(Control.ForegroundProperty,active?"AccentInk":"Secondary");
         button.Paint(ActionButton.HotBrushProperty,active?"NavPick":"Hover");
-        button.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;
+        // Navigation already has a moving rail. Other choices need a shape even
+        // when Windows assigns the same system color to several surfaces.
+        bool navigation=yes=="NavPick";
+        button.ChoiceIndicator=active&&!navigation;
+        if(!navigation)AutomationProperties.SetItemStatus(button,active?"Выбрано":"");
+        button.FontWeight=navigation?(active?FontWeights.SemiBold:FontWeights.Normal):FontWeights.Medium;
     }
     public static ScrollViewer Scroll(UIElement view,bool reserve=false)
     {
@@ -265,6 +272,9 @@ internal static class Ui
         var box=host.Put(new TextBox{Name="SearchBox",VerticalContentAlignment=VerticalAlignment.Center}.NameAs(hint),1);
         var clear=host.Put(Icon("close","Очистить поиск",()=>{box.Clear();box.Focus();},14).Show(false),2);
         clear.Width=28;clear.Height=28;clear.Focusable=false;
+        var cue=new Border{VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(7,0,7,-1),
+            IsHitTestVisible=false,CornerRadius=new CornerRadius(1)};
+        host.Children.Add(cue);Grid.SetColumnSpan(cue,3);
         var frame=Card(host,0,"Field",9,"Stroke");
         frame.Height=38;
         frame.SizeChanged+=(_,_)=>ghost.Text=frame.ActualWidth<206?"Поиск":hint;
@@ -274,6 +284,8 @@ internal static class Ui
         {
             frame.Paint(Motion.EdgeProperty,active?"Accent":"Stroke");
             frame.Paint(Motion.FillProperty,active?"Surface":"Field");
+            cue.Height=active?2:1;
+            cue.Paint(Motion.FillProperty,active?"Accent":"Scroll");
         }
         SearchFocus(false);
         box.GotKeyboardFocus+=(_,_)=>SearchFocus(true);
@@ -327,6 +339,8 @@ internal sealed class SmoothScroll
     }
     readonly List<Pulse> pulses=new(8);
     double goal;
+    double? unpaintedOffset;
+    bool offsetQueued;
     bool inProgress;
     TimeSpan previousPresentation=TimeSpan.MinValue;
     long lastArrange;
@@ -365,12 +379,26 @@ internal sealed class SmoothScroll
         var current=scroll.VerticalOffset;
         double delta=-e.Delta/120d*step;
         if(inProgress&&pulses.Count>0&&delta*pulses[^1].Distance<0)Stop();
-        double basis=inProgress?goal:current;
+        double basis=inProgress?goal:unpaintedOffset??current;
         goal=Math.Clamp(basis+delta,0,scroll.ScrollableHeight);
         e.Handled=true;
         if(!Palette.Animate)
         {
-            Stop();scroll.ScrollToVerticalOffset(goal);return;
+            Stop();
+            // ScrollViewer consumes commands during layout. Several high
+            // resolution wheel events can precede its next VerticalOffset.
+            unpaintedOffset=goal;
+            scroll.ScrollToVerticalOffset(goal);
+            if(!offsetQueued)
+            {
+                offsetQueued=true;
+                scroll.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>
+                {
+                    offsetQueued=false;
+                    unpaintedOffset=null;
+                });
+            }
+            return;
         }
         if(goal==basis)return;
         long stamp=Stopwatch.GetTimestamp();
@@ -417,7 +445,7 @@ internal sealed class SmoothScroll
         if(!done)lastArrange=now;
         scroll.ScrollToVerticalOffset(requested);
     }
-    void Interrupt(){generation++;Stop();}
+    void Interrupt(){generation++;unpaintedOffset=null;Stop();}
     void Stop()
     {
         if(inProgress)CompositionTarget.Rendering-=Paint;

@@ -48,6 +48,46 @@ internal sealed partial class ShellWindow
         Test(current==Section.Wizard&&CanChange&&setupStep==0,"wizard is discoverable on launch");
         theme("light",true,false);resize(1220,843);await wait(155);
         var real=connected!;
+        int readings=0;
+        foreach(var snapshot in Handbook.Examples.Snapshots)
+        {
+            foreach(var file in snapshot.Files)
+            {
+                var testLine=new SimLine{Profile=file.Name,Version=file.Version,Usable=true};
+                var view=GuidedSetup.VoicePreference(null,snapshot.Target,testLine);
+                bool ok=snapshot.Target.Tablet?view=="":
+                    file.Field("Приоритет звонков") switch
+                    {
+                        "Wi-Fi"=>view.Contains("предпочтителен Wi-Fi"),
+                        "IMS"=>view.Contains("Указано IMS."),
+                        "Сотовая сеть"=>view.Contains("Предпочтительна сотовая сеть."),
+                        "Не задан"=>view.Contains("не задан"),
+                        _=>view.Contains("нет точных данных")
+                    };
+                if(!ok||(!snapshot.Target.Tablet&&!view.Contains("пример")&&!view.Contains("нет точных данных")))
+                    throw new InvalidOperationException("Wrong priority "+file.Id);
+                readings++;
+            }
+        }
+        Lab.Log($"Priority examples {readings}");
+        var currentLine=new SimLine{Profile="MegaFon_ru",Version="73.0",Usable=true};
+        var stored=new PackageData{Key=42.ToString("x32"),Name="MegaFon_ru",Version="73.0",Source="apple",State="saved",
+            Features=new(){["Приоритет звонков"]="Сотовая сеть",["VoWiFi в роуминге"]="Выключено",
+                ["Приоритет в роуминге"]="Wi-Fi"}};
+        string Voice(PackageData? d,Firmware? fw=null)=>GuidedSetup.VoicePreference(
+            d==null?null:new ProfileRow(d),fw??real.Target!,currentLine);
+        Test(Voice(stored).Contains("на ПК")&&Voice(stored).Contains("сотовая сеть")&&
+            Voice(stored).Contains("отключены звонки")&&!Voice(stored).Contains("предпочтителен Wi-Fi"),
+            "actual file before example and disabled roaming before preference");
+        Test(Voice(stored with{State="cloud",PreviewFacts=true}).Contains("из прошивки Apple")&&
+            Voice(stored with{State="cloud",PreviewFacts=false}).Contains("пример")&&
+            Voice(null).Contains("В роуминге предпочтителен Wi-Fi"),"preview, example and roaming");
+        foreach(var change in new[]{stored with{State="error"},stored with{State="checking"},
+            stored with{Name="Other"},stored with{Version="74.0"},stored with{Features=new(){["Приоритет звонков"]="other"}}})
+            Test(Voice(change).Contains("нет точных данных"),"unverified label not presented as evidence");
+        Test(Voice(null,real.Target! with{Hardware="D11AP"}).Contains("нет точных данных")&&
+            Voice(null,real.Target! with{Build="24C69"}).Contains("нет точных данных"),
+            "no cross-firmware fallback");
         await shot("01-start",1);
         Do("Wifi");await wait(135);
         Test(setupStep==1&&setupIdentity?.Slot=="kOne","line and purpose captured");

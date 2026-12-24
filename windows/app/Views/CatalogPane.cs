@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -21,6 +22,7 @@ internal sealed class CatalogPane : Border
     public ScrollViewer? Viewport=>Descendant<ScrollViewer>(List);
     public event Action<ProfileRow?>? Selection;
     public event Action<ProfileRow>? Details,Download,Favorite;
+    public event Action? RemoveRequested;
     public event Action? PickChanged;
     public event Action? EmptyClick;
     readonly TextBlock counter=Text("",12.5,"Muted");
@@ -43,16 +45,29 @@ internal sealed class CatalogPane : Border
     string emptyAction="Выбрать прошивку";
     string guide="Подключите устройство или выберите модель в разделе «Загрузки».";
     string title="Каталог ещё не загружен";
-    ActionButton? picker;
+    Popup? filterMenu;
+    internal bool FilterMenuOpen=>filterMenu?.IsOpen==true;
+#if QA
+    internal Popup? LabMenu=>filterMenu;
+    internal ActionButton LabFilter=>more;
+    internal string LabCounter=>counter.Text;
+    internal string LabEmptyText=>emptyTitle.Text+" "+emptyHint.Text;
+    internal ActionButton LabEmpty=>reset;
+    internal CheckBox LabAll=>markAll;
+    internal ActionButton LabHead(OrderByProfile x)=>headings[x];
+    internal ActionButton LabTab(ProfileFilter x)=>tabs[x];
+#endif
     static readonly (ProfileFilter filter,string name)[] choices=[
       (ProfileFilter.All,"Все"),(ProfileFilter.Suggested,"Рекомендуемые"),(ProfileFilter.Saved,"На компьютере"),
       (ProfileFilter.Starred,"Избранное"),(ProfileFilter.Global,"Международные"),
       (ProfileFilter.Marked,"Отмеченные"),(ProfileFilter.Pending,"Не скачаны"),(ProfileFilter.Included,"В комплекте"),(ProfileFilter.Problems,"Ошибки"),(ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Remote,"Осталось")];
 
-    public CatalogPane(HashSet<string> favorites,bool files=false)
+    readonly bool offline;
+    public CatalogPane(HashSet<string> favorites,bool files=false,bool offline=false)
     {
+        this.offline=offline;
         downloads=files;
-        Model=new CatalogModel(favorites,!files);
+        Model=new CatalogModel(favorites,!files,offline);
         this.Paint(BackgroundProperty,"Surface").Paint(BorderBrushProperty,"Stroke");
         CornerRadius=new CornerRadius(16);BorderThickness=new Thickness(1);
         var layout=Rows(0,0,0,-1);
@@ -63,7 +78,8 @@ internal sealed class CatalogPane : Border
         debounce.Tick+=(_,_)=>{debounce.Stop();Filter(Model.Filter);};
         search=top.Put(Search("Профиль или регион",out var box,_=>{debounce.Stop();debounce.Start();}),2);
         QueryBox=box;
-        box.Hint("Название, регион или версия. Поиск понимает русскую и английскую раскладки.");
+        box.Hint("Название, регион или версия. Можно вводить в русской и английской раскладках. Стрелка вниз или Enter — к результатам.");
+        box.PreviewKeyDown+=EnterResults;
         bar=layout.Put(Cols(-1,0).Pad(16,12,16,9),0,1);
         filters=bar.Put(Line());
         foreach(var type in new[]{ProfileFilter.All,files?ProfileFilter.Pending:ProfileFilter.Suggested,ProfileFilter.Saved,ProfileFilter.Starred})
@@ -75,6 +91,9 @@ internal sealed class CatalogPane : Border
         }
         more=bar.Put(Btn("Фильтры",SelectFilter,"filter","QuietButton",16),1);
         more.FontSize=13;
+        more.IsVisibleChanged+=(_,_)=>{if(!more.IsVisible)CloseFilters();};
+        more.IsEnabledChanged+=(_,_)=>{if(!more.IsEnabled)CloseFilters();};
+        Unloaded+=(_,_)=>CloseFilters();
         head=layout.Put(Cols(0,-1.15,0,0,0,0).Pad(8,0,17),0,2);
         head.Height=35;
         head.ColumnDefinitions[0].SetResourceReference(ColumnDefinition.WidthProperty,"MarkColumn");
@@ -85,7 +104,7 @@ internal sealed class CatalogPane : Border
         markAll=head.Put(new CheckBox{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}.Pad(4)
                     .Hint("Отметить видимые пакеты для загрузки").NameAs("Выбрать видимые пакеты").Show(files));
         markAll.Click+=(_,_)=>{
-            if(changing)return;
+            if(changing||CommitPendingSearch())return;
             Model.MarkAll(markAll.IsChecked==true);
             UpdateMarks(true);
         };
@@ -121,18 +140,36 @@ internal sealed class CatalogPane : Border
         List.IsVisibleChanged+=(_,_)=>InstallWheel();
         List.SizeChanged+=(_,_)=>InstallWheel();
         List.SelectionChanged+=(_,_)=>{if(!changing)Selection?.Invoke(Selected);};
+        // Filter changes can recycle the pressed row before WPF sends Click.
+        // Settle pending input before a checkbox changes its two-way binding.
+        List.PreviewMouseDown+=(_,e)=>{
+            if(e.ChangedButton==MouseButton.Left&&QueryBox.Text!=Model.Search&&
+               Parent<ListBoxItem>(e.OriginalSource as DependencyObject)!=null&&CommitPendingSearch())
+                e.Handled=true;
+        };
         List.MouseDoubleClick+=(_,e)=>{
             if(Parent<ButtonBase>(e.OriginalSource as DependencyObject)==null &&
               Parent<ListBoxItem>(e.OriginalSource as DependencyObject)?.DataContext is ProfileRow row)
-            {e.Handled=true;Details?.Invoke(row);}
+            {e.Handled=true;if(RowAvailable(row))Details?.Invoke(row);}
         };
         List.PreviewKeyDown+=(_,e)=>{
+            if((e.Key is Key.Enter or Key.Space or Key.Delete)&&CommitPendingSearch())
+            {e.Handled=true;return;}
             if(Selected is not {} row || Parent<ButtonBase>(e.OriginalSource as DependencyObject)!=null)return;
-            if(e.Key==Key.Enter){e.Handled=true;Details?.Invoke(row);}
-            if(files && e.Key==Key.Space && row.CanMark){e.Handled=true;row.Marked=!row.Marked;UpdateMarks(true);}
+            if(e.Key==Key.Enter&&Keyboard.Modifiers==ModifierKeys.None){e.Handled=true;if(!e.IsRepeat)Details?.Invoke(row);}
+            if(files&&e.Key==Key.Delete&&Keyboard.Modifiers==ModifierKeys.None&&!e.IsRepeat&&row.CanRemove)
+            {e.Handled=true;RemoveRequested?.Invoke();}
+            if(files&&e.Key==Key.Space&&!e.IsRepeat)
+            {
+                if(SelectingCached&&row.CanRemove)row.RemoveMarked=!row.RemoveMarked;
+                else if(row.CanMark)row.Marked=!row.Marked;
+                else return;
+                e.Handled=true;UpdateMarks(true);
+            }
         };
         List.AddHandler(ButtonBase.ClickEvent,new RoutedEventHandler((_,e)=>{
             if(e.OriginalSource is not ButtonBase{DataContext:ProfileRow row} button)return;
+            if((button.Tag is "get" or "star")&&!RowAvailable(row)){e.Handled=true;return;}
             switch(button.Tag as string)
             {
                 case "star":e.Handled=true;Favorite?.Invoke(row);break;
@@ -153,10 +190,24 @@ internal sealed class CatalogPane : Border
         SizeChanged+=(_,_)=>ArrangeColumns();
         ArrangeColumns();Touch();
     }
+    void CloseFilters(bool focus=false)
+    {
+        if(filterMenu is not {} active)return;
+        filterMenu=null;
+        active.IsOpen=false;
+        PaintFilters();
+        if(focus&&more.IsVisible&&more.IsEnabled)more.Focus();
+    }
     private void SelectFilter()
     {
+        if(FilterMenuOpen){CloseFilters(true);return;}
+        if(Window.GetWindow(more) is not {} owner||!more.IsVisible)return;
+        // StaysOpen=false dismisses on mouse-down *before* the anchor's Click,
+        // which immediately reopens the menu. Treat the anchor and its flyout
+        // as a single surface and let the normal Click event toggle it.
         var menu=new Popup{PlacementTarget=more,Placement=PlacementMode.Bottom,HorizontalOffset=-95,VerticalOffset=5,
-            AllowsTransparency=true,StaysOpen=false,PopupAnimation=Palette.Animate?PopupAnimation.Fade:PopupAnimation.None};
+            AllowsTransparency=true,StaysOpen=true,PopupAnimation=Palette.Animate?PopupAnimation.Fade:PopupAnimation.None};
+        ActionButton? picker=null;
         var stack=Stack();
         var scroll=Scroll(stack);scroll.MaxHeight=Math.Max(220,Math.Min(420,SystemParameters.WorkArea.Height-95));
         var box=Card(scroll,6,"Raised",12,"Frame");box.Width=233;box.Margin=new Thickness(9);
@@ -165,7 +216,11 @@ internal sealed class CatalogPane : Border
         foreach(var item in choices)
         {
             if(downloads?item.filter==ProfileFilter.Suggested:item.filter==ProfileFilter.Marked)continue;
-            var button=stack.Put(Btn(item.name,()=>{menu.IsOpen=false;Filter(item.filter);more.Focus();},style:"QuietButton"));
+            if((offline||Model.Total==0)&&item.filter==ProfileFilter.Marked)continue;
+            var button=stack.Put(Btn(item.name,()=>{
+                if(filterMenu!=menu)return;
+                CloseFilters(true);Filter(item.filter);
+            },style:"QuietButton"));
             var parts=Cols(-1,0);parts.Put(Text(item.name,13.5,"Secondary"));
             if(Model.Filter==item.filter)
             {
@@ -177,19 +232,59 @@ internal sealed class CatalogPane : Border
         }
         KeyboardNavigation.SetTabNavigation(stack,KeyboardNavigationMode.Cycle);
         KeyboardNavigation.SetDirectionalNavigation(stack,KeyboardNavigationMode.Cycle);
-        menu.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){menu.IsOpen=false;e.Handled=true;more.Focus();}};
-        menu.Closed+=(_,_)=>picker=null;
-        menu.Opened+=(_,_)=>picker?.Focus();
+        void Dismiss(object? sender,EventArgs e){if(filterMenu==menu)CloseFilters();}
+        void Outside(object sender,RoutedEventArgs e)
+        {
+            if(e.OriginalSource is DependencyObject source&&
+               (Parent<ActionButton>(source)==more||Parent<ScrollViewer>(source)==scroll))return;
+            Dismiss(sender,e);
+        }
+        void Escape(object sender,KeyEventArgs e)
+        {
+            if(filterMenu!=menu||e.Key!=Key.Escape)return;
+            e.Handled=true;CloseFilters(true);
+        }
+        menu.PreviewKeyDown+=Escape;
+        menu.Closed+=(_,_)=>{
+            owner.PreviewMouseDown-=Outside;
+            owner.PreviewMouseWheel-=Outside;
+            owner.PreviewGotKeyboardFocus-=Outside;
+            owner.PreviewKeyDown-=Escape;
+            owner.Deactivated-=Dismiss;
+            owner.LocationChanged-=Dismiss;
+            owner.SizeChanged-=Dismiss;
+            if(filterMenu==menu){filterMenu=null;PaintFilters();}
+        };
+        menu.Opened+=(_,_)=>{if(filterMenu==menu)picker?.Focus();};
+        owner.PreviewMouseDown+=Outside;
+        owner.PreviewMouseWheel+=Outside;
+        owner.PreviewGotKeyboardFocus+=Outside;
+        owner.PreviewKeyDown+=Escape;
+        owner.Deactivated+=Dismiss;
+        owner.LocationChanged+=Dismiss;
+        owner.SizeChanged+=Dismiss;
+        filterMenu=menu;
         menu.IsOpen=true;
+        PaintFilters();
     }
     // Changing a resource on the panel invalidates the resource expressions
     // of every realized row. Update the action buttons through a property instead.
     public static readonly DependencyProperty CloudAvailableProperty=
         DependencyProperty.Register(nameof(CloudAvailable),typeof(bool),typeof(CatalogPane),new PropertyMetadata(false));
+    public static readonly DependencyProperty SelectingCachedProperty=
+        DependencyProperty.Register(nameof(SelectingCached),typeof(bool),typeof(CatalogPane),new PropertyMetadata(false));
+    public bool SelectingCached=>(bool)GetValue(SelectingCachedProperty);
     public bool CloudAvailable
     {
         get=>(bool)GetValue(CloudAvailableProperty);
         set{if(value!=CloudAvailable)SetValue(CloudAvailableProperty,value);}
+    }
+    bool controlsHidden;
+    internal void OnlyMessage(bool value)
+    {
+        if(controlsHidden==value)return;
+        controlsHidden=value;
+        top.Show(!value);bar.Show(!value&&!compactHeader);head.Show(!value);
     }
     public void CompactHeight(bool compact)
     {
@@ -206,7 +301,7 @@ internal sealed class CatalogPane : Border
             more.Margin=Zero;
         }
         top.Margin=compact?new Thickness(17,9,12,3):new Thickness(20,15,16,0);
-        bar.Show(!compact);head.Height=compact?30:35;
+        bar.Show(!compact&&!controlsHidden);head.Height=compact?30:35;
         bands=-1;ArrangeColumns();
     }
     int bands=-1;
@@ -218,11 +313,13 @@ internal sealed class CatalogPane : Border
         bands=band;
         void Length(string key,double size)=>Resources[key]=Size(size);
         void Visible(string key,bool enabled)=>Resources[key]=enabled?Visibility.Visible:Visibility.Collapsed;
-        Resources["MarkColumn"]=new GridLength(downloads?34:0);
-        Visible("MarkVisibility",downloads);
+        Resources["MarkColumn"]=new GridLength(downloads&&(!offline||SelectingCached)?34:0);
+        Visible("MarkVisibility",downloads&&!offline);
+        if(downloads)markAll.Show(!offline||SelectingCached);
         Resources["RegionColumn"]=band<1?new GridLength(0):Size(band>=6?-1.03:-.93);
         Resources["VersionColumn"]=new GridLength(band>=3?(band>=5?84:72):0);
         Visible("InlineVersion",band<3);
+        Visible("VersionVisibility",band>=3);Visible("RegionVisibility",band>=1);
         Resources["FavoriteColumn"]=new GridLength(band>=3?36:0);
         Visible("StarVisibility",band>=3);
         bool showText=band>=(downloads?6:5);
@@ -255,16 +352,21 @@ internal sealed class CatalogPane : Border
         var label=choices.First(x=>x.filter==Model.Filter).name;
         if(bands>=(compactHeader?4:extra?3:4))SetButton(more,extra?label:"Фильтры","filter");
         else {more.Content=Glyph("filter",18);more.NameAs(extra?"Фильтр · "+label:"Все фильтры");}
-        more.Hint(extra?"Фильтр · "+label:"Все фильтры");
-        OnOff(more,extra);
+        more.Hint(FilterMenuOpen?"Скрыть фильтры":extra?"Фильтр · "+label:"Все фильтры");
+        OnOff(more,extra||FilterMenuOpen);
     }
     void PaintSort()
     {
         foreach(var (order,button) in headings)
         {
-            if(order==OrderByProfile.Status && bands<(downloads?6:5))
-            {button.Content=Glyph("cloud",17,order==Model.Sort?"Accent":"Muted");continue;}
             string caption=(string)button.Tag;
+            bool sorted=order==Model.Sort;
+            string direction=!sorted?"":Model.Descending?"По убыванию":"По возрастанию";
+            AutomationProperties.SetItemStatus(button,direction);
+            button.NameAs(caption);
+            button.Hint(sorted?caption+" · "+direction:"Сортировать · "+caption);
+            if(order==OrderByProfile.Status && bands<(downloads?6:5))
+            {button.Content=Glyph(sorted?(Model.Descending?"down":"up"):"cloud",17,sorted?"Accent":"Muted");continue;}
             button.Content=order==Model.Sort ? Line(new TextBlock{Text=caption,VerticalAlignment=VerticalAlignment.Center},
                Glyph(Model.Descending?"down":"up",14).Pad(4)):caption;
             button.Ink(order==Model.Sort?"AccentInk":"Muted");
@@ -284,7 +386,45 @@ internal sealed class CatalogPane : Border
         if(Viewport is {} v){SmoothScroll.Cancel(v);v.ScrollToTop();}
     }
     public void FocusSearch(){QueryBox.Focus();QueryBox.SelectAll();}
+    void EnterResults(object sender,KeyEventArgs e)
+    {
+        if(e.Key is not (Key.Down or Key.Enter)||Keyboard.Modifiers!=ModifierKeys.None)return;
+        e.Handled=true;
+        if(e.IsRepeat||!QueryBox.IsKeyboardFocused)return;
+        // A fast Enter can arrive before the scheduled search. Never move
+        // focus to an old row, and never invoke its primary action.
+        if(debounce.IsEnabled)Filter(Model.Filter);
+        if(List.Items.Count==0)return;
+        if(Selected==null)List.SelectedIndex=0;
+        if(Selected is not {} requested)return;
+        string query=QueryBox.Text;
+        List.ScrollIntoView(requested);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>
+        {
+            if(!QueryBox.IsKeyboardFocused||!IsVisible||Selected!=requested||QueryBox.Text!=query)return;
+            if(List.ItemContainerGenerator.ContainerFromItem(requested) is ListBoxItem {IsVisible:true} row)row.Focus();
+        });
+    }
     public void Reset(){QueryBox.Clear();Filter(ProfileFilter.All);}
+    bool RowAvailable(ProfileRow row)
+    {
+        CommitPendingSearch();
+        return ReferenceEquals(Model.Row(row.Key),row)&&Model.View.Contains(row);
+    }
+    // Never use the first hit of a new query as consent to act on it.
+    // The row targeted before applying the search must still be selected.
+    internal ProfileRow? CommandRow()
+    {
+        var requested=Selected;
+        return requested!=null&&RowAvailable(requested)&&ReferenceEquals(requested,Selected)
+            ?requested:null;
+    }
+    internal bool CommitPendingSearch()
+    {
+        if(QueryBox.Text==Model.Search)return false;
+        Filter(Model.Filter);
+        return true;
+    }
     public void Filter(ProfileFilter filter)
     {
         debounce.Stop();bool changed=false;
@@ -295,18 +435,23 @@ internal sealed class CatalogPane : Border
             if(changed)List.SelectedItem=Model.View.Cast<ProfileRow>().FirstOrDefault();
         }
         finally{changing=false;}
-        if(changed){Top();Selection?.Invoke(Selected);}
+        if(changed)Top();
         Touch();
+        if(changed)Selection?.Invoke(Selected);
     }
     public void Touch()
     {
         int n=Model.View.Count;bool any=Model.Total>0;
-        counter.Text=any && n!=Model.Total?$"{n} из {Model.Total}":Model.Total.ToString();
+        bool checking=downloads&&any&&n==0&&Model.Rows.Any(r=>r.State=="checking");
+        counter.Text=!any||checking?"":n!=Model.Total?$"{n} из {Model.Total}":Model.Total.ToString();
         noMatch.Show(n==0);
         bool noPicks=any&&Model.Filter==ProfileFilter.Marked&&!Model.Rows.Any(r=>r.Marked&&r.CanFetch);
-        emptyTitle.Text=noPicks?"Нет отмеченных пакетов":any?"Совпадений нет":title;
-        emptyHint.Text=noPicks?"Вернитесь в каталог и отметьте нужные строки.":any?"Проверьте название, страну и выбранный фильтр.":guide;
-        reset.Content=any?"Сбросить фильтры":emptyAction;
+        bool noSaved=downloads&&any&&Model.Filter==ProfileFilter.Cached&&Model.Saved==0;
+        bool prepared=downloads&&!any&&(!string.IsNullOrWhiteSpace(QueryBox.Text)||Model.Filter!=ProfileFilter.All);
+        emptyTitle.Text=checking?"Проверяем файлы на компьютере":noSaved?"Нет скачанных профилей":noPicks?"Нет отмеченных пакетов":any?"Совпадений нет":title;
+        emptyHint.Text=checking?"Результаты поиска обновятся после проверки.":
+            prepared?guide+" Поиск и фильтры применятся при открытии каталога.":noSaved?"Откройте весь каталог, чтобы скачать профили для этой сборки.":noPicks?"Вернитесь в каталог и отметьте нужные строки.":any?"Проверьте название, страну и выбранный фильтр.":guide;
+        SetButton(reset,checking?"Сбросить фильтры":noSaved?"Все профили":any?"Сбросить фильтры":emptyAction);
         reset.Show(any||!string.IsNullOrEmpty(emptyAction));
         UpdateMarks(false);PaintFilters();
     }
@@ -315,10 +460,23 @@ internal sealed class CatalogPane : Border
     void UpdateMarks(bool notify)
     {
         if(!downloads)return;
-        var eligible=Model.View.Cast<ProfileRow>().Where(x=>x.CanMark).ToList();
-        var sum=eligible.Count(x=>x.Marked);
-        markAll.IsEnabled=eligible.Count>0;
-        markAll.IsChecked=sum==0?false:sum==eligible.Count?true:null;
+        bool removal=Model.Filter==ProfileFilter.Cached;
+        if(removal!=SelectingCached)
+        {
+            SetValue(SelectingCachedProperty,removal);
+            if(offline){bands=-1;ArrangeColumns();}
+            string title=removal?"Выбрать видимые копии для удаления с ПК":"Выбрать видимые пакеты для загрузки";
+            markAll.NameAs(title).Hint(title);
+        }
+        int eligible=0,sum=0;
+        foreach(ProfileRow row in Model.View)
+        {
+            if(removal?!row.CanRemove:!row.CanMark)continue;
+            eligible++;
+            if(removal?row.RemoveMarked:row.Marked)sum++;
+        }
+        markAll.IsEnabled=eligible>0;
+        markAll.IsChecked=sum==0?false:sum==eligible?true:null;
         if(notify)
         {
             RefreshMarked();
@@ -381,13 +539,32 @@ internal sealed class CatalogPane : Border
         }
         if(notify)Selection?.Invoke(Selected);
     }
+    public void ClearCatalog(bool retry=false)
+    {
+        Sync(()=>
+        {
+            Model.Clear();
+            if(!retry)QueryBox.Clear();
+            debounce.Stop();
+            Model.Query(QueryBox.Text,retry&&Model.Filter!=ProfileFilter.Marked?Model.Filter:ProfileFilter.All);
+        },true);
+    }
     public void Accept(CatalogData feed, string? preferred=null)
     {
         bool preserve=Model.Target?.Same(feed.Target)==true;
+        // A download search can precede both the preview and the final reply.
+        // Consume even the text still waiting on the input timer. Never carry
+        // marks across targets or turn a query into a download.
+        bool prepared=downloads&&Model.Target==null&&Model.Total==0;
         Sync(()=>
         {
             Model.Update(feed);
-            if(!preserve){debounce.Stop();QueryBox.Clear();debounce.Stop();Model.Query("",ProfileFilter.All);}
+            if(prepared)
+            {
+                debounce.Stop();
+                Model.Query(QueryBox.Text,Model.Filter==ProfileFilter.Marked?ProfileFilter.All:Model.Filter);
+            }
+            else if(!preserve){QueryBox.Clear();debounce.Stop();Model.Query("",ProfileFilter.All);}
         },!preserve,preferred);
     }
     public void Select(ProfileRow r,bool reveal=true)

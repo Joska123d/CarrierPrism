@@ -1,3 +1,6 @@
+import re
+
+
 class DynamicError(ValueError):
     """Base error for the dynamic provider."""
 
@@ -10,8 +13,33 @@ class OfflineCacheMiss(DynamicError):
     """The requested bundle is not in the verified cache and network is off."""
 
 
+class TransferLimit(DynamicError):
+    "The current reader has reached its bounded transfer allowance."
+
+    def __init__(self):
+        super().__init__("IPSW transfer budget exceeded")
+
+
 class NetworkError(DynamicError):
     """A transient metadata/network failure, not a data-integrity failure."""
+
+
+class FirmwareUnavailable(NetworkError):
+    """Public, bounded failure of the common source for a complete queue."""
+    messages = {
+        "timeout": "Сервер Apple не ответил вовремя. Проверьте подключение и повторите загрузку позже.",
+        "dropped": "Соединение с Apple прервалось. Проверьте подключение и повторите загрузку.",
+        "busy": "Сервер Apple временно недоступен. Повторите загрузку позже.",
+        "limit": "Сервер Apple временно ограничил число запросов. Подождите и повторите загрузку позже.",
+        "history": "Не удалось получить историю выпусков AppleDB. Проверьте доступ к raw.githubusercontent.com и повторите обновление списка позже.",
+        "range": "Сервер не отдал нужную часть архива. Проверьте доступ к updates.cdn-apple.com и поддержку частичных загрузок в сети.",
+        "changed": "Файл прошивки изменился при загрузке. Заново откройте каталог в «Загрузках».",
+    }
+
+    def __init__(self, reason):
+        self.reason = reason if reason in self.messages else "busy"
+        self.public_code = "source-" + self.reason
+        super().__init__(self.messages[self.reason])
 
 
 class IntegrityError(DynamicError):
@@ -75,8 +103,72 @@ def storage_problem(exc):
     return None
 
 
+class UnsupportedImage(DynamicError):
+    """No carrier data has been read from this container."""
+    message = ("Формат системного образа не распознан. Извлечь профили не удалось. "
+               "Сверьте модель и версию системы. Если они верны, проверьте обновления CarrierPrism.")
+
+    def __init__(self):
+        super().__init__(self.message)
+
+
 class PackageReadError(DynamicError):
     """An individual bundle failed to extract after opening the image."""
 
     def __init__(self):
         super().__init__('Не удалось извлечь файлы профиля из прошивки Apple. Повторите загрузку пакета. Если ошибка повторится, сообщите в теме CarrierPrism модель, версию системы и название профиля.')
+
+
+def public_firmware_failure(exc):
+    """Rebuild a typed notice for display only. Do not retain request frames.
+
+    Follow explicit wrappers only. A coincidental __context__, an integrity
+    failure, local storage issue or pasted error string cannot supply a code.
+    """
+    for _ in range(4):
+        if isinstance(exc, FirmwareUnavailable):
+            return FirmwareUnavailable(exc.reason)
+        if type(exc) not in (DynamicError, NetworkError):
+            break
+        exc = exc.__cause__
+    return None
+
+
+def source_problem(exc):
+    failure = public_firmware_failure(exc)
+    if failure is not None:
+        return str(failure)
+    # A device view holds the public string after the source operation has
+    # ended. Avoid classifying a known timeout twice as generic HTTPS trouble.
+    if (type(exc) is str or type(exc) is DynamicError) and str(exc) in FirmwareUnavailable.messages.values():
+        return str(exc)
+    if isinstance(exc, SignatureError) or SIGNATURE_GUIDANCE in str(exc):
+        return SIGNATURE_GUIDANCE
+    if isinstance(exc, UnsupportedImage) or (type(exc) in (str, DynamicError) and str(exc) in (
+            UnsupportedImage.message, 'Not an AEA image', 'All firmware URLs failed: Not an AEA image')):
+        return UnsupportedImage.message
+    text=str(exc or "").casefold()
+    if any(w in text for w in ("certificate_verify_failed","certificate verify","self-signed certificate","certificateverification")):
+        return "Не удалось проверить сертификат сервера. Проверьте дату и время Windows и доступ HTTPS. Проверка сертификатов обязательна."
+    if any(w in text for w in ("file is not a zip","оглавление архива","bad zip","invalid content-range","ignored range","invalid ipsw size","short ipsw range","unexpected redirect")):
+        return FirmwareUnavailable.messages["range"]
+    if any(w in text for w in ("exact firmware","нет подходящего источника","build/version was not found")):
+        return "Для этой точной сборки пока нет поддерживаемого архива Apple. Проверьте новые выпуски позже. Сборка с другим номером не подойдёт для этой операции."
+    if any(w in text for w in ("appledb","metadata request","raw.githubusercontent.com")):
+        return FirmwareUnavailable.messages["history"]
+    if any(w in text for w in ("http error 403","http error 404","http error 410","http 403","http 404","http 410")):
+        return ("Сервер не отдаёт этот архив Apple. Проверьте номер сборки. "
+                "Если сборка недавно вышла, повторите запрос позже. У отозванной версии файлы могут быть недоступны.")
+    if any(w in text for w in ("http error 429","http 429","retry-after")):
+        return "Сервер временно ограничил число запросов. Подождите и повторите проверку позже."
+    if any(w in text for w in ("eof","handshake","timed out","ssl:","urlopen error","firmware urls failed: http error","не ответил вовремя","соединение с сервером","apple request failed")):
+        return "Соединение прервано. Проверьте доступ по HTTPS к updates.cdn-apple.com, wkms-public.apple.com и fcs-keys-pub-prod.cdn-apple.com. Повторите получение каталога."
+    if any(w in text for w in ("apple signature","checksum","digest mismatch","hmac mismatch")):
+        return "Проверка подлинности данных Apple не пройдена. Использование этих файлов заблокировано."
+    if re.search(r"\bota\b",text):
+        return "Прочитать полное обновление Apple для этой сборки не удалось. Поддерживаются только проверенные форматы полных OTA-архивов."
+    if "transfer budget exceeded" in text:
+        return "Для чтения потребовалось слишком много данных. Загрузка остановлена до получения полной прошивки."
+    if "all firmware urls failed" in text:
+        return "Не удалось прочитать архив этой сборки. Проверьте соединение и повторите запрос. Если ошибка сохраняется, формат архива может не поддерживаться."
+    return ""

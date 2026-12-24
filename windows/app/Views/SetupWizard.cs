@@ -112,21 +112,22 @@ internal sealed partial class ShellWindow
         art.ClipToBounds=true;
         var hero=panel.Put(Cols(-1.9,-1));
         var intro=hero.Put(Stack().Pad(26,26,4,26));
-        intro.Put(Line(Glyph("shield",17,"White"),Text("НАЧАЛО РАБОТЫ",11.6,"White",true).Pad(9))).Opacity=.86;
+        intro.Put(Line(Glyph("shield",17,"White"),Text("НАЧАЛО РАБОТЫ",11.6,"White",true).Pad(9))).Opacity=Palette.Contrast?1:.86;
         intro.Put(Text(filesOnly?"Каталог без устройства":"Подключите iPhone или iPad",pocket?22:27,"White",true,true).Pad(0,12));
         string hint=filesOnly?"Без USB доступны загрузки и сравнение профилей.":
             "Разблокируйте устройство, подключите его по USB и подтвердите доверие к компьютеру. Мастер сам найдёт линии.";
-        intro.Put(Body(hint,14.4,"White").Pad(0,8)).Opacity=.93;
+        intro.Put(Body(hint,14.4,"White").Pad(0,8)).Opacity=Palette.Contrast?1:.93;
         var retry=intro.Put(Btn(filesOnly?"В загрузки":"Проверить ещё раз",()=>{
             if(filesOnly)Navigate(Section.Downloads);else _=RefreshExplicit();
         },filesOnly?"download":"refresh").Pad(0,19));
         retry.HorizontalAlignment=HorizontalAlignment.Left;
         retry.Paint(Control.BackgroundProperty,"White").Ink("Night");
-        retry.HotBrush=new SolidColorBrush(Color.FromRgb(228,237,254));retry.BorderThickness=Zero;
+        retry.Paint(ActionButton.HotBrushProperty,"HeroHover");retry.BorderThickness=Zero;
         retry.IsEnabled=!busy&&!closing;
         var visual=hero.Put(new Viewbox{Stretch=Stretch.Uniform,MaxHeight=248,Margin=new Thickness(0,16,19,10)},1);
         var canvas=new Canvas{Width=215,Height=235};
         visual.Child=canvas;
+        if(Palette.Contrast){visual.Show(false);hero.ColumnDefinitions[1].Width=new GridLength(0);}
         void Float(UIElement el,double left,double top)
         {
             canvas.Children.Add(el);Canvas.SetLeft(el,left);Canvas.SetTop(el,top);
@@ -169,15 +170,25 @@ internal sealed partial class ShellWindow
         var panel=Stack();
         host.Put(Card(panel,pocket?16:21));
         var top=panel.Put(Cols(-1,0));
-        top.Put(Text("Выберите линию",20.5,"Ink",true,true));
+        bool limited=t.Tablet&&view.Restriction is "tablet-compatibility" or "tablet-return";
+        top.Put(Text(limited?"Профиль на iPad":"Выберите линию",20.5,"Ink",true,true));
         top.Put(Pill("Подключено","Good","GoodTint","verified"),1);
         panel.Put(Body(TargetName(t,models),14,"Secondary").Pad(0,3));
         List<ActionButton> choices=[];
         foreach(string key in Slots)
         {
             if(!view.Lines.TryGetValue(key,out var line))continue;
-            string label=Slot(key)+"  ·  "+(line.Operator!=""?line.Operator:line.Kind!=""?line.Kind:"Оператор не определён");
+            string label=Slot(key)+"  ·  "+line.DisplayName;
             string details=line.Now!=""?line.Now:"Нет сведений о профиле";
+            if(limited)
+            {
+                var summary=panel.Put(Cols(0,-1).Pad(0,16));
+                summary.Put(CarrierMark(line,false)).VerticalAlignment=VerticalAlignment.Center;
+                var caption=summary.Put(Stack().Pad(13),1);
+                caption.Put(Text(label,15.2,"Ink",true,true));
+                caption.Put(Body(details,13.3,"Secondary").Pad(0,3));
+                continue;
+            }
             if(!line.Usable)details=line.Status!=""?line.Status:"Линия недоступна";
             if(plan.TryGetValue(key,out string? id)&&profiles.Model.Row(id) is {} marked)details+="   →   "+marked.Caption;
             var option=SetupTile(label,details,"sim",()=>SetupLine(key),slot==key,CarrierMark(line,false));
@@ -195,7 +206,13 @@ internal sealed partial class ShellWindow
                 view.Warning!=""?view.Warning:!view.Ready||view.Summary==null?"Для подбора нужен каталог именно этой сборки. Обновите устройство при подключении к интернету.":
                 "Выберите доступную линию. Если она заблокирована, разблокируйте SIM на устройстве.";
             host.Put(BoxedInfo(note,busy?"info":"warning",busy?"Accent":"Warning",busy?"Hint":"WarningTint").Pad(0,12));
-            if(!busy)BookAction(host,"Повторить чтение",()=>_=RefreshExplicit(),"refresh");
+            if(!busy&&limited&&!adapterUncertain)
+            {
+                var actions=host.Put(new WrapPanel());
+                setupActions["tablet-catalog"]=BookAction(actions,"Открыть каталог iPad",OpenTabletCatalog,"folder",true);
+                BookAction(actions,"Повторить чтение",()=>_=RefreshExplicit(),"refresh");
+            }
+            else if(!busy)BookAction(host,"Повторить чтение",()=>_=RefreshExplicit(),"refresh");
             return;
         }
         var sim=view.Lines[slot];
@@ -249,8 +266,14 @@ internal sealed partial class ShellWindow
         setupActions["back"]=back;
         var line=ctx.Line;
         var title=top.Put(Stack(),1);
-        title.Put(Text(GuidedSetup.Title(goal)+"  ·  "+Slot(ctx.Slot)+(line.Operator!=""?"  ·  "+line.Operator:""),20,"Ink",true,true));
+        title.Put(Text(GuidedSetup.Title(goal)+"  ·  "+Slot(ctx.Slot)+"  ·  "+line.DisplayName,20,"Ink",true,true));
         title.Put(Body(TargetName(ctx.Firmware,models),13.3).Pad(0,3));
+        if(!ctx.Firmware.Tablet&&goal is SetupGoal.Wifi or SetupGoal.Both&&
+           GuidedSetup.Network(line) is {VoicePolicy.Length:>0} op)
+        {
+            host.Put(BoxedInfo(op.VoicePolicy,"info","Warning","WarningTint").Pad(0,11));
+            BookAction(host,"Условия и отзывы",()=>BookReferences(op.Refs),"external").IsEnabled=!setupFetching&&!busy;
+        }
     }
     ProfileRow? SameAsLine(SimLine line)=>profiles.Model.Rows.FirstOrDefault(r=>r.Name==line.Profile&&r.Version==line.Version);
     void KeepCurrent(SetupSession ctx,string? expected)
@@ -277,8 +300,23 @@ internal sealed partial class ShellWindow
             "Для iPad важны APN и поддержка функций мобильных данных. Голосовые функции iPhone здесь не проверяются.":
             goal is SetupGoal.FiveG or SetupGoal.Both?
             "Отдельно добавить 5G нельзя. Меняется весь профиль, включая настройки звонков по Wi-Fi. Если они важны в поездках, проверьте условия роуминга.":
+            goal==SetupGoal.Wifi?GuidedSetup.VoicePreference(SameAsLine(line),ctx.Firmware,line):
             GuidedSetup.Explain(goal);
         baseline.Put(Body(why,13.7,"Secondary").Pad(0,6));
+        if(!ctx.Firmware.Tablet&&goal==SetupGoal.Both)
+            baseline.Put(Body(GuidedSetup.VoicePreference(SameAsLine(line),ctx.Firmware,line),13.7,"Secondary").Pad(0,6));
+        if(goal is SetupGoal.Tether or SetupGoal.Data&&op!=null&&operators.Any(e=>e.Id==op.Id))
+        {
+            var source=GuidedSetup.Evidence(SameAsLine(line),ctx.Firmware,line.Profile,line.Version);
+            string address=GuidedSetup.ModemCheck(op,source,ctx.Firmware.Tablet);
+            if(address!="")baseline.Put(Body(address,13.6,"Secondary").Pad(0,6));
+            var view=BookAction(baseline,"Сверить APN · "+op.Name,()=>{
+                if(!busy&&!sheet.Active&&!setupFetching&&current==Section.Wizard&&setupIdentity==ctx&&
+                   setupGoal==goal&&ctx==SetupSession.Capture(connected,slot))OpenAccessHelp(op.Id);
+            },"globe");
+            view.IsEnabled=!setupFetching&&!busy;
+            setupActions["apn"]=view;
+        }
         if(goal is SetupGoal.FiveG or SetupGoal.Both&&op!=null&&op.Id!="other")
         {
             var source=GuidedSetup.Evidence(SameAsLine(line),ctx.Firmware,line.Profile,line.Version);
@@ -296,10 +334,11 @@ internal sealed partial class ShellWindow
             host.Put(Card(none,21).Pad(0,13));
             none.Put(Text("Лучше сохранить текущий профиль",17.6,"Ink",true,true));
             string note=op==null||op.Id=="other"?"Не удалось уверенно определить оператора.":
-               goal is SetupGoal.Tether or SetupGoal.Data&&op.Apn!=""?"Сначала сверьте APN с данными оператора. В справочнике указан "+op.Apn+".":
+               goal is SetupGoal.Tether or SetupGoal.Data&&op.Apn!=""?"Сначала сверьте APN и возможность раздачи на тарифе. Для этого можно обойтись без смены профиля.":
                "Для этой линии и сборки в каталоге нет подходящих альтернатив с подтверждённым описанием.";
             none.Put(Body(note+" Проверьте услуги на стороне оператора. При необходимости можно изучить весь каталог.",14,"Secondary").Pad(0,7));
-            if(goal is SetupGoal.Tether or SetupGoal.Data)BookAction(none,"Проверить APN и MMS",()=>Navigate(Section.Guide),"globe");
+            if(goal is SetupGoal.Tether or SetupGoal.Data&&!setupActions.ContainsKey("apn"))
+                BookAction(none,"Выбрать оператора вручную",()=>{searchApn.Clear();Navigate(Section.Guide);searchApn.Focus();},"globe");
         }
         else
         {

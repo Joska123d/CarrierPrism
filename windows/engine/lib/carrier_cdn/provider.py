@@ -1,6 +1,7 @@
 """Dynamic provider: metadata first, original signed bundle only on demand."""
 
 import os
+from collections import OrderedDict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 from .tablets import TABLETS, supported_product
 from . import index as index_module
 from .cache import BundleCache, validate_bundle
+from .partial_index import Session as CatalogRetry
 from .errors import DynamicError, IndexError, IntegrityError, OfflineCacheMiss, SignatureError
 from .paths import cdn_cache_root, cdn_data_root
 from .util import (require, safe_child, device_component, build_component, board_component,
@@ -16,12 +18,72 @@ from storage_safety import local_tree
 
 
 _inventory = ContextVar('catalog_display', default=None)
+_disk_view = ContextVar('local_catalog_read', default=None)
+_CHANGED = 'Каталог изменился во время проверки кеша. Откройте его заново.'
+
+
+def _local_reads(pool, read, rows, limit):
+    from collections import deque
+    from time import monotonic
+    pending = deque()
+    source = iter(rows)
+    width = 4
+    waited = 0.0
+    count = 0
+    while True:
+        while len(pending) < width:
+            try:
+                row = next(source)
+            except StopIteration:
+                break
+            pending.append(pool.submit(read, row))
+        if not pending:
+            return
+        start = monotonic()
+        result = pending.popleft().result()
+        waited += monotonic() - start
+        count += 1
+        if count % 32 == 0:
+            if waited > 0.185:
+                width = limit
+            elif waited < 0.035:
+                width = 4
+            waited = 0.0
+        yield result
+
+
+def _catalog_reads(pool, read, rows, limit):
+    """Keep sparse inventories on the caller; overlap only sustained disk work."""
+    from time import monotonic
+    source = iter(rows)
+    hits = slow_misses = 0
+    for index, row in enumerate(source, 1):
+        started = monotonic()
+        result = read(row)
+        if result[1] is not None:
+            hits += 1
+        elif monotonic() - started >= 0.003:
+            slow_misses += 1
+        yield result
+        # A few hundred names are typical even for an almost empty cache.
+        # ThreadPoolExecutor starts its threads only on the first submit.
+        # Don't count either the consumer's pauses or one isolated slow read.
+        if hits >= 16 or slow_misses >= 4:
+            yield from _local_reads(pool, read, source, limit)
+            return
+        if index % 16 == 0:
+            slow_misses = 0
 
 
 class _Display:
     """Short-lived receipts for one GUI pass, owned by its foreground thread."""
     def __init__(self):
         self.items = {}
+        self.clear()
+
+    def clear(self):
+        self.items.clear()
+        self.prefetched = None
         self.remaining = 24 << 20
 
     def remember(self, key, source, path, plists):
@@ -44,6 +106,11 @@ def displayed_plists(relative, directory):
 
 
 class DynamicProvider:
+    # One foreground adapter owns this LRU. Inventory workers only read rows
+    # already resolved by their caller. Keep the connected device, current
+    # download and a pair of builds for comparison hot across tab changes.
+    INDEX_LIMIT = 4
+
     def __init__(
         self,
         index_root: Path | None = None,
@@ -65,9 +132,10 @@ class DynamicProvider:
             os.environ.get("CARRIER_CDN_OFFLINE") == "1" if offline is None else bool(offline)
         )
         self.fetcher = fetcher
-        self._indexes: dict[tuple[str, str, str], dict] = {}
+        self._indexes: OrderedDict[tuple[str, str, str], dict] = OrderedDict()
         self._rows: dict[str, dict] = {}
         self._index_stats = {}
+        self.catalog_retry = CatalogRetry()
 
     def _index_path(self, device: str, build: str, hardware: str) -> Path | None:
         device, build, board = device_component(device), build_component(build), board_component(hardware)
@@ -108,6 +176,7 @@ class DynamicProvider:
             return None
         stamp = self._index_stamp(path)
         if key in self._indexes and self._index_stats.get(key) == stamp:
+            self._indexes.move_to_end(key)
             return self._indexes[key]
         self._expire(key)
         data = index_module.load_index(path)
@@ -116,7 +185,20 @@ class DynamicProvider:
             raise IndexError("Index changed during reading")
         self._indexes[key] = data
         self._index_stats[key] = stamp
+        while len(self._indexes) > self.INDEX_LIMIT:
+            self._expire(next(iter(self._indexes)))
         return data
+
+    @contextmanager
+    def local_catalog(self, data):
+        """A missing file must not turn a disk-only command into a new download."""
+        token = _disk_view.set((self, data))
+        try:
+            yield
+            if self.index_for(data['device'],data['build'],data['hardware']) is not data:
+                raise IndexError(_CHANGED)
+        finally:
+            _disk_view.reset(token)
 
     def ensure_index(self, device: str, build: str, version: str,
                      hardware: str) -> dict | None:
@@ -125,6 +207,9 @@ class DynamicProvider:
         require(version and hardware, "Exact iOS version and HardwareModel are required")
         key = (device_component(device), build_component(build), board_component(hardware))
         data = self.index_for(device, build, hardware)
+        pinned = _disk_view.get()
+        if pinned is not None and (pinned[0] is not self or data is not pinned[1]):
+            raise IndexError(_CHANGED)
         if data is not None:
             self._check_index(data, device, build, hardware, version)
             return data
@@ -134,6 +219,7 @@ class DynamicProvider:
         from .util import atomic_write_json
         data = fetch_index(device=device, hardware=hardware,
                            build=build, version=version, offline=self.offline)
+        index_module.validate_index(data)
         self._check_index(data, device, build, hardware, version)
         if self.index_root.is_file():
             raise IndexError("Cannot publish index into fixture file")
@@ -146,6 +232,70 @@ class DynamicProvider:
         self._check_index(published, device, build, hardware, version)
         return published
 
+    def repair_index(self,device,build,hardware,version):
+        """Only for an explicit online catalog request. Never repair packages here."""
+        import hashlib
+        from storage_safety import private_bytes, json_object
+        from .download_retry import check_read
+        from .ipsw import fetch_index
+        from .probe import report
+        from .util import atomic_write_json
+
+        require(not self.offline and self.bundle_root is None and self.index_root.is_dir(),
+                "Откройте каталог при подключённом интернете.")
+        board=board_component(hardware)
+        key=device,build,board
+        path=self._index_path(*key)
+        require(path is not None,"Каталог исчез. Откройте его заново.")
+        stamp=self._index_stamp(path)
+        raw=private_bytes(path,16<<20)
+        try:
+            current=json_object(raw)
+        except (ValueError,RecursionError,OverflowError):
+            current=None
+        if current is not None:
+            require(type(current.get('format')) is int and current['format']==index_module.FORMAT,
+                    "Неизвестный формат каталога. Проверьте обновления CarrierPrism.")
+            self._check_index(current,device,build,board,version)
+            try:
+                index_module.validate_index(current)
+            except DynamicError:
+                pass
+            else:
+                raise IndexError("Каталог уже обновлён. Откройте его заново.")
+
+        def unchanged():
+            check_read()
+            require(self._index_stamp(path)==stamp and private_bytes(path,16<<20)==raw,
+                    "Каталог изменился во время загрузки. Откройте его заново.")
+
+        unchanged()
+        fresh=fetch_index(device=device,hardware=hardware,build=build,version=version,offline=False)
+        index_module.validate_index(fresh)
+        self._check_index(fresh,device,build,hardware,version)
+        evidence=report(fresh)
+        require(evidence['state'] in ('ready','ota','rotated','adapted') and
+                evidence.get('total')==len(fresh['profiles']) and evidence.get('verified',0)>0,
+                "Не удалось подтвердить новый каталог по данным Apple. Старый файл сохранён.")
+        unchanged()
+        fingerprint=hashlib.sha256(raw).hexdigest()[:20]
+        for attempt in range(4):
+            backup=path.with_suffix(f'.{fingerprint}.{attempt}.damaged')
+            try:
+                with backup.open('xb') as f:
+                    f.write(raw)
+                    f.flush()
+                    os.fsync(f.fileno())
+            except FileExistsError:
+                pass
+            if private_bytes(backup,16<<20)==raw:
+                break
+        else:
+            raise IndexError("Не удалось сохранить прежний каталог.")
+        atomic_write_json(path,fresh,before_replace=unchanged)
+        self._expire(key)
+        require(self.index_for(*key)==fresh,"Проверьте доступ к папке с каталогами.")
+
     def needs_review(self, data, *, verify_files=False):
         if not data or self.offline or self.bundle_root is not None:
             return False
@@ -153,12 +303,13 @@ class DynamicProvider:
             return bool(data.get('source_url'))
         if verify_files:
             from .probe import report
-            from .snapshot import catalog
+            from .snapshot import covers
+            if data.get('source_url') and index_module.has_legacy_scopes(data):
+                return True
             # A build newer than the app may have no embedded hashes yet.
             # Repeat the byte-level check after a restart, before a download
             # can claim previously cached content as an original.
-            return (report(data)['state']=='pending' and
-                    not catalog(data['device'],data['build'],data['hardware']))
+            return report(data)['state']=='pending' and not covers(data)
         return False
 
     def assess_release(self, data, *, force=False):
@@ -167,23 +318,26 @@ class DynamicProvider:
 
         def update_legacy(fresh):
             device,build,board=data['device'],data['build'],data['hardware']
+            index_module.validate_index(fresh)
             self._check_index(fresh,device,build,board,str(data['ios']))
             key=(device,build,board_component(board))
             expected=self._index_stats.get(key)
             path=self._index_path(*key)
             # Recheck file identity immediately before publication. A stale
             # reader must not replace a new catalog or a user-supplied fixture.
-            require(path and expected and self._indexes.get(key) is data and
-                    self._index_stamp(path)==expected and local_tree(path),
-                    "Каталог изменился во время проверки.")
-            atomic_write_json(path,fresh)
+            def unchanged():
+                require(path and expected and self._indexes.get(key) is data and
+                        self._index_stamp(path)==expected and local_tree(path),
+                        "Каталог изменился во время проверки.")
+            unchanged()
+            atomic_write_json(path,fresh,before_replace=unchanged)
             published=self.index_for(*key)
             require(published==fresh,"Не удалось обновить каталог этой сборки.")
             data.clear()
             data.update(published)
 
-        publish=(update_legacy if data.get('catalogReview')!=1 and
-                 not self.index_root.is_file() else None)
+        legacy = data.get('catalogReview')!=1 or index_module.has_legacy_scopes(data)
+        publish = update_legacy if legacy and not self.index_root.is_file() else None
         return refresh(data, offline=self.offline or self.bundle_root is not None,
                        force=force, publish=publish)
 
@@ -203,7 +357,28 @@ class DynamicProvider:
         for row in rows:
             row["cdn"]["index_path"] = str(index_path or "")
             self._rows[row["path"]] = row
+            # A local, verified copy can fill the gap while offline. Do not
+            # persist this hint or let it replace an authenticated scan.
+            if device in TABLETS and row['compatibility_score'] == index_module.OTHER_BOARD:
+                meta = data['profiles'][row['cdn']['bundle']]
+                if index_module.needs_device_list(meta) and not meta.get('override_groups'):
+                    self._recover_device_list(row, meta, overview)
         return rows
+
+    def _recover_device_list(self, row, meta, overview):
+        from .download_retry import check_read
+        check_read()
+        try:
+            captured = {}
+            path = self._cached_bundle(row['path'], strict=True, display=captured)
+            if path is None or 'supported_devices.plist' not in captured:
+                return
+            current = dict(meta)
+            index_module.record_device_scope(current, captured)
+            row['compatibility_score'], row['compatibility'] = index_module.compatibility(current, overview)
+        except (OSError, DynamicError):
+            # The normal cache status pass reports damage per profile.
+            return
 
     def _fixture_bundle(self, cdn: dict) -> Path | None:
         if self.bundle_root is None:
@@ -217,7 +392,7 @@ class DynamicProvider:
         return None
 
     @contextmanager
-    def display_snapshot(self, rows=(), *, stopped=None, include_settings=True):
+    def display_snapshot(self, rows=(), *, stopped=None, include_settings=True, single_pass=False):
         """Share successful reads only within one read-only GUI rendering pass.
 
         The subsequent preparation and installation paths use materialize(),
@@ -227,9 +402,19 @@ class DynamicProvider:
         records = _Display()
         token = _inventory.set((self, records))
         pool = None
+
+        def stream(source):
+            # Downloads already turned the yielded row into display data.
+            # Device recommendations make a second pass and keep their view.
+            for row in source:
+                try:
+                    yield row
+                finally:
+                    records.clear()
+
         try:
             if len(rows) < 64 or type(self.cache) is not BundleCache:
-                yield iter(rows)
+                yield stream(rows) if single_pass else iter(rows)
                 return
 
             # Overlap disk latency in large, freshly copied catalogs. Only local
@@ -245,39 +430,60 @@ class DynamicProvider:
                 if source is None:
                     return row, None
                 try:
+                    # Freeze identities before I/O, including the board. Only a
+                    # single provisional row may consume the successful read.
+                    prepared = ((key, row.get("identifier"), dict(row["cdn"]))
+                                if single_pass and include_settings and source is row else None)
                     plists = {}
                     path = self._cached_bundle(key, strict=True, display=plists if include_settings else None)
                 except Exception:
                     # No negative caching. Let the normal foreground lookup
                     # report damage and handle races with external changes.
                     return row, None
-                return row, (key, source, path, plists) if path is not None else None
+                return row, (key, source, path, plists, prepared) if path is not None else None
 
             def ordered(results):
                 for row, hit in results:
                     if hit is not None:
-                        key, source, path, plists = hit
+                        key, source, path, plists, prepared = hit
                         if self._rows.get(key) is source:
                             records.remember(key, source, path, plists)
+                            records.prefetched = prepared
                     yield row
 
-            pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix="CatalogRead")
-            pending = pool.map(read, rows, buffersize=16)
-            yield ordered(pending)
+            # Keep the queue short on a fast volume. When an entire window is
+            # blocked on reads we can overlap more disk waits. Don't charge work
+            # done by the foreground caller (UI, network, etc.) to local I/O.
+            capacity = min(12, max(4, (os.process_cpu_count() or 2) + 2))
+            pool = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="CatalogRead")
+            listing = ordered(_catalog_reads(pool, read, rows, capacity))
+            yield stream(listing) if single_pass else listing
         finally:
             try:
                 if pool is not None:
                     pool.shutdown(wait=True, cancel_futures=True)
             finally:
-                records.items.clear()
+                records.clear()
                 _inventory.reset(token)
 
     def cached_bundle(self, relative: str, *, strict=False) -> Path | None:
+        key=str(relative)
+        if key not in self._rows:
+            if not key.startswith('cdn/'):
+                return None
+            try:
+                # The row can belong to a live, older device selection.
+                # Reconstruct only from a validated catalog on disk, never
+                # from caller metadata and never over the network.
+                self._resolve_virtual(key)
+            except (OSError, DynamicError):
+                if strict:
+                    raise
+                return None
         snapshot=_inventory.get()
         if snapshot is None or snapshot[0] is not self:
             return self._cached_bundle(relative,strict=strict)
         entries=snapshot[1]
-        key=str(relative)
         source=self._rows.get(key)
         previous=entries.items.get(key)
         if previous is not None and previous[0] is source:
@@ -373,6 +579,16 @@ class DynamicProvider:
         if fixture is not None:
             validate_bundle(fixture, identifier, bundle_version)
             return fixture
+        if receipt is not None and receipt.prefetched is not None:
+            # Progress only. Index checks above, network fetches, repairs,
+            # final disk verification and every device write stay independent.
+            key = str(row.get("path", ""))
+            found = receipt.items.get(key)
+            expected, receipt.prefetched = receipt.prefetched, None
+            if (found is not None and found[0] is row and self._rows.get(key) is row
+                    and expected == (key, identifier, cdn)):
+                return found[1]
+            receipt.clear()
         try:
             view = {}
             display = {"display": view} if receipt is not None else {}
@@ -393,19 +609,20 @@ class DynamicProvider:
             if (self.offline if offline is None else offline):
                 raise
         hardware = str(cdn.get("hardware", ""))
+        from .ipsw import ExtractedBundle, fetch_bundle
         if self.fetcher is None:
-            from .ipsw import fetch_bundle
-
             self.fetcher = fetch_bundle
         source = self.fetcher(device=device, build=build, version=ios_version,
                               bundle=bundle, identifier=identifier,
                               hardware=hardware,
                               offline=bool(self.offline if offline is None else offline))
         try:
+            source_note = (source.receipt_url(device, build, ios_version)
+                           if isinstance(source, ExtractedBundle) else "")
             def publish():
                 return self.cache.put(
                     Path(source), device, build, bundle_version, bundle, identifier,
-                    str(cdn.get("source_url", "")), hardware=hardware,
+                    source_note, hardware=hardware,
                 )
             try:
                 return publish()
@@ -517,7 +734,7 @@ class DynamicProvider:
             raise DynamicError(f"В каталоге {title} есть разные копии {identifier} {version}. " + ", ".join(sorted(digests))[:300])
         return next(iter(digests.values()))
 
-    def materialize_virtual(self, relative: str) -> Path:
+    def _resolve_virtual(self, relative: str) -> dict:
         profile = self._rows.get(str(relative))
         if profile is None:
             parts = str(relative).split("/")
@@ -533,7 +750,15 @@ class DynamicProvider:
             profile = index_module.make_profile(data, bundle, row, {"product": device, "hardware": hardware})
             if profile["path"] != relative:
                 raise IndexError("Dynamic profile identity mismatch")
-        return self.materialize(profile)
+            path = self._index_path(device, build, hardware)
+            if path is None:
+                raise IndexError("Dynamic index is unavailable")
+            profile["cdn"]["index_path"] = str(path)
+            self._rows[relative] = profile
+        return profile
+
+    def materialize_virtual(self, relative: str) -> Path:
+        return self.materialize(self._resolve_virtual(str(relative)))
 
     def native_profile(self, line: dict) -> dict | None:
         data = self.index_for(str(line.get("product", "")), str(line.get("build", "")), str(line.get("hardware", "")))

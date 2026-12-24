@@ -8,7 +8,7 @@ namespace CarrierSelector;
 
 // One animation owns one visual property. Its base value is always the destination.
 // Interruptions start at the actual displayed value, even on a quick reversal.
-public static class Motion
+public static partial class Motion
 {
     internal const int Hover=135, Leave=175, Press=82, Release=160, Switch=190, Travel=232;
     static readonly IEasingFunction Ease=Curve(new QuadraticEase{EasingMode=EasingMode.EaseOut});
@@ -16,38 +16,63 @@ public static class Motion
     static readonly IEasingFunction Glide=Curve(new CubicEase{EasingMode=EasingMode.EaseOut});
     static IEasingFunction Curve(EasingFunctionBase easing){easing.Freeze();return easing;}
     readonly record struct Key(IAnimatable Object,DependencyProperty Property);
-    sealed record Transition(AnimationClock Clock,Action? Finished);
+    sealed record Transition(AnimationClock Clock,Action? Finished,long Deadline);
     static readonly Dictionary<Key,Transition> active=[];
     internal static int Count=>active.Count;
 
+    // WPF can stop producing frames while a window is obscured. Normal clocks
+    // own their completion. One shared dispatcher timer bounds the lifetime of
+    // unfinished transitions; no rendering hook, worker thread or idle polling.
+    static readonly System.Windows.Threading.DispatcherTimer deadlineTimer=CreateDeadlineTimer();
+    static long earliest;
+    static System.Windows.Threading.DispatcherTimer CreateDeadlineTimer()
+    {
+        var timer=new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background);
+        timer.Tick+=(_,_)=>Expire();
+        return timer;
+    }
+    static void Arm(long expires)
+    {
+        if(deadlineTimer.IsEnabled&&earliest<=expires)return;
+        earliest=expires;
+        deadlineTimer.Interval=TimeSpan.FromMilliseconds(Math.Max(1,expires-Environment.TickCount64));
+        deadlineTimer.Start();
+    }
     static void Clear(Key key)
     {
-        if(active.Remove(key))key.Object.ApplyAnimationClock(key.Property,null);
+        if(!active.Remove(key))return;
+        if(active.Count==0)deadlineTimer.Stop();
+        key.Object.ApplyAnimationClock(key.Property,null);
+    }
+    static void Complete(Key key,AnimationClock clock)
+    {
+        // A gesture or a completion callback can supersede an earlier clock.
+        if(!active.TryGetValue(key,out var current)||!ReferenceEquals(current.Clock,clock))return;
+        Clear(key);
+        current.Finished?.Invoke();
+    }
+    static void Expire()
+    {
+        deadlineTimer.Stop();
+        long now=Environment.TickCount64;
+        foreach(var (key,item) in active.ToArray())
+            if(item.Deadline<=now)Complete(key,item.Clock);
+        if(active.Count>0)Arm(active.Values.Min(x=>x.Deadline));
     }
     static void Run(Key key,AnimationTimeline timeline,Action? finished=null)
     {
         timeline.FillBehavior=FillBehavior.Stop;
         var clock=timeline.CreateClock();
-        active[key]=new(clock,finished);
-        clock.Completed+=(_,_)=>{
-            // A newer gesture can supersede an animation in this very frame.
-            if(active.TryGetValue(key,out var item)&&ReferenceEquals(item.Clock,clock))
-            {
-                Clear(key);
-                finished?.Invoke();
-            }
-        };
+        long expires=Environment.TickCount64+(long)Math.Ceiling(timeline.Duration.TimeSpan.TotalMilliseconds)+48;
+        active[key]=new(clock,finished,expires);
+        clock.Completed+=(_,_)=>Complete(key,clock);
         key.Object.ApplyAnimationClock(key.Property,clock,HandoffBehavior.SnapshotAndReplace);
+        if(active.TryGetValue(key,out var current)&&ReferenceEquals(current.Clock,clock))Arm(expires);
     }
 
     internal static void FinishAll()
     {
-        foreach(var (key,item) in active.ToArray())
-        {
-            if(!active.TryGetValue(key,out var now)||now!=item)continue;
-            Clear(key);
-            item.Finished?.Invoke();
-        }
+        foreach(var (key,item) in active.ToArray())Complete(key,item.Clock);
     }
     internal static void To<T>(T target,DependencyProperty property,double end,int ms,
              double? from=null,Action? finished=null,bool soft=false)
@@ -69,7 +94,7 @@ public static class Motion
         Run(key,new DoubleAnimation(start,end,TimeSpan.FromMilliseconds(ms)){EasingFunction=ease},finished);
     }
 
-    internal static SolidColorBrush Blend(Color from,Color to,int ms,bool theme=false)
+    internal static SolidColorBrush Blend(Color from,Color to,int ms)
     {
         // Transparent and Clear have different RGB channels. Interpolate only
         // alpha at that endpoint to avoid a grey flash on either background.
@@ -78,7 +103,7 @@ public static class Motion
         var brush=new SolidColorBrush(to);
         if(from==to||!Palette.Animate||ms<=0){brush.Freeze();return brush;}
         var key=new Key(brush,SolidColorBrush.ColorProperty);
-        Run(key,new ColorAnimation(from,to,TimeSpan.FromMilliseconds(ms)){EasingFunction=theme?Soft:Ease},
+        Run(key,new ColorAnimation(from,to,TimeSpan.FromMilliseconds(ms)){EasingFunction=Ease},
             ()=>{if(brush.CanFreeze)brush.Freeze();});
         return brush;
     }
@@ -124,7 +149,7 @@ public static class Motion
         if(obj is not Border b)return;
         var dp=e.Property==FillProperty?Border.BackgroundProperty:Border.BorderBrushProperty;
         Brush? to=(Brush?)e.NewValue;
-        if(Palette.Animate&&b.IsLoaded&&b.IsVisible&&to is SolidColorBrush {IsFrozen:true} next&&
+        if(Palette.Animate&&!Palette.Switching&&b.IsLoaded&&b.IsVisible&&to is SolidColorBrush {IsFrozen:true} next&&
            b.GetValue(dp) is SolidColorBrush old&&old.Color!=next.Color)
             to=Blend(old.Color,next.Color,next.Color.A==0?Leave:Hover);
         b.SetValue(dp,to);

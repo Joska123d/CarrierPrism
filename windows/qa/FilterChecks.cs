@@ -74,7 +74,8 @@ internal sealed partial class ShellWindow
         bookSource.SelectedIndex=0;resize(1220,820);await wait(80);
         // Keep the selected package at the top even as the last page becomes visible.
         BookFile("Zong_pk",false);bookQuery.Clear();await wait(120);
-        Require(bookRows[0].Id!="Zong_pk@73.0"&&bookRows.Count==33&&bookRows.Any(x=>x.Id.StartsWith("Zong_pk@")),
+        Require(bookRows.Count==33&&bookRows[0].Id=="Zong_pk@73.0"&&
+            ReferenceEquals(bookIndex.Children[0],bookRows[0].Button)&&bookRows.Skip(1).All(x=>x.Id!="Zong_pk@73.0"),
             "a result from the last page is pinned");
         int pages=1;
         while(bookLimit<BookSet.Files.Length&&pages<29)
@@ -83,7 +84,8 @@ internal sealed partial class ShellWindow
             pages++;
         }
         await wait(190);
-        Require(bookRows.Count==681&&bookRows.Select(x=>x.Id).Distinct().Count()==681&&pages==22&&bookKey.StartsWith("Zong_pk@"),
+        Require(bookRows.Count==681&&bookRows.Select(x=>x.Id).Distinct().Count()==681&&pages==22&&bookKey.StartsWith("Zong_pk@")&&
+                bookRows.Select(x=>x.Button).SequenceEqual(bookIndex.Children.OfType<ActionButton>()),
             "pinned appears exactly once over 22 pages");
         Require(fake.reads==reads&&plan.Count==0&&!busy,"no USB or plan change");
     }

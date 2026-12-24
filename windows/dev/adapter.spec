@@ -1,7 +1,7 @@
 # CPython 3.15 x64. Generate the data and module inventory, no executable bootloader.
 import sys, os, json
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files,copy_metadata,collect_submodules
+from PyInstaller.utils.hooks import collect_data_files,copy_metadata
 root=Path(SPECPATH).parent.resolve()
 aux=[]
 for name in ('pymobiledevice3','cryptography','pyhpke','lzfse','libfsapfs-python','ecdsa','six'):
@@ -19,7 +19,7 @@ sys.setrecursionlimit(5500)
 a=Analysis([str(root/'engine/adapter_start.py')],pathex=[str(root/'engine'),str(root/'engine/lib')],
            binaries=[],datas=aux,hiddenimports=hidden,
            hookspath=[],hooksconfig={},runtime_hooks=[],
-           excludes=['tkinter','_tkinter','IPython','jedi','pytest','notebook','idlelib','test','turtledemo',
+           excludes=['PIL','tkinter','_tkinter','IPython','jedi','pytest','notebook','idlelib','test','turtledemo',
                      'pymobiledevice3.cli','pymobiledevice3.__main__','pymobiledevice3.tunneld','av'],
            noarchive=False,optimize=0)
 from PyInstaller.config import CONF

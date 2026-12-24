@@ -17,6 +17,8 @@ internal sealed partial class Demo
     {
         var a=JsonSerializer.SerializeToElement(args,JsonFormat.Options);
         var id=a.GetProperty("product").GetString()!;
+        Lab.Require(a.TryGetProperty("historySizes",out var sizes)&&
+             sizes.GetProperty(id).GetInt32()==BuiltInReleases.All[id].Length,"embedded count in release check");
         Firmware? basis=a.TryGetProperty("baseline",out var b)?b.Deserialize<Firmware>(JsonFormat.Options):null;
         var phone=Read<Initialization>("hello").Models.Single(p=>p.Product==id);
         visits.Add((id,a.GetProperty("force").GetBoolean(),basis));
@@ -105,9 +107,13 @@ internal sealed partial class ShellWindow
         Navigate(Section.Downloads);iphone.SelectedItem=other;
         Navigate(Section.Releases);await UntilPicker(()=>demo.directoryCalls==3,wait);
         count=demo.visits.Count;click(checkButton);
+        await wait(150);
+        Lab.Require(!ReleaseRunning&&versionRequest==null&&checkButton.IsEnabled&&!stalled.Task.IsCompleted,
+                    "stop shared lookup before the transport completes");
         demo.pendingVersionReply=null;
-        stalled.SetException(new AdapterException("network","Нет сети."));await Finish();
-        Lab.Require(demo.visits.Count==count&&releaseIssue=="Проверка остановлена.","stopping a queued check does not restart it");
+        stalled.SetResult(new ReleaseFeed(main.Product,main.Hardware,Demo.Future,[Demo.Future],
+            true,true,"","","live","live",true,null));await Finish();
+        Lab.Require(demo.visits.Count==count&&releaseIssue=="Проверка остановлена."&&releaseIcon.Symbol=="release","stopping a queued check does not restart it");
         SetReleaseOptions(false,false);
         releasePhone.SelectedItem=main;
         Navigate(Section.Profiles);Navigate(Section.Releases);await wait(130);
@@ -152,7 +158,7 @@ internal sealed partial class ShellWindow
             }
             releasePhone.SelectedItem=model;
             Lab.Require(ReleaseRunning&&!busy,"starts on selection "+id);
-            await wait(()=>!ReleaseRunning&&checking==null,310000);
+            await Lab.WaitForFile(()=>!ReleaseRunning&&checking==null,310000,7200);
             Lab.Require(feed?.Latest is {} offer&&releaseHeading.Text.Contains(offer.Describe(model.SystemName))&&
                         !releaseCaption.Text.Contains(offer.Build),"release title includes the system, channel and exact build "+id);
             Lab.Log($"DISCOVERY {id} · {feed?.Latest?.Describe(model.SystemName)} · {diff?.Total} · {diff?.Sigcheck?.State} · {releaseSaved.Text} · {releaseIssue}");
@@ -178,7 +184,8 @@ internal sealed partial class ShellWindow
         var main=models.Single(m=>m.Product=="iPhone18,1");
         releasePhone.SelectedItem=main;
         Lab.Require(ReleaseRunning&&releasePhone.IsEnabled&&!busy,"selecting a model begins the first check without any button");
-        await wait(()=>!ReleaseRunning&&checking==null,120000);
+        if(online)await Lab.WaitForFile(()=>!ReleaseRunning&&checking==null,120000,4200);
+        else await wait(()=>!ReleaseRunning&&checking==null,120000);
         Lab.Log("FIRST "+feed?.Product+" · "+feed?.Latest?.Build+" · "+feed?.Apple+"/"+feed?.Archive+" · catalog "+diff?.Total+" · "+releaseCaveat.Text);
         await shot(online?"first-live":"first-offline",1);
         if(!online)
@@ -191,7 +198,7 @@ internal sealed partial class ShellWindow
         var next=models.Single(x=>x.Product=="iPhone19,7");
         releasePhone.SelectedItem=next;
         Lab.Require(ReleaseRunning&&feed==null&&diff==null,"old result disappears immediately on switch");
-        await wait(()=>!ReleaseRunning&&checking==null,120000);
+        await Lab.WaitForFile(()=>!ReleaseRunning&&checking==null,120000,4200);
         Lab.Log("NEXT "+feed?.Product+" · "+feed?.Latest?.Build+" · "+feed?.Apple+"/"+feed?.Archive+" · catalog "+diff?.Total+" · "+releaseCaveat.Text);
         await shot("second-live",1);
         Lab.Require(feed is {Fresh:true}&&feed.Product==next.Product&&diff?.Target.Same(feed.Target)==true&&diff.Total>0,
@@ -203,7 +210,7 @@ internal sealed partial class ShellWindow
         var selected=SelectedTarget!;
         Navigate(Section.Releases);
         Lab.Require(WatchModel==main&&releasePending,"Downloads model passed to the live check while its directory is busy");
-        await wait(()=>!ReleaseRunning&&checking==null,120000);
+        await Lab.WaitForFile(()=>!ReleaseRunning&&checking==null,120000,4200);
         Lab.Log("SHARED "+feed?.Product+" · "+feed?.Latest?.Build+" · "+feed?.Apple+"/"+feed?.Archive+" · catalog "+diff?.Total+" · "+releaseCaveat.Text);
         Lab.Require(feed is {Fresh:true}&&feed.Product==main.Product&&selected.Same(feed.Baseline)&&selected.Same(SelectedTarget)&&
                     diff?.Target.Same(feed.Target)==true&&diff.Total>0&&!HasIndex&&!Connected&&plan.Count==0,

@@ -19,8 +19,28 @@ internal sealed partial class ShellWindow
         toggle.Checked+=(_,_)=>changed(true);toggle.Unchecked+=(_,_)=>changed(false);
         return toggle;
     }
-    static void BookFacts(Panel parent,GuideFile file,bool full=false)
+    static void DeviceSummary(Panel parent,DeviceEvidence device,bool compact=false)
     {
+        const string caution="По списку нельзя определить, заработают ли услуги в сети.";
+        var summary=Stack(Text(device.Status,compact?13.5:14.5,"AccentInk",true,true),
+            Body(compact?device.ScopeText:device.Description,compact?12.5:13.4,"Secondary").Pad(0,4),
+            Body(caution,compact?12.4:12.9).Pad(0,4));
+        parent.Put(Card(summary,compact?11:14,"Subtle",10,null).Pad(0,compact?9:0,0,compact?4:14)).Hint(device.Description+" "+caution);
+    }
+    static void BookFacts(Panel parent,GuideFile file,bool full=false,bool tablet=false)
+    {
+        if(file.DeviceEvidence is {} device)DeviceSummary(parent,device);
+        if(!tablet&&file.VoiceModes is { Length:>0 and <=8 } modes&&modes.All(m=>m is not null))
+        {
+            var speech=parent.Put(Stack().Pad(0,0,0,17));
+            speech.Put(Text("Режимы речи EVS",16,"Ink",true,true));
+            foreach(var value in modes.Select(m=>m.Description).Distinct())
+                speech.Put(Body(value,13.7,"Secondary").Pad(0,6));
+            speech.Put(Body(VoiceMode.Limit,12.9).Pad(0,5));
+            var hint=Stack(Body(VoiceMode.Legend,13.2),Body(VoiceMode.Redundancy,13.2).Pad(0,6));
+            BookToggle(speech,"Как читать эти значения",false,show=>hint.Visibility=show?Visibility.Visible:Visibility.Collapsed);
+            speech.Put(hint).Visibility=Visibility.Collapsed;
+        }
         var fields=Handbook.Examples.Fields;
         var count=file.Values.Count(BookRead);
         var header=parent.Put(Cols(-1,0));
@@ -66,7 +86,7 @@ internal sealed partial class ShellWindow
         {
             var back=bookCanvas.Put(Btn("К оператору · "+prior.Caption,()=>{
                 BookForOperator(prior.Id);
-                BookResetQuery(bookSavedQuery);BookList(false);BookReveal();
+                BookResetQuery(bookSavedQuery);BookList(true);BookReveal();
             },"back","QuietButton").Pad(0,0,0,7));
             back.HorizontalAlignment=HorizontalAlignment.Left;
         }
@@ -78,6 +98,7 @@ internal sealed partial class ShellWindow
         title.Put(Text(f.Region.Name+(f.Bundled?"   ·   В комплекте":""),13.5,"Muted",false,true).Pad(0,3));
         h.Put(Icon("copy","Скопировать название и версию",()=>CopyText(f.Caption)).Pad(7),2);
         panel.Put(Body((bookActive.Pane==null?"Пример из гида":"Открытый каталог")+"   ·   "+BookSet.Title,13.1,"Secondary").Pad(0,11));
+        if(f.Preview)panel.Put(Body("Настройки прочитаны из проверенной прошивки Apple. Пакет ещё не сохранён.",13.1,"AccentInk").Pad(0,7));
         bool lte=NetworkGuide.For(BookSet.Target.Product)==RadioClass.LteOnly;
         if(f.Values.Length>0)
         {
@@ -165,7 +186,7 @@ internal sealed partial class ShellWindow
             },"arrow");
         }
         BookCard(bookCanvas,out var facts);
-        if(f.Values.Length>0)BookFacts(facts,f);
+        if(f.Values.Length>0)BookFacts(facts,f,tablet:tablet);
         else
         {
             BookInfo(facts,"cloud","Параметры пока не прочитаны","После загрузки и проверки пакета карточка обновится автоматически. Значения из других прошивок сюда не подставляются.");
@@ -178,11 +199,29 @@ internal sealed partial class ShellWindow
     }
     void BookCopy(GuideFile f)
     {
-        var lines=new List<string>{f.LongTitle+" · "+f.Region.Name,bookActive.Label,""};
+        var lines=new List<string>{ComparisonText.Cell(f.LongTitle+" · "+f.Region.Name),ComparisonText.Cell(bookActive.Label),""};
+        if(f.Preview)lines.Insert(2,GuideFile.PreviewNote(f));
+        if(f.DeviceEvidence is {} device)
+        {
+            lines.Add(device.Description);
+            lines.Add("Список моделей не гарантирует работу услуг.");
+            lines.Add("");
+        }
+        if(!BookSet.Target.Tablet&&f.VoiceModes is { Length:>0 and <=8 } modes&&modes.All(m=>m is not null))
+        {
+            lines.Add("Режимы речи EVS");
+            lines.AddRange(modes.Select(m=>m.Description).Distinct());
+            lines.Add(VoiceMode.Limit);
+            lines.Add("");
+        }
         foreach(var group in Handbook.Groups)
         {
             lines.Add(group.Title);
-            foreach(var i in group.Index)lines.Add(Handbook.Examples.Fields[i]+" — "+f.Values[i]);
+            foreach(var i in group.Index)
+            {
+                string key=Handbook.Examples.Fields[i];
+                lines.Add(key+" — "+ComparisonText.Cell(f.Field(key)));
+            }
             lines.Add("");
         }
         lines.Add(Caveat);

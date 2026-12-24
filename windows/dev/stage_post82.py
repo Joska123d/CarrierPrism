@@ -15,7 +15,7 @@ assert doc.count('[spoiler=')==doc.count('[/spoiler]')==6
 for a in ['url','code','b','size']:
  assert doc.count('['+a+('=' if a in ('url','size') else ']'))==doc.count('[/'+a+']')
 assert doc.count('[url=')==9
-assert 'iOS 27.4 beta 1 (24D5036h)' in doc and 'Мастер' in doc and 'iPadOS 27.4 beta 1 (24D5036h)' in doc and 'Добавить в кеш' in doc
+assert 'iOS 27.4 beta 1 (24D5036l)' in doc and 'Мастер' in doc and 'iPadOS 27.4 beta 1 (24D5036l)' in doc and 'Добавить в кеш' in doc
 assert 'C:\\Users' not in doc and 'C:\\Carrier' not in doc
 att=out/'Вложения'
 att.mkdir(parents=True,exist_ok=False)

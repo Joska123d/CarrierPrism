@@ -18,27 +18,55 @@ internal static class Palette
     }
     public static SolidColorBrush Brush(string key)=>(SolidColorBrush)Application.Current.FindResource(key);
     public static Color Color(string key)=>(Color)Brush(key).GetAnimationBaseValue(SolidColorBrush.ColorProperty);
-    public static void Apply(Preferences p,bool transition=false)
+    internal static bool Switching {get;private set;}
+    internal readonly record struct ContrastColors(Color Page,Color Ink,Color Action,Color Label);
+#if QA
+    internal static ContrastColors? TestContrast;
+#endif
+    static ContrastColors? SelectedContrast()
     {
-        bool previous=Dark,wasMoving=Animate;
-        bool high=SystemParameters.HighContrast;
-        Dark=high?SystemColors.WindowColor.R<128:p.Theme=="dark" || p.Theme=="system" && SystemDark();
+#if QA
+        if(TestContrast is {} test)return test;
+#endif
+        return SystemParameters.HighContrast?
+            new(SystemColors.WindowColor,SystemColors.WindowTextColor,SystemColors.HighlightColor,SystemColors.HighlightTextColor):null;
+    }
+    internal static bool Contrast {get;private set;}
+    static bool IsDark(Preferences p,ContrastColors? pair)=>pair is {} c?
+        .2126*c.Page.ScR+.7152*c.Page.ScG+.0722*c.Page.ScB<.18:
+        p.Theme=="dark" || p.Theme=="system" && SystemDark();
+    internal static bool UseDark(Preferences p)=>IsDark(p,SelectedContrast());
+    public static void Apply(Preferences p)
+    {
+        Switching=true;
+        try{Install(p);}
+        finally{Switching=false;}
+    }
+    static ResourceDictionary? colours;
+    static void Install(Preferences p)
+    {
+        bool wasMoving=Animate;
+        var pair=SelectedContrast();
+        bool high=Contrast=pair.HasValue;
+        Dark=IsDark(p,pair);
         Compact=p.Compact;
         Animate=!high && p.Animations && SystemParameters.ClientAreaAnimation;
         if(wasMoving!=Animate)Motion.PreferenceChanged();
-        bool blend=transition&&previous!=Dark&&Animate&&wasMoving;
         var app=Application.Current.Resources;
+        var palette=new ResourceDictionary();
+        bool changed=false;
         void Set(string key,string day,string night,Color? contrast=null)
         {
             var c=high && contrast.HasValue?contrast.Value:(Color)ColorConverter.ConvertFromString("#"+(Dark?night:day));
-            var prior=app[key] as SolidColorBrush;
-            if(prior!=null&&(Color)prior.GetAnimationBaseValue(SolidColorBrush.ColorProperty)==c)return;
-            app[key]=Motion.Blend(prior?.Color??c,c,blend?205:0,true);
+            if(colours?[key] is SolidColorBrush prior&&prior.Color==c){palette[key]=prior;return;}
+            var brush=new SolidColorBrush(c);brush.Freeze();
+            palette[key]=brush;
+            changed=true;
         }
-        var bg=SystemColors.WindowColor;
-        var fg=SystemColors.WindowTextColor;
-        var hi=SystemColors.HighlightColor;
-        var ht=SystemColors.HighlightTextColor;
+        var bg=pair?.Page??default;
+        var fg=pair?.Ink??default;
+        var hi=pair?.Action??default;
+        var ht=pair?.Label??default;
         Set("Page","F5F7FB","17191F",bg);
         Set("Rail","EEF2F9","13151B",bg);
         Set("Surface","FFFFFF","22252E",bg);
@@ -50,14 +78,14 @@ internal static class Palette
         Set("Frame","D4DAE7","414651",fg);
         Set("Ink","141C30","F2F4FE",fg);
         Set("Secondary","414C65","CED4E3",fg);
-        Set("Muted","5C6882","A1ABC0",fg);
-        Set("Tertiary","687691","99A3B9",fg);
+        Set("Muted","52607B","A1ABC0",fg);
+        Set("Tertiary","5B6983","99A3B9",fg);
         Set("Icon","53617D","B3BDD2",fg);
         Set("Accent","3559DF","8BA6FF",fg);
         Set("AccentInk","2F50D2","9AB2FF",fg);
-        Set("Action","365BE5","476BE8",hi);
-        Set("OverAction","284CD3","5476EF",hi);
-        Set("ActionText","FFFFFF","FFFFFF",ht);
+        Set("Action","3358D9","9AB4FF",hi);
+        Set("OverAction","2747C4","AEC3FF",hi);
+        Set("ActionText","FFFFFF","0D2049",ht);
         Set("Tint","E9EFFF","293554",bg);
         Set("Hint","F3F6FF","202A41",bg);
         Set("NavPick","DBE5FF","293658",bg);
@@ -67,24 +95,36 @@ internal static class Palette
         // These are alpha layers over the title bar, not opaque substitutes for it.
         Set("CaptionWash","24000000","30FFFFFF",hi);
         Set("CloseWash","C42B1C","C42B1C",hi);
+        Set("Alert","BD3040","BD3040",hi);
+        Set("OverAlert","A51D31","A51D31",hi);
         Set("CloseInk","FFFFFF","FFFFFF",ht);
         Set("Good","0B7857","59D6AA",fg);
         Set("GoodTint","E0F7EF","143C36",bg);
         Set("Danger","C33246","FF8697",fg);
         Set("DangerTint","FFF0F1","47242D",bg);
-        Set("Warning","996112","F3C16A",fg);
+        Set("Warning","925B11","F3C16A",fg);
         Set("WarningTint","FFF5DF","41351F",bg);
         Set("International","187390","66D7E8",fg);
         Set("InternationalTint","E2F5FB","193747",bg);
         Set("Purple","7048C5","BFABFF",fg);
         Set("PurpleTint","EFEAFE","3A3054",bg);
-        Set("Scroll","ABB5C8","606A80",fg);
-        Set("ScrollOver","7A88A4","93A1BA",fg);
+        Set("Scroll","7687A1","7D8AA2",fg);
+        Set("ScrollOver","566987","ABB8D2",fg);
         Set("Clear","00000000","00000000");
-        Set("White","FFFFFF","FFFFFF");
+        Set("White","FFFFFF","FFFFFF",fg);
+        Set("HeroHover","E6EFFF","E6EFFF",fg);
         Set("Shadow","162447","090B11");
-        Set("Night","151B35","141B35");
-        Set("Hero","344ED2","344ED2");
+        Set("Night","151B35","141B35",bg);
+        Set("Hero","344ED2","344ED2",bg);
+        // The visual tree should observe the new set in a single notification.
+        // Resolved brushes can be reused because they are immutable.
+        if(changed||colours==null||!app.MergedDictionaries.Contains(colours))
+        {
+            int previous=colours==null?-1:app.MergedDictionaries.IndexOf(colours);
+            if(previous<0)app.MergedDictionaries.Insert(0,palette);
+            else app.MergedDictionaries[previous]=palette;
+            colours=palette;
+        }
         void Use(string key,object value){if(!Equals(app[key],value))app[key]=value;}
         Use("RowHeight",p.Compact?44d:53d);
         Use("NavHeight",p.Compact?38d:43d);

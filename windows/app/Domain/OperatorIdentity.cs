@@ -22,6 +22,7 @@ internal static class OperatorIdentity
     public static string Profile(string name)=>profiles.GetValueOrDefault(name,"");
     public static string Line(SimLine line)
     {
+        if(line.Operator==null||line.Mnc==null||line.Mcc==null)return "";
         string op=ProfileRow.Normalize(line.Operator);
         string code=line.Mcc+line.Mnc.PadLeft(2,'0');
         // Explicit SIM branding takes precedence over a host network.
@@ -31,13 +32,14 @@ internal static class OperatorIdentity
         {
             "т2" or "t2" or "tele2" or "теле2" or "t2tele2" or "tele2ru" or "t2ru"=>"t2",
             "мегафон" or "megafon" or "megaphone" or "megafonru"=>"mega",
-            "mts" or "мтс" or "mobiletelesystems"=>line.Mcc=="257"?"mtsby":"mts",
+            "mts" or "мтс" or "mobiletelesystems"=>line.Mcc switch{"257"=>"mtsby","250"=>"mts",_=>""},
             "mtsrus" or "mtsru" or "мтсроссия"=>"mts",
             "билайн" or "beeline" or "vimpelcom" or "beelineru"=>"beeline",
             "йота" or "yota" or "yotaru"=>"yota",
             "сбермобайл" or "sbermobile" or "сбербанк" or "sberbank"=>"sber",
             "ростелеком" or "ростелекоммобайл" or "rostelecom" or "rtmobile"=>"rt",
             "тмобайл" or "тбанкмобайл" or "тинькоффмобайл" or "tbankmobile" or "tinkoffmobile" or "tmobileru"=>"tm",
+            "tmobile" when code=="25062"&&line.Usable=>"tm",
             "втбмобайл" or "vtbmobile"=>"vtb",
             "газпромбанкмобайл" or "gpbmobile" or "гпбмобайл"=>"gpb",
             "беларусьмтсby" or "мтсбеларусь" or "мтсby" or "mtsby" or "mtsbelarus"=>"mtsby",
@@ -52,13 +54,35 @@ internal static class OperatorIdentity
             return named;
         }
         // Avoid showing a host's logo when an unknown MVNO supplies its own name.
+        if(!line.Usable)return "";
         if(op!="" && op is not ("оператор" or "неизвестно" or "неизвестныйоператор" or "unknown" or "carrier")
-           && !op.All(char.IsDigit))return "";
+           && !(op.All(char.IsAsciiDigit)&&(op==code||op==line.Mcc+line.Mnc)))return "";
         return code switch
         {
             "25001"=>"mts","25002"=>"mega","25011"=>"yota","25020"=>"t2","25050"=>"sber","25099"=>"beeline",
+            "25062"=>"tm",
             "25701"=>"a1","25702"=>"mtsby","25704"=>"life",_=>""
         };
+    }
+
+    internal static string? KnownName(string key)=>Handbook.Manual.ById(key) switch
+    {
+        {Id:"mtsby"}=>"МТС Беларусь",
+        {Id:"mts"}=>"МТС Россия",
+        {Id:not "other"} op=>op.Name,
+        _=>null
+    };
+
+    // Never use the active bundle's brand or another line's host network
+    // in place of a SIM name. This property is not part of the wire object.
+    internal static string Label(SimLine line)
+    {
+        string? known=KnownName(Line(line));
+        if(known!=null)return known;
+        string original=line.Operator?.Trim()??"";
+        return ProfileRow.Normalize(original) is "" or "carrier" or "unknown" or "неизвестно"
+            or "оператор" or "неизвестныйоператор" or "операторнеопределён"
+            ?(line.Kind=="eSIM"?"eSIM":"Оператор не определён"):original;
     }
 
     static readonly Dictionary<string,ImageSource> cache=new(StringComparer.Ordinal);

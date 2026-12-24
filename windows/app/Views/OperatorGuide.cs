@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Text.RegularExpressions;
 using static CarrierSelector.Ui;
 
@@ -17,23 +18,74 @@ internal sealed partial class ShellWindow
     readonly Dictionary<string,(StackPanel Container,UniformGrid Tiles)> guideGroups=[];
     readonly Grid guideBody=Cols(-1,-1.15);
     string guideSelection="",guideLine="";
+    Firmware? guideTarget;
+    Firmware? AccessTarget=>Connected?connected?.Target:null;
+    bool AccessMatches(Firmware? loaded)=>loaded==null?AccessTarget==null:loaded.Same(AccessTarget);
     void SuggestOperator()
     {
-        if(connected?.Lines.GetValueOrDefault(slot) is not {} line||searchApn.Text.Trim().Length!=0)return;
-        var id=OperatorIdentity.Line(line);
-        if(guideLine==id||!operators.Any(x=>x.Id==id))return;
+        if(operators.Count==0)return;
+        var id=Connected&&connected?.Lines.GetValueOrDefault(slot) is {} line?OperatorIdentity.Line(line):"";
+        bool follow=guideLine!=id&&searchApn.Text.Trim().Length==0&&operators.Any(x=>x.Id==id);
         guideLine=id;
-        OpenOperator(id,false);
+        if(follow)OpenOperator(id,false);
+        else if(!AccessMatches(guideTarget)&&guideSelection!="")OpenOperator(guideSelection,false);
     }
     TextBox searchApn=null!;
-    bool guideVertical;
+    bool guideVertical,guideReading;
+    ActionButton guideBack=null!;
+    ScrollViewer guideScroll=null!;
+    double guideReturnOffset;
+    void GuidePanels()
+    {
+        guideBack.Show(guideVertical&&guideReading&&guideBody.Visibility==Visibility.Visible);
+        countries.Show(!guideVertical||!guideReading);
+        guideDetails.Show(!guideVertical||guideReading);
+    }
+    void ReturnToNetworks()
+    {
+        guideReading=false;
+        GuidePanels();
+        SmoothScroll.Cancel(guideScroll);
+        guideScroll.ScrollToVerticalOffset(guideReturnOffset);
+        var picked=operators.FirstOrDefault(e=>e.Id==guideSelection);
+        if(picked?.Button.IsVisible==true)picked.Button.Focus();
+        else searchApn.Focus();
+        if(guideVertical)Motion.Fade(countries,false,true,Motion.Release);
+    }
+
+    void OpenAccessHelp(string id)
+    {
+        if(!operators.Any(x=>x.Id==id))return;
+        searchApn.Clear();
+        Navigate(Section.Guide);
+        OpenOperator(id,true);
+    }
 
     UIElement MakeGuide()
     {
-        var g=Rows(0,-1);
+        var g=Rows(0,0,-1);
         var filter=g.Put(Cols(-1,0).Pad(0,0,0,11));
         filter.Put(guideIntro.Pad(0,0,15));
-        var input=filter.Put(Search("Название оператора",out searchApn,FilterGuide),1);
+        var input=filter.Put(Search("Оператор, страна или APN",out searchApn,FilterGuide),1);
+        searchApn.Hint("Например, «МТС Беларусь», «ru mts» или «internet.yota». Вниз — к результатам, Enter — открыть выбранную сеть.");
+        searchApn.PreviewKeyDown+=(_,e)=>
+        {
+            if(e.Key is not (Key.Down or Key.Enter)||e.KeyboardDevice.Modifiers!=ModifierKeys.None||
+               e.IsRepeat||guideBody.Visibility!=Visibility.Visible)return;
+            var choice=operators.FirstOrDefault(x=>x.Id==guideSelection&&x.Button.Visibility==Visibility.Visible);
+            if(choice==null)return;
+            e.Handled=true;
+            if(e.Key==Key.Down)
+            {
+                if(guideVertical&&guideReading)ReturnToNetworks();
+                else choice.Button.Focus();
+            }
+            else
+            {
+                OpenOperator(choice.Id,true);
+                if(!guideVertical)guideDetails.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            }
+        };
         input.Width=254;
         filter.SizeChanged+=(_,_)=>{
             bool compact=filter.ActualWidth<590;
@@ -42,7 +94,10 @@ internal sealed partial class ShellWindow
             Grid.SetColumnSpan(input,compact?2:1);
             input.Width=compact?double.NaN:254;
         };
-        g.Put(Scroll(guides,true),0,1);
+        guideBack=g.Put(Btn("К операторам",ReturnToNetworks,"back","SecondaryButton").Pad(0,0,0,8),0,1);
+        guideBack.HorizontalAlignment=HorizontalAlignment.Left;
+        guideBack.Show(false);
+        guideScroll=g.Put(Scroll(guides,true),0,2);
         guides.Put(noApn.Pad(5,38));
         guides.Put(guideBody);
         guideBody.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -57,11 +112,13 @@ internal sealed partial class ShellWindow
     {
         double w=guides.ActualWidth;
         if(w<=0)return;
+        bool wasVertical=guideVertical;
         guideVertical=w<925;
+        if(guideVertical&&!wasVertical&&guideDetails.IsKeyboardFocusWithin)guideReading=true;
+        GuidePanels();
         guideBody.ColumnDefinitions[1].Width=guideVertical?new GridLength(0):new GridLength(1.15,GridUnitType.Star);
         Grid.SetColumn(guideDetails,guideVertical?0:1);
-        Grid.SetRow(guideDetails,guideVertical?1:0);
-        guideDetails.Margin=guideVertical?new Thickness(0,6,0,12):new Thickness(18,3,0,12);
+        guideDetails.Margin=guideVertical?new Thickness(0,2,0,12):new Thickness(18,3,0,12);
         guideDetails.Padding=new Thickness(w<550?15:22);
         int columns=guideVertical?w>=770?4:w>=580?3:2:w>=1530?3:2;
         foreach(var (_,tiles) in guideGroups.Values)tiles.Columns=columns;
@@ -75,7 +132,7 @@ internal sealed partial class ShellWindow
         "gpb"=>("ГПБ Мобайл","газпромбанк газпромбанкмобайл gpbmobile"),
         "vtb"=>("ВТБ Мобайл","vtbmobile"),"rt"=>("Ростелеком","rostelecom rtmobile"),
         "mtsby"=>("МТС","mts mtsby мтсby"),"a1"=>("A1","а1 велком velcom"),
-        "life"=>("Life","лайф бест"),_=>(raw,raw)
+        "life"=>("life:)","лайф бест"),_=>(raw,raw)
     };
     void LoadGuide(string text)
     {
@@ -109,7 +166,10 @@ internal sealed partial class ShellWindow
             layout.Put(Text(name,14,"Ink",true,true),1);
             b.Content=layout;
             group.Tiles.Put(b.Pad(4,4,4,4));
-            var words=ProfileRow.Normalize(raw+" "+country+" "+name+" "+search+" "+(by?"by":"ru"));
+            var meta=Handbook.Manual.ById(key);
+            var advice=Handbook.Manual.Advice(key);
+            var words=ProfileRow.Normalize(string.Join(" ",raw,country,name,search,meta?.Native,meta?.Aliases,meta?.Apn,
+                advice?.Cellular,advice?.Modem,by?"Белоруссия Belarus":"Russia"));
             operators.Add(new(name,country,key,lines,words,b));
         }
         ArrangeGuide();
@@ -117,12 +177,23 @@ internal sealed partial class ShellWindow
     }
     void FilterGuide(string input)
     {
-        string find=ProfileRow.Normalize(input);
-        foreach(var op in operators)op.Button.Show(op.Keywords.Contains(find));
+        bool ru=false,by=false;
+        var terms=new List<string>();
+        foreach(var part in input.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries))
+            switch(ProfileRow.Normalize(part))
+            {
+                case "ru":case "рф":case "россия":case "russia":ru=true;break;
+                case "by":case "рб":case "беларусь":case "belarus":case "белоруссия":by=true;break;
+                default:terms.Add(part);break;
+            }
+        var query=new ProfileSearch(string.Join(" ",terms));
+        foreach(var op in operators)op.Button.Show((!ru||op.Region=="Россия")&&(!by||op.Region=="Беларусь")&&query.Match(op.Keywords));
         var shown=operators.Where(x=>x.Button.Visibility==Visibility.Visible).ToList();
         foreach(var (country,section) in guideGroups)section.Container.Show(shown.Any(x=>x.Region==country));
         bool any=shown.Count>0;
         noApn.Show(!any);guideBody.Show(any);
+        guideReading=false;guideReturnOffset=0;
+        GuidePanels();
         if(any)
         {
             var mine=connected?.Lines.GetValueOrDefault(slot);
@@ -135,6 +206,7 @@ internal sealed partial class ShellWindow
     {
         var entry=operators.Single(x=>x.Id==id);
         bool changing=guideSelection!=id;
+        var target=guideTarget=AccessTarget;
         guideSelection=id;
         foreach(var p in operators)
         {
@@ -146,29 +218,116 @@ internal sealed partial class ShellWindow
         var card=Stack();
         var header=card.Put(Cols(-1,0));
         header.Put(Stack(Text(entry.Title,22,"Ink",true,true),Text(entry.Region,13,"Muted").Pad(0,3)));
-        var copy=header.Put(Icon("copy","Скопировать все настройки",()=>CopyText(string.Join(Environment.NewLine,entry.Lines))),1);
-        copy.NameAs("Скопировать настройки "+entry.Title+" · "+entry.Region);
-        foreach(string l in entry.Lines.Skip(1))
+        var op=Handbook.Manual.ById(id);
+        string message="";
+        bool StillHere()=>current==Section.Guide&&ReferenceEquals(guideDetails.Child,card)&&
+            guideDetails.IsVisible&&AccessMatches(target);
+        var copy=header.Put(Icon("copy","Скопировать настройки",()=>
         {
-            var idx=l.IndexOf(": ",StringComparison.Ordinal);
-            string label=idx<0?"MMSC":l[..idx];
-            string value=idx<0?l.Replace("MMSC ",""):l[(idx+2)..];
-            card.Put(Divider(14));
-            card.Put(Text(label,13,"Muted",false,true));
-            card.Put(Text(value,14.4,"Ink",true,true).Pad(0,6));
-        }
-        card.Put(BoxedInfo("Настройки → Сотовая связь → нужная SIM → Сотовая сеть передачи данных. Доступ к редактированию зависит от профиля.","device","Accent","Tint").Pad(0,21,0,13));
-        card.Put(Body("Источник — справочник CarrierSelector 7.0.0. Уточните параметры своего тарифа у оператора. Заполнить параметры на устройстве можно вручную, если это разрешено профилем.",12.7));
-        if(Handbook.Manual.ById(id)!=null)
+            if(StillHere()&&message!="")CopyText(message);
+        }),1);
+        if(target is {Tablet:true})
+            message=TabletAccess(card,entry.Title,entry.Region,op,target,copy);
+        else
+            PhoneAccess(card,entry,op,copy,value=>message=value);
+        if(op!=null)
         {
-            var book=card.Put(Btn("Гид по профилям",()=>BookForOperator(id),"book","SecondaryButton").Pad(0,16));
+            var book=card.Put(Btn("Гид по профилям",()=>{if(StillHere())BookForOperator(id);},"book","SecondaryButton").Pad(0,16));
             book.HorizontalAlignment=HorizontalAlignment.Left;
         }
         guideDetails.Child=card;
         if(clicked)
         {
-            if(changing)Motion.Fade(card,false,true,150);
-            if(guideVertical)Dispatcher.InvokeAsync(()=>guideDetails.BringIntoView(new Rect(0,0,1,Math.Min(380,guideDetails.ActualHeight))));
+            if(!guideReading||!guideVertical)guideReturnOffset=guideScroll.VerticalOffset;
+            guideReading=true;
+            GuidePanels();
+            SmoothScroll.Cancel(guideScroll);
+            guideScroll.ScrollToTop();
+            if(changing||guideVertical)Motion.Fade(card,false,true,150);
+            if(guideVertical&&StillHere())
+            {
+                guideBack.Focus();
+            }
         }
+    }
+
+    static void AccessValue(StackPanel fields,string label,string value)
+    {
+        fields.Put(Divider(11));
+        var row=fields.Put(Cols(-1,-1.15));
+        row.Put(Text(label,13.3,"Secondary",false,true).Pad(0,0,9));
+        row.Put(Text(value,14,"Ink",true,true),1);
+    }
+    string TabletLabel(Firmware target)
+    {
+        var title=Handbook.Exact(target)?.Title;
+        int split=title?.LastIndexOf(" · iPadOS ",StringComparison.Ordinal)??-1;
+        return split>0?title![..split]:ModelName(target.Product,models);
+    }
+
+    string TabletAccess(StackPanel card,string title,string region,GuideOperator? op,Firmware target,ActionButton copy)
+    {
+        var system=SystemTitle(target);
+        bool t2=op?.Id=="t2";
+        var pair=t2?null:TabletApnPair.Read(target,op?.Native??"");
+        string intro=t2?"Инструкция t2 для iPad · Москва":
+            pair==null?"Значения для этой модели и сборки не подтверждены.":$"Из штатного пакета {pair.Name} {pair.Version}";
+        string caption=title+" · "+region+" · "+TabletLabel(target)+" · "+system;
+        card.Put(Body("iPad Wi-Fi + Cellular · "+system,13.4,"Secondary").Pad(0,10));
+        card.Put(Body(intro,14,"Ink").Pad(0,8));
+        if(!t2&&pair==null)
+        {
+            copy.Show(false);
+            card.Put(BoxedInfo("Уточните у оператора APN для мобильных данных и режима модема на iPad. Отсутствие примера не означает, что услуга недоступна.","tablet","Accent","Tint").Pad(0,16));
+            return "";
+        }
+        string data=pair?.Cellular??"internet",modem=pair?.Modem??"internet";
+        AccessValue(card,"Сотовые данные · APN",data);
+        AccessValue(card,"Режим модема · APN",modem);
+        if(t2)BookAction(card,"Инструкция t2",()=>BookReferences(["t2"]),"external");
+        const string tip="Возможность изменить APN и доступность раздачи интернета — разные вещи. Уточните условия тарифа у оператора.";
+        card.Put(BoxedInfo(tip,"tablet","Accent","Tint").Pad(0,18,0,8));
+        string action="Скопировать настройки "+title+" · "+region+" для iPad";
+        copy.NameAs(action).Hint(action);
+        return string.Join(Environment.NewLine,caption,intro,"Сотовые данные · APN — "+data,"Режим модема · APN — "+modem,tip);
+    }
+
+    void PhoneAccess(StackPanel card,OperatorEntry entry,GuideOperator? op,ActionButton copy,Action<string> publish)
+    {
+        var advice=Handbook.Manual.Advice(entry.Id);
+        var selector=card.Put(new WrapPanel().Pad(0,12));
+        var manual=selector.Put(Btn("По инструкции",style:"FilterButton").Pad(0,0,6,4));
+        var reference=selector.Put(Btn("Из справочника",style:"FilterButton").Pad(0,0,0,4));
+        selector.Show(advice!=null);
+        var fields=card.Put(Stack());
+        bool? showingAdvice=null;
+        void Display(bool requested)
+        {
+            bool useAdvice=requested&&advice!=null&&op!=null;
+            if(useAdvice==showingAdvice)return;
+            showingAdvice=useAdvice;
+            OnOff(manual,useAdvice);OnOff(reference,!useAdvice);
+            fields.Children.Clear();
+            string source=useAdvice?"по инструкции оператора":"из справочника";
+            publish(useAdvice?advice!.Message(op!):string.Join(Environment.NewLine,
+                new[]{entry.Title+" · "+entry.Region+" · справочник CarrierSelector",
+                    "Перед вводом уточните параметры у оператора."}.Concat(entry.Lines.Skip(1))));
+            string action="Скопировать настройки "+entry.Title+" · "+entry.Region+" "+source;
+            copy.NameAs(action).Hint(action);
+            fields.Put(Body(useAdvice?advice!.Scope:
+                "Справочник CarrierSelector 7.0.0. Эти значения могут отличаться от инструкции по ручному вводу. Сверьте их с оператором.",13.4,"Secondary").Pad(0,9,0,2));
+            if(useAdvice)
+                foreach(var field in advice!.Fields())AccessValue(fields,field.Label,field.Value);
+            else foreach(string l in entry.Lines.Skip(1))
+            {
+                int idx=l.IndexOf(": ",StringComparison.Ordinal);
+                AccessValue(fields,idx<0?"MMSC":l[..idx],idx<0?l.Replace("MMSC ",""):l[(idx+2)..]);
+            }
+            if(useAdvice)BookAction(fields,"Инструкция оператора",()=>BookReferences(advice!.Refs),"external");
+        }
+        manual.Click+=(_,_)=>Display(true);
+        reference.Click+=(_,_)=>Display(false);
+        Display(advice!=null);
+        card.Put(BoxedInfo("Настройки → Сотовая связь → нужная SIM → Сотовая сеть передачи данных. Доступ к редактированию зависит от профиля.","device","Accent","Tint").Pad(0,21,0,13));
     }
 }

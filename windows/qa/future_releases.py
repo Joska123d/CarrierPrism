@@ -128,7 +128,7 @@ class Future(unittest.TestCase):
         self.enterContext(patch.object(probe,'_version_hint',return_value=''))
         self.enterContext(patch.object(reference,'_sessions',{}))
         self.enterContext(patch.object(reference,'_witnesses',{}))
-        self.enterContext(patch.object(origin,'_expected',{}))
+        self.enterContext(patch.object(origin,'_expected',origin._SessionReferences()))
         from collections import OrderedDict
         self.enterContext(patch.object(catalog_facts,'_views',OrderedDict()))
         self.enterContext(patch.object(probe,'_reports',{}))
@@ -202,6 +202,9 @@ class Future(unittest.TestCase):
                 self.assertEqual(preview['state'],'cloud')
                 self.assertFalse(preview['original'])
                 self.assertEqual(len(preview['features']),31)
+                self.assertEqual(preview['deviceEvidence'],dict(list='none',scope='board',conditions=False,exact=False))
+                self.assertIsNone(cs_packages.display(preview_row,'Ошибка проверки')['deviceEvidence'])
+                self.assertIsNone(cs_packages.display(dict(preview_row,version='0.1'),'Не загружен')['deviceEvidence'])
                 self.assertIsNone(self.p.cached_bundle(preview_row['path']))
                 self.assertFalse(cs_packages.display(preview_row,'Ошибка проверки')['previewFacts'])
                 self.assertIsNone(catalog_facts.get(dict(preview_row,version='0.1')))
@@ -212,12 +215,34 @@ class Future(unittest.TestCase):
                 self.assertTrue(result['items'][0]['original'])
                 self.assertFalse(result['items'][0]['previewFacts'])
                 self.assertEqual(preview['features'],result['items'][0]['features'])
+                self.assertEqual(preview['deviceEvidence'],result['items'][0]['deviceEvidence'])
                 self.assertEqual(result['items'][0]['name'],'ATT_US')
                 check=self.workspace.execute('compare_original',dict(target=t,key=diff['autoKeys'][0]),self.req)
                 self.assertTrue(check['same'] and check['signed'])
                 self.assertEqual(check['count'],6)
+                self.assertEqual(check['target'],{k:t[k] for k in ('product','hardware','version','build')})
+                self.assertEqual(check['key'],diff['autoKeys'][0])
+                self.assertRegex(check['fingerprint'],r'\A[0-9a-f]{64}\Z')
                 row=next(r for r in self.p.profiles(t) if r['identifier']=='com.apple.ATT_US')
                 path=self.p.materialize(row,offline=True)
+                # Identical files are insufficient if the cache record was
+                # truncated after download. A comparison must never repair it.
+                state=path.parent/'metadata.json'
+                saved=state.read_bytes()
+                state.write_bytes(saved[:len(saved)//2])
+                partial=self.workspace.execute('compare_original',dict(target=t,key=diff['autoKeys'][0]),self.req)
+                self.assertTrue(partial['same'] and partial['signed'])
+                self.assertEqual(state.read_bytes(),saved[:len(saved)//2])
+                self.assertIn('item',partial)
+                self.assertIsNone(partial['item'])
+                state.write_bytes(saved)
+                repaired=self.workspace.execute('compare_original',dict(target=t,key=diff['autoKeys'][0]),self.req)
+                self.assertEqual(repaired['item'],check['item'])
+                self.assertEqual(repaired['item']['features'],result['items'][0]['features'])
+                self.assertEqual(repaired['item']['key'],diff['autoKeys'][0])
+                self.assertTrue(repaired['item']['original'])
+                self.assertEqual(repaired['item']['state'],'saved')
+                self.assertEqual(state.read_bytes(),saved)
                 info=path/'carrier.loctable'
                 from cs_releases import _suggest
                 latest=self.p.index_for(t['product'],t['build'],t['hardware'])
@@ -231,6 +256,9 @@ class Future(unittest.TestCase):
                 check=self.workspace.execute('compare_original',dict(target=t,key=diff['autoKeys'][0]),self.req)
                 self.assertFalse(check['same'])
                 self.assertEqual(check['changed'],1)
+                self.assertIsNone(check['item'])
+                self.assertEqual(check['target']['build'],t['build'])
+                self.assertEqual(check['key'],diff['autoKeys'][0])
                 # Rewriting a local entry's file hashes cannot restore trust.
                 meta=path.parent/'metadata.json'
                 record=json.loads(meta.read_bytes())
@@ -247,11 +275,213 @@ class Future(unittest.TestCase):
         data=self.images[device].index()
         data['profiles'].pop('Verizon_LTE_US.bundle')
         if wrong:
-            data['profiles']['ATT_US.bundle']['version']='0.0'
+            # Syntactically valid but does not match the Apple response.
+            data['profiles']['ATT_US.bundle']['version']='85.0'
         target=self.p.index_root/f'{device}_{TEST_BUILD}_{data["hardware"]}.json'
         target.parent.mkdir(exist_ok=True,parents=True)
         atomic_write_json(target,data)
         return self.p.index_for(device,TEST_BUILD,PHONES[device]),target
+
+    def test_pair_of_releases_is_directional_and_never_queues_packages(self):
+        self.fixture()
+        for dev in TARGETS:
+            now=self.target(dev)
+            before=dict(now,version='27.3',build='24C69')
+            earlier=dict(self.images[dev].index(),build=before['build'],ios=before['version'],
+                         source_url=url(dev,before['build'],before['version']))
+            earlier['profiles'].pop('Verizon_LTE_US.bundle')
+            earlier['profiles']['ATT_US.bundle']['version']='85.0'
+            path=self.p.index_root/f'{dev}_24C69_{earlier["hardware"]}.json'
+            with patch.object(ipsw,'fetch_index',return_value=earlier) as fetch, \
+                    patch.object(self.p,'assess_release',side_effect=_deny),patch.object(cs_releases,'_suggest',side_effect=_deny):
+                atomic_write_json(path.with_name(path.name.replace('24C69',TEST_BUILD)),self.images[dev].index())
+                result=self.workspace.execute('changes',dict(target=now,baseline=before,history=True,autoPackages=True),self.req)
+                self.assertEqual(fetch.call_count,1)
+                self.assertEqual((result['previous'],result['total']),(2,3))
+                self.assertEqual([x['state'] for x in result['items']],['newer','added'])
+                self.assertFalse(result.get('autoKeys') or result.get('archiveKeys') or result.get('sigcheck'))
+                reverse=self.workspace.execute('changes',dict(target=before,baseline=now,history=True),self.req)
+                self.assertEqual([x['state'] for x in reverse['items']],['changed','absent'])
+                self.assertEqual(fetch.call_count,1)
+                self.assertFalse(self.workspace.devices)
+                self.assertTrue(path.is_file())
+
+    def test_history_does_not_degrade_to_an_incomplete_or_unrelated_comparison(self):
+        dev=TARGETS[0]
+        self.fixture()
+        now=self.target(dev)
+        old=dict(now,version='27.3',build='24C69')
+        with patch.object(self.p,'assess_release',side_effect=_deny),patch.object(ipsw,'fetch_index',side_effect=_deny):
+            for other in (None,now,self.target(TARGETS[1])):
+                with self.assertRaises(cs_packages.core.BuildError):
+                    self.workspace.execute('changes',dict(target=now,baseline=other,history=True),self.req)
+            self._old_index(dev)
+            with patch.object(self.p,'offline',True),self.assertRaisesRegex(cs_packages.core.BuildError,"27.3"):
+                self.workspace.execute('changes',dict(target=now,baseline=old,history=True),self.req)
+            path=self.p.index_root/f'{dev}_24C69_{self.images[dev].board}.json'
+            earlier=dict(self.images[dev].index(),build=old['build'],ios=old['version'])
+            atomic_write_json(path,earlier)
+            compare=cs_releases.compare
+            def replace(*a):
+                result=compare(*a)
+                atomic_write_json(path,earlier)
+                return result
+            with patch.object(cs_releases,'compare',replace),self.assertRaisesRegex(cs_packages.core.BuildError,"изменился"):
+                self.workspace.execute('changes',dict(target=now,baseline=old,history=True),self.req)
+            self.req.stopped=lambda:True
+            with self.assertRaises(ReadStopped):
+                self.workspace.execute('changes',dict(target=now,baseline=old,history=True),self.req)
+
+    def test_removed_favorite_stays_manual_across_sessions(self):
+        import storage_safety as st
+        self.fixture()
+        dev=TARGETS[0]
+        t=self.target(dev)
+        latest=self.images[dev].index()
+        keys,_=cs_releases._suggest(self.p,None,latest,['ATT_US'])
+        self.assertEqual(len(keys),1)
+        target=self.p.cache.root/dev/TEST_BUILD/self.images[dev].board/'85.1'/'ATT_US.bundle.entry'
+        st.remember_manual(self.p.cache.root,[target])
+        second=DynamicProvider()
+        self.assertEqual(cs_releases._suggest(second,None,latest,['ATT_US']),([],False))
+        self.assertEqual(len(cs_releases._suggest(second,None,latest,['ATT_US','Verizon_LTE_US'])[0]),1)
+        self.assertEqual(len(cs_releases._suggest(second,None,dict(latest,build='25A124'),['ATT_US'])[0]),1)
+        other=self.images[TARGETS[1]].index()
+        self.assertEqual(len(cs_releases._suggest(second,None,other,['ATT_US'])[0]),1)
+        self._old_index(dev)
+        with patch.object(cs_packages,'online_check'),self.assertRaisesRegex(cs_packages.core.BuildError,'автозагрузки'):
+            self.workspace.execute('download',dict(target=t,keys=keys,mode='selection',automatic=True),self.req)
+        path=self.p.cache.root/'metadata'/'manual-only.json'
+        path.write_bytes(b'owner')
+        with patch.object(self.p,'assess_release',return_value=dict(state='ready')):
+            d=self.workspace.execute('changes',dict(target=t,autoPackages=True,favorites=['ATT_US']),self.req)
+            self.assertTrue(d['manualOnly'])
+            self.assertFalse(d['archiveKeys'] or d['autoKeys'])
+            self.assertGreater(d['total'],0)
+        cs_packages._confirm_automatic(second,{},[])
+        self.assertEqual(path.read_bytes(),b'owner')
+
+    def test_session_report_does_not_alias_the_callers_outcome_or_another_view(self):
+        image=object()
+        data=dict(device='iPhone18,1',hardware='v53',build='99Z100',ios='99.0',profiles={})
+        value=dict(state='invalid',unverified=['Example'],unverifiedBundles=['Example.bundle'],
+                   analysis=dict(fields='original'))
+        with patch.object(probe,'_probe',return_value=value):
+            status=probe.assess(image,data)
+        status['unverifiedBundles'].clear()
+        first=probe.report(data)
+        first['analysis']['fields']='changed by UI'
+        first['unverified'].append('other')
+        self.assertEqual(probe.refresh(data,offline=True),dict(state='invalid',unverified=['Example'],
+            unverifiedBundles=['Example.bundle'],analysis=dict(fields='original')))
+
+    def test_many_partial_reviews_remain_bounded_and_keep_the_recent_selection(self):
+        def book(num):
+            return dict(device='iPhone18,1',hardware='v53',build=f'99Z{num}',ios='99.0',profiles={})
+        with patch.object(probe,'_probe',return_value=dict(state='invalid',unverified=['Sample']*681)):
+            probe.assess(object(),book(100))
+            for idx in range(101,301):
+                probe.assess(object(),book(idx))
+                self.assertEqual(probe.report(book(100))['state'],'invalid')
+        self.assertLessEqual(len(probe._reports),16)
+        self.assertEqual(probe.report(book(101))['state'],'pending')
+        self.assertEqual(probe.report(book(300))['state'],'invalid')
+
+    def test_redisplayed_preview_is_owned_and_keeps_popular_board_across_model_changes(self):
+        wanted='Example.bundle'
+        sample=dict(list='listed',scope='board',exact=True,conditions=False,
+                    voiceModes=[dict(rate='13.2',receive='3',band='nb-swb')])
+        def place(i):
+            proof=bytes([i])*32
+            data=dict(device='iPhone18,1',hardware='v53',build=f'99Z{100+i}')
+            cdn=dict(data,bundle=wanted,version='1.0')
+            facts={wanted:('com.apple.Example','1.0',proof,((('EVS','Есть'),),False,sample))}
+            catalog_facts.publish(data,facts)
+            return dict(cdn=cdn,path=f"cdn/iPhone18,1/{data['build']}/v53/1.0/{wanted}",
+                        identifier='com.apple.Example',version='1.0')
+        with patch.object(origin,'expected',side_effect=lambda dev,bld,hw,name:bytes([int(bld[-3:])-100])*32):
+            focus=place(1)
+            rendered=cs_packages.display(focus,'Не загружен')
+            rendered['voiceModes'][0]['receive']='-1'
+            view=catalog_facts.get(focus)
+            view[2]['list']='unknown'
+            self.assertEqual(cs_packages.display(focus,'Не загружен')['voiceModes'][0]['receive'],'3')
+            self.assertEqual(catalog_facts.get(focus)[2]['list'],'listed')
+            first=place(2)
+            for idx in range(3,14):
+                place(idx)
+                self.assertIsNotNone(catalog_facts.get(focus))
+            self.assertIsNone(catalog_facts.get(first))
+            self.assertEqual(len(catalog_facts._views),4)
+            with patch.object(origin,'expected',return_value=b'X'*32):
+                self.assertIsNone(catalog_facts.get(focus))
+            def replace(*_):
+                catalog_facts.publish(focus['cdn'],{})
+                return bytes([1])*32
+            with patch.object(origin,'expected',side_effect=replace):
+                self.assertIsNone(catalog_facts.get(focus))
+            self.assertIsNone(catalog_facts.get(focus))
+
+    def test_optional_details_after_preview_eviction_both_platforms(self):
+        self.fixture()
+        for device in TARGETS:
+            data,path=self._old_index(device)
+            self.assertEqual(self.p.assess_release(data)['state'],'rotated')
+            key=probe._report_key(data)
+            t=probe._reports[key]
+            probe._reports[key]=(t[0]-30,t[1])
+            catalog_facts._views.clear()
+            previous=path.read_bytes()
+            self.calls.clear()
+            args=dict(target=self.target(device),loadDetails=True)
+            local=self.workspace.execute('disk',args,self.req)
+            self.assertEqual(self.calls,[])
+            self.assertFalse(any(row['previewFacts'] for row in local['rows']))
+            self.workspace.execute('catalog',dict(args,loadDetails=False),self.req)
+            self.assertEqual(self.calls,[])
+            fresh=self.workspace.execute('catalog',args,self.req)
+            self.assertGreater(len(self.calls),0)
+            self.assertEqual(sum(r['previewFacts'] for r in fresh['rows']),3)
+            self.assertTrue(all(r['state']=='cloud' for r in fresh['rows']))
+            self.assertEqual(path.read_bytes(),previous)
+            self.calls.clear()
+            probe._reports[key]=(t[0]-30,t[1])
+            self.workspace.execute('catalog',args,self.req)
+            self.assertEqual(self.calls,[])
+
+    def test_disk_command_cannot_go_online_or_mix_an_index_replaced_mid_read(self):
+        self.fixture()
+        for device in TARGETS:
+            data,path=self._old_index(device)
+            args=dict(target=self.target(device),loadDetails=True)
+            current=path.read_bytes()
+            get_index=self.p.index_for
+            seen=[]
+            def drop(*keys):
+                result=get_index(*keys)
+                seen.append(keys)
+                if len(seen)==1:
+                    path.unlink()
+                return result
+            with self.subTest(model=device,phase='missing'),patch.object(self.p,'index_for',drop),\
+                 patch.object(ipsw,'fetch_index',side_effect=AssertionError('unexpected network')) as http:
+                with self.assertRaisesRegex(DynamicError,'Каталог изменился'):
+                    self.workspace.execute('disk',args,self.req)
+                http.assert_not_called()
+            path.write_bytes(current)
+            status=self.engine.cache_status
+            called=[]
+            def replace_index(row):
+                if not called:
+                    atomic_write_json(path,self.images[device].index())
+                called.append(1)
+                return status(row)
+            with self.subTest(model=device,phase='replaced'),patch.object(self.engine,'cache_status',replace_index):
+                with self.assertRaisesRegex(DynamicError,'Каталог изменился'):
+                    self.workspace.execute('disk',args,self.req)
+            self.assertTrue(called)
+            self.assertFalse(self.p.offline)
+            self.assertEqual(len(self.workspace.execute('disk',args,self.req)['rows']),3)
 
     def test_existing_directory_updated_atomically_both_platforms(self):
         self.fixture()
@@ -290,6 +520,18 @@ class Future(unittest.TestCase):
         previous=path.read_bytes()
         self.assertEqual(self.p.assess_release(data)['state'],'pending')
         self.assertEqual(path.read_bytes(),previous)
+
+    def test_invalid_legacy_version_rejected_before_reconciliation(self):
+        self.fixture()
+        device=TARGETS[0]
+        data,path=self._old_index(device)
+        data['profiles']['ATT_US.bundle']['version']='0.0'
+        atomic_write_json(path,data)
+        previous=path.read_bytes()
+        with self.assertRaises(ValueError):
+            self.p.index_for(device,TEST_BUILD,PHONES[device])
+        self.assertEqual(path.read_bytes(),previous)
+        self.assertFalse(reference._witnesses)
 
     def test_migration_with_network_loss_keeps_existing_files(self):
         self.fixture()
@@ -511,6 +753,66 @@ class Future(unittest.TestCase):
         self.assertRegex(audit['stamp'],'^[0-9a-f]{64}$')
         self.assertFalse(list(self.p.cache.root.rglob(dev+'/**'+'/*.entry')))
         return path,audit,digest
+
+    def test_older_images_stay_out_of_apple_requests_but_not_local_maintenance(self):
+        for dev,board,os_name in [('iPhone13,2','D53gAP','iOS'),('iPad13,2','J308AP','iPadOS')]:
+            t=dict(product=dev,hardware=board,build='21H16',version='17.7')
+            current=dict(t,build='22A3354',version='18.0')
+            future=dict(t,build='25A123',version='28.0')
+            with patch.object(self.engine,'device_models',return_value=[(dev,board)]):
+                with self.subTest(dev=dev,mode='legacy'):
+                    self.assertFalse(cs_operations.core.ios_capabilities(t['version'])['fetch'])
+                    self.assertEqual(cs_packages.target(self.engine,dict(target=current)),current)
+                    self.assertEqual(cs_packages.target(self.engine,dict(target=future)),future)
+                    self.assertFalse(self.workspace.execute('disk',dict(target=t),self.req)['ready'])
+                    with patch.object(cs_packages,'delete_profiles',return_value='local') as erase:
+                        self.assertEqual(self.workspace.execute('delete_profiles',dict(target=t),self.req),'local')
+                        erase.assert_called_once_with(self.engine,t,dict(target=t),self.req)
+                methods=[('catalog',cs_operations,'catalog'),('download',cs_operations,'download'),
+                         ('originals',cs_packages,'originals'),('compare_original',cs_packages,'compare_original')]
+                for method,module,name in methods:
+                    with self.subTest(dev=dev,method=method),patch.object(module,name,return_value=None) as request:
+                        with self.assertRaisesRegex(cs_operations.core.BuildError,os_name+' 18'):
+                            self.workspace.execute(method,dict(target=t),self.req)
+                        request.assert_not_called()
+                for old,new in ((t,current),(current,t)):
+                    with self.subTest(dev=dev,old=old['version']),patch.object(cs_releases,'_history') as history:
+                        with self.assertRaisesRegex(cs_operations.core.BuildError,os_name+' 18'):
+                            self.workspace.execute('changes',dict(target=new,baseline=old,history=True),self.req)
+                        history.assert_not_called()
+            self.req.received.assert_not_called()
+
+    def test_stored_directory_has_only_supported_firmware_images(self):
+        for dev in ('iPhone13,2','iPad13,2'):
+            with self.subTest(dev=dev):
+                records=[directory(dev,v,c) for v,c in [('17.7','21H16'),('18.0','22A3354'),('28.0','25A123')]]
+                if dev.startswith('iPad'):
+                    for r in records:
+                        link=r['sources'][0]['links'][0]
+                        link['url']=link['url'].replace('/'+dev+'_','/iPad_Fall_2020_')
+                atomic_write_json(self.discovery.index_path,records)
+                self.assertEqual([x['build'] for x in self.discovery.records(records,dev)],['25A123','22A3354'])
+                self.assertEqual(self.discovery.find(dev,'22A3354','18.0',offline=True)['version'],'18.0')
+                with self.assertRaises(DynamicError):
+                    self.discovery.find(dev,'21H16','17.7',offline=True)
+
+    def test_unknown_image_is_not_a_package_or_transport_diagnosis(self):
+        from carrier_cdn.errors import source_problem
+        from io import BytesIO
+        for header in (bytes(12),b'NEXT'+bytes(8)):
+            remote=BytesIO(bytes([80,75,3,4])+bytes(26)+header)
+            with self.assertRaises(DynamicError) as caught:
+                ipsw.AEAImage(remote,SimpleNamespace(header_offset=0,file_size=12),{})
+            with self.subTest(header=header[:4]):
+                friendly=source_problem(caught.exception)
+                self.assertIn('формат',friendly.lower())
+                self.assertNotIn('соединение',friendly)
+                self.assertNotIn('подписи',friendly)
+                self.assertEqual(source_problem(integration.catalog_notice(caught.exception)),friendly)
+                self.assertEqual(source_problem('All firmware URLs failed: Not an AEA image'),friendly)
+                self.assertIn('подписи',source_problem(SignatureError()))
+                self.assertIn('подлинности',source_problem(IntegrityError('digest mismatch')))
+                self.assertNotIn('формат',source_problem('certificate verify failed'))
 
     def test_source_messages_are_actionable_and_do_not_leak_internal_details(self):
         from carrier_app import explain_error

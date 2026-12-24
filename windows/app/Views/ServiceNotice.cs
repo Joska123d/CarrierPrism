@@ -5,6 +5,19 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    static void ShowPlanServers(StackPanel panel,IEnumerable<(string Slot,string? Host)> values)
+    {
+        // Even when the address is absent, keep its SIM labels visible.
+        foreach(var group in values.GroupBy(x=>x.Host,StringComparer.Ordinal))
+        {
+            string lines=string.Join(" и ",group.Select(x=>Slot(x.Slot)));
+            if(group.Key is {} server)
+                panel.Put(ServiceNotice(server,lines).Pad(0,0,0,12));
+            else
+                panel.Put(Body(lines+" · Адрес сервера проверки услуг станет доступен после чтения пакета.",13).Pad(0,0,0,12));
+        }
+    }
+
     // Informational only. The value comes from the file or a labelled example.
     // The host is deliberately plain text. No browser, DNS lookup or probe.
     static Border ServiceNotice(string value,string line="",bool compact=false)

@@ -6,6 +6,97 @@ using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task TabletUsbChecks(string mode,Func<int,Task> wait,Func<string,double,Task> shot,
+                     Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        bool eligible=mode=="usbpad";
+        bool empty=mode=="usbpadx";
+        Lab.Require(ConnectedTablet&&connected is {Ready:true}&&connected.Lines.Count==1&&!busy,"single simulated iPad in carrier view");
+        Lab.Require(profiles.Model.Total==(eligible?8:empty?0:5)&&CanChange==eligible,"visible subset and matching line permission");
+        Lab.Require(connected!.Lines["kOne"].Usable==eligible&&(!eligible||connected.Handle.Length>0),"separate capability");
+        if(empty)
+        {
+            void Reject(CatalogData feed,bool filtered)
+            {
+                try{CatalogModel.ValidateInventory(feed,filtered);}
+                catch(System.IO.InvalidDataException){return;}
+                throw new Exception("unsafe empty list accepted");
+            }
+            var item=connected!;
+            Reject(item,false);
+            Reject(item with{Restriction=""},true);
+            Reject(item with{Handle="old"},true);
+            Reject(item with{Context="old"},true);
+            Reject(item with{Target=new Firmware("iPhone18,1","V53AP","27.3","24C69")},true);
+            Reject(item with{Summary=new(0,0,0,0)},true);
+            Reject(item with{Summary=new(7,8,0,0)},true);
+            Reject(item with{Lines=new(){{"kOne",item.Lines["kOne"] with{Usable=true}}}},true);
+            Lab.Log("8 inconsistent variants rejected");
+        }
+        theme("light",false,false);
+        resize(1080,755);
+        Navigate(Section.Wizard);
+        await wait(210);await shot("assistant",1);
+        Navigate(Section.Profiles);
+        await wait(205);await shot("profiles",1);
+        Lab.Require(!simButtons["kTwo"].IsVisible&&planButton.IsEnabled==eligible&&plan.Count==0,"one line, no implicit plan");
+        theme("dark",false,false);resize(510,635);
+        await wait(240);await shot("profiles-compact",1);
+        if(!eligible)
+        {
+            Lab.Log("Reason "+deviceProblem?.Text);
+            Lab.Require(deviceProblem?.Text.Contains("Нет доступных линий")!=true,"connected line is not missing");
+            Lab.Require(deviceProblem?.Text.Contains(empty?"совместим":"возврата")==true,"cause in safe report");
+            if(empty)
+            {
+                var copy=BookVisual<TextBlock>(profiles).Where(b=>b.IsVisible).Select(b=>b.Text).ToArray();
+                Lab.Require(copy.Contains("Доступен только просмотр")&&!copy.Contains("Каталог ещё не загружен"),"honest state for empty subset");
+            }
+        }
+        resize(1100,780);await wait(180);
+        async Task OpenFrom(ButtonBase b)
+        {
+            Lab.Require(b.IsVisible&&b.IsEnabled,"visible entry into the complete iPad catalog");
+            click(b);
+            await UntilPicker(()=>!busy,wait);
+            Lab.Require(current==Section.Downloads&&connected!.Target!.Same(SelectedTarget)&&HasIndex,
+                        "one tap opens the right complete local catalog");
+        }
+        if(!eligible)
+        {
+            // A pinned download for another product must never be shown as the
+            // compatible selection of the connected tablet.
+            void Different()
+            {
+                UseTarget(new("iPhone18,1","V53AP","27.3","24C69"),true);
+                Lab.Require(SelectedTarget is {Tablet:false}&&!HasIndex,"different build manually pinned");
+            }
+            if(empty)
+            {
+                Different();
+                Lab.Require(!profiles.QueryBox.IsVisible&&!profiles.LabFilter.IsVisible,"no unusable search in empty subset");
+                await OpenFrom(profiles.LabEmpty);
+            }
+            Navigate(Section.Wizard);
+            Different();await wait(210);
+            Lab.Require(setupActions.ContainsKey("tablet-catalog"),"read-only action in assistant");
+            await OpenFrom(setupActions["tablet-catalog"]);
+            Different();await wait(130);
+            await OpenFrom(usePhone);
+        }
+        else
+        {
+            Lab.Require(!setupActions.ContainsKey("tablet-catalog"),"regular guided flow still available");
+            Navigate(Section.Downloads);
+            if(!HasIndex)await OpenCatalog(true,true);
+        }
+        await wait(190);
+        Lab.Require(HasIndex&&downloads.Model.Total==8&&downloads.Model.Rows.Count(r=>r.Data.Eligible)==profiles.Model.Total,
+                    "full Downloads, installable subset on Profiles");
+        Lab.Require(!busy&&CanChange==eligible,"disk read never grants permission to an ineligible card");
+        await shot("full",1);
+    }
+
     async Task TabletTests(Func<int,Task> wait,Func<string,double,Task> shot,
                      Action<string,bool,bool> theme,Action<double,double> resize)
     {

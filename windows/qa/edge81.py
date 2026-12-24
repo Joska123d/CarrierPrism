@@ -68,12 +68,150 @@ class Disk(unittest.TestCase):
         self.assertTrue(op.options(op.preferences()[0])['conserve'])
         self.assertFalse(op.save_options(opts|dict(conserve=False))['conserve'])
         self.assertFalse(op.options(op.preferences()[0])['conserve'])
+    def test_partial_save_preserves_the_other_choices(self):
+        stored=dict(theme='dark',compact=True,animations=False,conserve=True,
+                    autoCheck=False,preview=True,betas=True,autoPackages=False,
+                    watchProduct=MODEL,favorites=['MTN_cy'])
+        self.assertEqual(op.save_options(stored),stored)
+        patch={'theme':'light','favorites':['MobiCom_mn']}
+        self.assertEqual(op.save_options(patch), stored|patch)
+        self.assertEqual(op.options(op.preferences()[0]),stored|patch)
+        self.assertEqual(op.save_options(patch|{'watchProduct':''})['watchProduct'],'')
+    def test_two_windows_merge_changes_only(self):
+        baseline=op.save_options(dict(theme='dark',favorites=['x','y'],autoCheck=True))
+        first=baseline|dict(theme='light',autoCheck=False,watchProduct=MODEL,favorites=['x','z'])
+        second=baseline|dict(conserve=True,betas=True,favorites=['Y','n'])
+        for a,b in ((first,second),(second,first)):
+            op.save_options(baseline)
+            op.save_options(a|{'original':baseline})
+            saved=op.save_options(b|{'original':baseline})
+            self.assertEqual(saved,first|dict(conserve=True,betas=True,favorites=['n','z']))
+            self.assertEqual(saved,op.options(op.preferences()[0]))
+            self.assertNotIn('original',read_settings(self.f))
+    def test_preference_delta_does_not_trim_unseen_favorites(self):
+        names=[f'Carrier{n}' for n in range(2092)]
+        for raw in (names,names[:2]+[False,{},None,'x\ny'],{'future':'choice'},['b','B','a']):
+            with self.subTest(length=len(raw)):
+                write_settings(self.f,{'starred_profiles':raw,'extra':[42]})
+                patch={'theme':'light','favorites':[], 'original':{'theme':'system','favorites':[]}}
+                self.assertEqual(op.save_options(patch)['theme'],'light')
+                self.assertEqual(read_settings(self.f)['starred_profiles'],raw)
+                self.assertEqual(read_settings(self.f)['extra'],[42])
+
+    def test_delta_removal_with_a_longer_record_keeps_the_rest(self):
+        names=[f'Carrier{n:04}' for n in range(2092)]
+        write_settings(self.f,{'starred_profiles':names})
+        remove={'theme':'system','favorites':[], 'original':{'theme':'system','favorites':['carrier0007']}}
+        result=op.save_options(remove)
+        remaining=names[:7]+names[8:]
+        self.assertEqual(read_settings(self.f)['starred_profiles'],remaining)
+        self.assertEqual(result['favorites'],remaining[:2000])
+        before=self.f.read_bytes()
+        for change in (remove|dict(favorites=['New']),dict(theme='dark',favorites=['a'])):
+            with self.assertRaises((ValueError,op.core.BuildError,op.SettingsUnreadable)):
+                op.save_options(change)
+            self.assertEqual(self.f.read_bytes(),before)
+
+    def test_preserve_extensions_and_deny_unknown_favorite_formats(self):
+        unknown=[False,{'future':3},'line\nbreak']
+        raw=['Old',*unknown,'Keep']
+        write_settings(self.f,{'starred_profiles':raw})
+        patch={'theme':'dark','favorites':['New'],'original':{'theme':'dark','favorites':['Old']}}
+        self.assertEqual(op.save_options(patch)['favorites'],['Keep','New'])
+        self.assertEqual(read_settings(self.f)['starred_profiles'],['Keep','New',*unknown])
+        write_settings(self.f,{'starred_profiles':{'another':'format'}})
+        before=self.f.read_bytes()
+        with self.assertRaises(op.SettingsUnreadable):op.save_options(patch)
+        self.assertEqual(before,self.f.read_bytes())
+
+    def test_settings_serialize_between_processes(self):
+        def acquire(path):
+            p=subprocess.run([sys.executable,'-B',__file__,'--folder',str(path)],capture_output=True,
+                             timeout=20,creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(p.returncode,0,p.stderr[-300:])
+            return p.stdout.strip()
+        with st.data_lock(self.d,'settings',0) as state:
+            self.assertEqual(state,'ok')
+            self.assertEqual(acquire(self.d),b'busy')
+            self.assertEqual(acquire(self.d/'independent'),b'ok')
+        self.assertEqual(acquire(self.d),b'ok')
+        self.assertFalse(list(self.d.iterdir()))
+    def test_invalid_values_do_not_opt_in_or_clear_model(self):
+        args=dict(theme='system',favorites=[],autoCheck=False,watchProduct=MODEL)
+        op.save_options(args)
+        saved=self.f.read_bytes()
+        for key,bad in (('autoCheck','false'),('animations',0),('conserve',[]),('betas',None),
+                        ('watchProduct','../../'),('autoPackages',2),('compact','yes'),('preview',{})):
+            with self.subTest(field=key):
+                with self.assertRaises((ValueError,op.core.BuildError)):
+                    op.save_options(args|{key:bad})
+                self.assertEqual(self.f.read_bytes(),saved)
+    def test_legacy_and_later_schema(self):
+        data=dict(theme='dark',starred_profiles=['MobiCom_mn'],other={'k':'v'})
+        write_settings(self.f,data)
+        self.assertEqual(op.options(op.preferences()[0])['theme'],'dark')
+        op.save_options(dict(theme='light',favorites=['MobiCom_mn']))
+        self.assertEqual(read_settings(self.f)['other'],data['other'])
+        for version in (3, '3', True, None, -1):
+            write_settings(self.f,data|dict(settings_schema=version))
+            before=self.f.read_bytes()
+            with self.assertRaises(op.SettingsUnreadable):
+                op.save_options(dict(theme='dark',favorites=[]))
+            self.assertEqual(self.f.read_bytes(),before)
+            intro=op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro()
+            self.assertFalse(intro['settings']['autoCheck'] or intro['settings']['autoPackages'])
+            if version==3:self.assertIn('более новой',intro['warning'])
+    def test_inaccessible_does_not_count_as_first_use(self):
+        intro=op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro
+        fresh=intro()
+        self.assertTrue(fresh['settings']['autoCheck'] and fresh['settings']['autoPackages'])
+        self.assertFalse(fresh['warning'])
+        write_settings(self.f,{'ios_auto':False,'ios_packages':False,'extra':[42]})
+        before=self.f.read_bytes()
+        exists,stat=Path.exists,Path.stat
+        for reason in (PermissionError,NotADirectoryError,OSError):
+            def hidden(path,*a,**kw):
+                if path==self.f:return False
+                return exists(path,*a,**kw)
+            def denied(path,*a,**kw):
+                if path==self.f:raise reason('private directory name')
+                return stat(path,*a,**kw)
+            with self.subTest(reason=reason.__name__),patch.object(Path,'exists',hidden),patch.object(Path,'stat',denied):
+                state=intro()
+                self.assertFalse(state['settings']['autoCheck'] or state['settings']['autoPackages'])
+                self.assertTrue(state['warning'])
+                self.assertNotIn('private directory name',state['warning'])
+                with self.assertRaises(OSError):op.save_options(dict(theme='light',favorites=[]))
+            self.assertEqual(self.f.read_bytes(),before)
+        self.assertFalse(intro()['warning'])
+
     def test_invalid_syntax_unknown_root_not_overwritten(self):
         for bad in (b'{',b'[1,2]',b'null',b'false',b'1',b'['*1800+b']'*1800,b'\xff',b'{'*2100000):
             self.f.write_bytes(bad)
             with self.assertRaises((ValueError,OSError)):op.save_options(dict(theme='light',favorites=[]))
             self.assertEqual(self.f.read_bytes(),bad)
             self.assertTrue(op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro()['warning'])
+    def test_duplicates_and_bom(self):
+        utf8=b'\xef\xbb\xbf'
+        self.f.write_bytes(utf8+'{"settings_schema":2,"theme":"dark","keep":"Ёж"}'.encode('utf-8'))
+        self.assertEqual(op.preferences()[0]['keep'],'Ёж')
+        # A settings BOM must not relax the separate receipt format.
+        with self.assertRaises(ValueError):st.receipt(self.f)
+        for bad in (b'{"theme":"dark","theme":"light"}',
+                    b'{"a":{"b":1,"\\u0062":2}}',utf8+b'{"a":1,"a":2}'):
+            self.f.write_bytes(bad)
+            with self.assertRaises(op.SettingsUnreadable):
+                op.save_options(dict(theme='dark',favorites=[]))
+            self.assertEqual(self.f.read_bytes(),bad)
+    def test_growth_cannot_create_unreadable_settings(self):
+        # Just inside the byte budget, not the character count.
+        raw=('{"keep":"'+'Я'*((1<<20)-25)+'"}').encode()
+        self.f.write_bytes(raw)
+        self.assertIn('keep',op.preferences()[0])
+        with self.assertRaises(op.SettingsUnreadable):
+            op.save_options(dict(theme='light',favorites=['Мой профиль' * 10]))
+        self.assertEqual(self.f.read_bytes(),raw)
+        self.assertFalse(any(self.d.glob('.tmp-*')))
     def test_invalid_numbers_unicode_and_errors_do_not_leak_into_ui(self):
         from cs_service import Request
         for bad in (b'{"raw":"\\uD800"}', b'{"a":NaN}', b'{"a":1e9999}', b'{"t":', b'null', b'\xff', b'{'*2100000):
@@ -140,6 +278,30 @@ class Disk(unittest.TestCase):
             self.assertEqual(apple_feed.lookup(d,force=True,offline=True)[2],'offline')
             self.assertEqual(fetch.call_count,4)
         self.assertEqual(apple_feed.cached(d)[0][MODEL]['url'],APPLE['url'])
+    def test_bad_apple_xml_retains_history_and_does_not_consume_fake_level(self):
+        def entry(m):
+            payload=dict(ProductVersion=m['version'],BuildVersion=m['build'],FirmwareURL=m['url'])
+            return dict(MobileDeviceSoftwareVersions={MODEL:{'Unknown':{'Universal':{'Restore':payload}}}})
+        def encode(levels):
+            return plistlib.dumps(dict(MobileDeviceSoftwareVersionsByVersion=levels))
+        invalid=('release','0' * 6000,'٠٧')
+        for label in invalid:
+            with self.assertRaises(ValueError):
+                apple_feed.parse(encode({label:entry(APPLE)}))
+        self.assertEqual(apple_feed.parse(encode({'18':entry(APPLE),invalid[1]:entry(APPLE)})),{MODEL:APPLE})
+        d=Discovery(self.d)
+        with patch.object(apple_feed,'_fetch',return_value={MODEL:APPLE}):
+            apple_feed.lookup(d,force=True)
+        source=d.index_path.with_name('apple-releases.json')
+        copy=source.read_bytes()
+        malformed=[encode({'18':entry(APPLE)})[:-30],b'<?xml version="1.0"?><plist><dict></plist>',
+                   encode({'18':entry(APPLE)}).replace(b'<key>18</key>',b'<key>18</key><dict/><key>18</key>')]
+        for raw in malformed:
+            with patch.object(apple_feed,'_fetch',side_effect=lambda:apple_feed.parse(raw)):
+                rows,_,state=apple_feed.lookup(d,force=True)
+                self.assertEqual(state,'offline')
+                self.assertEqual(rows,{MODEL:APPLE})
+                self.assertEqual(source.read_bytes(),copy)
     def test_bulletin_does_not_claim_an_update_from_stale_records(self):
         d=Discovery(self.d)
         records=[R1,R2]
@@ -178,6 +340,24 @@ class Versions(unittest.TestCase):
         d=nw.compare(before,after)
         self.assertEqual([(i['name'],i['state']) for i in d['items']],[('A','newer'),('C','changed'),('D','absent'),('E','added')])
         self.assertTrue(all(i['state']=='catalog' for i in nw.compare(None,after)['items']))
+    def test_partial_ota_does_not_turn_an_unknown_package_into_a_withdrawal(self):
+        from carrier_cdn.index import validate_index
+        from carrier_cdn.errors import DynamicError
+        def part(excluded):
+            profiles={"Apple_" + name+".bundle":dict(identifier='com.apple.'+name,version="72.1")
+                      for name in ("TestUS","Other","Russia") if name!=excluded}
+            d=dict(format=1,device=MODEL,build='24B156',hardware='v53',ios='27.2.1',profiles=profiles,
+                   excluded={'Apple_'+excluded+'.bundle':'unsupported_resource'})
+            return validate_index(d)
+        a,b=part("Russia"),part("TestUS")
+        for earlier,later in ((a,b),(b,a)):
+            diff=nw.compare(earlier,later)
+            self.assertEqual([x["state"] for x in diff["items"]],["unresolved","unresolved"])
+            self.assertEqual(diff["previousExcluded"],1)
+            self.assertEqual(diff["filesUnknown"],1)
+        for excluded in ([],{"Apple_Other.bundle":"unsupported_resource"},
+                         {"bad/name":"unsupported_resource"},{"Good.bundle":42}):
+            with self.assertRaises(DynamicError):validate_index(dict(a,excluded=excluded))
     def test_apple_feed_does_not_accept_wrong_model_build_or_host(self):
         self.assertTrue(apple_feed.valid(APPLE,MODEL))
         self.assertFalse(apple_feed.valid(APPLE,'iPhone17,1'))
@@ -224,6 +404,32 @@ class Downloads(unittest.TestCase):
         self.assertEqual((result['status'],result['saved'],result['total'],len(result['issues'])),('interrupted',0,679,1))
         self.assertIn('архива',result['interruption'])
 
+    def test_common_source_stops_queue_and_keeps_exact_reason(self):
+        for kind,fragment in [('timeout','не ответил'),('changed','изменился'),('range','часть архива'),('limit','число запросов')]:
+            for count,retained in ((0,0),(2,2),(2,1)):
+                p=Mock()
+                p.fetcher=None
+                p.profiles.return_value=[dict(label=str(i)) for i in range(679)]
+                p.materialize.side_effect=[None]*count+[retry.FirmwareUnavailable(kind)]
+                p.display_snapshot.side_effect=contextlib.nullcontext
+                engine=Mock()
+                engine.cache_status.side_effect=['Проверен']*retained+['Ошибка']*(count-retained)
+                with (self.subTest(kind=kind,count=count,retained=retained),
+                      patch.object(packs,'public_id',side_effect=lambda r:r['label']),
+                      patch.object(packs.integration,'provider',return_value=p),
+                      patch.object(packs,'single_status',side_effect=lambda owner,target,row:dict(key=row['label'])),
+                      patch.object(packs,'batch_bundle_fetcher',return_value=contextlib.nullcontext()),
+                      patch.object(packs.core,'device_operation_lock',return_value=contextlib.nullcontext())):
+                    result=packs.download(engine,{},dict(mode='all',keys=[]),req())
+                    self.assertEqual(p.materialize.call_count,count+1)
+                    self.assertEqual((result['status'],result['saved'],result['total'],len(result['issues'])),
+                                     ('interrupted',retained,679,1+count-retained))
+                    self.assertEqual(result['interruption'],result['issues'][0]['reason'])
+                    self.assertEqual([x['key'] for x in result['items']],[str(i) for i in range(retained)])
+                    self.assertIn(fragment,result['interruption'])
+                    self.assertEqual('source-'+kind,result['issues'][0]['kind'])
+
+
 class CatalogInventory(unittest.TestCase):
     def setUp(self):
         from carrier_cdn.provider import DynamicProvider
@@ -244,6 +450,77 @@ class CatalogInventory(unittest.TestCase):
         self.provider.fetcher.assert_not_called()
         self.assertFalse(any(t.name.startswith('CatalogRead') for t in threading.enumerate()))
 
+    def test_sparse_catalog_skips_worker_threads_even_for_a_cluster_of_files(self):
+        import threading
+        p = self.provider
+        for saved in (set(), set(range(12)), set(range(0,120,10))):
+            with self.subTest(saved=len(saved)):
+                hits = {self.rows[i]['path'] for i in saved}
+                probes = []
+                def read(k, *, strict=False, display=None):
+                    probes.append((k,threading.current_thread()))
+                    return Path(k) if k in hits else None
+                p._cached_bundle = read
+                with p.display_snapshot(self.rows, single_pass=True) as stream:
+                    self.assertEqual(list(stream), self.rows)
+                self.assertEqual(len(probes),len(self.rows))
+                self.assertTrue(all(thread is threading.current_thread() for _,thread in probes))
+                self.assertEqual([k for k,_ in probes],[r['path'] for r in self.rows])
+
+    def test_parallel_reads_are_reserved_for_dense_or_slow_storage(self):
+        import threading
+        p = self.provider
+        for dense,delay,parallel in ((True,0,True),(False,0.008,True),(False,0,False)):
+            with self.subTest(dense=dense,delay=delay):
+                probes=[]
+                clock=0.0
+                def read(k, *, strict=False, display=None):
+                    nonlocal clock
+                    probes.append((k,threading.current_thread()))
+                    clock+=delay
+                    return Path(k) if dense else None
+                p._cached_bundle = read
+                with patch('time.monotonic',new=lambda:clock), p.display_snapshot(self.rows) as stream:
+                    returned=[]
+                    for row in stream:
+                        returned.append(row)
+                        clock+=0.8 # UI time must never count as a slow disk.
+                    self.assertEqual(returned,self.rows)
+                self.assertEqual(sorted(k for k,_ in probes),sorted(r['path'] for r in self.rows))
+                self.assertEqual(any(t.name.startswith('CatalogRead')for _,t in probes),parallel)
+                self.assertIs(probes[0][1],threading.current_thread())
+
+    def test_queue_responds_to_io_wait_but_not_to_slow_consumers(self):
+        from carrier_cdn.provider import _local_reads
+        from concurrent.futures import Future
+        from types import SimpleNamespace
+        def trial(limit,slow):
+            c=SimpleNamespace(clock=0.0,pending=0)
+            outstanding=[]
+            class Pool:
+                def submit(self,fn,n):
+                    c.pending+=1
+                    class Read(Future):
+                        def result(self):
+                            if slow and n<32:c.clock+=0.010
+                            outstanding.append(c.pending)
+                            c.pending-=1
+                            return fn(n)
+                    return Read()
+            with patch('time.monotonic',side_effect=lambda:c.clock):
+                actual=[]
+                for x in _local_reads(Pool(),lambda x:x,range(120),limit):
+                    actual.append(x)
+                    c.clock+=0.1  # slow download or a pause in the foreground
+            self.assertEqual(list(range(120)),actual)
+            self.assertEqual(0,c.pending)
+            self.assertEqual(max(outstanding[:32]),4)
+            self.assertEqual(max(outstanding),limit if slow else 4)
+            self.assertLessEqual(max(outstanding[80:]),4)
+        for limit in (4,6,12):
+            trial(limit,False)
+            trial(limit,True)
+
     def test_exact_order_and_no_snapshot_across_passes(self):
         p = self.provider
         with p.display_snapshot(self.rows) as checked:
@@ -256,6 +533,44 @@ class CatalogInventory(unittest.TestCase):
         self.assertTrue(all(strict for k,strict in self.calls))
         p.cached_bundle(self.rows[0]['path'],strict=True)
         self.assertEqual(len(self.calls),len(self.rows)+1)
+
+    def test_single_pass_never_accumulates_or_reuses_receipts(self):
+        from carrier_cdn.provider import _inventory
+        p = self.provider
+        for count in (4,63,64,140):
+            with self.subTest(count=count):
+                self.calls.clear()
+                with p.display_snapshot(self.rows[:count],single_pass=True) as checked:
+                    active = _inventory.get()[1]
+                    for row in checked:
+                        key=row['path']
+                        self.assertEqual(p.cached_bundle(key,strict=True),Path(key))
+                        self.assertEqual(p.cached_bundle(key),Path(key))
+                        self.assertEqual(list(active.items),[key])
+                    self.assertFalse(active.items)
+                    self.assertEqual(len(self.calls),count)
+                    p.cached_bundle(key,strict=True)
+                    self.assertEqual(len(self.calls),count+1)
+                self.assertIsNone(_inventory.get())
+                self.assertFalse(active.items)
+
+    def test_abort_stream_preserves_the_outer_device_view(self):
+        from carrier_cdn.provider import _inventory
+        p = self.provider
+        with p.display_snapshot() as outer:
+            key=self.rows[0]['path']
+            p.cached_bundle(key)
+            saved=_inventory.get()[1]
+            with self.assertRaises(retry.ReadStopped):
+                with p.display_snapshot(self.rows,single_pass=True) as stream:
+                    next(stream)
+                    partial=_inventory.get()[1]
+                    self.assertTrue(partial.items)
+                    raise retry.ReadStopped('cancel')
+            self.assertFalse(partial.items)
+            self.assertIs(_inventory.get()[1],saved)
+            self.assertEqual(list(saved.items),[key])
+        self.assertIsNone(_inventory.get())
 
     def test_error_or_missing_file_not_published_or_cached(self):
         p = self.provider
@@ -423,7 +738,9 @@ class ReturnReference(unittest.TestCase):
         self.assertFalse(self.seen())
 
 if __name__=='__main__':
-    if sys.argv[1:]==['--compete']:
+    if sys.argv[1:2]==['--folder']:
+        with st.data_lock(Path(sys.argv[2]),'settings',0) as status:print(status)
+    elif sys.argv[1:]==['--compete']:
         try:
             with obs.device_session(op.core):print('free')
         except op.core.BuildError as exc:

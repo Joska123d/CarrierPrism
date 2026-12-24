@@ -25,6 +25,34 @@ TARGET=dict(product='iPad13,2',hardware='J308AP',build='22C5125e',version='18.2'
 UNCONFIRMED='0761247efeb5f73c7fdbd45f9370eb8334768071a20de92e47d12c184b3f3b47'
 
 
+def offline(base,exe):
+    """Re-open without any session witnesses, then check a damaged copy."""
+    bundle=next((base/'Data/cdn').rglob('MTS_ru.bundle.entry'))/'MTS_ru.bundle'
+    support=bundle/'supported_devices.plist'
+    pristine=support.read_bytes()
+    before=sha(support)
+    with Client(base,False,exe) as app:
+        assert app.command('health')['filesOnly']
+        def verify(expected):
+            disk=app.command('disk',target=TARGET)
+            rows={p['name']:p for p in disk['rows'] if p['source']=='apple'}
+            assert len(rows)==305 and disk['ready']
+            assert rows['MySIM']['state']=='cloud' and not rows['MySIM']['original']
+            assert rows['MTS_ru']['state']==expected,rows['MTS_ru']['state']
+            assert rows['MTS_ru']['original']==(expected=='saved')
+            assert bool(rows['MTS_ru']['features'])==(expected=='saved')
+            assert not any(e['type']=='confirm' for e in app.events)
+        verify('saved')
+        try:
+            support.write_bytes(pristine+b' ')
+            verify('error')
+        finally:
+            support.write_bytes(pristine)
+        assert sha(support)==before
+        verify('saved')
+    print('PASS offline restart, damage detected, recovery without a network request')
+
+
 def run(tag):
     assert __debug__ and re.fullmatch('[a-z0-9_]+',tag)
     exe=ROOT/'artifacts/rebuilt/CarrierPrism.exe'
@@ -65,6 +93,8 @@ def run(tag):
         assert not any(e['type']=='confirm' for e in app.events)
         assert [f.name for f in base.rglob('*.entry')]==['MTS_ru.bundle.entry']
         assert sha(test)==original and not list(base.rglob('*.ipsw'))
+    offline(base,exe)
+    assert sha(test)==original
     print('PASS 2 originals, 1 approved, 1 excluded, ZIP unchanged, files only',sha(exe))
 
 

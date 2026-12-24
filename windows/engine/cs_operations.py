@@ -1,14 +1,14 @@
 """Permit only checked operations with explicit, single-use selections."""
-import json,re,os
+import json,os
 import carrier_app as core
 from carrier_cdn.tablets import supported_product
-from gui_backend import Engine,identity,operation_outcome,gui_message
-from gui_polish import read_usb_ids,read_settings,write_settings,migrate_settings
-from privacy import export_text,saved_tail
+from gui_backend import Engine,identity,operation_outcome
+from gui_polish import read_usb_ids,read_settings,write_settings,migrate_settings,SETTINGS_SCHEMA
+from privacy import export_text,journal_rows
 from device_art import model_name
 from cs_packages import require,public_id,device_view,download,catalog,target
-from cs_verification import FollowUp,histories,device_session
-from cs_releases import bulletin,changes,version_choice,cached_versions
+from cs_verification import FollowUp,histories,device_session,protect_selection
+from cs_releases import bulletin,changes,cached_versions
 from carrier_cdn.download_retry import firmware_download,ReadStopped
 from carrier_cdn.ipsw import observe_ranges
 
@@ -40,7 +40,12 @@ class SettingsUnreadable(ValueError):
 
 def preferences():
     p=core.state_root()/'gui-settings.json'
-    if not p.exists():return {},p
+    # exists() returns False for permission and other I/O errors, too.
+    # Only a genuinely missing file permits first-run automatic checks.
+    try:
+        p.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return {},p
     try:
         saved=read_settings(p)
         if not isinstance(saved,dict):
@@ -48,12 +53,21 @@ def preferences():
         # json.loads accepts non-finite numbers and lone UTF-16 surrogates.
         # Neither can be safely round-tripped between the two runtimes.
         json.dumps(saved,ensure_ascii=False,allow_nan=False).encode('utf-8')
+        if type(saved.get('settings_schema')) is int and saved['settings_schema']>SETTINGS_SCHEMA:
+            raise SettingsUnreadable('Файл настроек создан более новой версией CarrierPrism. '
+                                     'Данные сохранены. Для изменения настроек откройте более новую версию.')
         data,_=migrate_settings(saved)
+    except SettingsUnreadable:
+        raise
     except (ValueError,TypeError,RecursionError) as exc:
         raise SettingsUnreadable(
             'Не удаётся прочитать gui-settings.json. Файл оставлен без изменений. '
             'Как восстановить настройки, описано в README.txt.') from exc
     return data,p
+
+def _favorite(name):
+    return type(name) is str and 0<len(name)<=160 and name.isprintable()
+
 
 def options(data):
     theme=data.get('theme')
@@ -63,41 +77,82 @@ def options(data):
                 watchProduct=data.get('ios_model','') if supported_product(data.get('ios_model')) else '',
                 theme=theme if theme in ('light','dark','system') else 'system',
                 compact=data.get('compact_rows') is True,conserve=data.get('memory_saver') is True,animations=data.get('motion_enabled') is not False,
-                favorites=[x for x in saved if type(x) is str and 0<len(x)<=160 and x.isprintable()][:2000] if type(saved) is list else [])
+                favorites=[x for x in saved if _favorite(x)][:2000] if type(saved) is list else [])
 
-def save_options(args):
-    old,p=preferences()
+_BOOL_OPTIONS = {'compact':'compact_rows','animations':'motion_enabled','conserve':'memory_saver',
+                 'autoCheck':'ios_auto','preview':'ios_rc','betas':'ios_betas','autoPackages':'ios_packages'}
+
+def _validate_options(args):
+    require(type(args) is dict, 'Не удалось прочитать параметры программы.')
     theme=args.get('theme')
     starred=args.get('favorites')
     require(theme in ('light','dark','system') and type(starred) is list and len(starred)<=2000 and
-            all(isinstance(s,str) and 0<len(s)<=160 and s.isprintable() for s in starred),'Настройки не сохранены.')
-    old.update(theme=theme,settings_schema=2,compact_rows=args.get('compact') is True,
-               motion_enabled=args.get('animations') is not False,memory_saver=args.get('conserve',old.get('memory_saver')) is True,
-               ios_auto=args.get('autoCheck') is not False,ios_rc=args.get('preview') is True,ios_betas=args.get('betas',old.get('ios_betas')) is True,
-               ios_packages=args.get('autoPackages',old.get('ios_packages',True)) is True,
-               ios_model=args.get('watchProduct','') if supported_product(args.get('watchProduct')) else '',
-               starred_profiles=sorted(set(starred)))
-    write_settings(p,old)
-    return options(old)
+            all(_favorite(s) for s in starred),'Настройки не сохранены.')
+    require(all(type(args[key]) is bool for key in _BOOL_OPTIONS if key in args),
+            'Настройки не сохранены. Проверьте переключатели.')
+    if 'watchProduct' in args:
+        product=args['watchProduct']
+        require(product=='' or supported_product(product),'Не удалось сохранить выбранную модель.')
+
+def _apply_options(old,args):
+    _validate_options(args)
+    original=args.get('original')
+    if original is not None:
+        _validate_options(original)
+    else:
+        original={}
+    fields=_BOOL_OPTIONS | {'watchProduct':'ios_model','theme':'theme'}
+    changes = {field:args[k] for k,field in fields.items() if k in args and args[k]!=original.get(k)}
+    by_name=lambda words:{s.casefold():s for s in words}
+    added=by_name(args['favorites'])
+    base=by_name(original.get('favorites',()))
+    result=dict(old,settings_schema=SETTINGS_SCHEMA,**changes)
+    if original and base.keys()==added.keys():
+        # A theme or auto-check change has no authority to rewrite stars.
+        return result
+    stored=old.get('starred_profiles',[])
+    if original and type(stored) is not list:
+        raise SettingsUnreadable('Неизвестный формат избранного. Сохраните копию gui-settings.json и проверьте список профилей.')
+    saved=by_name(x for x in stored if _favorite(x)) if type(stored) is list else {}
+    too_many='Избранное заполнено. Уберите один из профилей и повторите.'
+    if original:
+        # Never construct a replacement from the first 2000 visible items.
+        # A longer legacy list may shrink, but may not grow further.
+        adding=added.keys()-base.keys()-saved.keys()
+        for key in base.keys()-added.keys():
+            saved.pop(key,None)
+        for key in adding:
+            saved[key]=added[key]
+        require(not adding or len(saved)<=2000,too_many)
+        extra=[x for x in stored if not _favorite(x)]
+        result['starred_profiles']=sorted(saved.values())+extra
+    else:
+        require(len(saved)<=2000,too_many)
+        result['starred_profiles']=sorted(added.values())
+    return result
+
+def save_options(args):
+    from storage_safety import data_lock
+    with data_lock(core.state_root(),'settings') as state:
+        if state not in ('ok','abandoned'):
+            raise SettingsUnreadable('Файл настроек занят. Дождитесь сохранения в другом окне и повторите.')
+        # Always reread inside the lock. After a crash only the last atomic
+        # replacement is visible, and the same strict validation still applies.
+        old,p=preferences()
+        data=_apply_options(old,args)
+        if data!=old:
+            _publish_options(p,data)
+        return options(data)
+
+def _publish_options(p,data):
+    try:
+        write_settings(p,data)
+    except (ValueError,TypeError,RecursionError) as exc:
+        raise SettingsUnreadable('Файл настроек слишком большой или содержит неподдерживаемые значения. '
+                                 'Предыдущие настройки сохранены. Проверьте gui-settings.json в папке Data.') from exc
 
 def safe_log():
-    text=saved_tail(core.log_path())
-    result=[]
-    for line in text.split('\n')[-900:]:
-        try:item=json.loads(line)
-        except (ValueError,RecursionError):item=None
-        if not isinstance(item,dict):continue
-        event=str(item.get('event') or '')
-        msg=item.get('message') or item.get('error')
-        if not msg:continue
-        stamp=item.get('time')
-        if not isinstance(stamp,str) or not re.fullmatch(
-                r'(?:[0-9]{4}-[0-9]{2}-[0-9]{2}[T ])?[0-9]{2}:[0-9]{2}:[0-9]{2}'
-                r'(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})?',stamp):
-            stamp=''
-        result.append(dict(time=stamp,text=export_text(msg)[:1800],
-                           kind='error' if item.get('error') or 'error' in event else 'info'))
-    return result
+    return journal_rows(core.log_path())
 
 class Workspace:
     def __init__(self,files_only=False,engine=None):
@@ -110,6 +165,7 @@ class Workspace:
         self.view_key=''
         self.handle=''
         self.selection={}
+        self.eligible_slots=frozenset()
         self.pending=None
         self.plan_identity=None
         self.verified=False
@@ -120,6 +176,7 @@ class Workspace:
             self.view_key=''
         self.handle=''
         self.selection={}
+        self.eligible_slots=frozenset()
         self.pending=None
         self.plan_identity=None
         self.verified=False
@@ -129,7 +186,13 @@ class Workspace:
         self.engine.last_read_usb_id=None
 
     def check_connected(self):
-        return not self.files_only and self.devices and len(self.devices)==1 and self.devices==read_usb_ids()
+        # A failed check is a real connection change. Never leave a pending
+        # plan usable by a returning phone, even when its USB address matches.
+        previous = self.devices
+        if self.files_only or len(previous) != 1:
+            self.forget()
+            return False
+        return self.usb()['state'] == 'one' and self.devices == previous
 
     def usb(self):
         require(not self.files_only,'В этом сеансе USB отключён.')
@@ -137,6 +200,7 @@ class Workspace:
         except BaseException as exc:
             self.forget()
             self.devices=()
+            self.connection=''
             driver=type(exc).__name__ in ('ConnectionFailedToUsbmuxdError','ConnectionRefusedError','FileNotFoundError')
             return dict(count=0,state='service' if driver else 'busy',session='')
         if ids!=self.devices:
@@ -145,16 +209,18 @@ class Workspace:
             self.connection=ticket()
         return dict(count=len(ids),state='one' if len(ids)==1 else 'multiple' if ids else 'empty',session=self.connection)
 
-    def intro(self,include_versions=False):
+    def intro(self,include_versions=False,only_stored=False):
         error=''
         try:data=options(preferences()[0])
-        except (OSError,ValueError,TypeError):
-            data=options({})
-            error='Настройки недоступны. Используются системные параметры. Проверьте gui-settings.json в папке Data.'
+        except (OSError,ValueError,TypeError) as exc:
+            data=options({'ios_auto':False,'ios_packages':False})
+            error=(str(exc) if isinstance(exc,SettingsUnreadable) else
+                   'Настройки недоступны. Проверьте gui-settings.json в папке Data.')
+            error+=' При запуске автоматическая проверка и загрузка отключены.'
         models=list(self.engine.device_models())
         answer=dict(models=[dict(product=p,hardware=h,name=model_name(p)) for p,h in models],
                     settings=data,warning=error,apn=core.APN_HELP_RU)
-        if include_versions:answer['versionLists']=cached_versions(dict(models))
+        if include_versions:answer['versionLists']=cached_versions(dict(models),only_stored=only_stored)
         return answer
 
     def read(self,req):
@@ -164,7 +230,7 @@ class Workspace:
             raise USBReadError(connection['state'])
         old_handle,old_identity=self.handle,self.plan_identity
         self.forget(keep_context=True)
-        with firmware_download(req.stopped,req.log), observe_ranges(req.received):
+        with firmware_download(req.stopped,req.log), observe_ranges(req.received,getattr(req,"fragment",None)):
             view=self.engine.refresh()
             if req.stopped():raise ReadStopped('Чтение отменено до загрузки каталога.')
         require(self.engine.last_read_usb_id==self.devices[0] and self.check_connected(),
@@ -172,6 +238,20 @@ class Workspace:
         data=device_view(self.engine,view)
         histories(self.engine,data['lines'])
         if observation:data['observation']=observation.verify(self.engine,data['ready'])
+        owner=FollowUp.before(self.engine) if data['ready'] else None
+        allowed=owner[1] if owner else {}
+        self.eligible_slots=frozenset(
+            slot for slot,info in data['lines'].items() if slot in allowed and info.get('usable') is True)
+        if not self.eligible_slots:
+            # A browsable catalog and a right to act on a card are separate.
+            if data['ready']:
+                for info in data['lines'].values():
+                    if info.get('usable'):
+                        info.update(usable=False,status='Состав SIM не подтверждён. Проверьте линии и обновите данные.')
+            self.view_stamp=None
+            self.view_key=''
+            data.update(handle='',session=self.connection,context='')
+            return data
         stamp=self.engine.view_identity()
         self.handle=old_handle if old_handle and stamp and stamp==old_identity else ticket()
         self.plan_identity=stamp
@@ -184,20 +264,25 @@ class Workspace:
 
     def prepare(self,action):
         self.pending=None
+        require(action in ('updates','rollback'), 'Неизвестный вид проверки.')
         plan=(self.engine.update_binding_plan() if action=='updates' else self.engine.rollback_binding_plan())
         offered=[]
+        seen=set()
         for item in plan.get('updates',[]):
             slot=item.get('slot')
-            require(slot in SLOTS,'Не удалось определить линию для изменения.')
             line=item.get('line') or {}
+            require(slot in SLOTS and slot not in seen and line.get('slot')==slot,
+                    'Данные SIM в плане не совпали. Обновите сведения об устройстве.')
+            seen.add(slot)
             profile=item.get('profile') or {}
             current=(str(line.get('bundle_identifier','')).removeprefix('com.apple.')+' '+str(line.get('bundle_version',''))).strip()
             proposed=(str(profile.get('identifier','')).removeprefix('com.apple.')+' '+str(profile.get('version',''))).strip()
             supplied=item.get('changes') or []
             offered.append(dict(slot=slot,current=current,proposed=proposed,resume=bool(item.get('resume_reset')),
                                 changes=[export_text(v)[:320] for v in supplied][:45]))
-        key=ticket()
-        self.pending=(key,action,plan)
+        key=ticket() if offered else ''
+        if offered:
+            self.pending=(key,action,plan)
         return dict(ticket=key,action=action,choices=offered,blockers=[export_text(v) for v in plan.get('blockers',[])],
                     notes=[export_text(v) for k in ('no_update','warnings','no_rollback') for v in plan.get(k,[])])
 
@@ -226,6 +311,7 @@ class Workspace:
             require(len(chosen)==len(picked) and {i['slot'] for i in chosen}==set(picked),'Изменился состав плана.')
             subset=dict(plan,updates=chosen)
             name='UPDATE' if which=='updates' else 'ROLLBACK'
+            req.planned_action=name
             req.proposed={i["slot"]:(str(i["profile"].get("identifier","")).removeprefix("com.apple."),
                                      str(i["profile"].get("version",""))) for i in chosen}
             from profile_info import review_host
@@ -247,7 +333,8 @@ class Workspace:
             self.observation=FollowUp(owner,ticket(),method=='reset',dict(req.targets))
             return dict(status='reported',token=self.observation.token,
                         message='Получен ответ устройства. Сверяем профили по USB.')
-        return dict(status=outcome.status,message=export_text(outcome.message))
+        from gui_polish import display_text
+        return dict(status=outcome.status,message=export_text(display_text(outcome.message)))
 
     def execute(self,method,args,req):
         if method in DEVICE and not self.files_only:
@@ -257,7 +344,7 @@ class Workspace:
 
     def _execute(self,method,args,req):
         eng=self.engine
-        if method=='hello':return self.intro(args.get('includeVersions') is True)
+        if method=='hello':return self.intro(args.get('includeVersions') is True,args.get('onlyStored') is True)
         if method=='app_release':
             from carrier_cdn.probe import check_app_release
             return check_app_release()
@@ -272,9 +359,16 @@ class Workspace:
             from pymobiledevice3.services.diagnostics import DiagnosticsService
             from importlib.metadata import version
             import ssl
-            return dict(models=len(eng.device_models()),release=core.APP_VERSION,base=core.UPSTREAM_VERSION,
+            report=dict(models=len(eng.device_models()),release=core.APP_VERSION,base=core.UPSTREAM_VERSION,
                         python=sys.version.split()[0],openssl=ssl.OPENSSL_VERSION,cryptography=cryptography.__version__,
                         transport=version('pymobiledevice3'),oldUi='tkinter' in sys.modules,filesOnly=self.files_only)
+            if args.get('checkZones') is True:
+                # Only an explicit packaging check, independent of the user's location.
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                report['zoneOffsets']=[int(datetime(2025,1,1,tzinfo=ZoneInfo(key)).utcoffset().total_seconds())
+                                       for key in ('UTC','Europe/Moscow','Europe/Minsk','America/Indiana/Indianapolis')]
+            return report
         if method=='settings':return save_options(args)
         if method=='journal':return safe_log()
         if method=='inventory':return eng.cache_inventory()
@@ -284,7 +378,8 @@ class Workspace:
             require(self.files_only,'Для проверки выпусков нужен отдельный сеанс без USB.')
             return bulletin(eng,args,req) if method=='news' else changes(eng,args,req)
         if method in ('catalog','disk'):
-            return catalog(eng,target(eng,args),req,method=='disk',preview=args.get('previewRows') is True)
+            return catalog(eng,target(eng,args,local=method=='disk'),req,method=='disk',preview=args.get('previewRows') is True,
+                           details=method=='catalog' and args.get('loadDetails') is True)
         if method=='compare_original':
             from cs_packages import compare_original
             return compare_original(eng,target(eng,args),args,req)
@@ -299,19 +394,32 @@ class Workspace:
         if method=='download':
             self.pending=None
             return download(eng,target(eng,args),args,req)
-        if method=='delete':
+        if method=='delete_profiles':
+            from cs_packages import delete_profiles
             self.pending=None
-            if args.get('all') is True:
+            return delete_profiles(eng,target(eng,args,local=True),args,req)
+        if method=='delete':
+            require(set(args)<= {'all','target'},'Для отдельных профилей используйте выборочное удаление.')
+            everything=args.get('all',False)
+            selection=args.get('target')
+            require(type(everything) is bool and everything==(selection is None),
+                    'Укажите один вариант очистки. Весь кеш или одна сборка.')
+            self.pending=None
+            if everything:
+                req.local_intent=('CLEAR',())
                 result=eng.clear_cache()
             else:
-                selection=args.get('target')
-                require(isinstance(selection,dict),'Укажите сборку для удаления.')
+                require(isinstance(selection,dict) and set(selection)<={'product','hardware','version','build'},
+                        'Укажите сборку для удаления.')
                 identify={k:selection.get(k) for k in ('product','hardware','build')}
                 before=eng.cache_inventory()
-                row=next((r for r in before if all(r.get(k)==v for k,v in identify.items())),None)
-                require(row is not None,'Комплект уже изменился.')
+                matches=[r for r in before if all(r.get(k)==v and isinstance(v,str) and v for k,v in identify.items())]
+                require(len(matches)==1 and ('version' not in selection or selection['version']==matches[0].get('ios')),
+                        'Комплект уже изменился. Обновите хранилище.')
+                row=matches[0]
+                req.local_intent=('DELETE_CACHE',())
                 result=eng.delete_cache_set({**identify,'version':row.get('ios','')})
-            if result.status=='verified':self.forget()
+            if result.status in ('verified','changed'):self.forget()
             return dict(status=result.status,message=export_text(result.message))
         require(method in DEVICE and not self.files_only,'Управление устройством в этом сеансе отключено.')
         if method=='read':return self.read(req)
@@ -322,7 +430,13 @@ class Workspace:
         if method in ('updates','rollback'):return self.prepare(method)
         preserve=False
         try:
-            result=self.operate(method,args,req)
+            chosen = args.get('choices') if method=='bind' else slots(args)
+            require(type(chosen) is (dict if method=='bind' else list)
+                    and chosen and set(chosen) <= self.eligible_slots,
+                    'Выбранная SIM недоступна для изменения. Обновите данные устройства.')
+            req.selected_slots=frozenset(chosen)
+            with protect_selection(eng, chosen, req):
+                result=self.operate(method,args,req)
             preserve=result.get('status')=='cancelled' and not req.confirmed
             return result
         finally:

@@ -6,6 +6,7 @@ the writable cache, including a previous diagnostic report, is authoritative.
 """
 import contextlib
 import hashlib
+import threading
 
 from . import reference,snapshot
 from .download_retry import check_read
@@ -14,7 +15,44 @@ from .util import board_component, require
 from .discovery import valid_ota_url
 from .pinned_transport import reference_session
 
-_expected={}
+class _SessionReferences:
+    """Keep live references for the worker lifetime, grouped by the exact target.
+
+    The reverse index answers only a byte-identity question. It cannot grant
+    a target match, replace a signature check or supply a verification key.
+    """
+    def __init__(self):
+        self._lock=threading.Lock()
+        self._images={}
+        self._digests=set()
+
+    def get(self,key):
+        with self._lock:
+            rows=self._images.get(key[:3])
+            return rows.get(key[3]) if rows else None
+
+    def setdefault(self,key,value):
+        with self._lock:
+            rows=self._images.setdefault(key[:3],{})
+            accepted=rows.setdefault(key[3],value)
+            self._digests.add(accepted)
+            return accepted
+
+    def contains(self,value):
+        with self._lock:
+            return value in self._digests
+
+    def __len__(self):
+        with self._lock:
+            return sum(map(len,self._images.values()))
+
+    def clear(self):
+        with self._lock:
+            self._images.clear()
+            self._digests.clear()
+
+
+_expected=_SessionReferences()
 
 
 def _key(device,build,board,bundle):
@@ -36,15 +74,18 @@ def witness(device,build,board,bundle,files):
     key=_key(device,build,board,bundle)
     value=reference.fingerprint(files)
     prior=expected(*key)
-    if prior and prior!=value:
+    # Keep only results missing from the immutable resource. Concurrent
+    # comparisons must both agree with the first observation in this session.
+    if prior is None:
+        prior=_expected.setdefault(key,value)
+    if prior!=value:
         raise IntegrityError('Оригиналы одной сборки не совпали. Проверьте источник пакета повторно.')
-    _expected[key]=value
     return value
 
 
 def whole_original(files):
     value=reference.fingerprint(files)
-    return value in _expected.values() or snapshot.contains(value)
+    return _expected.contains(value) or snapshot.contains(value)
 
 
 def expected(device,build,board,bundle):
@@ -63,10 +104,14 @@ def check(device,build,board,bundle,hashes):
 
 
 def confirmed(row):
-    cdn=row.get('cdn')
-    if not isinstance(cdn,dict):
+    """The display badge is available only for a consistent dynamic source."""
+    if not isinstance(row,dict) or not isinstance(row.get('cdn'),dict):
         return False
-    return expected(cdn['device'],cdn['build'],cdn['hardware'],cdn['bundle']) is not None
+    try:
+        device,build,board,name,_=_profile_location(row)
+    except (ValueError,TypeError):
+        return False
+    return expected(device,build,board,name) is not None
 
 
 @contextlib.contextmanager
@@ -125,19 +170,10 @@ def compare(provider,t,row):
                 count=len(raw),fingerprint=value.hex())
 
 
-def for_preparation(profile):
-    """Match a dynamic selection to the exact original for that model/build.
-
-    A previous successful download alone does not provide byte-level evidence
-    after a restart. Missing references are rebuilt from Apple before preparing
-    a new operation. Local recovery snapshots use their own immutable digest.
-    """
-    from .integration import provider
+def _profile_location(profile):
     from .util import bundle_component,device_component,build_component,version_component
     cdn=profile.get('cdn')
     path=str(profile.get('path',''))
-    if not isinstance(cdn,dict) and not path.startswith('cdn/'):
-        return None
     parts=path.split('/')
     require(len(parts)==6 and parts[0]=='cdn','Проверьте источник выбранного профиля.')
     _,product,number,hardware,revision,item=parts
@@ -151,6 +187,23 @@ def for_preparation(profile):
         require((cdn.get('device'),cdn.get('build'),board_component(cdn.get('hardware')),
                  cdn.get('bundle'),cdn.get('version'))==(device,build,board,name,version),
                 'Профиль не соответствует выбранной сборке.')
+        require(profile.get('build',build)==build and profile.get('ios',cdn.get('index_ios'))==cdn.get('index_ios'),
+                'Версия системы в карточке не совпадает с источником пакета.')
+    return device,build,board,name,version
+
+
+def for_preparation(profile):
+    """Match a dynamic selection to the exact original for that model/build.
+
+    A previous successful download alone does not provide byte-level evidence
+    after a restart. Missing references are rebuilt from Apple before preparing
+    a new operation. Local recovery snapshots use their own immutable digest.
+    """
+    from .integration import provider
+    cdn=profile.get('cdn')
+    if not isinstance(cdn,dict) and not str(profile.get('path','')).startswith('cdn/'):
+        return None
+    device,build,board,name,version=_profile_location(profile)
     p=provider()
     data=p.index_for(device,build,board)
     require(data,'Заново откройте каталог для этого устройства.')

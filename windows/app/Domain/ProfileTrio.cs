@@ -41,6 +41,8 @@ internal sealed record ProfileTrio(GuideFile Native,GuideFile[] Options,int Firs
     {
         if(first==second||first<0||second<0||first>=Options.Length||second>=Options.Length)return [];
         var result=new List<Field>();
+        foreach(var attr in ProfileAttribute.Available(false,Native,Options[first],Options[second]))
+            result.Add(new(attr.Group,attr.Name,attr.Value(Native),attr.Value(Options[first]),attr.Value(Options[second])));
         foreach(var group in Handbook.Groups)
             foreach(int i in group.Index)
                 result.Add(new(group.Title,Handbook.Examples.Fields[i],Native.Values[i],
@@ -53,12 +55,14 @@ internal sealed record ProfileTrio(GuideFile Native,GuideFile[] Options,int Firs
         string Clean(string s)=>ComparisonText.Cell(s);
         string Line(params string[] cells)=>string.Join('\t',cells.Select(Clean));
         string[] labels=[Native.LongTitle,Options[first].LongTitle,Options[second].LongTitle];
+        string preview=GuideFile.PreviewNote(Native,Options[first],Options[second]);
         var output=new List<string>();
         if(table)
         {
             output.Add(Line("Источник","Раздел","Параметр",labels[0],labels[1],labels[2]));
+            string origin=preview==""?source:source+" · "+preview;
             foreach(var row in fields)
-                output.Add(Line(source,row.Group,row.Label,row.Baseline,row.A,row.B));
+                output.Add(Line(origin,row.Group,row.Label,row.Baseline,row.A,row.B));
         }
         else
         {
@@ -73,7 +77,7 @@ internal sealed record ProfileTrio(GuideFile Native,GuideFile[] Options,int Firs
             }
             output.Add("");
             if(fields.All(f=>f.Unspecified))output.Add(UnknownNote);
-            if(UsesPreview(first,second))output.Add("Часть значений взята из примера для той же модели и сборки.");
+            if(preview!="")output.Add(preview);
             output.Add("Сравнение файлов. Доступность услуг зависит от устройства и сети.");
         }
         return string.Join(Environment.NewLine,output);

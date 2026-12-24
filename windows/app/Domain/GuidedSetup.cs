@@ -22,7 +22,7 @@ internal static class GuidedSetup
     };
     internal static string Explain(SetupGoal goal)=>goal switch
     {
-        SetupGoal.Wifi=>"Приоритет Wi-Fi действует, только если звонки по Wi-Fi уже разрешены на этой линии.",
+        SetupGoal.Wifi=>"Для вызовов по Wi-Fi нужна поддержка оператора и регистрация этой линии в сети Wi-Fi Calling.",
         SetupGoal.FiveG=>"Пункт 5G в меню не подтверждает подключение к сети. Нужны подходящие частоты, тариф и покрытие.",
         SetupGoal.Both=>"Для звонков нужна регистрация у оператора. Пункт 5G в меню не гарантирует подключение к сети.",
         SetupGoal.Tether=>"Сравните APN для раздачи с данными оператора. Тариф должен разрешать режим модема.",
@@ -79,6 +79,39 @@ internal static class GuidedSetup
         };
     }
 
+    // A match is only about the APN strings. It says nothing about the plan,
+    // credentials, the ability to edit the fields, or actual service.
+    internal static string ModemCheck(GuideOperator? op,GuideFile? file,bool tablet)
+    {
+        if(tablet||op==null||Handbook.Manual.Advice(op.Id) is not {} tips)return "";
+        if(file==null)return tips.Scope;
+        var matches=new List<string>();
+        var changes=new List<string>();
+        var unknown=new List<string>();
+        void Compare(string field,string label,string? expected)
+        {
+            if(expected==null)return;
+            string value=file.Field(field);
+            int cut=value.IndexOf(" · ",StringComparison.Ordinal);
+            if(cut<1||value[..cut].Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not ('.' or '-' or '_'))||
+                value[(cut+3)..] is not ("редактируется" or "фиксирован" or "нет флага правки"))
+                unknown.Add(label);
+            else if(expected.Equals(value[..cut],StringComparison.OrdinalIgnoreCase))matches.Add(label);
+            else changes.Add(label);
+        }
+        Compare("APN интернета","интернета",tips.Cellular);
+        Compare("Режим модема","раздачи",tips.Modem);
+        var facts=new List<string>();
+        if(changes.Count==2&&tips.Cellular==tips.Modem)
+            facts.Add("В инструкции для интернета и раздачи указан другой APN — "+tips.Cellular+".");
+        else foreach(var item in changes)
+            facts.Add("В инструкции для "+item+" указан другой APN — "+(item=="раздачи"?tips.Modem:tips.Cellular)+".");
+        if(matches.Count>0)facts.Add("APN для "+string.Join(" и ",matches)+" совпадает с инструкцией. Проверьте остальные поля.");
+        if(unknown.Count>0)facts.Add("В файле не удалось определить APN для "+string.Join(" и ",unknown)+".");
+        facts.Add(tips.Scope);
+        return string.Join(" ",facts);
+    }
+
     // Only documented comparisons, never infer a recommendation for an MVNO
     // from a shared parent network. A versioned choice must match literally.
     internal static string[] Keys(string id,SetupGoal goal)=> (id,goal) switch
@@ -105,10 +138,41 @@ internal static class GuidedSetup
         return Handbook.Exact(target)?.Find(name+"@"+version);
     }
 
+    internal static string VoicePreference(ProfileRow? row,Firmware target,SimLine line)
+    {
+        if(target.Tablet)return "";
+        const string unknown="Для этой версии нет точных данных о приоритете звонков.";
+        if(row!=null&&(row.Name!=line.Profile||row.Version!=line.Version||row.State is "checking" or "error"))return unknown;
+        var source=Evidence(row,target,line.Profile,line.Version);
+        if(source==null)return unknown;
+        bool file=row is {CanCompare:true}&&row.Data.Features.Count>0;
+        string origin=!file?"Встроенный пример этой сборки. ":
+            row!.Preview?"Сведения из прошивки Apple. ":
+            row.Bundled?"Комплектный пакет. ":"Проверенный пакет на ПК. ";
+        string home=source.Field("Приоритет звонков") switch
+        {
+            "Wi-Fi"=>"При подходящих условиях предпочтителен Wi-Fi. Выбор зависит от сети.",
+            "IMS"=>"Указано IMS. Это не означает приоритета Wi-Fi или LTE.",
+            "Сотовая сеть"=>"Предпочтительна сотовая сеть. При хорошем сигнале вызовы могут идти через неё.",
+            "Не задан"=>"Явный приоритет звонков не задан. Выбор зависит от сети и устройства.",
+            _=>""
+        };
+        if(home.Length==0)return unknown;
+        string away=source.Field("VoWiFi в роуминге")=="Выключено"
+            ?" В профиле отключены звонки по Wi-Fi в роуминге."
+            :source.Field("Приоритет в роуминге") switch
+        {
+            "Wi-Fi" when source.Field("Приоритет звонков")!="Wi-Fi"=>" В роуминге предпочтителен Wi-Fi.",
+            "Сотовая сеть" when source.Field("Приоритет звонков")!="Сотовая сеть"=>" В роуминге предпочтительна сотовая сеть.",
+            _=>""
+        };
+        return origin+home+away;
+    }
+
     internal static ChangeNote[] Notices(SetupSession session,GuideFile? before,GuideFile after,string risk)
     {
         var firmware=session.Firmware;
-        var notes=before==null?[]:PlanReview.Check(new ProfileComparison(before,after).Groups,firmware.Tablet,NetworkGuide.For(firmware.Product));
+        var notes=before==null?[]:PlanReview.Check(new ProfileComparison(before,after,tablet:firmware.Tablet).Groups,firmware.Tablet,NetworkGuide.For(firmware.Product));
 
         // For this combination the actual bundle answers the roaming question.
         // Never repeat the static guide's example over a different release.

@@ -36,6 +36,18 @@ internal sealed partial class ShellWindow
         var unknown=AdapterClient.Failure(false,secret,-7);
         Lab.Require(unknown.Code=="runtime"&&Safe(unknown.Message)&&AdapterClient.TestCode(secret)=="runtime","no arbitrary worker text or unknown code");
         Lab.Require(AdapterClient.Failure(true,"access",-2146233082).Code=="unknown","no optimistic error during a write");
+        foreach(var (value,expectedCause,detail) in new[]{(112,"space","места"),(39,"space","места"),
+                                                (32,"file-busy","занят"),(33,"file-busy","занят")})
+        {
+            var e=new System.IO.IOException(secret,unchecked((int)0x80070000)+value);
+            var code=Startup.ComponentCode(e);
+            var mapped=AdapterClient.Failure(false,code,2);
+            var summary=SupportReport.Failure("hello",null,mapped).Text;
+            Lab.Require(expectedCause==code&&mapped.Code==expectedCause&&Safe(summary)&&Safe(mapped.Message)&&
+                summary.Contains(detail)&&Startup.StartupMessage(e,false).Contains(mapped.Message)&&
+                AdapterClient.Failure(true,code,2).Code=="unknown","private I/O category "+value);
+        }
+        Lab.Require(Startup.ComponentCode(new System.IO.IOException(secret,112))=="runtime","no low-word collision");
         Lab.Require(SupportReport.Unconfirmed("bind",target,"version",false).Text.Contains("Версия или имя профиля отличается"),"safe summary for version mismatch");
         var ios=SupportReport.Session(target).Text;
         var ipad=SupportReport.Session(pad).Text;

@@ -80,31 +80,88 @@ def flag(value):
     return 'Включено' if value is True else 'Выключено' if value is False else 'Нет данных'
 
 
+def _uint32(item):
+    # plist booleans are subclasses of int. Neither they nor decimal strings
+    # authorize editing or establish the role of an access point.
+    return type(item) is int and 0 <= item < 2**32
+
+
 def mask(item):
-    try:
-        n = int(item)
-        return n if 0 <= n < 2**32 else 0
-    except (ValueError,TypeError,OverflowError):
-        return 0
+    return item if _uint32(item) else 0
+
+
+def _apn_rule(settings):
+    for key in ('APNEditabilityTypemaskNew','APNEditabilityTypemask'):
+        if key in settings:
+            bits=settings[key]
+            return (bool(bits & 1),bool(bits & 16)) if _uint32(bits) else None
+    override=settings.get('AllowEDGEEditing')
+    return (override,override) if type(override) is bool else None
 
 
 def apn_policy(settings):
-    override = settings.get('AllowEDGEEditing')
-    types = settings.get('APNEditabilityTypemaskNew', settings.get('APNEditabilityTypemask'))
-    if types is None:
-        return (override is True,override is True)
-    bits = mask(types)
-    return (bool(bits & 1), bool(bits & 16))
+    return _apn_rule(settings) or (False,False)
+
+
+def _evs_records(root):
+    """Only codec dictionaries. Limit the entire walk, including repeated plist references."""
+    seen=set()
+    todo=[root]
+    budget=512
+    while todo:
+        item=todo.pop()
+        if not isinstance(item,(dict,list,tuple)) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item,dict):
+            name=item.get('EncodingName')
+            if isinstance(name,str) and len(name)==3 and name.upper()=='EVS':
+                yield item
+        if len(item)<=budget:
+            budget-=len(item)
+            todo.extend(reversed(item.values() if isinstance(item,dict) else item))
 
 
 def audio_evs(obj):
-    if isinstance(obj,dict):
-        if str(obj.get('EncodingName','')).upper() == 'EVS':
-            return True
-        return any(audio_evs(v) for v in obj.values())
-    if isinstance(obj,(list,tuple)):
-        return any(audio_evs(v) for v in obj)
-    return False
+    return next(_evs_records(obj),None) is not None
+
+
+_RATE=r'[0-9]{1,3}(?:\.[0-9]{1,2})?'
+
+
+def _speech_value(record,field,pattern):
+    if field not in record:
+        return None
+    value=record[field]
+    if type(value) is int and -1<=value<=999:
+        value=str(value)
+    if isinstance(value,str) and len(value)<=13 and re.fullmatch(pattern,value):
+        return value
+    return '?'
+
+
+def evs_modes(settings):
+    """Raw bounded fields from the package, not the negotiated SDP or call quality."""
+    modes=[]
+    for record in _evs_records(nested(settings,'IMSConfig','Media','AudioCodecs')):
+        fields=dict(band=_speech_value(record,'bw',r'nb|wb|swb|fb|nb-(?:wb|swb|fb)|wb-(?:swb|fb)|swb-fb'),
+                    rate=_speech_value(record,'br',rf'{_RATE}(?:-{_RATE})?'),
+                    receive=_speech_value(record,'ch-aw-recv',r'-1|[02357]'))
+        if fields not in modes:
+            modes.append(fields)
+            if len(modes)==8:
+                break
+    return modes
+
+
+def profile_details(files,board,product=''):
+    from carrier_semantics import board_parameters,device_evidence
+    values=board_parameters(files,board)
+    facts=device_evidence(files,board,product)
+    voice=evs_modes(values)
+    if voice:
+        facts['voiceModes']=voice
+    return values,facts
 
 
 
@@ -151,14 +208,64 @@ def conference_address(value):
     return 'Задан в файле'
 
 
-def extras(s, ims):
+def apn_points(s):
+    """Public APN names by role. A bit can belong to more than one entry."""
+    points = {1:{}, 4:{}, 16:{}}
+    entries = s.get('apns')
+    if isinstance(entries,list):
+        for item in entries:
+            if not isinstance(item,dict):
+                continue
+            name=item.get('apn')
+            bits=mask(item.get('type-mask'))
+            if (not bits & 21 or not isinstance(name,str) or not 1<=len(name)<=90
+                    or not re.fullmatch(r'[A-Za-z0-9._-]+',name) or not name.strip('.-_')):
+                continue
+            for bit,names in points.items():
+                if bit & bits and len(names)<4:
+                    names.setdefault(name.lower(),name)
+            if all(len(x)==4 for x in points.values()):
+                break
+    return {bit:tuple(names[k] for k in sorted(names)) for bit,names in points.items()}
+
+
+def _named_apns(names,prefix=False):
+    if not names:
+        return 'Нет данных'
+    if len(names)==1:
+        return names[0]
+    listing=' / '.join(names)
+    if len(names)>3 or len(listing)>(72 if prefix else 86):
+        return 'Несколько APN'
+    return ('Несколько APN · ' if prefix else '')+listing
+
+
+def apn_notices(settings):
+    """Keep unknown editability, explicit restrictions and multiple APNs distinct."""
+    names=apn_points(settings)
+    rule=_apn_rule(settings)
+    ambiguous=[]
+    restricted=[]
+    for index,(bit,label) in enumerate(((1,'интернета'),(16,'раздачи'))):
+        if len(names[bit])>1:
+            ambiguous.append(label)
+        if names[bit] and (rule is None or not rule[index]):
+            restricted.append(label)
+    result=[]
+    if ambiguous:
+        result.append('В файле несколько точек доступа для '+' и '.join(ambiguous)+'. Сверьте APN с оператором.')
+    if restricted:
+        scope='для '+' и '.join(restricted)
+        if rule is None:
+            result.append(f'В файле нет флага правки APN {scope}. Проверьте, доступны ли эти поля на устройстве.')
+        else:
+            result.append(f'В профиле ограничена правка APN {scope}. Если нужен другой адрес, проверьте параметры у оператора.')
+    return result
+
+
+def extras(s, ims, mms):
     def configured(value):
         return 'Есть' if isinstance(value,(str,dict,list)) and value else 'Нет данных'
-    mms_apn = None
-    if isinstance(s.get('apns'),list):
-        mms_apn = next((item.get('apn') for item in s['apns']
-                        if isinstance(item,dict) and mask(item.get('type-mask')) & 4
-                        and isinstance(item.get('apn'),str) and item['apn'].strip()),None)
     return (
         ('Имя при Wi-Fi-звонке',label_text(s.get('OverrideOperatorWiFiName'))),
         ('Передача звонка между сетями',flag(nested(s,'TechSettings','SupportCallHandover'))),
@@ -169,7 +276,7 @@ def extras(s, ims):
         ('Подпись сети LTE',label_text(s.get('DataIndicatorOverrideForLTE'))),
         ('SMS через IMS в 5G',flag(nested(ims,'SMS','SupportedDomains','NR'))),
         ('Резервная отправка SMS через 2G/3G',flag(nested(ims,'SMS','allowCSFBInVolteMode'))),
-        ('APN для MMS',label_text(mms_apn)),
+        ('APN для MMS',_named_apns(mms)),
         ('Адрес центра MMS',configured(nested(s,'MMS','MMSC'))),
         ('Номер активации iMessage',address_kind(s.get('PhoneNumberRegistrationGatewayAddress'))),
         ('Кнопка голосовой почты',address_kind(s.get('VoicemailPilotNumber'))),
@@ -192,21 +299,12 @@ def describe(s):
     kind=technology(priority)
     roaming=technology(nested(s,'TechSettings','iRatPolicies','PreferredTechnologyRoaming') or
                        nested(s,'TechSettings','iRatPolicies','PreferredTechnologyInRoaming'))
-    internet, tether = '',''
-    entries = s.get('apns')
-    if isinstance(entries,list):
-        for item in entries:
-            if not isinstance(item,dict):
-                continue
-            bits = mask(item.get('type-mask'))
-            name = str(item.get('apn') or '')[:50]
-            if bits&1 and not internet:internet=name
-            if bits&16 and not tether:tether=name
-    edit_rule=any(k in s for k in ('APNEditabilityTypemaskNew','APNEditabilityTypemask','AllowEDGEEditing'))
-    def point(name,editable):
-        if not name:return 'Нет данных'
-        return name+(' · редактируется' if editable else (' · фиксирован' if edit_rule else ' · нет флага правки'))
-    data_edit,share_edit = apn_policy(s)
+    points=apn_points(s)
+    edit_rule=_apn_rule(s)
+    def point(names,editable):
+        if not names:return 'Нет данных'
+        return _named_apns(names,True)+(' · редактируется' if editable else (' · фиксирован' if edit_rule is not None else ' · нет флага правки'))
+    data_edit,share_edit = edit_rule or (False,False)
     return (
         ('VoLTE по умолчанию', flag(nested(ims,'Voice','EnableVolteByDefault'))),
         ('Переключатель VoLTE', flag(s.get('ShowVolteSwitch'))),
@@ -222,8 +320,8 @@ def describe(s):
         ('SMS через IMS в LTE',flag(nested(ims,'SMS','SupportedDomains','LTE'))),
         ('SMS через IMS в Wi-Fi',flag(nested(ims,'SMS','SupportedDomains','WiFi'))),
         ('USSD через IMS',flag(nested(ims,'Signaling','ussdEnabled'))),
-        ('APN интернета',point(internet,data_edit)),
-        ('Режим модема',point(tether,share_edit)),
-        *extras(s, ims),
+        ('APN интернета',point(points[1],data_edit)),
+        ('Режим модема',point(points[16],share_edit)),
+        *extras(s, ims, points[4]),
         (SERVICE_FIELD, service_host(s)),
     )

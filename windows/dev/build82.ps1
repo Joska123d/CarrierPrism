@@ -102,33 +102,16 @@ try {
     else{$pip+=@('--index-url','https://pypi.org/simple')}
     Invoke-VerifiedTool $py $pip
     Invoke-VerifiedTool $py @('-B','-m','pip','--isolated','check')
-    Invoke-VerifiedTool $py @('-B','-u','qa/release_info.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/edge81.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/privacy_checks.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/service_host.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/pipeline.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/bundle_paths.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/reconnect.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/signatures.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/future_releases.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/reference_checks.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/reference_flow.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/companion.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/update_bindings.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/guide82.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/sample_checks.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/tablets.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/versions_cache.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/ota_source.py')
-    Invoke-VerifiedTool $py @('-B','-u','qa/ios_menu.py')
+    Invoke-VerifiedTool $py @('-B','-u','qa/offline_suite.py')
     Invoke-VerifiedTool $py @('-B','-u','-m','PyInstaller','--clean','--noconfirm','--distpath','tmp/pi315-dist','--workpath','tmp/pi315a','dev/adapter.spec')
     Invoke-VerifiedTool $py @('-B','-u','dev/bundle315.py')
-    Invoke-VerifiedTool $sdk @('restore','app/CarrierSelector.csproj','-r','win-x64','--configfile','NuGet.Config')
+    Invoke-VerifiedTool $sdk @('restore','app/CarrierSelector.csproj','-p:Configuration=Release','-r','win-x64','--configfile','NuGet.Config','--locked-mode')
     Invoke-VerifiedTool $sdk @('publish','app/CarrierSelector.csproj','-c','Release','-r','win-x64','--no-restore','-o','artifacts/rebuilt')
     Invoke-VerifiedTool $py @('-B','-u','qa/release_info.py','--exe','artifacts/rebuilt/CarrierPrism.exe')
     Invoke-VerifiedTool $py @('-B','-u','dev/portable82.py','artifacts/rebuilt/CarrierPrism.exe','artifacts/package')
     if(-not $SkipPortableCheck){
-        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.9.0-Portable-Windows-x64.zip')
+        Invoke-VerifiedTool $py @('-B','-u','qa/startup_files.py','artifacts/rebuilt/CarrierPrism.exe')
+        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.10.0-Portable-Windows-x64.zip')
     }
     Write-Output 'Ready in artifacts\package'
 } finally {Pop-Location}

@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using System.Windows.Input;
 using System.IO;
-using System.Text;
 using Microsoft.Win32;
 using static CarrierSelector.Ui;
 
@@ -31,7 +30,7 @@ internal sealed partial class ShellWindow
     double pendingTrim;
     int trimGeneration;
     string logError="";
-    static string Now()=>DateTime.Now.ToString("HH:mm:ss");
+    static string Now()=>DateTime.Now.ToString("HH:mm:ss",System.Globalization.CultureInfo.InvariantCulture);
     void Record(string text,string kind="info")
     {
         if(string.IsNullOrWhiteSpace(text))return;
@@ -55,7 +54,7 @@ internal sealed partial class ShellWindow
     UIElement MakeJournal()
     {
         exportLog=Btn("Сохранить журнал",ExportJournal,"download","Basic")
-            .Hint("Сохранить видимые события в файл для себя. Для отправки на 4PDA используйте «Скопировать сводку».");
+            .Hint("В файл попадут только время, тип и тема видимых событий. Для ответа на 4PDA можно скопировать краткую сводку.");
         pageButtons[Section.Journal]=exportLog;
         var body=Rows(0,-1,0);
         var bar=body.Put(Cols(-1,0).Pad(14,14,16,12));
@@ -147,15 +146,36 @@ internal sealed partial class ShellWindow
     }
     async Task FetchHistory()
     {
+        if(logPending||closing)return;
+        // The visible selection belongs to a previous read. It must not be
+        // available for export if the new read is waiting for another task.
+        history=[];logError="";
+        if(logPage==2&&visible.Count>0)RenderLog();
         archiveDeferred=busy||!ready;
-        if(!ready||busy||closing||logPending)
+        if(!ready||busy)
         {
             if(!ready)logError="Архив будет доступен после запуска модуля.";
             else if(busy)logError="Архив обновится после завершения операции.";
             UpdateJournalStatus();return;
         }
         logPending=true;logError="";UpdateJournalStatus();
-        try{history=await bridge.Call<ArchiveLine[]>("journal");}
+        try
+        {
+            var raw=await bridge.Call<ArchiveLine[]>("journal");
+            if(raw==null||raw.Length>900)throw new InvalidDataException("Проверьте журнал и повторите чтение.");
+            var kept=new List<ArchiveLine>(raw.Length);
+            foreach(var entry in raw)
+            {
+                if(entry?.Text==null||entry.Text.Length>3600||string.IsNullOrWhiteSpace(entry.Text))continue;
+                string stamp=entry.Time is {Length:>0 and <=40} t&&
+                    t.All(c=>char.IsAsciiDigit(c)||c is '-' or 'T' or 'Z' or ':' or '+' or '.' or ' ')?t:"—";
+                kept.Add(entry with{Time=stamp,Kind=entry.Kind is "good" or "warn" or "error"?entry.Kind:"info"});
+            }
+            if(kept.Count==0&&raw.Length!=0)logError="В архиве нет целых записей.";
+            else if(kept.Count!=raw.Length)
+                kept.Add(new("—",$"Пропущено повреждённых событий · {raw.Length-kept.Count}","warn"));
+            history=kept.ToArray();
+        }
         catch(Exception e)
         {
             history=[];
@@ -228,20 +248,22 @@ internal sealed partial class ShellWindow
         logEmpty.Show(visible.Count==0);
         logEmpty.Text=logPage==2&&logPending?"Читаем сохранённые события…":logPage==2&&logError!=""?logError:findLog.Text.Length>0?"Событий не найдено":
             logPage==1?"Ошибок и предупреждений за этот сеанс нет":"Событий пока нет";
-        exportLog.IsEnabled=visible.Count>0&&!writing;
+        exportLog.IsEnabled=visible.Count>0&&!writing&&(logPage!=2||!logPending&&!archiveDeferred);
     }
     void ExportJournal()
     {
-        if(writing||visible.Count==0)return;
-        var text=string.Join(Environment.NewLine,visible.Select(record=>$"{record.Time}   {record.Text}"));
-        var dialog=new SaveFileDialog {DefaultExt="txt",Filter="Текстовый документ (*.txt)|*.txt",
-            Title="Сохранить журнал для себя · для 4PDA используйте сводку",FileName=$"CarrierPrism-{DateTime.Now:yyyyMMdd-HHmmss}.txt",OverwritePrompt=true,AddExtension=true};
-        if(dialog.ShowDialog(this)!=true)return;
+        if(writing||visible.Count==0||logPage==2&&(logPending||archiveDeferred))return;
+        var text=EventDigest.Format(visible);
         try
         {
-            File.WriteAllText(dialog.FileName,text,new UTF8Encoding(true));
-            if(!busy)strip.Idle("Видимые события сохранены","Good");
+            var dialog=new SaveFileDialog {DefaultExt="txt",Filter="Текстовый документ (*.txt)|*.txt",
+                Title="Сохранить журнал без текста сообщений",FileName=$"CarrierPrism-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
+                OverwritePrompt=true,AddExtension=true,AddToRecent=false,RestoreDirectory=true,DereferenceLinks=false};
+            if(dialog.ShowDialog(this)!=true||closing||writing)return;
+            EventFile.Save(dialog.FileName,text);
+            if(!busy)strip.Idle("Журнал сохранён без текста сообщений","Good");
         }
+        catch(InvalidDataException){sheet.Explain("Выберите текстовый файл","Укажите обычный файл с расширением .txt. Ссылки и перенаправления не поддерживаются.");}
         catch(Exception ex){ExplainProblem("Не удалось сохранить журнал",ExplainError(ex),RememberProblem(SupportReport.Failure("journal",null,ex)));}
     }
 }

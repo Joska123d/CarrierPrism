@@ -52,6 +52,8 @@ def run(args):
         assert all(r['state']=='saved' and len(r['features'])==31 for r in result['items'])
         assert all(not r.get('previewFacts') and preview[r['key']]==r['features'] for r in result['items'])
         original=app.command('compare_original',target=target,key=selected[0]['key'])
+        from original_reader import original_reply
+        original_reply(original,target,selected[0])
         assert original['same'] and original['signed'] and not original['changed'] and original['count']>=3
         assert not list(folder.rglob('*.ipsw'))
     with Client(folder, False, exe) as offline:

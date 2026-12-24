@@ -6,9 +6,22 @@ using System.Windows.Controls.Primitives;
 
 namespace CarrierSelector;
 
+internal sealed partial class AdapterClient
+{
+    internal System.Diagnostics.Process? LabFileReader()
+    {
+        lock(lifetime)
+            return filesOnly&&process is {HasExited:false} child?
+                System.Diagnostics.Process.GetProcessById(child.Id):null;
+    }
+}
+
 internal sealed partial class Demo
 {
     internal TaskCompletionSource<ReleaseFeed>? pendingVersionReply;
+    internal IProgress<Notification>? earlyOutput;
+    internal bool askedEarly;
+    internal bool askedSizes;
     internal int directoryCalls;
     internal static readonly IosChoice PhoneBuild=new("27.2.1","27.2.1","24B156","stable");
     internal static readonly IosChoice Previous=new("27.2","27.2","24B119","stable");
@@ -39,6 +52,8 @@ internal sealed partial class Demo
     {
         directoryCalls++;
         var json=JsonSerializer.SerializeToElement(args,JsonFormat.Options);
+        askedSizes=json.TryGetProperty("historySizes",out var sizes)&&
+            BuiltInReleases.All.All(p=>sizes.TryGetProperty(p.Key,out var n)&&n.GetInt32()==p.Value.Length);
         Lab.Require(json.GetProperty("allModels").GetBoolean()&&json.GetProperty("force").GetBoolean(),
                     "one forced metadata read for the whole model directory");
         return await pendingVersionReply!.Task.WaitAsync(cancel);
@@ -52,6 +67,95 @@ internal sealed partial class ShellWindow
         for(int i=0;i<500&&!done();i++)await wait(30);
         Lab.Require(done(),"version picker settled");
     }
+    async Task EarlyBuilds(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot)
+    {
+        Navigate(Section.Downloads);
+        var main=models.Single(m=>m.Product=="iPhone18,1");
+        var other=models.First(m=>m.Product!=main.Product);
+        var old=SelectedTarget;
+        var mark=downloads.Model.Rows.First(x=>x.CanMark);
+        mark.Marked=true;downloads.Select(mark);SelectedCount();
+        downloads.QueryBox.Text=mark.Name;await wait(190);
+        var initial=ios.Items.Count;
+        var saved=ios.ItemsSource;
+        var alternate=Demo.Future with{Build="26C519"};
+        Notification Row(IosChoice row,IosChoice test)
+        {
+            var bytes=JsonSerializer.SerializeToUtf8Bytes(new {type="progress",phase="versions",id=19,
+                  stableBuilds=new Dictionary<string,IosChoice>{{main.Product,row},{other.Product,test}}},JsonFormat.Options);
+            return WorkerFrames.Parse<ReleaseFeed>(bytes,19);
+        }
+        var hold=demo.Hold();
+        var refresh=Versions();
+        await UntilPicker(()=>demo.directoryCalls==1,wait);
+        Lab.Require(demo.askedEarly&&demo.earlyOutput!=null,"ask for release list before slow archive response");
+        var stream=demo.earlyOutput!;
+        foreach(var invalid in new[]{alternate with{Label="invalid"},Demo.Beta,alternate with{Channel="local"},
+                alternate with{Build="path\\file"},alternate with{Released="0000-00-00"},null!})
+        {
+            stream.Report(Row(Demo.Future,invalid));await wait(40);
+            Lab.Require(ios.Items.Count==initial&&ReferenceEquals(saved,ios.ItemsSource)&&
+                       !releases[main.Product].Contains(Demo.Future),"malformed early table is ignored as one unit");
+        }
+        ios.IsDropDownOpen=true;await wait(110);
+        stream.Report(Row(Demo.Future,alternate));await wait(170);
+        Lab.Require(pendingChoices&&ReferenceEquals(saved,ios.ItemsSource),"defer early list under pointer");
+        ios.IsDropDownOpen=false;
+        await UntilPicker(()=>!pendingChoices,wait);
+        Lab.Require(ios.Items.Contains(Demo.Future)&&ios.Items.Count==initial+1&&releases[other.Product].Contains(alternate)&&
+             old==SelectedTarget&&HasIndex&&mark.Marked&&mark==downloads.Selected&&downloads.QueryBox.Text==mark.Name&&
+             !refresh.IsCompleted&&ListingVersions&&getMarked.IsEnabled&&demo.saveAttempts==0&&feed==null,
+             "new stable is selectable without waiting for history, preserving catalog and target");
+        await shot("early",1);
+        var received=ios.ItemsSource;
+        stream.Report(Row(Demo.Future,alternate));await wait(90);
+        Lab.Require(ReferenceEquals(received,ios.ItemsSource),"duplicate report does not rebind the picker");
+        ios.SelectedItem=Demo.Future;
+        var final=Demo.Future with{Released="2027-01-02"};
+        hold.SetResult(new ReleaseFeed(main.Product,main.Hardware,final,[final,Demo.PhoneBuild],true,false,
+            "","","live","live",true,null));
+        await refresh;await wait(110);
+        Lab.Require(ios.Items.Count==2&&ios.SelectedItem as IosChoice==final&&
+            newlyFound.Contains((main.Product,final.Build))&&demo.saveAttempts==0,"final adds date and keeps explicit choice without autoload");
+        stream.Report(Row(Demo.Replacement,Demo.Previous));await wait(120);
+        Lab.Require(!ios.Items.Contains(Demo.Replacement)&&ios.SelectedItem as IosChoice==final,"late progress ignored");
+        var held=demo.Hold();var refresh2=Versions();
+        await UntilPicker(()=>demo.directoryCalls==2,wait);
+        var second=demo.earlyOutput!;
+        Lab.Require(loadVersions.IsEnabled&&loadVersions.Content is Vector{Symbol:"close"},
+                    "manual lookup can be stopped");
+        var beforeWidth=loadVersions.ActualWidth;
+        loadVersions.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,loadVersions));
+        second.Report(Row(Demo.Replacement,Demo.Previous));
+        await refresh2;await wait(60);
+        Lab.Require(held.Task.IsCompleted==false&&!ios.Items.Contains(Demo.Replacement)&&
+                    !ListingVersions&&demo.saveAttempts==0&&beforeWidth==loadVersions.ActualWidth&&
+                    loadVersions.IsEnabled&&loadVersions.Content is Vector{Symbol:"refresh"}&&
+                    System.Windows.Automation.AutomationProperties.GetName(loadVersions)=="Обновить список сборок",
+                    "no hints after cancel, retry without resizing the button");
+        preferences.AutoCheck=false;
+        Navigate(Section.Releases);await wait(110);
+        releasePhone.SelectedItem=main;
+        var check=demo.Hold();
+        var action=CheckReleases();
+        await UntilPicker(()=>demo.directoryCalls==3,wait);
+        var finalHint=Demo.Future with{Label="29.4",Version="29.4",Build="26D105"};
+        var update=demo.earlyOutput!;
+        update.Report(Row(finalHint,null!));await wait(90);
+        Lab.Require(!releaseStep.Text.Contains("26D105")&&!releases[main.Product].Contains(finalHint),
+                    "no malformed intermediate label");
+        update.Report(Row(finalHint,alternate));await wait(135);
+        Lab.Require(demo.askedEarly&&releaseStep.Text.Contains("29.4 (26D105)")&&feed==null&&
+                    diff==null&&demo.saveAttempts==0&&releaseStep.IsVisible,"pending release shown before historical lookup");
+        await shot("pending",1);
+        check.SetResult(new ReleaseFeed(main.Product,main.Hardware,null,[finalHint,final],false,false,
+            "","","live","offline",false,null));
+        await action;await wait(90);
+        Lab.Require(!readingFeed&&feed?.Target==null&&releaseIssue==""&&demo.saveAttempts==0,
+                    "an early list never substitutes a completed check");
+
+    }
+
     async Task PickerTests(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
                      Action<string,bool,bool> theme,Action<double,double> resize)
     {
@@ -72,7 +176,9 @@ internal sealed partial class ShellWindow
         var mark=downloads.Model.Rows.First(x=>x.CanMark);
         mark.Marked=true;downloads.Select(mark);SelectedCount();
         downloads.QueryBox.Text=mark.Name;await wait(190);
-        Lab.Require(!busy&&ios.IsEnabled&&iphone.IsEnabled&&!loadVersions.IsEnabled&&demo.directoryCalls==1,
+        Lab.Require(!busy&&ios.IsEnabled&&iphone.IsEnabled&&loadVersions.IsEnabled&&
+                    loadVersions.Content is Vector{Symbol:"close"}&&demo.directoryCalls==1&&
+                    System.Windows.Automation.AutomationProperties.GetName(loadVersions)=="Остановить обновление списка сборок",
                     "automatic background request without a global lock");
         var earlier=ios.ItemsSource;
         ios.IsDropDownOpen=true;await wait(60);
@@ -112,12 +218,73 @@ internal sealed partial class ShellWindow
                     "different model protected from a late reply");
         iphone.SelectedItem=main;
         Lab.Require(Is(Demo.Beta)&&ios.Items.Contains(Demo.PhoneBuild),"returning to a model restores its own exact build");
+        var shortReply=demo.Hold();refresh=Versions();
+        shortReply.SetResult(Reply(main,[Demo.Previous,Demo.PhoneBuild],[Demo.Replacement]) with
+            {IncompleteModels=[other.Product]});await refresh;
+        Lab.Require(releases[other.Product].Contains(fromOther)&&releases[other.Product].Contains(Demo.Future)&&
+                    releases[other.Product].Contains(Demo.Replacement)&&releases[main.Product].Length==2&&
+                    !releases[main.Product].Contains(Demo.Replacement)&&Is(Demo.Beta),
+                    "first short history does not erase the other model");
+        Lab.Require(demo.askedSizes,"embedded model counts in download check");
         var partial=demo.Hold();refresh=Versions();
         partial.SetResult(Reply(main,[Demo.PhoneBuild],live:false));await refresh;
         Lab.Require(Is(Demo.Beta)&&ios.Items.Contains(Demo.Previous),"partial offline reply retains history");
         var broken=demo.Hold();refresh=Versions();
         broken.SetException(new AdapterException("network","Нет сети."));await refresh;
         Lab.Require(!busy&&!sheet.Active&&Is(Demo.Beta)&&ios.IsEnabled&&loadVersions.IsEnabled,"network failure keeps picker usable");
+        var unlisted=Demo.Future with{Label="30.6",Version="30.6",Build="27F900"};
+        var seenBefore=newlyFound.ToHashSet();
+        var previousRows=releases.ToDictionary();
+        var invalidDescriptions=new[]{
+            Demo.Future with{Label="29.30"},
+            Demo.Future with{Label="29.3.1"},
+            Demo.Future with{Label="29.3 beta 2"},
+            Demo.Future with{Label="29.3 RC",Channel="beta"},
+            Demo.Future with{Label="29.3 beta 3",Channel="local"},
+            Demo.Future with{Label="29.3 · OTA · OTA"},
+            Demo.Future with{Label="29.3 (26C518)"},
+            Demo.Future with{Label="29.3 beta 0",Channel="beta"},
+            Demo.Future with{Label="29.3 beta １",Channel="beta"},
+            Demo.Future with{Label="29.3 · неизвестно"},
+            Demo.Future with{Label="29.3\u202e"},
+            Demo.Future with{Label="17.7",Version="17.7"},
+            Demo.Future with{Label="17.7",Version="17.7",Channel="local"}
+        };
+        int accepted=invalidDescriptions.Count(choice=>ValidChoices([choice]));
+        Lab.Require(accepted==0,"reject titles that misstate release identity, accepted "+accepted);
+        Lab.Require(!ValidChoices([unlisted,Demo.Future with{Build=unlisted.Build}]),
+            "a single build cannot refer to conflicting OS versions in one menu");
+        foreach(var choice in new[]{
+            Demo.Future,Demo.Beta,Demo.Candidate,Demo.Replacement,
+            Demo.Future with{Label="29.3 beta 2.1 · OTA",Channel="beta"},
+            Demo.Future with{Label="29.3 RC 2",Channel="rc"},
+            Demo.Future with{Channel="rc"},Demo.Future with{Channel="beta"},
+            Demo.Future with{Channel="local"},Demo.Future with{Channel="public"},
+            Demo.Future with{Channel="release"},Demo.Future with{Label="29.3 · OTA"}
+        })Lab.Require(ValidChoices([choice]),"preserve a legitimate menu title");
+        Lab.Require(BuiltInReleases.All.Values.All(ValidChoices),"all embedded labels satisfy the live menu contract");
+        foreach(var choice in invalidDescriptions)
+        {
+            var holdBad=demo.Hold();refresh=Versions();
+            holdBad.SetResult(Reply(main,[unlisted],[choice]));await refresh;
+            Lab.Require(newlyFound.SetEquals(seenBefore)&&previousRows.All(kv=>ReferenceEquals(kv.Value,releases[kv.Key]))
+                &&Is(Demo.Beta)&&loadVersions.IsEnabled,"bad label on a second model leaves the active picker intact");
+        }
+        foreach(var malformed in new[]{
+            Reply(main,[unlisted],[null!]),
+            Reply(main,[unlisted],[Demo.Future with{Build=""}]),
+            Reply(main,[unlisted],[Demo.Future with{Version="29.3\n"}]),
+            Reply(main,[unlisted],[Demo.Future with{Released="2026-02-29"}]),
+            Reply(main,[unlisted],[Demo.Future with{Label="29.3\n29.4"}]),
+            Reply(main,[unlisted]) with{Latest=Demo.Candidate},
+            Reply(main,[unlisted,unlisted with{Channel="rc"}])
+        })
+        {
+            var invalid=demo.Hold();refresh=Versions();
+            invalid.SetResult(malformed);await refresh;
+            Lab.Require(newlyFound.SetEquals(seenBefore)&&previousRows.All(kv=>ReferenceEquals(kv.Value,releases[kv.Key]))
+                &&Is(Demo.Beta)&&loadVersions.IsEnabled,"partial or malformed directory cannot leak announcements");
+        }
         var hold=demo.Hold();refresh=Versions();
         busy=true;SetDownloadAccess();
         hold.SetResult(Reply(main,[Demo.Future,Demo.PhoneBuild,Demo.Candidate]));await refresh;
@@ -149,6 +316,37 @@ internal sealed partial class ShellWindow
         Lab.Require(connected!.Target!.Build=="24B156"&&plan.Count==0,"no plan or phone mutations");
     }
 
+    async Task StopVersionTests(Func<int,Task> wait,Func<string,double,Task> shot,Action<ButtonBase> click)
+    {
+        Lab.Require(filesOnly&&!Connected&&sets.Length==0,"metadata stop, clean data, no USB");
+        var target=models.Single(m=>m.Product=="iPhone18,1");
+        foreach(bool shared in new[]{false,true})
+        {
+            Navigate(Section.Downloads);
+            iphone.SelectedItem=target;
+            ios.SelectedItem=releases[target.Product].First(x=>x.Channel=="beta");
+            var selected=SelectedTarget!;
+            click(loadVersions);
+            System.Diagnostics.Process? live=null;
+            await UntilPicker(()=>versionWorker is AdapterClient c&&(live=c.LabFileReader())!=null,wait);
+            using var observer=live!;
+            if(shared)Navigate(Section.Releases);
+            await wait(180);
+            Lab.Require(!observer.HasExited&&versionRequest is {IsCancellationRequested:false}&&
+                        (!shared||releasePending),"observe live file reader before cancelling");
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            click(shared?checkButton:loadVersions);
+            await UntilPicker(()=>versionRequest==null&&checking==null&&!ReleaseRunning,wait);
+            clock.Stop();
+            Lab.Require(observer.HasExited&&clock.ElapsedMilliseconds<6500&&(!shared||releaseIcon.Symbol=="release"),
+                        "reader exited after stop "+(shared?"shared":"downloads")+" ms "+clock.ElapsedMilliseconds);
+            Lab.Require((shared?checkButton:loadVersions).IsEnabled&&selected.Same(SelectedTarget)&&
+                        plan.Count==0&&downloads.Model.Total==0&&!HasIndex&&!busy,
+                        "worker gone, retry enabled, beta selection unchanged");
+            await shot(shared?"shared-stopped":"downloads-stopped",1);
+        }
+    }
+
     async Task FirstPickerTests(bool online,Func<int,Task> wait,Func<string,double,Task> shot)
     {
         Lab.Require(filesOnly&&!Connected&&sets.Length==0&&preferences.AutoCheck&&iphone.SelectedIndex<0,
@@ -165,6 +363,14 @@ internal sealed partial class ShellWindow
                         choices.Select(x=>(x.Version,x.Build)).Distinct().Count()==choices.Length&&
                         ios.SelectedItem is IosChoice {Channel:"stable"}&&SelectedTarget?.Product==m.Product&&
                         SelectedTarget.Hardware==m.Hardware,"instant choice "+m.Label+" "+choices.Length);
+            var required=m.Product switch
+            {
+                "iPad7,12"=>"22H401",
+                "iPad8,3" or "iPad8,4" or "iPad8,7" or "iPad8,8" or "iPad11,2" or "iPad11,4" or "iPad11,7"=>"23H250",
+                _=>"24C101"
+            };
+            Lab.Require(choices.Any(c=>c.Build==required&&c.Channel=="stable"&&c.Released=="2026-12-21"),
+                        "December branch included from first open "+m.Product+" "+required);
             counts.Add(choices.Length);
         }
         // Display labels may change. The firmware identity sent to the
@@ -208,7 +414,8 @@ internal sealed partial class ShellWindow
                     "all embedded builds visible instantly for iPhone 17 Pro, including RC/beta");
         var chosen=ios.Items.Cast<IosChoice>().First(x=>x.Channel=="beta");
         ios.SelectedItem=chosen;
-        await UntilPicker(()=>!ListingVersions,wait);
+        if(online)await Lab.WaitForFile(()=>!ListingVersions,90000,1500);
+        else await UntilPicker(()=>!ListingVersions,wait);
         Lab.Require(!busy&&loadVersions.IsEnabled&&ios.Items.Count>=count&&ios.IsEnabled&&
                     SelectedTarget?.Build==chosen.Build&&SelectedTarget.Product==main.Product&&!sheet.Active,
                     "choice preserved after automatic "+(online?"online refresh":"offline failure"));

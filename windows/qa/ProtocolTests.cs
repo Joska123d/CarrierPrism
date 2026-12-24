@@ -11,6 +11,13 @@ internal sealed partial class Demo
     internal bool ProtocolLab=>Environment.GetEnvironmentVariable("TEST_MODE")=="releaseproof";
     internal bool corrupt,peersAvailable;
     internal int referenceDownloads;
+    internal TaskCompletionSource? transferPause;
+    internal int referenceInventory;
+    internal DiskSet[] ReferenceInventory()
+    {
+        referenceInventory++;
+        return [];
+    }
     internal string failNext="";
     internal Firmware? verifiedTarget;
     internal static PackageData ApprovedRow(string key="one",string name="ATT_US")=>new()
@@ -96,16 +103,58 @@ internal sealed partial class ShellWindow
             await CheckReleases();
             int before=demo.referenceDownloads;
             demo.peersAvailable=true;
+            bool showFailure=id.StartsWith("iPad");
+            if(showFailure)
+            {
+                var existing=Demo.ApprovedRow() with {Features=new(){{"test","cached"}}};
+                var saved=new CatalogData{Target=feed!.Target,Ready=true,Summary=new(1,1,0,0),Rows=[existing]};
+                downloads.Model.Update(saved);profiles.Model.Update(saved);
+                plan["test"]=existing.Key;
+            }
             demo.failNext=id.StartsWith("iPad")?"partial":"network";
             await CheckReleases();
             Lab.Require(demo.referenceDownloads==before+1&&releaseIssue!=""&&releaseSaved.Text=="",
                 "failed auto transfer leaves an actionable warning");
+            if(showFailure)
+            {
+                Lab.Require(ForFirmware(feed!.Target!).Count()==2&&ForFirmware(feed.Target!).All(x=>
+                   x.Model.Row("one")?.Data is {State:"error",Original:false,Features.Count:0})&&
+                   ForFirmware(feed.Target!).All(x=>x.Model.Row("one")!.ToolTipText.Contains("места на диске"))&&plan.Count==0,
+                   "background error invalidates both visible copies and plan");
+            }
             before++;
-            await CheckReleases();
+            if(showFailure)demo.transferPause=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var recovery=CheckReleases();
+            if(showFailure)
+            {
+                await wait(()=>autoTransfer,4000);
+                var previous=demo.referenceInventory;
+                Navigate(Section.Storage);
+                Lab.Require(busy&&storageDeferred&&!reloadSets.IsEnabled&&demo.referenceInventory==previous,
+                    "inventory waits for writing worker");
+                var attempt=await Run<DiskSet[]>("inventory","Проверка");
+                Lab.Require(attempt==null&&demo.referenceInventory==previous,"foreground command cannot race the writer");
+                demo.transferPause!.TrySetResult();demo.transferPause=null;
+                await recovery;
+                await wait(()=>!busy&&demo.referenceInventory>previous,4000);
+                Lab.Require(demo.referenceInventory==previous+1&&reloadSets.IsEnabled&&!storageDeferred,
+                    "one deferred inventory after successful write");
+            }
+            else await recovery;
             Lab.Require(demo.referenceDownloads==before+1&&diff?.Sigcheck?.Confirmed==true&&
                 releaseSaved.Text.Contains("Автозагрузка")&&plan.Count==0,"retry when reference images are available");
             await CheckReleases();
             Lab.Require(demo.referenceDownloads==before+1,"no second auto transfer");
+            if(showFailure)
+            {
+                Lab.Require(ForFirmware(feed!.Target!).All(x=>x.Model.Row("one")!.Available&&
+                    !x.Model.Row("one")!.ToolTipText.Contains("места на диске")),
+                    "successful retry refreshes both copies and clears error");
+                profiles.Model.Clear();downloads.Model.Clear();
+                Navigate(Section.Releases);
+                await wait(()=>!ReleaseRunning&&checking==null,6000);
+                Lab.Require(demo.referenceDownloads==before+1,"reopen releases without duplicate packages");
+            }
             demo.peersAvailable=false;
         }
         Lab.Require(demo.archiveWrites==2,"no duplicate exports after re-entry");
@@ -119,7 +168,7 @@ internal sealed partial class ShellWindow
         await wait(()=>!ReleaseRunning&&checking==null,13000);
         Lab.Require(demo.archiveWrites==2&&diff?.Sigcheck?.State=="invalid"&&plan.Count==0,"invalid is not a new protocol");
         Navigate(Section.Settings);
-        var denied=new ArchiveCheck(2,12,0,"Test.zip",diff!.Target,"format");
+        var denied=new ArchiveCheck(2,12,0,"Test.zip",diff!.Target,"format",[],"",["ATT_US 82.0","Verizon_LTE_US 82.0"]);
         Lab.Require(!CanImport(denied),"source match alone cannot import");
         ShowArchiveCheck(denied);
         await shot("archive-result",1);
@@ -130,7 +179,7 @@ internal sealed partial class ShellWindow
             !CanImport(accepted with{Stamp=""})&&!CanImport(accepted with{Signed=0})&&
             !CanImport(accepted with{Approved=["ATT_US 82.0","ATT_US 82.0"]}),"verified selection and stamp");
         var many=accepted with{Count=681,Files=3462,Signed=680,
-            Excluded=["Пример 681 · 82.0"],Approved=Enumerable.Range(1,680).Select(i=>$"Профиль {i} · 82.0").ToArray()};
+            Excluded=["Example_681 82.0"],Approved=Enumerable.Range(1,680).Select(i=>$"Profile_{i} 82.0").ToArray()};
         Lab.Require(CanImport(many),"long list with one unverified item");
         ShowArchiveCheck(many);
         await shot("archive-long",1);
@@ -144,6 +193,33 @@ internal sealed partial class ShellWindow
             demo.lastMethod=="archive_import","cache only, no selection, no device");
         await shot("archive-imported",1);
         sheet.Dismiss();
+        await wait(()=>!sheet.Active&&!busy,5000);
+        demo.corrupt=false;
+        demo.peersAvailable=true;
+        var oldCount=demo.referenceDownloads;
+        var active=feed!.Target!;
+        newlyFound.Add((active.Product,active.Build));
+        foreach(var how in new[]{"global","packages","strip"})
+        {
+            autoRelease.IsChecked=packageRelease.IsChecked=true;
+            demo.transferPause=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var run=CheckReleases(ReleaseCheck.Manual);
+            await wait(()=>autoTransfer&&busy,4000);
+            if(how=="global")autoRelease.IsChecked=false;
+            else if(how=="packages")packageRelease.IsChecked=false;
+            else CancelNow();
+            var stopped=checking==null||checking.IsCancellationRequested;
+            demo.transferPause.TrySetResult();demo.transferPause=null;
+            await run;
+            Lab.Require(stopped&&!autoTransfer&&!busy&&activeCancel==null&&checking==null&&
+                demo.referenceDownloads==oldCount&&releaseSaved.Text.Length==0&&!completedTransfers.Contains(active),
+                "auto phase stopped during manual release check via "+how);
+            Lab.Require(releaseIssue.Contains("Автозагрузка")&&releaseIssue.Contains("остановлена"),
+                 "distinguish data transfer from release search");
+        }
+        await CheckReleases();
+        Lab.Require(demo.referenceDownloads==oldCount+1&&completedTransfers.Contains(active),
+            "ordinary manual retry after interrupted auto phase");
     }
 }
 #endif

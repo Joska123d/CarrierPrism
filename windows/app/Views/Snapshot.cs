@@ -77,7 +77,7 @@ internal sealed partial class ShellWindow
         body.Put(Text(item.Label+(item.BySlot?" · по позиции SIM":""),13.3,item.Tone,true,true).Pad(0,4));
         if(ProfileSnapshot.Examples(previous,now,item) is {} examples)
         {
-            var facts=new ProfileComparison(examples.Left,examples.Right);
+            var facts=new ProfileComparison(examples.Left,examples.Right,tablet:now!.Tablet);
             string label=facts.Differences==0?"По данным гида различий нет":$"Различий в гиде   {facts.Differences} из {facts.Total}";
             var row=body.Put(new WrapPanel());
             BookAction(row,"Сравнить по гиду",()=>

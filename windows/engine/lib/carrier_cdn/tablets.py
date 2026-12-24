@@ -1,10 +1,27 @@
-"""iPad Wi-Fi + Cellular hardware. Never substitute a phone or Wi-Fi board.
+"""Exact iPhone and iPad Wi-Fi + Cellular identities. Keep variants separate.
 
 Identifiers, memory variants, boards and shared IPSW prefixes were checked
 against AppleDB device and iPadOS records. The signed packages still need a
 matching Apple BuildManifest, board and build at download time.
 """
 import re
+from types import MappingProxyType
+
+# Also defines the existing, deterministic order of reference iPhones.
+PHONE_BOARDS = MappingProxyType(dict((
+    ('iPhone18,1','V53AP'), ('iPhone17,2','D94AP'), ('iPhone16,1','D83AP'),
+    ('iPhone17,1','D93AP'), ('iPhone14,2','D63AP'), ('iPhone19,3','V64AP'),
+    ('iPhone18,2','V54AP'), ('iPhone15,2','D73AP'), ('iPhone16,2','D84AP'),
+    ('iPhone13,1','D52gAP'), ('iPhone13,2','D53gAP'), ('iPhone13,3','D53pAP'),
+    ('iPhone13,4','D54pAP'), ('iPhone14,3','D64AP'), ('iPhone14,4','D16AP'),
+    ('iPhone14,5','D17AP'), ('iPhone14,6','D49AP'), ('iPhone14,7','D27AP'),
+    ('iPhone14,8','D28AP'), ('iPhone15,3','D74AP'), ('iPhone15,4','D37AP'),
+    ('iPhone15,5','D38AP'), ('iPhone17,3','D47AP'), ('iPhone17,4','D48AP'),
+    ('iPhone17,5','V59AP'), ('iPhone18,3','V57AP'), ('iPhone18,4','D23AP'),
+    ('iPhone18,5','V159AP'), ('iPhone19,2','V63AP'), ('iPhone19,4','V68AP'),
+    ('iPhone19,7','V64sAP'),
+)))
+
 
 # ProductType -> board, display name, shared Apple restore filename prefixes.
 # An archive naming its ProductTypes directly must list the selected product.
@@ -44,6 +61,16 @@ TABLETS = {
     "iPad8,3":   ("J318AP", "iPad Pro 11″ (2018) · до 512 ГБ", "iPad_Pro_A12X", "iPad_Pro_A12X_A12Z"),
     "iPad7,12":  ("J172AP", "iPad 7", "iPad_10.2"),
 }
+
+
+def catalog_models():
+    # The portable catalog is user data. Never take a device identity from
+    # it. Retain the previous model order in the menu via the display list.
+    from device_art import MODELS
+    products = dict.fromkeys((*MODELS, *PHONE_BOARDS))
+    return [(p, PHONE_BOARDS[p]) for p in products if p in PHONE_BOARDS] + [
+        (key, row[0]) for key, row in TABLETS.items()
+    ]
 
 
 def supported_product(value):

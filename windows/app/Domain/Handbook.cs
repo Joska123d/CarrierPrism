@@ -7,28 +7,80 @@ namespace CarrierSelector;
 // The guide is read-only. An example never carries a session, a package key or a write action.
 internal sealed record GuideLink(string Label,string Url)
 {
+    // Group only destinations which passed the existing allowlist.
+    public string Category=>new Uri(Url).Host switch
+    {
+        "support.apple.com"=>"Apple",
+        "github.com"=>"Исходный проект",
+        "4pda.to"=>"Отзывы на 4PDA",
+        "msk.t2.ru" or "5g.t2.ru" or "www.company.rt.ru" or "blog.rt.ru" or "t.me" or
+        "support.mts.ru" or "moskva.mts.ru" or "www.tbank.ru" or "www.yota.ru" or
+        "volte.yota.ru" or "sbermobile.ru" or "gpbmobile.ru" or "lipetsk.beeline.ru" or
+        "moskva.beeline.ru"=>"Операторы",
+        _=>"Дополнительные материалы"
+    };
     public bool Allowed=>Uri.TryCreate(Url,UriKind.Absolute,out var link)&&link.Scheme==Uri.UriSchemeHttps&&
-        link.IsDefaultPort&&link.UserInfo==""&&link.Host is "4pda.to" or "github.com" or "support.apple.com"
+        link.IsDefaultPort&&link.UserInfo==""&&(link.Host is "github.com" or "support.apple.com"
         or "support.mts.ru" or "moskva.mts.ru" or "www.tbank.ru" or "www.yota.ru" or "sbermobile.ru" or "gpbmobile.ru"
-        or "www.company.rt.ru" or "belgorod.t2.ru" or "lipetsk.beeline.ru";
+        or "www.company.rt.ru" or "lipetsk.beeline.ru"||
+        Url is "https://msk.t2.ru/help/article/vowifi-technology" or "https://msk.t2.ru/help/article/ios-setup"
+        or "https://msk.t2.ru/help/article/iphone14-tethering-setup"
+        or "https://5g.t2.ru/"
+        or "https://volte.yota.ru/"
+        or "https://moskva.beeline.ru/customers/products/mobile/5g/"
+        or "https://moskva.beeline.ru/shop/review/kak-vklyuchit-rezhim-modema-na-iphone/"
+        or "https://blog.rt.ru/b2c/kak-vklyuchit-rezhim-modema-na-iphone-i-nastroit-razdachu-interneta.htm"
+        or "https://t.me/megafon_online/1159"||
+        link.Host=="4pda.to"&&System.Text.RegularExpressions.Regex.IsMatch(Url,
+            @"\A"+System.Text.RegularExpressions.Regex.Escape("https://4pda.to/forum/index.php?showtopic=")+@"(?:1055886|1131653|1131658)&view=findpost&p=[1-9][0-9]{0,9}\z"));
 }
 internal sealed record GuideChoice(string Key,string Title,string Benefit,string Risk)
 {
     public string Name=>Key.Split('@')[0];
     public string Label=>Key.Length==0?Title:Key.Replace('@',' ');
 }
+internal readonly record struct OperatorHit(string Detail,GuideChoice? Preview=null);
 internal sealed record GuideOperator(string Id,string Name,string Country,string Native,string Apn,string Aliases,
-    string Goal,string Base,GuideChoice[] Choices,string Report,string Check,string[] Refs,string Alert="")
+    string Goal,string Base,GuideChoice[] Choices,string Report,string Check,string[] Refs,string Alert="",string VoicePolicy="",
+    AccessPointAdvice? ManualApn=null)
 {
     public string Caption=>Id=="other"?Name:Name+" · "+Country;
-    public string Search=>ProfileRow.Normalize(string.Join(" ",Name,Aliases,Native,Country,Apn,Goal,Base,
-        string.Join(" ",Choices.Select(c=>c.Key+" "+c.Title+" "+c.Benefit))));
+    // Phone recommendations, anecdotes and APN values must not produce
+    // operator matches on an iPad. Its package index is searched separately.
+    public string TabletSearch(GuideSet set)=>ProfileRow.Normalize(string.Join(" ",Name,Aliases,Country,
+        Native.Length>0&&set.Find(Native)!=null?Native:"",
+        Id=="t2"||TabletApnPair.Read(set.Target,Native)!=null?"APN":""));
+    public OperatorHit? Find(GuideSet set,ProfileSearch words)
+    {
+        if(words.Length==0)return new OperatorHit("");
+        if(set.Target.Tablet)return words.Match(TabletSearch(set))?new OperatorHit(""):null;
+        // A query may combine an operator with a single recommendation or
+        // observation. Never combine unrelated alternatives into one result.
+        string Fields(params string[] values)=>string.Join(" ",values.Select(ProfileRow.Normalize));
+        string identity=Fields(Name,Aliases,Country,Native,Apn);
+        if(words.Match(identity))return new OperatorHit("");
+        string core=identity+" "+Fields(Goal,Base);
+        if(words.Match(core))return new OperatorHit("Штатные настройки");
+        foreach(var c in Choices)
+            if(c.Key.Length>0&&words.Match(identity+" "+Fields(c.Key)))return new OperatorHit(c.Label,c);
+        foreach(var c in Choices)
+        {
+            string key=identity+" "+Fields(c.Key,c.Title,c.Benefit);
+            if(words.Match(key))return new OperatorHit(c.Label,c);
+            if(words.Match(key+" "+Fields(c.Risk)))return new OperatorHit(c.Label+" · Что учесть",c);
+        }
+        foreach(var (note,section) in new[]{(VoicePolicy,"Условия оператора"),(Alert,"Предупреждение"),
+                                             (Report,"Что известно по отзывам"),(Check,"Что проверить на телефоне")})
+            if(note.Length>0&&words.Match(identity+" "+Fields(note)))return new OperatorHit(section);
+        return null;
+    }
 }
 internal sealed record GuideNote(string Benefit,string Risk,string[] Refs);
 internal sealed record GuideManual(string Date,GuideOperator[] Entries,Dictionary<string,GuideNote> Notes,
-    Dictionary<string,GuideLink> Sources)
+    Dictionary<string,GuideLink> Sources,TabletFindings? TabletApn=null)
 {
     public GuideOperator? ById(string id)=>Entries.FirstOrDefault(e=>e.Id==id);
+    internal AccessPointAdvice? Advice(string id)=>ById(id) is {ManualApn:{} tips} op&&tips.ValidFor(op,Sources)?tips:null;
     public GuideNote? NoteFor(string name,string version)=>Notes.GetValueOrDefault(name+"@"+version)??Notes.GetValueOrDefault(name);
     public GuideOperator? ByNative(string name)=>name==""?null:Entries.FirstOrDefault(e=>e.Native.Equals(name,StringComparison.OrdinalIgnoreCase));
 }
@@ -36,6 +88,13 @@ internal sealed record GuideManual(string Date,GuideOperator[] Entries,Dictionar
 internal sealed record GuideFile(string Name,string Version,bool Bundled,bool? International,string[] Values)
 {
     public bool Preview { get; init; }
+    internal static string PreviewNote(params GuideFile[] files)
+    {
+        var previews=files.Where(f=>f.Preview).Select(f=>ComparisonText.Cell(f.Caption)).Distinct().ToArray();
+        return previews.Length==0?"":"Из проверенной прошивки Apple без сохранения пакета — "+string.Join(", ",previews)+".";
+    }
+    public DeviceEvidence? DeviceEvidence {get;init;}
+    public VoiceMode[]? VoiceModes {get;init;}
     public string Id=>Name+"@"+Version;
     public string Caption=>Name+" "+Version;
     public string LongTitle=>Caption+(Bundled?" · В комплекте":"");
@@ -49,7 +108,12 @@ internal sealed record GuideFile(string Name,string Version,bool Bundled,bool? I
     public Location Region=>Location.ForName(Name,International);
     public static GuideFile From(ProfileRow entry)=>new(entry.Name,entry.Version,entry.Bundled,entry.Data.GlobalFlag,
         entry.CanCompare&&entry.Data.Features.Count>0?
-            Handbook.Examples.Fields.Select(k=>entry.Data.Features.GetValueOrDefault(k,"Нет данных")).ToArray():[]){Preview=entry.Preview};
+            Handbook.Examples.Fields.Select(k=>entry.Data.Features.GetValueOrDefault(k,"Нет данных")).ToArray():[])
+        {
+            Preview=entry.Preview,
+            DeviceEvidence=entry.CanCompare?entry.Data.DeviceEvidence:null,
+            VoiceModes=entry.CanCompare?entry.Data.VoiceModes:null
+        };
 }
 internal sealed record GuideSet(Firmware Target,string Title,GuideFile[] Files)
 {
@@ -62,6 +126,7 @@ internal sealed record GuideSet(Firmware Target,string Title,GuideFile[] Files)
             .ThenByDescending(x=>x.SortKey,StringComparer.Ordinal).FirstOrDefault();
     }
 }
+internal sealed record CountryDefaults(Firmware Target,string Russia,string Belarus);
 internal sealed record GuideSamples(string[] Fields,GuideSet[] Snapshots);
 internal static class Handbook
 {
@@ -72,13 +137,21 @@ internal static class Handbook
         return JsonSerializer.Deserialize<T>(stream,JsonFormat.Options)??throw new InvalidDataException("Не удалось прочитать справочник.");
     }
     static readonly Lazy<GuideManual> manual=new(()=>Read<GuideManual>("ProfileGuide"));
+    static readonly Lazy<RadioVariant[]> radio=new(()=>RadioVariant.Checked(
+        Read<RadioVariant[]>("RadioVariants"),Read<RadioVariant[]>("TabletVariants")));
+    internal static IReadOnlyList<RadioVariant> Variants=>radio.Value;
+    static readonly Lazy<CountryDefaults[]> country=new(()=>Read<CountryDefaults[]>("CountryDefaults"));
+    internal static IReadOnlyList<CountryDefaults> Countries=>country.Value;
     static readonly Lazy<GuideSamples> samples=new(()=>
     {
         var original=Read<GuideSamples>("GuideExamples");
         var extra=typeof(Handbook).Assembly.GetManifestResourceNames()
             .Where(s=>s.StartsWith("CarrierSelector.Example.",StringComparison.Ordinal)&&s.EndsWith(".json",StringComparison.Ordinal))
             .OrderBy(s=>s,StringComparer.Ordinal).Select(s=>Read<GuideSet>(s["CarrierSelector.".Length..^5]));
-        return original with {Snapshots=[..original.Snapshots,..extra]};
+        var result=original with {Snapshots=[..original.Snapshots,..extra]};
+        var details=Read<GuideDetails>("GuideDetails");
+        foreach(var set in result.Snapshots)details.Attach(set);
+        return result;
     });
     public static GuideManual Manual=>manual.Value;
     public static GuideSamples Examples=>samples.Value;
@@ -99,13 +172,18 @@ internal static class Handbook
     public static bool HasServer(string value)=>value==Hidden||value.Contains('.');
     public static string ServerNotice(string value)=>value switch
     {
-        Absent=>"В разделе CarrierEntitlements этого пакета нет адреса. Устройство может использовать другие службы.",
-        Hidden=>"В файле есть настройка сервера, но безопасно показать домен не удалось.",
+        Absent=>"В разделе CarrierEntitlements нет адреса. Устройство может использовать другие службы.",
+        Hidden=>"Адрес сервера указан, но безопасно показать домен не удалось.",
         "" or "Нет данных"=>"Не удалось прочитать адрес для этой модели. Наличие сервера неизвестно.",
         _=>"Устройство может обращаться к этому серверу для проверки услуг. Домен в файле не доказывает отправку данных."
     };
     public static string Tip(string key)=>key switch
     {
+        string k when k.StartsWith("Режим EVS ",StringComparison.Ordinal)=>
+            "Номер обозначает порядок записей в файле. "+VoiceMode.Limit+" "+VoiceMode.Redundancy,
+        ProfileAttribute.Listed=>"Модель сопоставлена со списком устройств пакета. Наличие в списке не гарантирует работу услуг. Отсутствие модели и отсутствие самого списка — разные случаи.",
+        ProfileAttribute.Scope=>"Профиль может содержать общие настройки и дополнения для отдельных аппаратных плат. Название модели на коробке не всегда определяет вариант платы.",
+        ProfileAttribute.Conditions=>"В списке устройств найдены отдельные правила для SIM. Применимость к конкретному абоненту по этому признаку определить нельзя.",
         Server=>"Домен из CarrierEntitlements → ServerAddress. Это отдельная проверка услуг, независимо от APN. CarrierPrism к этому серверу не подключается. Отсутствие адреса не исключает других запросов.",
         "VoLTE по умолчанию"=>"Голос в LTE. Значение пакета не подтверждает регистрацию номера в сети IMS.",
         "Переключатель VoLTE"=>"Скрытый переключатель не означает, что голос в LTE отключён.",

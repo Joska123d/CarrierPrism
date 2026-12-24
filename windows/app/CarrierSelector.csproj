@@ -1,30 +1,34 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <PropertyGroup>
   <OutputType>WinExe</OutputType>
-  <TargetFramework>net11.0-windows</TargetFramework>
-  <LangVersion>15.0</LangVersion>
+  <TargetFramework>net10.0-windows</TargetFramework>
+  <LangVersion>14.0</LangVersion>
   <UseWPF>true</UseWPF>
   <RuntimeIdentifier>win-x64</RuntimeIdentifier>
-  <RuntimeFrameworkVersion>11.0.1</RuntimeFrameworkVersion>
+  <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
   <SelfContained>true</SelfContained>
   <PublishSingleFile>true</PublishSingleFile>
+  <!-- Compile the application separately. Composite images include the
+       framework, cost memory, and slow the first portable launch. -->
+  <PublishReadyToRun Condition="'$(Lab)'!='true'">true</PublishReadyToRun>
+  <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
   <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-  <!-- .NET 11.0.1: DirectWriteForwarder.dll is mixed C++/CLI and needs a physical path.
-       See dotnet/wpf#11842. Single-file external shape is retained, no app-folder DLLs. -->
-  <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+  <!-- .NET 10 LTS supports x64 without SSE4.2. Map managed assemblies
+       directly from the executable. The portable ZIP handles compression. -->
+  <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
   <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>
-  <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
   <DebugType>none</DebugType>
   <DebugSymbols>false</DebugSymbols>
   <PlatformTarget>x64</PlatformTarget>
   <Nullable>enable</Nullable>
   <ImplicitUsings>enable</ImplicitUsings>
   <UseAppHost>true</UseAppHost>
-  <Version>8.9.0</Version>
+  <Version>8.10.0</Version>
   <ApplicationManifest>app.manifest</ApplicationManifest>
   <ApplicationIcon>Assets\Brand.ico</ApplicationIcon>
-  <AssemblyVersion>8.9.0.0</AssemblyVersion>
-  <FileVersion>8.9.0.0</FileVersion>
+  <AssemblyVersion>8.10.0.0</AssemblyVersion>
+  <FileVersion>8.10.0.0</FileVersion>
   <RootNamespace>CarrierSelector</RootNamespace>
   <AssemblyName>CarrierPrism</AssemblyName>
   <AssemblyTitle>CarrierPrism</AssemblyTitle>
@@ -32,17 +36,27 @@
   <Product>CarrierPrism</Product>
   <Company>CarrierPrism</Company>
   <Copyright>Based on CarrierSelector by yvl86 · MIT</Copyright>
+  <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   <Deterministic>true</Deterministic>
+  <!-- ZIP sources and Git checkouts must generate the same public binary.
+       The release tag and source manifest identify the exact revision. -->
+  <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  <!-- File-local type names emitted by the regex generator include a
+       source path hash. Keep the same identity across release worktrees. -->
+  <PathMap Condition="'$(Configuration)'=='Release'">$(MSBuildProjectDirectory)=/_/app</PathMap>
   <GenerateDocumentationFile>false</GenerateDocumentationFile>
   <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
   <UseSharedCompilation>false</UseSharedCompilation>
   <DefineConstants Condition="'$(Lab)'=='true'">$(DefineConstants);QA</DefineConstants>
  </PropertyGroup>
  <ItemGroup>
-  <PackageReference Include="System.ServiceProcess.ServiceController" Version="[11.0.1]" />
-  <Content Include="../artifacts/portable/CarrierEngine/**/*"
+  <AssemblyMetadata Include="CompilerLanguage" Value="$(LangVersion)" />
+  <PackageReference Include="System.ServiceProcess.ServiceController" Version="[10.0.16]" />
+  <Content Include="../artifacts/portable/CarrierEngine/**/*" Condition="'$(PublishSingleFile)'!='true' Or '$(IncludeAllContentForSelfExtract)'=='true'"
            Link="CarrierEngine/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
            CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="false" />
+  <EmbeddedResource Include="../artifacts/portable/EnginePayload.zip" LogicalName="CarrierSelector.EnginePayload.zip"
+                    Condition="'$(PublishSingleFile)'=='true' And '$(IncludeAllContentForSelfExtract)'!='true'" />
   <EmbeddedResource Include="../artifacts/portable/engine.json" LogicalName="CarrierSelector.engine.json" />
   <EmbeddedResource Include="../artifacts/portable/profiles.zip" LogicalName="CarrierSelector.profiles.zip" />
   <EmbeddedResource Include="../artifacts/portable/fronts/*.png" LogicalName="CarrierSelector.front.%(Filename)" />
@@ -51,7 +65,11 @@
   <Compile Include="../qa/*.cs" Condition="'$(Lab)'=='true'"/>
   <EmbeddedResource Include="Assets/Regions.json" LogicalName="CarrierSelector.Regions.json" />
   <EmbeddedResource Include="Assets/ProfileGuide.json" LogicalName="CarrierSelector.ProfileGuide.json" />
+  <EmbeddedResource Include="Assets/RadioVariants.json" LogicalName="CarrierSelector.RadioVariants.json" />
+  <EmbeddedResource Include="Assets/TabletVariants.json" LogicalName="CarrierSelector.TabletVariants.json" />
+  <EmbeddedResource Include="Assets/CountryDefaults.json" LogicalName="CarrierSelector.CountryDefaults.json" />
   <EmbeddedResource Include="Assets/GuideExamples.json" LogicalName="CarrierSelector.GuideExamples.json" />
+  <EmbeddedResource Include="Assets/GuideDetails.json" LogicalName="CarrierSelector.GuideDetails.json" />
   <EmbeddedResource Include="Assets/Guides/*.json" LogicalName="CarrierSelector.Example.%(Filename).json" />
   <EmbeddedResource Include="../artifacts/portable/PublicLabels.json" LogicalName="CarrierSelector.PublicLabels.json" />
   <EmbeddedResource Include="Assets/Builds.json" LogicalName="CarrierSelector.Builds.json" />

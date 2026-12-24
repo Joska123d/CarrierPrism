@@ -65,9 +65,29 @@ def inspect_binary():
             check_exe(exe,version,label)
 
 
+def check_components(project):
+    """Keep offline documentation in step with the project's pinned inputs."""
+    lang=project.findtext('./PropertyGroup/LangVersion')
+    fx=project.findtext('./PropertyGroup/RuntimeFrameworkVersion')
+    sdk=project.findtext('./PropertyGroup/TargetFramework')
+    assert fx and sdk.startswith('net'+'.'.join(fx.split('.')[:2])+'-')
+    versions=dict(re.findall(r'^([\w.-]+)==(\S+) ',text('dev/requirements-315.lock'),re.M))
+    docs=text('dev/readme82.txt')
+    for lib in ('pymobiledevice3','cryptography','ecdsa'):
+        assert lib+' '+versions[lib] in docs,lib
+    cpython=re.search(r"python[.](\d+\.\d+\.\d+)[.]nupkg",text('dev/build82.ps1')).group(1)
+    for spec in ('.NET '+fx,'C# '+lang.split('.')[0],'CPython '+cpython):
+        assert spec in docs, spec
+
 def check():
     if not __debug__:raise RuntimeError('Assertions required')
     project=ET.parse(ROOT/'app/CarrierSelector.csproj')
+    check_components(project)
+    # A Git checkout and a source ZIP must embed the same version and names.
+    for field, value in (('Deterministic','true'),
+                         ('IncludeSourceRevisionInInformationalVersion','false'),
+                         ('PathMap','$(MSBuildProjectDirectory)=/_/app')):
+        assert project.findtext('./PropertyGroup/'+field)==value,field
     version=project.findtext('./PropertyGroup/Version')
     assert re.fullmatch(r'[1-9]\d{0,2}(?:\.(?:0|[1-9]\d{0,2})){2}',version)
     for field in ('AssemblyVersion','FileVersion'):

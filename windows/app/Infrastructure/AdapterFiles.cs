@@ -2,6 +2,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace CarrierSelector;
 
@@ -20,7 +22,10 @@ internal sealed class AdapterFiles:IDisposable
             if(Environment.GetEnvironmentVariable("CS_QA_HOME") is {Length:>0} folder)
                 return Path.Combine(folder,"Data");
 #endif
-            return Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!,"Data");
+            // Windows can launch the EXE via an 8.3 directory spelling.
+            // Normalize that existing directory like Child does on an entry,
+            // without dereferencing any links or dropping the prefix check.
+            return Path.Combine(Path.GetFullPath(Path.GetDirectoryName(Environment.ProcessPath!)!),"Data");
         }
     }
 
@@ -28,12 +33,20 @@ internal sealed class AdapterFiles:IDisposable
     {
         get
         {
-            // IncludeAllContentForSelfExtract is required for WPF and set in the project.
+            // In a split development build Assembly.Location is available.
+            // A single-file host places its extraction directory FIRST in the
+            // native probing list. Never try the working directory, PATH, Data,
+            // or another fallback. LockComponents pins the entire tree.
 #pragma warning disable IL3000
             string location=typeof(AdapterFiles).Assembly.Location;
 #pragma warning restore IL3000
-            if(location.Length==0)throw new FileNotFoundException("No extraction directory");
-            return Path.Combine(Path.GetDirectoryName(location)!,"CarrierEngine");
+            string? folder=location.Length>0?Path.GetDirectoryName(location):
+                (AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string)?.Split(Path.PathSeparator,2)[0];
+            if(string.IsNullOrEmpty(folder)||!Path.IsPathFullyQualified(folder)||
+               (location.Length==0&&string.Equals(Path.TrimEndingDirectorySeparator(folder),
+                    Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),StringComparison.OrdinalIgnoreCase)))
+                throw new FileNotFoundException("No extraction directory");
+            return Path.Combine(Path.GetFullPath(folder),"CarrierEngine");
         }
     }
 
@@ -42,10 +55,43 @@ internal sealed class AdapterFiles:IDisposable
         var item=directory?(FileSystemInfo?)new DirectoryInfo(path):new FileInfo(path);
         while(item!=null)
         {
-            if(item.LinkTarget!=null||(item.Exists&&(item.Attributes&FileAttributes.ReparsePoint)!=0))
+            // Windows reports attributes of the link itself. Reject *every*
+            // reparse point. Reuse the metadata already read for Exists on
+            // ordinary files; still check for a dangling or mistyped link.
+            if(item.Exists ? (item.Attributes&FileAttributes.ReparsePoint)!=0 : item.LinkTarget!=null)
                 throw new RedirectedPath();
             item=item is FileInfo f?f.Directory:((DirectoryInfo)item).Parent;
         }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FileInformation
+    {
+        internal FileAttributes Attributes;
+        internal System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;
+        internal uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;
+    }
+
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool GetFileInformationByHandle(SafeFileHandle file,out FileInformation info);
+
+    // Test the opened object. A second name for the same file does not
+    // cause FileInfo.LinkTarget to be set on Windows.
+    internal static void RequirePrivate(FileStream file)
+    {
+        if(!GetFileInformationByHandle(file.SafeFileHandle,out var info))throw new IOException();
+        if(info.Links!=1||(info.Attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+            throw new RedirectedPath();
+    }
+
+    internal static bool SameExecutable(FileStream original,FileStream alias)
+    {
+        RequirePrivate(original);
+        RequirePrivate(alias);
+        return GetFileInformationByHandle(original.SafeFileHandle,out var a)&&
+               GetFileInformationByHandle(alias.SafeFileHandle,out var b)&&
+               (a.IndexLow!=0||a.IndexHigh!=0)&&a.Volume==b.Volume&&
+               a.IndexLow==b.IndexLow&&a.IndexHigh==b.IndexHigh;
     }
 
     readonly List<FileStream> held=[];
@@ -71,6 +117,106 @@ internal sealed class AdapterFiles:IDisposable
     // qualified local drive after verifying every file at its original path.
     internal string NativeRoot { get; private set; } = "";
 
+    static HashSet<string> ExpectedDirectories(string root,Dictionary<string,string> pinned)
+    {
+        var dirs=new HashSet<string>(StringComparer.OrdinalIgnoreCase){root};
+        foreach(string name in pinned.Keys)
+        {
+            var parent=Path.GetDirectoryName(Child(root,name))!;
+            while(dirs.Add(parent))parent=Path.GetDirectoryName(parent)!;
+        }
+        return dirs;
+    }
+
+    // Only the staging directory can be incomplete after a crash. Never
+    // repair or delete anything from the active runtime. No wildcard cleanup.
+    static void ClearStage(string stage,Dictionary<string,string> pinned)
+    {
+        if(!Directory.Exists(stage))return;
+        var dirs=ExpectedDirectories(stage,pinned);
+        var files=new List<FileInfo>();
+        foreach(string path in dirs)
+        {
+            RequireLocal(path,true);
+            if(!Directory.Exists(path))continue;
+            foreach(var item in new DirectoryInfo(path).EnumerateFileSystemInfos())
+            {
+                if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new RedirectedPath();
+                if(item is DirectoryInfo)
+                {
+                    if(!dirs.Contains(item.FullName))throw new InvalidDataException();
+                    continue;
+                }
+                var key=Path.GetRelativePath(stage,item.FullName).Replace('\\','/');
+                if(!pinned.ContainsKey(key))throw new InvalidDataException();
+                files.Add((FileInfo)item);
+            }
+        }
+        foreach(var file in files)file.Delete();
+        foreach(var path in dirs.OrderByDescending(x=>x.Length))
+            if(Directory.Exists(path))Directory.Delete(path);
+    }
+
+    static void Materialize(string folder,Dictionary<string,string> pinned)
+    {
+        if(Directory.Exists(folder))return;
+        var parent=Path.GetDirectoryName(folder)??throw new InvalidDataException();
+        RequireLocal(parent,true);
+        if(!Directory.Exists(parent))throw new DirectoryNotFoundException();
+        // Keep a single writer even when several independent copies start
+        // together. The OS releases the mutex when its owner exits abruptly.
+        var id=SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(folder.ToUpperInvariant()));
+        using var gate=new Mutex(false,@"Local\CarrierPrism.Extract."+Convert.ToHexString(id));
+        try{if(!gate.WaitOne(TimeSpan.FromSeconds(60)))throw new IOException();}
+        catch(AbandonedMutexException){} // the next owner now holds it
+        try
+        {
+            if(Directory.Exists(folder))return;
+            string stage=Path.Combine(parent,".cp-preparing");
+            RequireLocal(stage,true);
+            ClearStage(stage,pinned);
+            try{Extract(stage,folder,pinned);}
+            finally
+            {
+                try{ClearStage(stage,pinned);}
+                catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidDataException){}
+            }
+        }
+        finally{gate.ReleaseMutex();}
+    }
+
+    static void Extract(string stage,string folder,Dictionary<string,string> pinned)
+    {
+        using var input=Resource("EnginePayload.zip");
+        using var archive=new ZipArchive(input,ZipArchiveMode.Read);
+        if(archive.Entries.Count!=pinned.Count)throw new InvalidDataException();
+        var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Directory.CreateDirectory(stage);
+        foreach(var entry in archive.Entries)
+        {
+            if(!paths.Add(entry.FullName)||!pinned.ContainsKey(entry.FullName))
+                throw new InvalidDataException();
+            string path=Child(stage,entry.FullName);
+            var dir=Path.GetDirectoryName(path)!;
+            RequireLocal(dir,true);
+            Directory.CreateDirectory(dir);
+            RequireLocal(dir,true);
+            using(var data=entry.Open())
+            using(var to=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                data.CopyTo(to);
+        }
+        // Keep writes together. Reopening each binary immediately after its
+        // creation stalls the first run on Windows. The staging tree stays
+        // private until every entry has been checked against the manifest.
+        foreach(var pair in pinned)
+        {
+            string path=Child(stage,pair.Key);
+            RequireLocal(path,false);
+            using var verified=PythonHost.OpenVerified(path,pair.Value);
+        }
+        Directory.Move(stage,folder);
+    }
+
     void LockComponents()
     {
         var folder=EngineRoot;
@@ -80,14 +226,22 @@ internal sealed class AdapterFiles:IDisposable
         var pinned=JsonSerializer.Deserialize<Dictionary<string,string>>(s)??throw new InvalidDataException();
         if(!pinned.ContainsKey("Adapter.zip")||!pinned.ContainsKey("python315.dll")||
            !pinned.ContainsKey("base_library.zip"))throw new InvalidDataException();
+        Materialize(folder,pinned);
+        RequireLocal(folder,true);
+        var dirs=ExpectedDirectories(folder,pinned);
         var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pending=new Stack<string>();pending.Push(folder);
         while(pending.TryPop(out var dir))
         {
             foreach(var item in new DirectoryInfo(dir).EnumerateFileSystemInfos())
             {
-                if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException();
-                if(item is DirectoryInfo){pending.Push(item.FullName);continue;}
+                if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new RedirectedPath();
+                if(item is DirectoryInfo)
+                {
+                    if(!dirs.Remove(item.FullName))throw new InvalidDataException();
+                    pending.Push(item.FullName);
+                    continue;
+                }
                 var name=Path.GetRelativePath(folder,item.FullName).Replace('\\','/');
                 if(!seen.Add(name)||!pinned.TryGetValue(name,out var expected))throw new InvalidDataException();
                 held.Add(PythonHost.OpenVerified(item.FullName,expected));
@@ -131,11 +285,29 @@ internal sealed class AdapterFiles:IDisposable
         RequireLocal(folder,true);
         using var stream=Resource("profiles.zip");
         using var archive=new ZipArchive(stream,ZipArchiveMode.Read);
+        // Check the whole installed set first. A conflict at the end of the
+        // archive must not cause earlier missing files to be written.
+        var missing=new List<(ZipArchiveEntry Entry,string Path)>();
         foreach(var entry in archive.Entries)
         {
             string path=Child(folder,entry.FullName);
             RequireLocal(path,false);
-            if(!File.Exists(path))Seed(entry,path);
+            if(!File.Exists(path))
+            {
+                if(Directory.Exists(path))throw new InvalidDataException();
+                missing.Add((entry,path));
+                continue;
+            }
+            LockTemplate(entry,path);
+        }
+        foreach(var (entry,path) in missing)
+        {
+            RequireLocal(path,false);
+            Seed(entry,path);
+            LockTemplate(entry,path);
+        }
+        void LockTemplate(ZipArchiveEntry entry,string path)
+        {
             RequireLocal(path,false);
             using var src=entry.Open();
             held.Add(PythonHost.OpenVerified(path,Convert.ToHexString(SHA256.HashData(src))));

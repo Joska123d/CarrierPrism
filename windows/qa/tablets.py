@@ -36,6 +36,99 @@ def sample(name='MobiCom_mn'):
                 cdn=dict(device='iPad17,2',hardware='j818',build='24C69',index_ios='27.3'))
 
 class TabletSupport(unittest.TestCase):
+    def test_device_list_in_download_screen_matches_final_file_check(self):
+        from carrier_cdn import index
+        meta={'files':['carrier.plist','supported_devices.plist'],'override_groups':[]}
+        for contents,expected in [
+                ({'SupportedDevices':['J818AP']},300),
+                ({'SupportedDevicesExactMatch':'J821AP','SupportedDevices':['J818AP']},150),
+                ({'SupportedDevicesExactMatch':['J821AP'],
+                  'SupportedSIMOverrides':{'private':{'SupportedDevices':['J818AP']}}},150),
+                ({'SupportedDevices':['iPad17,2']},300),
+                ({'SupportedDevices':['invalid']},50)]:
+            with self.subTest(case=contents):
+                raw={'carrier.plist':b'DATA','supported_devices.plist':plistlib.dumps(contents)}
+                index.record_device_scope(meta,raw)
+                self.assertNotIn('private',str(meta))
+                score,_=index.compatibility(meta,DEVICE)
+                self.assertEqual(score,expected)
+                self.assertEqual(index.supported_score(score,tablet=True),
+                                 index.tablet_files_match(raw,DEVICE))
+        index.record_device_scope(meta,{'carrier.plist':b'DATA'})
+        self.assertEqual(index.compatibility(meta,DEVICE)[0],index.OTHER_BOARD)
+        self.assertTrue(meta['device_scope_error'])
+        meta['files']=['carrier.plist']
+        index.record_device_scope(meta,{'carrier.plist':b'DATA'})
+        self.assertEqual(index.compatibility(meta,DEVICE)[0],300)
+        self.assertNotIn('device_scope_error',meta)
+
+    def test_planner_rejects_malformed_or_conflicting_tablet_evidence(self):
+        row=sample()
+        for change in (dict(compatibility_score='400'),dict(compatibility_score=400.0),
+                       dict(compatibility_score=450),dict(compatibility_score=None),
+                       dict(cdn=dict(row['cdn'],version='75.1')),
+                       dict(cdn=dict(row['cdn'],hardware=['J818AP']))):
+            with self.subTest(case=change),self.assertRaises(core.BuildError):
+                core.require_profile_installable(row|change,LINE)
+
+    def test_tablet_blocks_advisory_miss_in_files_even_if_directory_said_exact(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as h,patch.object(core,'bundle_path',return_value=Path(h)):
+            path=Path(h)
+            core.require_suitable(sample(),LINE)
+            (path/'supported_devices.plist').write_bytes(
+                plistlib.dumps(dict(SupportedDevicesExactMatch=['J821AP'])))
+            with self.assertRaises(core.BuildError):
+                core.require_suitable(sample(),LINE)
+            with self.assertRaises(core.BuildError):
+                core.require_suitable(dict(sample(),path=''),LINE)
+            (path/'overrides_J818_J820.plist').write_bytes(plistlib.dumps({}))
+            core.require_suitable(sample(),LINE)
+
+    def test_signed_tablet_material_is_checked_for_the_real_board(self):
+        from carrier_cdn.index import tablet_files_match
+        self.assertTrue(tablet_files_match({'carrier.plist':b'DATA'},DEVICE))
+        allow=plistlib.dumps({'SupportedDevices':['iPad17,2']})
+        deny=plistlib.dumps({'SupportedDevicesExactMatch':['J821AP']})
+        valid={'supported_devices.plist':allow,'carrier.plist':b'DATA'}
+        self.assertTrue(tablet_files_match(valid,DEVICE))
+        self.assertFalse(tablet_files_match(valid,dict(DEVICE,hardware='J821AP')))
+        self.assertFalse(tablet_files_match(valid,dict(DEVICE,product='iPhone18,1')))
+        self.assertFalse(tablet_files_match({},DEVICE))
+        for raw in (deny,b'bad',plistlib.dumps({'SupportedDevices':True})):
+            self.assertFalse(tablet_files_match(valid|{'supported_devices.plist':raw},DEVICE))
+        self.assertFalse(tablet_files_match(valid|{'overrides_J821.plist':b'OTHER'},DEVICE))
+        self.assertTrue(tablet_files_match(valid|{'overrides_J818AP_J821.plist':b'EXACT'},DEVICE))
+
+    def test_single_download_respects_same_device_as_the_catalog(self):
+        import cs_packages as packs
+        engine=Mock()
+        engine.cache_status.return_value='Проверен'
+        row=sample()
+        row['cdn']['bundle']='MobiCom_mn.bundle'
+        with patch.object(packs,'settings',return_value=((),None,None)):
+            self.assertTrue(packs.single_status(engine,DEVICE,row)['eligible'])
+            for change in (dict(compatibility_score=150),dict(compatibility_score=50),
+                           dict(compatibility_score=0),dict(cdn=None),
+                           *(dict(cdn=dict(row['cdn'],**{k:'changed'}))
+                             for k in ('device','hardware','index_ios','build'))):
+                with self.subTest(case=change):
+                    result=packs.single_status(engine,DEVICE,dict(row,**change))
+                    self.assertFalse(result['eligible'])
+                    self.assertEqual(result['state'],'saved')
+
+    def test_incomplete_or_wrong_board_never_becomes_eligible_after_removal(self):
+        import cs_packages as packs
+        row=sample()
+        for score in (0,50,100,150,None,'bad'):
+            with self.subTest(score=score):
+                data=packs.missing_status(DEVICE,dict(row,compatibility_score=score))
+                self.assertEqual(data['state'],'cloud')
+                self.assertFalse(data['eligible'])
+        self.assertTrue(packs.missing_status(DEVICE,row)['eligible'])
+        self.assertTrue(packs.missing_status(dict(product='iPhone18,1'),
+                         dict(row,compatibility_score=150,cdn=None))['eligible'])
+
     def test_inventory(self):
         rows=json.loads((ROOT/'app/Assets/Builds.json').read_bytes())
         self.assertEqual({p for p in rows if p.startswith('iPad')},set(TABLETS))

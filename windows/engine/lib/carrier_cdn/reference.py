@@ -16,9 +16,9 @@ from contextlib import contextmanager
 
 from . import apple_feed
 from .discovery import Discovery, valid_ipsw_url, _version_tuple
-from .tablets import TABLETS
+from .tablets import PHONE_BOARDS, TABLETS
 from .download_retry import check_read, ReadStopped
-from .errors import DynamicError, IntegrityError, NetworkError
+from .errors import IntegrityError, NetworkError
 from .pinned_transport import reference_session
 from .util import board_component
 from .signing_formats import STANDARD, Layout
@@ -27,21 +27,8 @@ from .signing_formats import STANDARD, Layout
 # addresses, never additional boards, signing keys or algorithm choices.
 # Prefer two different archives on the same platform. A shared multi-device
 # archive is counted once even when several products point to it.
-_PHONE_BOARDS = (
-    ('iPhone18,1','V53AP'), ('iPhone17,2','D94AP'), ('iPhone16,1','D83AP'),
-    ('iPhone17,1','D93AP'), ('iPhone14,2','D63AP'), ('iPhone19,3','V64AP'),
-    ('iPhone18,2','V54AP'), ('iPhone15,2','D73AP'), ('iPhone16,2','D84AP'),
-    ('iPhone13,1','D52gAP'), ('iPhone13,2','D53gAP'), ('iPhone13,3','D53pAP'),
-    ('iPhone13,4','D54pAP'), ('iPhone14,3','D64AP'), ('iPhone14,4','D16AP'),
-    ('iPhone14,5','D17AP'), ('iPhone14,6','D49AP'), ('iPhone14,7','D27AP'),
-    ('iPhone14,8','D28AP'), ('iPhone15,3','D74AP'), ('iPhone15,4','D37AP'),
-    ('iPhone15,5','D38AP'), ('iPhone17,3','D47AP'), ('iPhone17,4','D48AP'),
-    ('iPhone17,5','V59AP'), ('iPhone18,3','V57AP'), ('iPhone18,4','D23AP'),
-    ('iPhone18,5','V159AP'), ('iPhone19,2','V63AP'), ('iPhone19,4','V68AP'),
-    ('iPhone19,7','V64sAP'),
-)
 _TABLET_ORDER=('iPad13,2','iPad17,2','iPad19,2','iPad17,4','iPad11,7')
-_PEERS=_PHONE_BOARDS+tuple((device,TABLETS[device][0])
+_PEERS=tuple(PHONE_BOARDS.items())+tuple((device,TABLETS[device][0])
                           for device in dict.fromkeys((*_TABLET_ORDER,*TABLETS)))
 _CONTROLS = ('ATT_US.bundle','TMobile_US.bundle','Verizon_LTE_US.bundle')
 _witnesses: dict[bytes,tuple[bytes,Layout]] = {}

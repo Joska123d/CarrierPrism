@@ -56,7 +56,7 @@ internal sealed class Resonance : FrameworkElement
         typeof(Brush),typeof(Resonance),new FrameworkPropertyMetadata(null,FrameworkPropertyMetadataOptions.AffectsRender));
     protected override void OnRender(DrawingContext dc)
     {
-        if(SystemParameters.HighContrast||GetValue(PatternProperty) is not SolidColorBrush brush)return;
+        if(Palette.Contrast||GetValue(PatternProperty) is not SolidColorBrush brush)return;
         double x=ActualWidth-11,y=ActualHeight/2;
         for(int i=1;i<=5;i++)
         {

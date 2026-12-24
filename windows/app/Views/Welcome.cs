@@ -19,6 +19,11 @@ internal sealed class Spectrum : FrameworkElement
         double w=ActualWidth,h=ActualHeight;
         if(w<=1||h<=1)return;
         var shape=new RectangleGeometry(new Rect(0,0,w,h),21,21);
+        if(Palette.Contrast)
+        {
+            dc.DrawGeometry(Palette.Brush("Surface"),new Pen(Palette.Brush("Ink"),1),shape);
+            return;
+        }
         dc.PushClip(shape);
         var bg=new LinearGradientBrush(new GradientStopCollection{
             new(C("16235F"),0),new(C("25388D"),.43),new(C("3D58CF"),.73),new(C("557AF3"),1)},14);
@@ -83,7 +88,7 @@ internal sealed partial class ShellWindow
         var actions=copy.Put(Line().Pad(0,25));welcomeActions=actions;
         welcomeRetry=actions.Put(Btn("Проверить подключение",()=>{if(filesOnly)Navigate(Section.Downloads);else _=RefreshExplicit();},"refresh"));
         welcomeRetry.Paint(Control.BackgroundProperty,"White").Ink("Night");
-        welcomeRetry.HotBrush=new SolidColorBrush(Color.FromRgb(230,239,255));
+        welcomeRetry.Paint(ActionButton.HotBrushProperty,"HeroHover");
         welcomeRetry.BorderThickness=Zero;
         var display=welcomeLayout.Put(new Viewbox{Stretch=Stretch.Uniform,MaxHeight=348,Margin=new Thickness(4,13,24,13)},1);
         welcomeArt=display;
@@ -145,7 +150,7 @@ internal sealed partial class ShellWindow
     {
         // Keep both primary actions in view in a short window. Only the
         // decorative illustration collapses on narrow screens.
-        bool tiny=height<650,low=height<805,narrow=width<700,plain=width<515;
+        bool tiny=height<650,low=height<805,narrow=width<700,plain=width<515||Palette.Contrast;
         bool snug=low||narrow;
         welcomeTitle.FontSize=tiny?22:snug?25:32;
         welcomeData.Margin=tiny?new Thickness(17,15,12,15):
@@ -153,6 +158,8 @@ internal sealed partial class ShellWindow
         welcomeTitle.Margin=new Thickness(0,tiny?0:low?9:17,0,7);
         welcomeActions.Margin=new Thickness(0,tiny?11:low?15:25,0,0);
         welcomeKicker.Show(!tiny);
+        welcomeKicker.Opacity=Palette.Contrast?1:.81;
+        welcomeHint.Opacity=Palette.Contrast?1:.9;
         welcomeArt.MaxHeight=tiny?168:low?216:348;
         welcomeArt.Show(!plain);
         welcomeLayout.ColumnDefinitions[0].Width=Size(narrow?-1.6:-1.22);

@@ -20,6 +20,15 @@ internal sealed partial class ShellWindow
     bool autoTransfer,firstReleaseRequest=true;
     ActionButton updatePrism=null!,viewSignatures=null!;
     readonly Border releaseDot=Card(null,0,"Accent",5,"Rail");
+    // Lifetime is one session. We never persist a history of watched models.
+    readonly HashSet<(string Product,string Build,string Channel)> seenReleases=[];
+    bool Unread(ReleaseFeed? data)
+        =>data is {Fresh:true,Newer:true,Latest:{} build}&&
+          !seenReleases.Contains((data.Product,build.Build,build.Channel));
+    void AcknowledgeRelease()
+    {
+        if(feed is {Fresh:true,Latest:{} build})seenReleases.Add((feed.Product,build.Build,build.Channel));
+    }
     readonly Border releaseBadge=Card(null,0,"Tint",12,null);
     readonly TextBlock releaseHeading=Text("",23,"Ink",true,true),releaseCaption=Body("",14,"Secondary"),
         releaseTime=Body("",12.8),releaseCaveat=Body("",13.4,"Warning"),releaseStep=Body("",13.5,"AccentInk"),
@@ -27,6 +36,9 @@ internal sealed partial class ShellWindow
         releaseChannel=Text("",13,"Secondary");
     readonly Grid releaseControls=Cols(-1,0,0),releaseHero=Cols(0,-1),releaseFilter=Cols(-1,0);
     readonly StackPanel releaseRows=Stack(),releaseStatus=Stack();
+    ActionButton fileChanges=null!;
+    ReleaseDiff? filteredChanges;
+    bool filesOnlyChanges;
     readonly WrapPanel releaseButtons=new();
     readonly Vector releaseIcon=Glyph("release",28,"Accent");
     ActionButton checkButton=null!,openRelease=null!,channelButton=null!,useMatchingPhone=null!;
@@ -45,6 +57,8 @@ internal sealed partial class ShellWindow
     PhoneModel? sessionPhone;
     bool releaseEditing,miniRelease,releasePending;
     bool ReleaseRunning=>releasePending||checking is {IsCancellationRequested:false};
+    const string CheckTitle="Проверить";
+    const string RepeatCheck="Нажмите «"+CheckTitle+"» или F5.";
     string releaseIssue="";
     PhoneModel? WatchModel=>releasePhone.SelectedItem as PhoneModel;
 
@@ -59,7 +73,7 @@ internal sealed partial class ShellWindow
         useMatchingPhone=releaseControls.Put(Icon("device","Выбрать подключённое устройство",()=>{
             if(connected?.Target is {} target)releasePhone.SelectedItem=models.FirstOrDefault(x=>Fits(x,target));
         }).Pad(9),1);
-        checkButton=releaseControls.Put(Btn("Проверить сейчас",()=>{
+        checkButton=releaseControls.Put(Btn(CheckTitle,()=>{
             if(ReleaseRunning)StopVisibleCheck();
             else _=CheckReleases();
         },"refresh","Primary").Pad(9),2);
@@ -81,19 +95,28 @@ internal sealed partial class ShellWindow
         releaseStatus.Put(releaseCaveat.Pad(0,10));
         releaseStatus.Put(releaseButtons);
         openRelease=releaseButtons.Put(Btn("Открыть в загрузках",()=>_=ShowRelease(null),"folder","Basic").Pad(0,15,12));
+        pickPair=releaseButtons.Put(Btn("Сравнить выпуски",PickPair,"compare").Pad(0,15,12));
+        releaseStatus.Put(pairNotice.Pad(0,9));
         viewSignatures=releaseButtons.Put(Btn("Анализ подписей",ShowSignatureAnalysis,"verified","Basic").Pad(0,15,12));
         updatePrism=releaseButtons.Put(Btn("Выпуски CarrierPrism",()=>OpenProject(
             "https://github.com/Joska123d/CarrierPrism/releases/latest"),"external","Basic").Pad(0,15,12));
         stack.Put(Card(releaseHero,21).Pad(0,0,0,14));
         var details=Stack();
-        details.Put(releaseTotals);
+        var diffHeader=details.Put(Cols(-1,0));
+        diffHeader.Put(releaseTotals);
+        leavePair=diffHeader.Put(Icon("close","Вернуться к последнему выпуску",()=>{ClearPair();RenderReleases();}).Pad(6),1);
         details.Put(releaseNotes.Pad(0,5,0,14));
+        fileChanges=details.Put(Btn("Изменения файлов",()=>{
+            filesOnlyChanges=!filesOnlyChanges;firstChange=0;ShowChanges();
+        },"filter","QuietButton").Pad(0,0,0,9));
+        fileChanges.HorizontalAlignment=HorizontalAlignment.Left;
         details.Put(releaseFilter);
         releaseFilter.Put(Search("Название пакета или оператор",out releaseQuery,_=>{firstChange=0;ShowChanges();}));
         releaseFilter.Put(changeMatched.Pad(12,0,1),1).VerticalAlignment=VerticalAlignment.Center;
         details.Put(releaseRows.Pad(0,9));
         diffCard=stack.Put(Card(details,19).Pad(0,0,0,14));
-        stack.Put(Body("Проверка работает без подключения устройства. При скачивании программа сверяет каждый пакет заново. Установка профилей всегда требует вашего подтверждения.").Pad(3,0,4,12));
+        if(!LocalOnly)stack.Put(Body("Проверка работает без подключения устройства. При скачивании программа сверяет каждый пакет заново. Установка профилей всегда требует вашего подтверждения.").Pad(3,0,4,12));
+        ((ChoicePicker)releasePhone).ModelSearch=()=>LookupModel(releasePhone);
         releasePhone.SelectionChanged+=(_,_)=>{
             if(releaseEditing||!ready||WatchModel==null)return;
             sessionPhone=WatchModel;
@@ -114,12 +137,14 @@ internal sealed partial class ShellWindow
     }
     void ArrangeReleases(double w)
     {
+        var oldCompact=miniRelease;
         miniRelease=w<586;
         // Keep the arrow in the same position while Check changes to Stop.
-        checkButton.MinWidth=miniRelease?136:176;
+        checkButton.MinWidth=136;
         releaseBadge.Show(w>=515);
         releaseHeading.FontSize=w<515?20:23;
         changeMatched.Show(!miniRelease);
+        if(oldCompact!=miniRelease&&(diff!=null||chosenPair!=null))ShowChanges();
         SetReleaseAccess();
     }
     void StartReleases()
@@ -140,6 +165,7 @@ internal sealed partial class ShellWindow
     {
         nextRelease=DateTime.UtcNow;
         releaseClock.Stop();
+        if(LocalOnly)return;
 #if QA
         if(Environment.GetEnvironmentVariable("TEST_MODE") is not "autonews")return;
 #endif
@@ -165,6 +191,7 @@ internal sealed partial class ShellWindow
     void ReleasesOpened()
     {
         SuggestReleasePhone();
+        AcknowledgeRelease();
         releaseDot.Show(false);
         RequestPageCheck();
         SetReleaseAccess();
@@ -173,7 +200,7 @@ internal sealed partial class ShellWindow
     // timer can use its hourly cache and omit an unchanged catalog.
     void RequestPageCheck()
     {
-        if(current!=Section.Releases||!ready||!preferences.AutoCheck||WatchModel is not {} p||
+        if(LocalOnly||current!=Section.Releases||!ready||!preferences.AutoCheck||WatchModel is not {} p||
            closing||closed||waitingForClose)return;
         if(checking is {IsCancellationRequested:false})
         {
@@ -205,12 +232,22 @@ internal sealed partial class ShellWindow
         releasePending=false;
         _=CheckReleases(ReleaseCheck.Page,sharedDirectory);
     }
+    // The automatic save notice belongs to the displayed release. A separate
+    // reference ZIP lives outside the cache and survives both kinds of cleanup.
+    void InvalidateCacheNotice(Firmware? removed)
+    {
+        if(feed?.Target is not {} active||archivedReleases.Contains(active))return;
+        if(removed!=null&&(active.Product!=removed.Product||active.Build!=removed.Build||
+            !StringComparer.OrdinalIgnoreCase.Equals(active.Hardware,removed.Hardware)))return;
+        releaseSaved.Text="";
+        releaseSaved.Show(false);
+    }
     void ClearRelease()
     {
         releasePending=false;
         if(checking!=null)CancelReleaseCheck();
         feed=null;diff=null;firstChange=0;releaseIssue="";releaseSaved.Text="";
-        releaseQuery.Clear();
+        ClearPair();
         RenderReleases();ArmCheck();
         RequestPageCheck();
     }
@@ -228,12 +265,15 @@ internal sealed partial class ShellWindow
             if(!auto)
             {
                 releasePending=false;
-                if(checking!=null&&runningCheck!=ReleaseCheck.Manual)CancelReleaseCheck();
+                if(autoTransfer)StopVisibleCheck();
+                else if(checking!=null&&runningCheck!=ReleaseCheck.Manual)CancelReleaseCheck();
             }
             RenderReleases();ArmCheck();
             if(auto)RequestPageCheck();
         }
     }
+    const string OfflinePairHint="Для сравнения нужны два каталога одной модели на этом ПК. Откройте обе сборки в «Загрузках» при обычном запуске и снова запустите автономный режим.";
+    bool HistoryAvailable=>!LocalOnly||WatchModel!=null&&HistoryChoices(WatchModel).Length>=2;
     void SetReleaseAccess()
     {
         if(checkButton==null)return;
@@ -243,33 +283,57 @@ internal sealed partial class ShellWindow
         useMatchingPhone.Show(connected?.Target!=null&&!miniRelease);
         useMatchingPhone.IsEnabled=releasePhone.IsEnabled;
         var running=ReleaseRunning;
-        checkButton.IsEnabled=running||enable&&!busy&&checking==null&&versionRequest==null&&WatchModel!=null;
-        SetButton(checkButton,running?"Остановить":miniRelease?"Проверить":"Проверить сейчас",running?"close":"refresh");
+        checkButton.Show(!LocalOnly||running);
+        checkButton.IsEnabled=running||!LocalOnly&&enable&&!busy&&checking==null&&versionRequest==null&&WatchModel!=null;
+        SetButton(checkButton,running?"Остановить":CheckTitle,running?"close":"refresh");
         openRelease.IsEnabled=enable&&!busy&&!running&&feed?.Target!=null;
+        pickPair.Show(WatchModel!=null&&HistoryAvailable);
+        pickPair.IsEnabled=HistoryAvailable&&enable&&!busy&&!running&&checking==null&&versionRequest==null;
+        pairNotice.Show(pairNotice.Text.Length>0);
         releaseRows.IsEnabled=enable&&!busy&&!running;
         channelButton.IsEnabled=!closing;
-        releaseChannel.Text=((preferences.Preview,preferences.Betas) switch
+        releaseChannel.Text=LocalOnly?"Автономный режим · только с ПК":((preferences.Preview,preferences.Betas) switch
              {
                 (true,true)=>"Релизы, RC и бета-версии", (true,false)=>"Релизы и RC",
                 (false,true)=>"Релизы и бета-версии", _=>"Только релизы"
              })+
              (preferences.AutoCheck?"   ·   Автопроверка":"   ·   Вручную");
-        releaseChannel.Hint((preferences.AutoCheck?"Проверяем при открытии раздела и смене модели. ":"")+"Повторная проверка — кнопкой «Проверить сейчас» или клавишей F5.");
+        releaseChannel.Hint(running?"Чтобы прервать операцию, нажмите «Остановить».":LocalOnly?OfflineDetails:
+            WatchModel==null?"Сначала выберите модель устройства.":
+            !checkButton.IsEnabled?"Проверка станет доступна после текущей операции.":
+            (preferences.AutoCheck?"Проверяем при открытии раздела и смене модели. ":"")+RepeatCheck);
         if(pendingChoices)ApplyOfferedChoices();
     }
+    const string LookupStopped="Проверка остановлена.";
     void StopVisibleCheck()
     {
+        if(comparingPair)
+        {
+            CancelReleaseCheck();
+            pairNotice.Text="Сравнение остановлено.";
+            RenderReleases();
+            return;
+        }
+        bool sharedLookup=releasePending&&versionRequest!=null;
         releasePending=false;
         nextRelease=DateTime.UtcNow.AddHours(1);
+        if(sharedLookup)
+        {
+            nextVersionCheck=nextRelease;
+            CancelVersions();
+        }
         if(checking!=null)CancelReleaseCheck();
-        releaseIssue="Проверка остановлена.";
+        releaseIssue=autoTransfer?"Автозагрузка остановлена. Уже сохранённые пакеты останутся на компьютере.":
+            LookupStopped;
+        if(!busy&&!sheet.Active&&!autoTransfer)Say(LookupStopped,"Muted");
         RenderReleases();
     }
     void CancelReleaseCheck()
     {
+        if(autoTransfer)strip.StopRequested();
         checking?.Cancel();
         checkButton.IsEnabled=false;
-        if(releaseWorker is AdapterClient c)_=c.DisposeAsync();
+        if(releaseWorker is AdapterClient c)_=c.ShutdownAsync();
     }
     async ValueTask StopReleases()
     {
@@ -285,6 +349,7 @@ internal sealed partial class ShellWindow
     }
     async Task CheckReleases(ReleaseCheck reason=ReleaseCheck.Manual,bool sharedDirectory=false)
     {
+        if(LocalOnly)return;
         bool manual=reason==ReleaseCheck.Manual,visible=reason!=ReleaseCheck.Scheduled;
         if(checking!=null||versionRequest!=null||busy||closing||closed||waitingForClose||!ready||
            WatchModel is not {} p||!manual&&!preferences.AutoCheck)return;
@@ -292,15 +357,35 @@ internal sealed partial class ShellWindow
         using var cts=new CancellationTokenSource();
         checking=cts;runningCheck=reason;checkingBasis=basis;
         releaseIssue="";
-        var worker=releaseWorker=CreateReleaseWorker();
-        var req=new {product=p.Product,baseline=basis,force=(visible||firstReleaseRequest)&&!sharedDirectory,preview=preferences.Preview,betas=preferences.Betas,allModels=true};
+            var worker=releaseWorker=CreateFilesWorker();
+        var req=new {product=p.Product,baseline=basis,force=(visible||firstReleaseRequest)&&!sharedDirectory,
+                     preview=preferences.Preview,betas=preferences.Betas,allModels=true,earlyList=true,historySizes=HistorySizes};
         bool Live()=>!closed&&!closing&&checking==cts&&!cts.IsCancellationRequested&&WatchModel==p;
         bool catalogStep=false,downloading=false;
+        string? announced=null;
+        string previous="",tone="";
+        // Reading release metadata is independent of the USB worker. Saving
+        // packages or a detached ZIP must own the same write slot as a click.
+        void BeginSaving(string caption)
+        {
+            previous=strip.Message;tone=strip.Tone;
+            autoTransfer=downloading=busy=true;
+            operation="autopackages";activeCancel=cts;turn++;
+            releaseStep.Text=caption;
+            strip.Begin(caption,true,true);
+            UpdateAccess();
+        }
         var progress=new Progress<Notification>(msg=>{
             if(!Live())return;
             if(msg.Type=="progress")
             {
-                var stage=downloading?"Загружаем ваши профили":catalogStep?"Получаем каталог пакетов":"Сверяем список выпусков";
+                if(readingFeed&&msg.StableBuilds!=null&&OfferCurrent(msg)&&
+                   msg.StableBuilds.TryGetValue(p.Product,out var current)&&
+                   releases.GetValueOrDefault(p.Product)?.Any(x=>x.Build==current.Build&&x.Version==current.Version)==true)
+                    announced="Apple · "+current.Describe(p.SystemName);
+                if(downloading)strip.Report(msg);
+                var stage=downloading?"Загружаем ваши профили":catalogStep?"Получаем каталог пакетов":
+                    announced??"Сверяем список выпусков";
                 releaseStep.Text=stage+(msg.Bytes>0?"   ·   "+SizeString(msg.Bytes):"…");
             }
             else if(msg.Type=="log")
@@ -329,9 +414,12 @@ internal sealed partial class ShellWindow
             readingFeed=false;SetVersionAccess();
             if(feed?.Target?.Same(result.Target)!=true)
             {
-                firstChange=0;
                 releaseSaved.Text="";
-                releaseQuery.Clear();
+                if(chosenPair==null)
+                {
+                    firstChange=0;
+                    releaseQuery.Clear();
+                }
             }
             feed=result with{VersionLists=null};
             if(diff!=null&&(!diff.Target.Same(result.Target)||!Equals(diff.Baseline,basis)))diff=null;
@@ -347,15 +435,27 @@ internal sealed partial class ShellWindow
                 var change=await worker.Call<ReleaseDiff>("changes",new{target=active,baseline=basis,force=manual,
                     autoPackages=auto,favorites=auto?favorites.ToArray():Array.Empty<string>()},progress,cts.Token);
                 if(!Live())return;
-                if(!active.Same(change.Target))throw new InvalidOperationException("Сборка не совпадает.");
+                if(change?.Matches(basis,active,false)!=true)
+                    throw new InvalidOperationException("Список изменений неполный или относится к другой сборке.");
+                if(!change.ValidSuggestions(auto))
+                    throw new InvalidOperationException("Список для автозагрузки не прошёл проверку. Выберите пакеты вручную в «Загрузках».");
                 diff=change;
-                if(change.Sigcheck?.Confirmed==true)
+                // A verified subset isn't a completed release. The provider
+                // selects only missing profiles on the next ordinary check.
+                bool fullEvidence=change.Sigcheck is {Confirmed:true,Partial:false};
+                if(!fullEvidence)
+                {
+                    checkedReleases.Remove(active);
+                    if(auto)newlyFound.Add((p.Product,active.Build));
+                }
+                else
                 {
                     if(archivedReleases.Remove(active))releaseSaved.Text="";
                     checkedReleases.Add(active);
                     if(!auto||change.AutoKeys is not {Length:>0 and <=12})
                         newlyFound.Remove((p.Product,active.Build));
                 }
+                if(change.ManualOnly)releaseIssue="Не удалось проверить исключения автозагрузки. Скачайте нужные профили вручную.";
                 if(change.LargeSet)releaseIssue="Для большой подборки выберите пакеты вручную в «Загрузках».";
                 if(auto&&change.Sigcheck?.Confirmed==true&&change.AutoKeys is {Length:>0 and <=12} keys&&
                     preferences.AutoPackages&&preferences.AutoCheck&&!busy&&!sheet.Active&&!waitingForClose)
@@ -367,29 +467,21 @@ internal sealed partial class ShellWindow
                     newlyFound.Add((p.Product,active.Build));
                     releaseSaved.Text="";
                     RenderReleases();
-                    autoTransfer=downloading=true;
-                    releaseStep.Text="Загружаем ваши профили на компьютер…";
+                    BeginSaving("Загружаем ваши профили на компьютер…");
                     var stored=await worker.Call<DownloadResult>("download",
-                        new{target=active,mode="selection",keys},progress,cts.Token);
+                        new{target=active,mode="selection",keys,automatic=true},progress,cts.Token);
                     if(!Live())return;
-                    if(!MatchesDownload(active,keys,stored))
+                    if(!MatchesDownload(active,keys,stored)||!ApplyTransfer(active,stored))
                         throw new InvalidOperationException("Результат не соответствует запрошенным профилям.");
-                    if(!busy)
-                    {
-                        foreach(var pane in ForFirmware(active))
-                            pane.Sync(()=>pane.Model.Apply(stored.Items));
-                        foreach(var item in stored.Items)issues.Remove(item.Key);
-                        MarkerUpdate();SetDownloadAccess();
-                    }
                     bool complete=stored.Status=="verified";
                     releaseSaved.Ink(complete?"Good":"Warning");
                     releaseSaved.Text=stored.Saved>0?$"Автозагрузка · сохранено и проверено {stored.Saved} из {stored.Total}.":"";
-                    if(complete)
+                    if(complete&&fullEvidence)
                     {
                         completedTransfers.Add(active);
                         newlyFound.Remove((p.Product,active.Build));
                     }
-                    else
+                    else if(!complete)
                     {
                         releaseIssue="Автозагрузка не завершена. При следующей проверке программа снова проверит недостающие пакеты.";
                         Record(releaseIssue,"warn");
@@ -406,8 +498,7 @@ internal sealed partial class ShellWindow
                     // A detached ZIP is not a completed download. Continue to
                     // retry the ordinary signed path as new references arrive.
                     RenderReleases();
-                    autoTransfer=downloading=true;
-                    releaseStep.Text="Сверяем оригиналы с Apple для отдельного ZIP…";
+                    BeginSaving("Сверяем оригиналы с Apple для отдельного ZIP…");
                     var stored=await worker.Call<OriginalArchive>("originals",
                         new{target=active,keys=archive,automatic=true},progress,cts.Token);
                     if(!Live())return;
@@ -418,13 +509,17 @@ internal sealed partial class ShellWindow
                     Record(releaseSaved.Text);
                 }
             }
-            if(Live()&&active!=null&&(visible||result.Newer)&&result.Fresh)
+            if(Live()&&active!=null&&(visible||Unread(result))&&result.Fresh)
             {
                 string message=p.Label+" · "+SystemTitle(active);
                 if(diff!=null)message+=$" · {diff.Total} {Files(diff.Total)} Apple";
                 Record(message);
-                if(result.Newer&&!busy&&current!=Section.Releases)
-                    strip.Idle("Доступна "+SystemTitle(active)+"   ·   Откройте «Выпуски ОС»","Good");
+                if(Unread(result)&&(!busy||downloading)&&!sheet.Active&&current!=Section.Releases)
+                {
+                    var hint="Доступна "+SystemTitle(active)+"   ·   Откройте «Выпуски ОС»";
+                    if(downloading){previous=hint;tone="Good";}
+                    else strip.Idle(hint,"Good");
+                }
             }
         }
         catch(Exception ex)
@@ -432,7 +527,14 @@ internal sealed partial class ShellWindow
             if(Live())
             {
                 if(!catalogStep&&feed!=null)feed=feed with{Fresh=false,Newer=false,Warning=""};
-                releaseIssue=(downloading?"Автозагрузка прервана. ":catalogStep?"Сборка найдена. Каталог пока недоступен. ":"")+ExplainError(ex);
+                if(catalogStep&&!downloading&&feed?.Target is {} target)
+                {
+                    // This refresh did not reproduce the earlier result, even if
+                    // the build number is the same. Retry the catalog separately.
+                    diff=null;
+                    checkedReleases.Remove(target);
+                }
+                releaseIssue=(downloading?"Автозагрузка прервана. ":catalogStep?"Выпуск найден. Не удалось обновить каталог. ":"")+ExplainError(ex);
                 if(visible||catalogStep)Record(releaseIssue,"warn");
                 if(manual||visible&&current==Section.Releases)
                     RememberProblem(SupportReport.Failure(downloading?"download":catalogStep?"changes":"news",
@@ -446,37 +548,53 @@ internal sealed partial class ShellWindow
             if(checking==cts)
             {
                 checking=null;releaseWorker=null;checkingBasis=null;readingFeed=false;autoTransfer=false;
+                if(downloading)
+                {
+                    operation="";activeCancel=null;turn++;busy=false;
+                }
                 if(!closing&&!closed)
                 {
+                    if(downloading)
+                    {
+                        if(cts.IsCancellationRequested)strip.Idle("Автозагрузка остановлена");
+                        else if(releaseIssue!="")strip.Idle("Автозагрузка прервана · подробнее в «Выпусках ОС»","Warning");
+                        else strip.Idle(previous,tone);
+                        UpdateAccess();
+                        if(pendingSettings)settingsSave.Start();
+                        if(waitingForClose)_=Dispatcher.BeginInvoke(()=>{waitingForClose=false;Close();});
+                    }
                     Motion.Spin(releaseIcon,false);
                     SetVersionAccess();
                     if(releasePending)TryPendingRelease();
                     else RenderReleases();
                     TryRefreshVersions();
+                    if(downloading)RefreshWhenIdle();
                 }
             }
         }
     }
-    IAdapter CreateReleaseWorker()
+    IAdapter CreateFilesWorker()
     {
 #if QA
         if(bridge is Demo demo)return demo;
 #endif
-        return new AdapterClient(true);
+        return new AdapterClient(true,LocalOnly);
     }
     void RenderReleases()
     {
         var shown=feed;
         bool found=shown?.Latest!=null;
         bool newer=found&&shown is {Fresh:true,Newer:true};
-        releaseDot.Show(newer&&current!=Section.Releases);
+        if(current==Section.Releases)AcknowledgeRelease();
+        releaseDot.Show(Unread(shown)&&current!=Section.Releases);
         releaseStep.Show(ReleaseRunning);
-        releaseCaption.Text=WatchModel==null?preferences.AutoCheck?
+        releaseCaption.Text=LocalOnly?(WatchModel==null?"Выберите модель, для которой сохранили каталоги.":!HistoryAvailable?OfflinePairHint:"Можно сравнить выпуски с сохранёнными каталогами. Для проверки новых версий запустите программу без --offline."):
+            WatchModel==null?preferences.AutoCheck?
             "Выберите модель в списке выше. Проверка начнётся автоматически.":
-            "Выберите модель в списке выше и нажмите «Проверить сейчас».":
-            releaseIssue!=""?"Чтобы повторить проверку, нажмите F5 или «Проверить сейчас».":
+            "Выберите модель в списке выше. "+RepeatCheck:
+            releaseIssue!=""?"Можно повторить проверку. "+RepeatCheck:
             preferences.AutoCheck?"Проверка начнётся при открытии раздела или смене модели.":
-            "Автопроверка отключена. Нажмите «Проверить сейчас» или F5.";
+            "Автопроверка отключена. "+RepeatCheck;
         releaseCaption.Show(found||!ReleaseRunning);
         releaseHeading.Text=WatchModel==null?"iOS, iPadOS и пакеты операторов":"Выпуски для "+WatchModel.Label;
         if(shown?.Latest is {} iosOffer)
@@ -488,7 +606,7 @@ internal sealed partial class ShellWindow
             buildText.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"Secondary");
             releaseHeading.Inlines.Add(buildText);
             var start=shown.Fresh?channel:"Сохранённые данные";
-            var comparison=shown.Baseline==null?"":same?"   ·   Совпадает с текущей сборкой":
+            var comparison=shown.Baseline==null||chosenPair!=null||comparingPair?"":same?"   ·   Совпадает с текущей сборкой":
                 "   ·   Для сравнения — "+SystemTitle(shown.Baseline);
             releaseCaption.Text=start+comparison;
             var date=DateOnly.TryParseExact(iosOffer.Released,"yyyy-MM-dd",out var day)?day.ToString("d MMMM yyyy")+"   ·   ":"";
@@ -497,14 +615,20 @@ internal sealed partial class ShellWindow
             releaseTime.Text=date+checkedText;
         }
         else if(shown!=null)releaseCaption.Text="В выбранной категории пока нет подтверждённых выпусков.";
-        bool failed=shown is {Fresh:true}&&diff?.Sigcheck is {Confirmed:false} or {Partial:true};
-        releaseIcon.Symbol=failed?"warning":newer?"release":shown is {Fresh:true}?"verified":"release";
-        releaseIcon.Ink(failed?"Warning":newer?"Accent":shown is {Fresh:true}?"Good":"Accent");
-        releaseBadge.Paint(Border.BackgroundProperty,failed?"Surface":newer?"Tint":shown is {Fresh:true}?"GoodTint":"Tint");
+        bool failed=diff?.Sigcheck is {Confirmed:false} or {Partial:true};
+        bool stopped=releaseIssue==LookupStopped;
+        bool warn=failed||!stopped&&releaseIssue.Length!=0||!string.IsNullOrWhiteSpace(shown?.Warning);
+        releaseCaveat.Ink(warn?"Warning":"Secondary");
+        bool verified=!stopped&&shown is {Fresh:true}&&diff?.Sigcheck is {Confirmed:true,Partial:false}&&!ReleaseRunning;
+        releaseIcon.Symbol=warn?"warning":newer||!verified?"release":"verified";
+        releaseIcon.Ink(warn?"Warning":newer||!verified?"Accent":"Good");
+        releaseBadge.Paint(Border.BackgroundProperty,warn?"Surface":newer||!verified?"Tint":"GoodTint");
         releaseTime.Show(found&&releaseTime.Text.Length!=0);
         releaseCaveat.Text=string.Join("\n",new[]{shown?.Warning,releaseIssue}.Where(t=>!string.IsNullOrWhiteSpace(t)));
         releaseCaveat.Show(releaseCaveat.Text.Length>0);
         releaseTrust.Text=diff?.Sigcheck?.Summary??"";
+        if(releaseTrust.Text.Length>0&&shown is {Fresh:false})
+            releaseTrust.Text="При предыдущей проверке · "+releaseTrust.Text;
         releaseTrust.Ink(failed?"Warning":"Secondary");
         bool hint=failed&&diff?.Sigcheck?.State is "format" or "unconfirmed";
         if(hint&&Version.TryParse(diff?.Sigcheck?.Release,out var available)&&
@@ -558,26 +682,64 @@ internal sealed partial class ShellWindow
     }
     void ShowChanges()
     {
-        diffCard.Show(diff!=null);
+        var diff=chosenPair??this.diff;
+        if(!ReferenceEquals(diff,filteredChanges))
+        {
+            filteredChanges=diff;
+            filesOnlyChanges=false;
+            firstChange=0;
+        }
+        leavePair.Show(chosenPair!=null);
+        diffCard.Show(diff!=null&&!comparingPair);
         releaseRows.Children.Clear();
         if(diff==null)return;
         var count=diff.Total;
-        releaseTotals.Text=diff.Compared?"Изменения в пакетах":$"{count} {Files(count)} Apple";
-        var text=diff.Compared?$"В каталоге Apple {diff.Previous} → {count}. Изменений по названию или версии — {diff.Items.Length}.":
+        releaseTotals.Text=chosenPair?.Baseline is {} a?SystemTitle(a)+"  →  "+SystemTitle(chosenPair.Target):
+            diff.Compared?"Изменения в пакетах":$"{count} {Files(count)} Apple";
+        var changedFiles=diff.Items.Count(x=>x.State=="files");
+        var unresolved=diff.Items.Count(x=>x.State=="unresolved");
+        var text=diff.Compared?$"В каталоге Apple {diff.Previous} → {count}. Изменений по названию или версии — {diff.Items.Length-changedFiles-unresolved}.":
             "Сравнение версий доступно, когда на компьютере есть каталог предыдущей сборки для этой модели.";
         if(diff.Compared&&diff.Baseline?.Same(diff.Target)==true)text=$"Выбрана та же сборка. В каталоге Apple {count} {Files(count)}.";
-        if(diff.Excluded.Length>0)text+=$" Пропущено из-за неподдерживаемого формата — {diff.Excluded.Length}.";
-        if(diff.Items.Length>0)text+=" Выберите пакет, чтобы открыть его в загрузках.";
+        else if(diff.AllFilesMatch)
+        {
+            text=$"{ModelName(diff.Target.Product,models)} · проверено профилей — {count}. Версии и файлы всех профилей совпадают."+
+                "\nПосле обновления проверьте, остался ли выбранный профиль активным. У другой модели файлы могут отличаться.";
+        }
+        else if(diff.Compared&&diff.Items.Length==0&&diff.Total==diff.Previous&&diff.FilesUnknown>0&&
+                diff.FilesUnknown+diff.FilesCompared==count&&diff.PreviousExcluded==0&&diff.Excluded.Length==0)
+        {
+            text=$"{ModelName(diff.Target.Product,models)} · названия и версии совпадают. Проверка по файлам — {diff.FilesCompared} из {count}."+
+                "\nДля полной сверки данных недостаточно. При одной и той же версии файлы могут различаться.";
+        }
+        else if(diff.Compared&&(diff.FilesCompared>0||diff.FilesUnknown>0))
+        {
+            text+=$"\nПри одинаковой версии пакета сверено по файлам — {diff.FilesCompared}. Различий — {changedFiles}.";
+            if(diff.FilesUnknown>0)text+=$" Без данных для сверки — {diff.FilesUnknown}.";
+            if(changedFiles>0)text+=" Изменение файлов само по себе не означает, что изменились услуги.";
+        }
+        if(diff.Excluded.Length>0||diff.PreviousExcluded>0)
+            text+=diff.Compared?$"\nНераспознанный формат в каталогах — {diff.PreviousExcluded} → {diff.Excluded.Length}.":
+                $" Пропущено из-за неподдерживаемого формата — {diff.Excluded.Length}.";
+        if(diff.Items.Any(x=>x.New.Length>0))text+=" Выберите доступный пакет, чтобы открыть его в загрузках.";
         releaseNotes.Text=text;
+        fileChanges.Show(changedFiles>0&&changedFiles<diff.Items.Length);
+        SetButton(fileChanges,filesOnlyChanges?"Показать все изменения":$"Без смены версии · {changedFiles}",
+            filesOnlyChanges?"close":"filter");
+        fileChanges.Hint(filesOnlyChanges?"Убрать фильтр по файлам":"Только пакеты с тем же номером версии, у которых изменились файлы");
+        OnOff(fileChanges,filesOnlyChanges);
         releaseFilter.Show(diff.Items.Length>0);
         if(diff.Items.Length==0)return;
         var query=ProfileRow.Normalize(releaseQuery.Text);
-        var matches=diff.Items.Where(t=>query==""||ProfileRow.SearchName(t.Name).Contains(query))
+        var matches=diff.Items.Where(t=>(!filesOnlyChanges||t.State=="files")&&
+                                      (query==""||ProfileRow.SearchName(t.Name).Contains(query)))
             .OrderBy(ChangeRank).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).ToArray();
         const int size=12;
         if(firstChange>=matches.Length)firstChange=0;
         changeMatched.Text=matches.Length==0?"Нет совпадений":$"{firstChange+1} – {Math.Min(firstChange+size,matches.Length)}  из  {matches.Length}";
-        if(matches.Length==0)releaseRows.Put(Body("Проверьте название пакета или введите название оператора.").Pad(1,12,1,7));
+        if(matches.Length==0)releaseRows.Put(Body(filesOnlyChanges?
+            "В этой группе нет совпадений. Откройте все изменения или измените запрос.":
+            "Проверьте название пакета или введите название оператора.").Pad(1,12,1,7));
         foreach(var change in matches.Skip(firstChange).Take(size))
         {
             var line=Cols(0,-1,0,0);
@@ -596,19 +758,24 @@ internal sealed partial class ShellWindow
                 else if(place.International)tile.Child=Glyph("globe",19,"Muted");
                 line.Put(tile.Pad(0,0,11)).Hint(place.Name);
             }
-            line.Put(Text(change.Name,14,"Ink",true).Pad(0,0,12),1);
+            var label=line.Put(Stack(),1);
+            label.Put(Text(change.Name,14,"Ink",true,true).Pad(0,0,12));
             var status=change.State switch
             {
                 "added"=>"Новый   ·   "+change.New,
-                "absent"=>"Нет в выпуске",
+                "files"=>"Файлы изменились · "+change.New,
+                "absent"=>"Нет в каталоге",
+                "unresolved"=>"Не удалось сравнить",
                 "catalog"=>change.New,
                 _=>change.Old+"   →   "+change.New
             };
-            bool unavailable=change.State=="absent";
-            line.Put(Text(status,13.4,unavailable?"Warning":"Secondary"),2);
+            bool unavailable=change.State=="absent"||string.IsNullOrEmpty(change.New);
+            var info=Text(status,13.4,unavailable?"Warning":"Secondary",false,true);
+            if(miniRelease)label.Put(info.Pad(0,2));
+            else {info.MaxWidth=230;line.Put(info,2);}
             if(!unavailable)line.Put(Glyph("chevron",15,"Muted").Pad(14),3);
             var title=change.Name+"   ·   "+status;
-            var button=Btn(title,()=>_=ShowRelease(change.Name),style:"QuietButton").Hint(title);
+            var button=Btn(title,()=>_=ShowRelease(change.Name,diff.Target),style:"QuietButton").Hint(title);
             button.Content=line;button.IsEnabled=!unavailable;
             button.Padding=new Thickness(9,8,9,8);
             button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
@@ -628,15 +795,15 @@ internal sealed partial class ShellWindow
             row.Put(Btn("Далее",()=>Jump(size),"arrow"),2).IsEnabled=firstChange+size<matches.Length;
         }
     }
-    async Task ShowRelease(string? name)
+    async Task ShowRelease(string? name,Firmware? requested=null)
     {
-        if(busy||closing||checking!=null||feed?.Target is not {} target)return;
+        if(busy||closing||checking!=null||(requested??feed?.Target) is not {} target)return;
         UseTarget(target,true);
         Navigate(Section.Downloads);
         downloads.Filter(ProfileFilter.All);
         downloads.QueryBox.Text=name??"";
-        await OpenCatalog(false);
-        if(!closing&&name!=null&&target.Same(downloads.Model.Target))
+        if(!await OpenCatalog(false))return;
+        if(!closing&&current==Section.Downloads&&name!=null&&target.Same(downloads.Model.Target))
         {
             downloads.QueryBox.Text=name;
             if(downloads.Model.Rows.FirstOrDefault(x=>x.Name==name&&x.Data.Source=="apple") is {} item)

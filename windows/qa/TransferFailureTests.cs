@@ -132,7 +132,21 @@ internal sealed partial class ShellWindow
         busy=true;activeCancel=cts;operation="download";transferring=m.Target;
         ChangeWaiting(downloads,[rows[1]]);
         Lab.Require(later.Count==0&&!rows[1].Queued&&rows[1].Marked&&sheet.Active,"unconfirmed item never queued for cache");
-        sheet.Dismiss();activeCancel=null;busy=false;operation="";transferring=null;
+        sheet.Dismiss();
+        var batch=m.Rows.Where(r=>r.CanMark&&!NeedsZip(r)).Take(4).ToArray();
+        ChangeWaiting(downloads,batch);
+        ChangeWaiting(downloads,[batch[1]]);
+        ChangeWaiting(downloads,[batch[1]]);
+        var order=TakeWaiting(m.Target!,downloads,out var source);
+        Lab.Require(source==downloads&&order.SequenceEqual(new[]{batch[0],batch[2],batch[3],batch[1]})&&
+            later.Count==0&&batch.All(r=>!r.Queued),"re-added entries go to end of queue");
+        ChangeWaiting(downloads,batch);
+        unverifiable.Add(batch[2].Name);
+        var stale=TakeWaiting(m.Target!,downloads,out _);
+        Lab.Require(stale.Length==0&&later.Count==0&&batch.All(r=>!r.Queued)&&plan.Count==0,
+            "changed verification pauses entire queue before dispatch");
+        unverifiable.Remove(batch[2].Name);
+        activeCancel=null;busy=false;operation="";transferring=null;
     }
 
     async Task ResumeChecks(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,

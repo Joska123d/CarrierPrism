@@ -14,25 +14,28 @@
    <CheckBox x:Name="marked" Grid.Column="0" Margin="4,0,0,0" IsChecked="{Binding Marked,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
       IsEnabled="{Binding CanMark}" AutomationProperties.Name="{Binding Caption,StringFormat='Выбрать для скачивания {0}'}"
       Visibility="{DynamicResource MarkVisibility}" HorizontalAlignment="Center" Tag="marked"/>
+   <CheckBox x:Name="removeMark" Grid.Column="0" Margin="4,0,0,0" IsChecked="{Binding RemoveMarked,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
+      IsEnabled="{Binding CanRemove}" AutomationProperties.Name="{Binding Caption,StringFormat='Выбрать для удаления с ПК {0}'}"
+      ToolTip="Отметить копию для удаления с ПК" Visibility="Collapsed" HorizontalAlignment="Center" Tag="marked"/>
    <Grid Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <StackPanel>
-     <DockPanel>
+    <DockPanel>
       <Border Width="21" Height="21" x:Name="operatorImage" CornerRadius="4" VerticalAlignment="Center" Margin="0,0,8,0"
           IsHitTestVisible="False" RenderOptions.BitmapScalingMode="HighQuality">
        <Border.Background><ImageBrush ImageSource="{Binding OperatorImage}" Stretch="Uniform"/></Border.Background>
       </Border>
-      <ui:Vector x:Name="crown" Visibility="Collapsed" Symbol="star" Width="15" Height="15" Foreground="#DA9022" Filled="True" Margin="0,0,6,0" IsHitTestVisible="False"/>
-      <TextBlock Text="{Binding Name}" FontSize="14" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
-                 ToolTip="{Binding Caption}" VerticalAlignment="Center"/>
-     </DockPanel>
-     <TextBlock Text="{Binding Version}" Visibility="{DynamicResource InlineVersion}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,1,0,0" />
-    </StackPanel>
-    <Border Grid.Column="1" x:Name="badge" Visibility="Collapsed" CornerRadius="5" VerticalAlignment="Center" Padding="6,3" Background="{DynamicResource GoodTint}">
+      <ui:Vector x:Name="crown" Visibility="Collapsed" Symbol="star" Width="15" Height="15" Foreground="{DynamicResource Warning}" Filled="True" Margin="0,0,6,0" IsHitTestVisible="False"/>
+      <StackPanel VerticalAlignment="Center">
+       <TextBlock Text="{Binding Name}" FontSize="14" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
+                 ToolTip="{Binding Description}" VerticalAlignment="Center"/>
+       <TextBlock Text="{Binding Version}" Visibility="{DynamicResource InlineVersion}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,1,0,0" />
+      </StackPanel>
+    </DockPanel>
+    <Border Grid.Column="1" x:Name="badge" ToolTip="{Binding Description}" Visibility="Collapsed" CornerRadius="5" VerticalAlignment="Center" Padding="6,3" Background="{DynamicResource GoodTint}">
      <TextBlock x:Name="badgeText" Text="{Binding Marker}" Foreground="{DynamicResource Good}" FontSize="11" FontWeight="SemiBold"/>
     </Border>
    </Grid>
-   <Grid Grid.Column="2" Margin="2,0,6,0" ClipToBounds="True">
+   <Grid Grid.Column="2" Margin="2,0,6,0" ClipToBounds="True" Visibility="{DynamicResource RegionVisibility}">
     <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
     <Border x:Name="flag" Width="21" Height="15" HorizontalAlignment="Left" VerticalAlignment="Center" CornerRadius="3"
         BorderBrush="#230B1A38" BorderThickness=".6" RenderOptions.BitmapScalingMode="HighQuality">
@@ -43,10 +46,10 @@
     <TextBlock x:Name="region" Grid.Column="1" Text="{Binding Country}" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
       ToolTip="{Binding Country}" Foreground="{DynamicResource Secondary}"/>
    </Grid>
-   <TextBlock Grid.Column="3" Margin="4,0,0,0" VerticalAlignment="Center" Text="{Binding Version}" FontSize="13.5"
+   <TextBlock Grid.Column="3" Margin="4,0,0,0" Visibility="{DynamicResource VersionVisibility}" VerticalAlignment="Center" Text="{Binding Version}" FontSize="13.5"
        Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
    <ui:ActionButton Grid.Column="4" x:Name="star" ui:Motion.Level="0" Tag="star" Style="{DynamicResource IconButton}" Padding="4" Width="31" Height="31"
-     Visibility="{DynamicResource StarVisibility}" ToolTip="В избранное" AutomationProperties.Name="{Binding Caption,StringFormat='Избранное, {0}'}">
+     Visibility="{DynamicResource StarVisibility}" ToolTip="{Binding FavoriteAction}" AutomationProperties.Name="{Binding FavoriteAction}">
     <ui:Vector x:Name="fav" Symbol="heart" Width="17" Height="17" Foreground="{DynamicResource Tertiary}"/>
    </ui:ActionButton>
    <ui:ActionButton x:Name="get" Grid.Column="5" Tag="get" Style="{DynamicResource QuietButton}" Padding="4,3" MinHeight="30"
@@ -60,6 +63,10 @@
    </ui:ActionButton>
   </Grid>
   <DataTemplate.Triggers>
+   <DataTrigger Binding="{Binding SelectingCached,RelativeSource={RelativeSource AncestorType={x:Type ui:CatalogPane}}}" Value="True">
+    <Setter TargetName="marked" Property="Visibility" Value="Collapsed"/>
+    <Setter TargetName="removeMark" Property="Visibility" Value="Visible"/>
+   </DataTrigger>
    <DataTrigger Binding="{Binding CanFetch}" Value="False"><Setter TargetName="marked" Property="Opacity" Value=".25"/></DataTrigger>
    <DataTrigger Binding="{Binding OperatorImage}" Value="{x:Null}"><Setter TargetName="operatorImage" Property="Visibility" Value="Collapsed"/></DataTrigger>
    <DataTrigger Binding="{Binding Region.Flag}" Value="{x:Null}">
@@ -71,15 +78,15 @@
     <Setter TargetName="region" Property="Foreground" Value="{DynamicResource International}"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding Recommended}" Value="True"><Setter TargetName="crown" Property="Visibility" Value="Visible"/></DataTrigger>
-   <DataTrigger Binding="{Binding InPlan}" Value="True">
-    <Setter TargetName="badge" Property="Visibility" Value="{DynamicResource BadgeVisibility}"/>
-    <Setter TargetName="badge" Property="Background" Value="{DynamicResource Tint}"/>
-    <Setter TargetName="badgeText" Property="Foreground" Value="{DynamicResource AccentInk}"/>
-   </DataTrigger>
    <DataTrigger Binding="{Binding OtherLine}" Value="True">
     <Setter TargetName="badge" Property="Visibility" Value="{DynamicResource BadgeVisibility}"/>
     <Setter TargetName="badge" Property="Background" Value="{DynamicResource Field}"/>
     <Setter TargetName="badgeText" Property="Foreground" Value="{DynamicResource Secondary}"/>
+   </DataTrigger>
+   <DataTrigger Binding="{Binding InPlan}" Value="True">
+    <Setter TargetName="badge" Property="Visibility" Value="{DynamicResource BadgeVisibility}"/>
+    <Setter TargetName="badge" Property="Background" Value="{DynamicResource Tint}"/>
+    <Setter TargetName="badgeText" Property="Foreground" Value="{DynamicResource AccentInk}"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding Current}" Value="True"><Setter TargetName="badge" Property="Visibility" Value="{DynamicResource BadgeVisibility}"/></DataTrigger>
    <Trigger SourceName="row" Property="IsMouseOver" Value="True">
@@ -93,7 +100,6 @@
    </DataTrigger>
    <DataTrigger Binding="{Binding Favorite}" Value="True">
     <Setter TargetName="star" Property="ui:Motion.Level" Value="1"/>
-    <Setter TargetName="star" Property="ToolTip" Value="Убрать из избранного"/>
     <Setter TargetName="fav" Property="Foreground" Value="{DynamicResource Accent}"/><Setter TargetName="fav" Property="Filled" Value="True"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding State}" Value="checking">

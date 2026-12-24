@@ -2,11 +2,54 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import re
-import shutil
 import stat
 import sys
+
+
+
+@contextmanager
+def session_mutex(name, timeout_ms=0):
+    """The owner is a Windows thread. Always release on the acquiring thread."""
+    if os.name!='nt':
+        yield 'ok'
+        return
+    import ctypes
+    from ctypes import wintypes as w
+    k=ctypes.WinDLL('kernel32',use_last_error=True)
+    create=k.CreateMutexW
+    create.argtypes=(w.LPVOID,w.BOOL,w.LPCWSTR)
+    create.restype=w.HANDLE
+    wait=k.WaitForSingleObject
+    wait.argtypes=(w.HANDLE,w.DWORD)
+    wait.restype=w.DWORD
+    release=k.ReleaseMutex
+    close=k.CloseHandle
+    for func in (release,close):
+        func.argtypes=(w.HANDLE,)
+        func.restype=w.BOOL
+    handle=create(None,False,name)
+    if not handle:
+        yield 'failed'
+        return
+    acquired=False
+    try:
+        outcome=wait(handle,timeout_ms)
+        acquired=outcome in (0,0x80)
+        yield {0:'ok', 0x80:'abandoned', 0x102:'busy'}.get(outcome, 'failed')
+    finally:
+        if acquired:
+            release(handle)
+        close(handle)
+
+
+def data_lock(root: Path, scope: str, timeout_ms=1500):
+    import hashlib
+    name = os.path.normcase(os.path.realpath(root))
+    key = hashlib.sha256(os.fsencode(name)).hexdigest()
+    return session_mutex('Local\\CarrierPrism.'+scope+'.'+key, timeout_ms)
 
 
 def redirected(path: Path) -> bool:
@@ -38,7 +81,7 @@ def local_tree(path: Path) -> bool:
     return True
 
 
-def regular_files(path: Path, *, max_dirs=None, invalid=OSError):
+def regular_files(path: Path, *, max_dirs=None, invalid=OSError, folders=None):
     """Report read errors. A skipped directory could make a package look complete."""
     todo = [path]
     directories = 0
@@ -56,11 +99,40 @@ def regular_files(path: Path, *, max_dirs=None, invalid=OSError):
                     directories+=1
                     if max_dirs is not None and directories>max_dirs:
                         raise invalid("Слишком много папок в пакете.")
+                    if folders is not None:folders.append(Path(item.path))
                     todo.append(Path(item.path))
                 elif stat.S_ISREG(info.st_mode):
                     yield Path(item.path),info
                 else:
                     raise invalid("Неизвестный тип файла в пакете.")
+
+
+# Same limits as a profile copied out of an Apple firmware image. These
+# limits are for one profile, not an entire firmware catalogue.
+PROFILE_FILE = 8 << 20
+PROFILE_TOTAL = 16 << 20
+PROFILE_COUNT = 4096
+PROFILE_DEPTH = 16
+
+
+def profile_files(root: Path, *, invalid=OSError, count=PROFILE_COUNT, limit=PROFILE_TOTAL, per_file=PROFILE_FILE, folders=None):
+    root=Path(root)
+    if not local_tree(root):
+        raise invalid("Путь к профилю перенаправлен.")
+    total=0
+    for i,(path,info) in enumerate(regular_files(root,max_dirs=count,invalid=invalid,folders=folders),1):
+        # Windows DirEntry.stat reports zero for st_nlink. Request the
+        # non-cached file information only when it was not supplied.
+        if not info.st_nlink:
+            info=path.stat(follow_symlinks=False)
+        if info.st_nlink!=1 or not stat.S_ISREG(info.st_mode):
+            raise invalid("Файл профиля имеет несколько имён. Используйте обычную копию.")
+        if len(path.relative_to(root).parts)>PROFILE_DEPTH:
+            raise invalid("Неверная вложенность файлов профиля.")
+        total+=info.st_size
+        if not 0<=info.st_size<=per_file or i>count or total>limit:
+            raise invalid("Превышен допустимый размер или состав профиля.")
+        yield path,info
 
 
 def check_subtree(path: Path):
@@ -84,8 +156,8 @@ def private_file(path: Path) -> bool:
     return stat.S_ISREG(info.st_mode) and info.st_nlink==1
 
 
-def json_object(raw: bytes) -> dict:
-    """Parse one UTF-8 object. Duplicate keys at any depth are ambiguous."""
+def json_document(raw: bytes, *, recover_rows=False) -> object:
+    """Keep the same meaning on input and on UTF-8 serialization."""
     import json
     import math
 
@@ -93,6 +165,8 @@ def json_object(raw: bytes) -> dict:
         record={}
         for key,value in pairs:
             if key in record:
+                if recover_rows:
+                    return invalid
                 raise ValueError("Повторяющееся поле в записи")
             record[key]=value
         return record
@@ -100,18 +174,57 @@ def json_object(raw: bytes) -> dict:
     def number(token):
         value=float(token)
         if not math.isfinite(value):
+            if recover_rows:
+                return invalid
             raise ValueError("Недопустимое число")
         return value
 
+    invalid=object()
+
+    def bounded(container,depth=0):
+        # Recent decoders can return documents deeper than the application
+        # can compare or save. Bound recursion separately from the byte limit.
+        if depth>=128:
+            raise ValueError("Слишком много уровней вложенности")
+        for item in container.values() if type(container) is dict else container:
+            if type(item) is list or type(item) is dict:
+                bounded(item,depth+1)
+
     parsed=json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
                       parse_float=number, parse_constant=number)
+    if recover_rows:
+        # Last resort for an OLD firmware directory only. Never for a bundle
+        # index, a downloaded response, settings or a recovery record.
+        if not isinstance(parsed,list):
+            raise ValueError("Ожидался список выпусков")
+        kept=[]
+        for row in parsed:
+            if not isinstance(row,dict):
+                continue
+            try:
+                bounded(row,1)
+                json.dumps(row,ensure_ascii=False,allow_nan=False).encode("utf-8")
+            except (TypeError,ValueError,RecursionError,OverflowError):
+                continue
+            kept.append(row)
+        return kept
+    if isinstance(parsed,(dict,list)):
+        bounded(parsed)
+    if b'\\ud' in raw or b'\\uD' in raw:
+        # Refuse isolated UTF-16 halves, including escaped object keys.
+        json.dumps(parsed,ensure_ascii=False,allow_nan=False).encode("utf-8")
+    return parsed
+
+
+def json_object(raw: bytes) -> dict:
+    """Parse one UTF-8 object. Duplicate keys at any depth are ambiguous."""
+    parsed=json_document(raw)
     if not isinstance(parsed,dict):
         raise ValueError("Неизвестный формат записи")
     return parsed
 
 
-def receipt(path: Path, limit: int = 4 << 20) -> dict:
-    import json
+def private_bytes(path: Path, limit: int) -> bytes:
     if not private_file(path):
         raise OSError("Не удалось проверить файл данных. Проверьте папку восстановления.")
     with path.open("rb") as handle:
@@ -121,7 +234,27 @@ def receipt(path: Path, limit: int = 4 << 20) -> dict:
         raw=handle.read(info.st_size+1)
         if len(raw)!=info.st_size:
             raise OSError("Файл данных изменился во время чтения.")
-    obj=json_object(raw)
+    return raw
+
+
+RECEIPT_LIMIT = 4 << 20
+
+
+def receipt_bytes(value: dict) -> bytes:
+    """Validate with the actual reader before replacing the last readable file."""
+    import json
+    try:
+        raw=(json.dumps(value,ensure_ascii=False,allow_nan=False,indent=2,sort_keys=True)+'\n').encode('utf-8')
+        if len(raw)<=RECEIPT_LIMIT and json_object(raw)==value:
+            return raw
+    except (ValueError,TypeError,RecursionError):
+        pass
+    raise OSError("Не удалось подготовить запись для восстановления. Исходные данные сохранены.")
+
+
+def receipt(path: Path, limit: int = RECEIPT_LIMIT) -> dict:
+    import json
+    obj=json_object(private_bytes(path, limit))
     # Reject isolated surrogate code units before attempting a later rewrite.
     json.dumps(obj,ensure_ascii=False,allow_nan=False).encode("utf-8")
     return obj
@@ -138,7 +271,7 @@ def archive_path(root: Path, relative: object) -> Path:
     return candidate
 
 
-def finish_save(root: Path, folder: str, checksum):
+def finish_save(root: Path, folder: str, checksum, validate_header):
     """Resume a local publish after a power cut. Does not interact with USB."""
     if folder not in ('bundle','pending'):
         raise ValueError('Unknown generation')
@@ -147,19 +280,26 @@ def finish_save(root: Path, folder: str, checksum):
         raise OSError("Каталог сохранения перенаправлен.")
     if not stage.exists():
         return
-    check_subtree(stage)
+    if not local_tree(stage) or not stage.is_dir():
+        raise OSError("Не удалось проверить каталог сохранения.")
     final=root/folder
     metadata=root/('metadata.json' if folder=='bundle' else 'pending-metadata.json')
     payload=stage/'data'
     info=stage/'record.json'
+    # Recovery always moves data first and its record second. An orphaned
+    # final record must never acquire a newly staged payload, even if equal.
+    # The profile checksum already validates every file with size/count limits.
     if (not local_tree(final) or not private_file(metadata)
+            or redirected(payload) or not private_file(info)
             or any(p.name not in ('data','record.json') for p in stage.iterdir())
+            or payload.exists() and not info.exists()
             or payload.exists()==final.exists() or info.exists()==metadata.exists()):
         raise OSError("Конфликт копий восстановления. Файлы сохранены для проверки.")
     source=payload if payload.is_dir() else final
     details=receipt(info if info.exists() else metadata)
     if (details.get('selector_sha256')!=root.name
             or details.get('bundle')!='recovery/'+root.name+'/'+folder
+            or not validate_header(details)
             or not source.is_dir() or details.get('digest')!=checksum(source)):
         raise OSError("Не удалось подтвердить содержимое резервной копии.")
     if source==payload:
@@ -169,75 +309,48 @@ def finish_save(root: Path, folder: str, checksum):
     stage.rmdir()
 
 
-def package_folders(root: Path) -> list[Path]:
-    """The Windows CDN root also owns indexes and update metadata. Keep both."""
-    root = Path(root)
-    if not local_tree(root):
-        raise OSError("Путь к кешу перенаправлен. Удаление запрещено.")
-    if not root.exists():
-        return []
-    found = []
-    from carrier_cdn.tablets import supported_product
-    for path in sorted(root.iterdir()):
-        if not supported_product(path.name):
-            continue
-        if redirected(path):
-            raise OSError("Каталог модели перенаправлен. Кеш не удалён.")
-        if path.is_dir():
-            check_subtree(path)
-            found.append(path)
-    return found
+def standard_cache_location():
+    return not any(os.environ.get(key) for key in ('CARRIER_CDN_CACHE_ROOT','CARRIER_CDN_METADATA_ROOT',
+                   'CARRIER_CDN_INDEX_ROOT','CARRIER_CDN_BUNDLE_ROOT'))
 
 
-def discard_cache(root: Path, data_root: Path) -> int:
-    """Differentiate the legacy dedicated cache from the shared Windows CDN.
-
-    The caller obtains both roots from the platform, never from a UI value.
-    Shared folders always use the stricter device-only removal below.
-    """
-    root=Path(root).absolute()
-    data=Path(data_root).absolute()
-    if not local_tree(root) or not local_tree(data) or root==root.parent or root==Path.home():
-        raise OSError("Небезопасный путь кеша.")
-    protected={'indexes','metadata','recovery','baselines','logs','gui-settings.json','device.lock'}
-    if not root.exists():return 0
-    if (root.is_relative_to(data) or data.is_relative_to(root)
-            or any(p.name.casefold() in protected for p in root.iterdir())):
-        return discard_packages(root)
-    check_subtree(root)
-    count=0
-    for item in list(root.iterdir()):
-        if not local_tree(item) or item.parent!=root:raise OSError("Путь к кешу изменился.")
-        if item.is_dir():shutil.rmtree(item)
-        elif item.is_file():item.unlink()
-        else:raise OSError("Неизвестный объект в кеше.")
-        count+=1
-    return count
-
-
-def discard_packages(root: Path) -> int:
-    folders = package_folders(root)
-    removed = 0
+def _owned_paths(root, entry):
+    """Derive membership only. A receipt can never supply an installable profile or a path to delete."""
+    from carrier_cdn.util import bundle_component
+    model,build,board,version,leaf=entry.relative_to(root).parts
     try:
-        for folder in folders:
-            if folder.parent != root or not local_tree(folder):
-                raise OSError("Путь к кешу изменился.")
-            shutil.rmtree(folder)
-            removed += 1
-    except OSError as exc:
-        raise OSError(f"Очистка прервана. Полностью удалено каталогов моделей — {removed}. "
-                      "Обновите список кеша и проверьте свободное место и права доступа.") from exc
-    return removed
+        name=bundle_component(leaf.removesuffix('.entry'))
+        raw=private_bytes(entry/'metadata.json',8<<20)
+        data=json_object(raw)
+        files=data.get('files')
+        expected={'device':model,'build':build,'hardware':board,'version':version,'bundle':name}
+        if (type(data.get('format')) is not int or data['format']!=1
+                or not all(data.get(k)==v for k,v in expected.items())
+                or not isinstance(files,dict) or not 1<=len(files)<=PROFILE_COUNT):
+            raise ValueError()
+        allowed={'metadata.json'}
+        folders={name}
+        for key,digest in files.items():
+            path=Path(key)
+            if (not key or len(key)>1024 or path.anchor or '..' in path.parts
+                    or len(path.parts)>PROFILE_DEPTH or not isinstance(digest,str)
+                    or not re.fullmatch('[a-f0-9]{64}',digest)):
+                raise ValueError()
+            local=Path(name)/path
+            allowed.add(str(local))
+            folders.update(str(x) for x in local.parents if x.parts)
+        return allowed,folders,raw
+    except (OSError,ValueError,TypeError,RecursionError) as exc:
+        raise OSError('Не удалось определить состав пакета. Проверьте кеш или скачайте пакет заново.') from exc
 
 
 def _entry_identity(root, entry):
+    import hashlib
     # The caller only enumerates <model>/<build>/<board>/<version>/*.bundle.entry.
     if (not local_tree(entry) or len(entry.relative_to(root).parts)!=5
             or not entry.resolve(strict=True).is_relative_to(root.resolve(strict=True))):
         raise OSError('Расположение пакетов изменилось. Обновите хранилище.')
-    allowed={entry.name.removesuffix('.entry'),'metadata.json'}
-    if any(item.name not in allowed for item in entry.iterdir()):
-        raise OSError('В папке пакета есть посторонние файлы. Удаление остановлено.')
+    allowed,folders,metadata=_owned_paths(root,entry)
     count=0
     size=0
     signature=[]
@@ -256,14 +369,40 @@ def _entry_identity(root, entry):
                 if count>8200:
                     raise OSError("Непредвиденное количество файлов в пакете.")
                 path=Path(item.path)
+                relative=str(path.relative_to(entry))
+                content=b''
                 if stat.S_ISDIR(info.st_mode):
+                    # Several Apple bundles include empty localization folders.
+                    # Anything inside is still checked against the exact manifest.
+                    localizations=(branch.parent==entry and branch.name==entry.name.removesuffix('.entry')
+                                   and re.fullmatch(r'[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,4}){0,2}\.lproj',item.name))
+                    if relative not in folders and not localizations:
+                        raise OSError('В пакете есть посторонняя папка. Удаление остановлено.')
                     pending.append(path)
+                    # Windows enumeration can briefly retain the previous
+                    # modification time of a directory after a sharing failure.
+                    current=path.stat(follow_symlinks=False)
+                    marker=(current.st_dev,current.st_ino)
                 elif stat.S_ISREG(info.st_mode):
+                    if relative not in allowed:
+                        raise OSError('В пакете есть посторонние файлы. Удаление остановлено.')
                     size+=info.st_size
+                    if info.st_size>PROFILE_FILE or size>PROFILE_TOTAL+len(metadata):
+                        raise OSError('Неожиданный размер пакета. Проверьте кеш.')
+                    with path.open('rb') as handle:
+                        actual=os.fstat(handle.fileno())
+                        if actual.st_nlink!=1 or actual.st_size!=info.st_size or not stat.S_ISREG(actual.st_mode):
+                            raise OSError('Файл недоступен или имеет несколько имён.')
+                        raw=handle.read(info.st_size+1)
+                    if len(raw)!=info.st_size or (relative=='metadata.json' and raw!=metadata):
+                        raise OSError('Состав кеша изменился. Проверьте его заново.')
+                    content=hashlib.sha256(raw).digest()
+                    marker=(actual.st_dev,actual.st_ino,actual.st_mtime_ns)
                 else:
                     raise OSError("Неизвестный тип файла в пакете.")
-                signature.append((str(path.relative_to(entry)),info.st_size,info.st_mtime_ns))
-    return size,entry.stat(follow_symlinks=False).st_mtime_ns,tuple(sorted(signature))
+                signature.append((relative,info.st_size,marker,content))
+    owner=entry.stat(follow_symlinks=False)
+    return size,(owner.st_dev,owner.st_ino),tuple(sorted(signature))
 
 
 def cache_selection(root, models, selected=None):
@@ -312,11 +451,16 @@ def cache_selection(root, models, selected=None):
     return result
 
 
-def selection_summary(entries):
+def selection_summary(entries, *, profiles=False):
     size=sum(item[0] for item in entries.values())
     amount=(f"{size/1e6:.1f} МБ" if size>=1e6 else
             f"{size/1e3:.1f} КБ" if size>=1e3 else f"{size} Б")
-    return f"Папок пакетов — {len(entries)} · объём файлов {amount.replace('.',',')}"
+    if profiles:
+        n=len(entries)
+        end=0 if 11<=n%100<=14 else n%10
+        noun="профиль" if end==1 else "профиля" if 2<=end<=4 else "профилей"
+        return f"{n} {noun} · {amount.replace('.',',')}"
+    return f"Папок пакетов — {len(entries)} · объём файлов {amount.replace('.',',')}\nУдалённые пакеты для тех же сборок можно будет скачать вручную."
 
 
 def remove_selection(root, models, approved, selected=None):
@@ -324,13 +468,232 @@ def remove_selection(root, models, approved, selected=None):
     root=Path(root).absolute()
     if approved!=cache_selection(root,models,selected):
         raise OSError('Состав кеша изменился. Обновите хранилище и повторите.')
-    removed=0
+    return _remove_checked(root,approved)
+
+
+def profile_selection(root, board, entries):
+    """Snapshot only the explicit, locally verified catalog entries of one build."""
+    root=Path(root).absolute()
+    board=Path(board).absolute()
+    if (not local_tree(root) or not local_tree(board) or not board.is_relative_to(root)
+            or len(board.relative_to(root).parts)!=3 or not board.is_dir()):
+        raise OSError('Папка сборки недоступна. Проверьте кеш.')
+    result={}
+    for entry in entries:
+        if (entry.parent.parent!=board or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)*',entry.parent.name)
+                or not entry.name.endswith('.bundle.entry') or not local_tree(entry)
+                or not entry.is_dir() or entry in result):
+            raise OSError('Не удалось однозначно определить скачанный профиль.')
+        result[entry]=_entry_identity(root,entry)
+    if not result:
+        raise OSError('Выберите скачанные профили.')
+    return result
+
+
+def remove_profiles(root, board, approved):
+    """Recheck the whole batch before the first removal and each entry before use."""
+    root=Path(root).absolute()
+    if profile_selection(root,board,approved)!=approved:
+        raise OSError('Выбранные файлы изменились. Проверьте кеш и повторите.')
+    return _remove_checked(root,approved)
+
+
+def _remove_recorded(entry,stamp):
+    """Unlink only files seen in the confirmation. Empty directories last.
+
+    A concurrent creator must never extend the approved set. Preserve the
+    receipt on interruption so that the cache can recognize a partial entry.
+    """
+    import hashlib
+    ordered=sorted(stamp[2],key=lambda item:(item[0]=='metadata.json',-len(Path(item[0]).parts)))
+    for relative,size,marker,digest in ordered:
+        path=entry/relative
+        if not path.is_relative_to(entry) or '..' in Path(relative).parts:
+            raise OSError('Неожиданный путь внутри пакета.')
+        item=path.stat(follow_symlinks=False)
+        if marker[:2]!=(item.st_dev,item.st_ino):
+            raise OSError('Запись в кеше изменилась после подтверждения.')
+        if digest:
+            if relative=='metadata.json' and any(item!=path for item in entry.iterdir()):
+                raise OSError('Состав папки изменился.')
+            raw=private_bytes(path,PROFILE_FILE)
+            if len(raw)!=size or hashlib.sha256(raw).digest()!=digest or item.st_mtime_ns!=marker[2]:
+                raise OSError('Файл изменился после подтверждения.')
+            path.unlink()
+        else:
+            if not local_tree(path):
+                raise OSError('Перенаправление внутри кеша.')
+            path.rmdir()
+    owner=entry.stat(follow_symlinks=False)
+    if not local_tree(entry) or stamp[1]!=(owner.st_dev,owner.st_ino):
+        raise OSError('Перенаправление папки пакета.')
+    entry.rmdir()
+
+
+def cancellation_stamp(entry):
+    """Capture only the pending files just approved for cancellation."""
+    import hashlib
+    info=entry.stat(follow_symlinks=False)
+    evidence=[]
+    folders=[]
+    total=0
+    for f,meta in profile_files(entry,folders=folders):
+        digest=hashlib.sha256(private_bytes(f,PROFILE_FILE)).digest()
+        marker=meta.st_dev,meta.st_ino,meta.st_mtime_ns
+        evidence.append((str(f.relative_to(entry)),meta.st_size,marker,digest))
+        total+=meta.st_size
+    for f in folders:
+        meta=f.stat(follow_symlinks=False)
+        evidence.append((str(f.relative_to(entry)),0,(meta.st_dev,meta.st_ino),b''))
+    stamp=total,(info.st_dev,info.st_ino),tuple(evidence)
+    _check_removal_access({entry:stamp})
+    return stamp
+
+
+def remove_cancelled(entry,stamp):
+    if not re.fullmatch(r'\.cancel-[0-9a-f]{64}',entry.name) or not local_tree(entry):
+        raise OSError('Не удалось проверить отменённую копию.')
+    info=entry.stat(follow_symlinks=False)
+    if (info.st_dev,info.st_ino)!=stamp[1]:
+        raise OSError('Папка отменённой копии изменилась.')
+    _remove_recorded(entry,stamp)
+
+
+def replaced_entry_stamp(root,entry,files):
+    """Only retire known files of a damaged package after verified replacement."""
+    try:
+        stamp=_entry_identity(Path(root).absolute(),entry)
+        name=entry.name.removesuffix('.entry')
+        expected={str(Path(name)/rel) for rel in files}
+        if any(digest and rel!='metadata.json' and rel not in expected
+               for rel,_,_,digest in stamp[2]):
+            return None
+        return stamp
+    except (OSError,ValueError):
+        return None
+
+
+def retire_replaced_entry(destination,previous,stamp):
+    if (stamp is None or previous.parent!=destination.parent
+            or not re.fullmatch(r'\.previous-[a-f0-9]{32}',previous.name)):
+        return False
+    try:
+        if not local_tree(previous):
+            return False
+        info=previous.stat(follow_symlinks=False)
+        if (info.st_dev,info.st_ino)!=stamp[1]:
+            return False
+        _remove_recorded(previous,stamp)
+        return True
+    except OSError:
+        return False
+
+
+def _check_removal_access(approved):
+    """Best-effort preflight. Never modify attributes or force a handle closed."""
+    if os.name!='nt':
+        return
+    import ctypes
+    from ctypes import wintypes as w
+    lib=ctypes.WinDLL('kernel32',use_last_error=True)
+    open_existing=lib.CreateFileW
+    open_existing.argtypes=(w.LPCWSTR,w.DWORD,w.DWORD,w.LPVOID,w.DWORD,w.DWORD,w.HANDLE)
+    open_existing.restype=w.HANDLE
+    close=lib.CloseHandle
+    close.argtypes=(w.HANDLE,)
+    close.restype=w.BOOL
+    delete_access,share_all,existing=0x10000,7,3
+    no_redirect=0x00200000
+    invalid=w.HANDLE(-1).value
+    for entry,stamp in approved.items():
+        for relative,_,_,digest in stamp[2]:
+            if not digest:
+                continue
+            path=entry/relative
+            if not path.is_relative_to(entry) or '..' in Path(relative).parts or not local_tree(path):
+                raise OSError('Расположение файла изменилось.')
+            if path.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_READONLY:
+                raise OSError('Один из файлов доступен только для чтения.')
+            # Ask for DELETE permission only. No disposition or delete-on-close.
+            handle=open_existing(str(path),delete_access,share_all,None,existing,no_redirect,None)
+            if handle==invalid or not handle:
+                raise OSError('Файл занят или у программы нет права на удаление.')
+            if not close(handle):
+                raise OSError('Не удалось закончить проверку доступа к файлу.')
+
+
+class ManualStateError(OSError):
+    """Local download policy unavailable. Explicit transfers remain possible."""
+
+
+_MANUAL_LIMIT=16384
+
+
+def _manual_token(device,build,board,bundle):
+    import hashlib
+    data="\0".join((device,build,board,bundle)).casefold().encode("utf-8")
+    return hashlib.sha256(data).hexdigest()[:32]
+
+
+def automatic_allowed(exclusions,cdn):
+    return _manual_token(cdn["device"],cdn["build"],cdn["hardware"],cdn["bundle"]) not in exclusions
+
+
+def _manual_history(root):
+    path=Path(root)/"metadata"/"manual-only.json"
+    try:
+        data=json_object(private_bytes(path,1<<20))
+        rows=data.get("excluded")
+        if (set(data)!={"format","excluded"} or type(data["format"]) is not int or data["format"]!=1
+                or not isinstance(rows,list) or len(rows)>_MANUAL_LIMIT or
+                not all(isinstance(s,str) and re.fullmatch("[0-9a-f]{32}",s) for s in rows)):
+            raise ValueError()
+        return rows
+    except FileNotFoundError:
+        return []
+    except (OSError,ValueError,RecursionError) as exc:
+        raise ManualStateError("Не удалось прочитать исключения автозагрузки.") from exc
+
+
+def manual_only(root):
+    return set(_manual_history(root))
+
+
+def remember_manual(root,removed):
+    # Only a one-way tag for public firmware and package names. Never retain
+    # an absolute path, user name, device session or SIM data here.
+    from carrier_cdn.util import atomic_write_json
+    tokens=[]
+    for path in removed:
+        device,build,board,_,entry=path.relative_to(root).parts
+        tokens.append(_manual_token(device,build,board,entry.removesuffix(".entry")))
+    if not tokens:return
+    dest=Path(root)/"metadata"/"manual-only.json"
+    with data_lock(root,"AutoPackages") as lock:
+        if lock not in ("ok","abandoned"):
+            raise ManualStateError("Список автозагрузки занят.")
+        old=_manual_history(root)
+        recent=set(tokens)
+        keep=[x for x in old if x not in recent]
+        keep.extend(dict.fromkeys(tokens))
+        atomic_write_json(dest,dict(format=1,excluded=keep[-_MANUAL_LIMIT:]))
+
+
+def _remove_checked(root,approved):
+    _check_removal_access(approved)
+    removed=[]
     try:
         for entry,stamp in approved.items():
             if _entry_identity(root,entry)!=stamp:
                 raise OSError('Файлы изменились.')
-            shutil.rmtree(entry)
-            removed+=1
+            _remove_recorded(entry,stamp)
+            removed.append(entry)
     except OSError as exc:
-        raise OSError(f'Очистка прервана. Удалено папок пакетов — {removed}. Обновите хранилище.') from exc
-    return removed
+        raise OSError(f'Очистка прервана. Удалено папок пакетов — {len(removed)}. Обновите хранилище.') from exc
+    finally:
+        # Never require additional free space to delete a large cache.
+        if removed:
+            try:remember_manual(root,removed)
+            except (ValueError,OSError) as exc:
+                raise ManualStateError("Не удалось запомнить исключения автозагрузки. Проверьте кеш и отключите автозагрузку в настройках.") from exc
+    return len(removed)

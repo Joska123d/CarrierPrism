@@ -58,13 +58,63 @@ class ReferenceFlow(unittest.TestCase):
     def test_embedded_reference_preserves_fast_path(self):
         self.t.update(product='iPhone18,1',hardware='V53AP',version='27.2.1',build='24B156')
         self.data.update(device='iPhone18,1',hardware='v53',ios='27.2.1',build='24B156')
-        self.assertTrue(snapshot.catalog('iPhone18,1','24B156','V53AP'))
+        table=snapshot.catalog('iPhone18,1','24B156','V53AP')
+        self.assertTrue(table)
+        self.data['profiles']={k:{} for k in table}
         self.assertFalse(pk.needs_reference(self.p,self.data))
         self.check()
         self.refresh.assert_not_called()
         self.data['recheck']=True
         self.check()
         self.refresh.assert_called_once_with(self.data,force=False)
+
+    def test_explicit_preview_honors_disk_mode_and_existing_denials(self):
+        for state in ('invalid','format','unconfirmed','ready','ota','adapted','rotated','pending'):
+            probe._reports[probe._report_key(self.data)]=(0,{'state':state})
+            self.p.offline=True
+            pk.online_check(self.p,self.t,self.req,details=True)
+            self.refresh.assert_not_called()
+            self.p.offline=False
+            pk.online_check(self.p,self.t,self.req,details=True)
+            if state in ('invalid','format','unconfirmed'):
+                self.refresh.assert_not_called()
+            else:
+                self.refresh.assert_called_once_with(self.data,force=True)
+            self.refresh.reset_mock()
+
+    def test_partial_catalog_needs_live_evidence_only_online_and_pending(self):
+        self.data.update(device='iPad13,2',hardware='j308',build='22C5125e',ios='18.2')
+        self.t.update(product='iPad13,2',hardware='J308AP',build='22C5125e',version='18.2')
+        complete={k+'.bundle':{} for k in ('MTS_ru','MySIM','Orange')}
+        self.data['profiles']=complete
+        tables=({'MTS_ru.bundle':bytes(32)},dict(complete,Extra={}),
+                {'MTS_ru.bundle':{},'MySIM.BUNDLE':{},'Orange.bundle':{}})
+        for table in tables:
+            with self.subTest(count=len(table)), patch.object(snapshot,'catalog',return_value=table):
+                self.refresh.reset_mock()
+                self.p.offline=True
+                self.check()
+                self.refresh.assert_not_called()
+                self.p.offline=False
+                self.assertTrue(pk.needs_reference(self.p,self.data))
+                self.check()
+                self.refresh.assert_called_once_with(self.data,force=True)
+                probe._reports[probe._report_key(self.data)]=(0,{'state':'ready','verified':2})
+                self.check()
+                self.refresh.assert_called_once()
+                probe._reports.clear()
+
+    def test_cached_catalog_cannot_be_mutated_through_a_shared_reference(self):
+        key=('iPhone18,1','24B156','V53AP')
+        table=snapshot.catalog(*key)
+        name=next(iter(table))
+        value=table[name]
+        try:
+            with self.assertRaises(TypeError):
+                table[name]=bytes(32)
+            self.assertEqual(value,snapshot.lookup(*key,name))
+        finally:
+            snapshot.catalog.cache_clear()
 
     def test_never_retry_decided_or_restricted_automatically(self):
         for state in ('ota','ready','rotated','adapted','format','invalid','unconfirmed'):

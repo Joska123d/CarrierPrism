@@ -12,12 +12,17 @@ internal sealed partial class ShellWindow
     Firmware? originalsOnly;
     bool referenceHint;
     string excludedCaption="",excludedNames="";
+    string ReferenceMessage=>LocalOnly?
+        "Для сверки части файлов с Apple запустите программу без параметра --offline. Нужен интернет.":
+        ActualHeight<650?"Для сверки нужен интернет. Нажмите «Выбор», затем кнопку с папкой.":
+        "Для проверки части файлов нужен интернет. Нажмите «Открыть каталог», чтобы сверить их с Apple.";
     void ReferenceNotice(bool show)
     {
         referenceHint=show;
-        unsupported.Text=show?"Для проверки части файлов нужен интернет. Нажмите «Открыть каталог», чтобы сверить их с Apple.":excludedCaption;
+        unsupported.Text=show?ReferenceMessage:excludedCaption;
         unsupported.Hint(excludedNames);
         unsupported.Show(show||excludedCaption.Length!=0);
+        RefreshDownloadHeader();
     }
     HashSet<string> unverifiable=new(StringComparer.Ordinal);
     bool NeedsZip(ProfileRow row)=>ArchiveOnly||HasIndex&&unverifiable.Contains(row.Name);
@@ -35,6 +40,13 @@ internal sealed partial class ShellWindow
     readonly ComboBox iphone=Picker("Модель устройства"),ios=Picker("Версия и сборка iOS");
     readonly Grid picking=Cols(-1,13,-1,0,0,0),bins=Cols(-1,-1,-1,-1,-1),actionRow=Cols(-1,0,0,0,0);
     readonly StackPanel firmwareHead=Stack();
+    readonly StackPanel downloadsStats=Stack();
+    ScrollViewer firmwareScroll=null!;
+    ActionButton toggleSummary=null!;
+    bool lowDownloads,showSummary;
+    string lastWarning="";
+    double downloadPanelWidth;
+    bool NeedShortHeader=>ActualHeight<525||ActualHeight<650&&unsupported.Visibility==Visibility.Visible;
     readonly Grid phoneField=Rows(0,0),releaseField=Rows(0,0);
     readonly TextBlock phoneLabel=Text("Модель устройства",12.5,"Muted",true),versionLabel=Text("Версия и сборка iOS",12.5,"Muted",true);
     readonly TextBlock iphonePlaceholder=Text("iPhone или iPad",13.5,"Muted");
@@ -45,7 +57,6 @@ internal sealed partial class ShellWindow
     readonly TextBlock[] totals=new TextBlock[5];
     readonly Border firmwareCard=Card();
     readonly TextBlock unsupported=Body("",12.8,"Warning");
-    readonly Dictionary<string,FailureItem> issues=[];
     readonly HashSet<string> reported=[];
     ActionButton usePhone=null!,loadVersions=null!,openFirmware=null!,verifyDisk=null!,getAll=null!,getMarked=null!,uncheck=null!,getDetails=null!;
     bool loadingPickers,manualFirmware,compactTransfer;
@@ -81,9 +92,10 @@ internal sealed partial class ShellWindow
     {
         var root=Rows(0,-1,0);
         usePhone=Btn("Моё устройство",CurrentPhone,"device","Basic").Hint("Выбрать модель и сборку подключённого iPhone или iPad");
-        pageButtons[Section.Downloads]=usePhone.Pad(0,0,10);
+        toggleSummary=Btn("Сводка",()=>{showSummary=!showSummary;DisplayDownloadHeader();},"package","QuietButton").Show(false);
+        pageButtons[Section.Downloads]=Line(toggleSummary.Pad(0,0,7),usePhone.Pad(0,0,10));
         root.Put(firmwareCard.Pad(0,0,0,14));
-        firmwareCard.Child=firmwareHead;
+        firmwareCard.Child=firmwareScroll=Scroll(firmwareHead);
         firmwareHead.Put(picking);
         picking.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         picking.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -102,6 +114,7 @@ internal sealed partial class ShellWindow
         builds.Put(ios,0,1);
         builds.Put(iosPlaceholder.Pad(11,0,33),0,1);
         iosPlaceholder.IsHitTestVisible=false;
+        ((ChoicePicker)iphone).ModelSearch=()=>LookupModel(iphone);
         iphone.SelectionChanged+=(_,_)=>{
             if(loadingPickers||!CanPickFirmware)return;
             manualFirmware=true;
@@ -118,13 +131,14 @@ internal sealed partial class ShellWindow
         };
         iphone.DropDownClosed+=(_,_)=>Dispatcher.InvokeAsync(ApplyOfferedChoices);
         ios.DropDownClosed+=(_,_)=>Dispatcher.InvokeAsync(ApplyOfferedChoices);
-        loadVersions=picking.Put(Icon("refresh","Обновить сборки",()=>_=Versions(),18).Pad(7),3);
+        loadVersions=picking.Put(Icon("refresh","Обновить список сборок",ToggleVersionLookup,18).Pad(7),3);
         ToolTipService.SetShowOnDisabled(loadVersions,true);
         verifyDisk=picking.Put(Btn("Проверить кеш",()=>_=OpenCatalog(true),"storage").Pad(6),4);
         openFirmware=picking.Put(Btn("Открыть каталог",()=>_=OpenCatalog(false),"folder","Primary").Pad(9),5);
         foreach(var b in new[]{loadVersions,verifyDisk,openFirmware}){b.VerticalAlignment=VerticalAlignment.Bottom;b.Height=38;}
-        firmwareHead.Put(bins.Pad(0,14));
-        firmwareHead.Put(unsupported.Show(false).Pad(1,7,0,1));
+        firmwareHead.Put(downloadsStats);
+        downloadsStats.Put(unsupported.Show(false).Pad(1,7,0,1));
+        downloadsStats.Put(bins.Pad(0,14));
         (string Label,string Symbol,string Ink,string Fill)[] labels=[
             ("В каталоге","package","AccentInk","Tint"),("Скачано","verified","Good","GoodTint"),
             ("В комплекте","storage","Purple","PurpleTint"),("Осталось","cloud","Secondary","Field"),
@@ -145,33 +159,80 @@ internal sealed partial class ShellWindow
         }
         root.Put(downloads,0,1);
         downloads.Empty("Выберите сборку","Выберите версию для своей модели и откройте каталог. Полная прошивка не нужна.","Обновить сборки");
-        downloads.EmptyClick+=()=>{if(iphone.SelectedIndex<0){if(iphone.IsEnabled)iphone.IsDropDownOpen=true;}else if(SelectedTarget==null)_=Versions();else _=OpenCatalog(false);};
+        downloads.EmptyClick+=()=>{
+            if(iphone.SelectedIndex<0){if(iphone.IsEnabled)iphone.IsDropDownOpen=true;}
+            else if(LocalOnly&&(SelectedTarget==null||missingLocalCatalog))Navigate(Section.Storage);
+            else if(SelectedTarget==null)_=Versions();
+            else _=OpenCatalog(false);
+        };
         downloads.PickChanged+=SelectedCount;
         downloads.Favorite+=ToggleFavorite;
         downloads.Selection+=_=>SelectedCount();
         downloads.Details+=r=>ViewProfile(downloads,r);
         downloads.Download+=r=>_=Fetch(downloads,[r]);
+        downloads.RemoveRequested+=RemoveDownloaded;
         root.Put(actionRow.Pad(0,13,0,1),0,2);
+        // Reserve the tallest action, including when a local-only operation
+        // replaces the primary download action.
+        actionRow.MinHeight=40;
         actionRow.Put(markSummary.Pad(1,0,6));
         seeMarks=actionRow.Put(Btn("Отмеченные",ToggleMarkedView,"filter","QuietButton",15).Pad(0,0,5));
         seeMarks.HorizontalAlignment=HorizontalAlignment.Left;
         seeMarks.FontSize=12.8;seeMarks.Padding=new Thickness(7,6,7,6);
-        uncheck=actionRow.Put(Icon("close","Снять все отметки",()=>{remainingSelection.Clear();downloads.Model.UnmarkAll();downloads.RefreshMarked();downloads.Touch();SelectedCount();}).Pad(0,0,8),1);
+        uncheck=actionRow.Put(Icon("close","Снять все отметки",()=>{
+            if(downloads.SelectingCached)downloads.Model.ClearRemoval();
+            else{remainingSelection.Clear();downloads.Model.UnmarkAll();downloads.RefreshMarked();}
+            downloads.Touch();SelectedCount();
+        }).Pad(0,0,8),1);
         getDetails=actionRow.Put(Icon("info","Сведения о выбранном профиле",()=>{
-            if(downloads.Selected is {} r)ViewProfile(downloads,r);
+            if(downloads.CommandRow() is {} r)ViewProfile(downloads,r);
         }).Pad(0,0,8),2);
         getAll=actionRow.Put(Btn("Скачать все",()=>_=Fetch(downloads,[],true),"cloud").Pad(0,0,10),3);
         getMarked=actionRow.Put(Btn("Скачать выбранные",DownloadSelection,"download","Primary"),4);
+        showCatalog=actionRow.Put(Btn("Все профили",downloads.Reset,"back").Pad(0,0,10).Show(false),3);
+        eraseDownloaded=actionRow.Put(RemovalButton(RemoveDownloaded).Show(false),4);
         return root;
     }
 
+    void DisplayDownloadHeader()
+    {
+        bool summary=lowDownloads&&showSummary;
+        picking.Show(!summary);
+        downloadsStats.Show(!lowDownloads||summary);
+        if(lowDownloads)
+        {
+            bool warn=unsupported.Visibility==Visibility.Visible;
+            SetButton(toggleSummary,summary?"Выбор":warn?"Важно":"Сводка",summary?"device":warn?"warning":"package");
+            toggleSummary.Ink(!summary&&warn?"Warning":"AccentInk");
+            toggleSummary.Hint(summary?"Выбрать модель и версию ОС":warn?unsupported.Text:"Показать счётчики и фильтры каталога");
+        }
+    }
+
+    void RefreshDownloadHeader()
+    {
+        if(downloadPanelWidth<=0)return;
+        if(lowDownloads!=NeedShortHeader||lastWarning!=DownloadWarning)ArrangeDownloads(downloadPanelWidth);
+    }
+
+    string DownloadWarning=>unsupported.Visibility==Visibility.Visible?unsupported.Text:"";
+
     void ArrangeDownloads(double w)
     {
+        downloadPanelWidth=w;
         compactTransfer=w<830;
         bool low=ActualHeight<695;
-        firmwareCard.Padding=new Thickness(w<760?11:17,low?10:15,w<760?11:17,low?8:12);
-        firmwareCard.Margin=new Thickness(0,0,0,low?9:14);
-        actionRow.Margin=new Thickness(0,low?7:13,0,1);
+        if(referenceHint&&unsupported.Visibility==Visibility.Visible)unsupported.Text=ReferenceMessage;
+        string warning=DownloadWarning;
+        if(NeedShortHeader!=lowDownloads||lastWarning!=warning)showSummary=NeedShortHeader&&warning!="";
+        lowDownloads=NeedShortHeader;
+        lastWarning=warning;
+        toggleSummary.Show(lowDownloads);
+        unsupported.Margin=new Thickness(1,lowDownloads?0:7,0,1);
+        firmwareScroll.MaxHeight=!lowDownloads?double.PositiveInfinity:ActualHeight<525?81:156;
+        DisplayDownloadHeader();
+        firmwareCard.Padding=new Thickness(w<760?11:17,lowDownloads?3:low?10:15,w<760?11:17,lowDownloads?3:low?8:12);
+        firmwareCard.Margin=new Thickness(0,0,0,lowDownloads?4:low?9:14);
+        actionRow.Margin=new Thickness(0,lowDownloads?3:low?7:13,0,1);
         // Preserve the build number even when the window is only 480 DIP
         // wide. Stack inputs before the system name would crowd the model.
         bool stacked=w<682;
@@ -182,7 +243,7 @@ internal sealed partial class ShellWindow
         foreach(var button in new[]{loadVersions,verifyDisk,openFirmware})
             Grid.SetRow(button,stacked?1:0);
         picking.ColumnDefinitions[2].MinWidth=stacked?0:258;
-        phoneField.Margin=new Thickness(0,0,0,stacked?8:0);
+        phoneField.Margin=new Thickness(0,0,0,stacked?lowDownloads?4:8:0);
         iphone.FontSize=ios.FontSize=w<515?13:14;
         RefreshModelCaptions();
         if(w<586)
@@ -196,7 +257,7 @@ internal sealed partial class ShellWindow
             usePhone.ClearValue(PaddingProperty);
         }
         phoneHeading.Show(ActualHeight>=665);versionHeading.Show(ActualHeight>=665);
-        bins.Margin=new Thickness(0,low?6:11,0,0);
+        bins.Margin=new Thickness(0,lowDownloads?0:low?6:11,0,0);
         loadVersions.Width=34;
         if(w<830)
         {
@@ -213,7 +274,7 @@ internal sealed partial class ShellWindow
             SetButton(openFirmware,"Открыть каталог","folder");
             openFirmware.ClearValue(PaddingProperty);
         }
-        openFirmware.Hint("Получить список пакетов для выбранной сборки");
+        CatalogHint();
         foreach(ActionButton s in bins.Children)
         {
             var g=(Grid)s.Content;
@@ -286,7 +347,7 @@ internal sealed partial class ShellWindow
         versionLabel.Text=(versionHeading.ActualWidth<240?"Сборка ":"Версия и сборка ")+system;
         if(iphone.SelectedItem==null)versionLabel.Text="Версия и сборка";
         ios.NameAs(versionLabel.Text);
-        loadVersions.NameAs("Обновить список сборок");
+        loadVersions.NameAs(VersionButtonLabel);
     }
     void ChangedFirmware()
     {
@@ -300,9 +361,12 @@ internal sealed partial class ShellWindow
         {
             remainingSelection.Clear();previousList=null;
             referenceHint=false;unsupported.Show(false);
-            issues.Clear();
-            if(downloads.Model.Total>0)downloads.Sync(downloads.Model.Clear,true);
+            if(downloads.Model.Total>0)downloads.ClearCatalog();
+            missingLocalCatalog=false;
             if(model==null)downloads.Empty("Выберите iPhone или iPad","В списке есть только iPad с сотовым модулем. Выберите модель и нужную сборку.","Выбрать модель");
+            else if(LocalOnly)downloads.Empty(SelectedTarget==null?"Нет сохранённых версий":"Откройте каталог с ПК",
+                "В автономном режиме доступны ранее сохранённые каталоги. Найти их можно в разделе «Хранилище».",
+                SelectedTarget==null?"Хранилище":"Открыть каталог");
             else downloads.Empty(SelectedTarget==null?"Выберите версию "+model.SystemName:"Откройте каталог",
                 model.Tablet?"Пакеты для iPad Wi-Fi + Cellular. Сравните настройки интернета, 5G и режима модема.":"Можно скачать один пакет или отметить несколько. Настройки устройства останутся прежними.",
                 SelectedTarget==null?"Обновить сборки":"Открыть каталог");
@@ -321,9 +385,26 @@ internal sealed partial class ShellWindow
         SuggestReleasePhone(picked?model:null);
         TryRefreshVersions();
     }
+    // The device view can be filtered down to zero rows. The complete
+    // on-disk catalog belongs to the tablet, not to the last manual choice.
+    void OpenTabletCatalog()
+    {
+        if(!ready||busy||closing||connected is not {Target:{Tablet:true} target,Ready:true})return;
+        UseTarget(target,false,picked:true);
+        Navigate(Section.Downloads);
+        if(!target.Same(SelectedTarget))
+        {
+            Say("Не удалось выбрать сборку подключённого iPad. Проверьте модель и версию iPadOS.","Warning");
+            return;
+        }
+        if(!HasIndex)_=OpenCatalog(true);
+    }
     void CurrentPhone()
     {
         if(busy||connected?.Target is not {} target)return;
+        if(target.Tablet&&connected.Ready&&connected.Summary is {} stats&&
+           profiles.Model.Rows.Count(r=>r.Data.Source=="apple")!=stats.Total)
+        {OpenTabletCatalog();return;}
         UseTarget(target,false,picked:true);
         if(connected.Ready&&profiles.Model.Total>0)
             AcceptDownloads(connected with{Rows=profiles.Model.Rows.Select(r=>r.Data).ToArray()});
@@ -348,59 +429,82 @@ internal sealed partial class ShellWindow
            expected.Same(result.Target)&&result.Rows.Count(x=>x.Source=="apple")==stats.Total&&
            result.Rows.All(x=>x.State is "saved" or "included" or "error" or "cloud"))return;
         if(closing)return;
-        downloads.Sync(downloads.Model.Clear,true);
+        downloads.ClearCatalog(retry:true);
         ChangedFirmware();
     }
-    async Task OpenCatalog(bool local,bool silent=false)
+    bool missingLocalCatalog;
+    async Task<bool> OpenCatalog(bool local,bool silent=false)
     {
-        if(busy||closing||!ready)return;
+        local|=LocalOnly;
+        if(busy||closing||!ready)return false;
         var target=SelectedTarget;
-        if(target==null){if(!silent)await Versions();return;}
+        if(target==null)
+        {
+            if(!silent)
+            {
+                if(local)Say("Для проверки кеша выберите модель и сборку.","Warning");
+                else await Versions();
+            }
+            return false;
+        }
         pendingCatalog=null;
+        bool loadDetails=!local&&!silent&&(!HasIndex||downloads.Model.Rows.Any(x=>x.State=="cloud"&&!x.Preview));
         var data=await Run<CatalogData>(local?"disk":"catalog",local?"Проверяем файлы на компьютере":"Получаем каталог Apple",
-                         new{target,previewRows=downloads.Model.Total==0},silent,target);
+                         new{target,previewRows=downloads.Model.Total==0,loadDetails},silent,target);
         FinishOutline(target,data);
-        if(closing||data==null||!target.Same(SelectedTarget))return;
+        if(closing||data==null||!target.Same(SelectedTarget))return false;
         if(!data.Ready||data.Summary==null)
         {
             referenceHint=false;unsupported.Show(false);
-            if(HasIndex)downloads.Sync(downloads.Model.Clear,true);
+            if(HasIndex)downloads.ClearCatalog(retry:true);
+            if(LocalOnly)
+            {
+                missingLocalCatalog=true;
+                downloads.Empty("Каталога нет на этом ПК","В «Хранилище» можно выбрать сохранённую сборку. Для загрузки запустите программу без --offline.","Хранилище");
+                SetDownloadAccess();Say("Нет сохранённого каталога этой сборки.","Secondary");return false;
+            }
             downloads.Empty("Нет локального каталога","Получите перечень пакетов для этой сборки. Полная прошивка не скачивается.","Открыть каталог");
             RememberProblem(SupportReport.Issue(local?"disk":"catalog",target,"catalog"),silent);
-            SetDownloadAccess();Say(data.Warning,"Warning");return;
+            SetDownloadAccess();Say(data.Warning,"Warning");return false;
         }
-        AcceptDownloads(data);
-        if(target.Same(connected?.Target)&&connected is { } phone&&(!phone.Ready||phone.Summary==null)&&!filesOnly&&!busy&&!closing)
+        if(!AcceptDownloads(data))return false;
+        missingLocalCatalog=false;
+        // A disk inspection must never retry pairing or request a fresh phone
+        // catalogue. Only an explicit online request can fill this gap.
+        bool incomplete=target.Same(connected?.Target)&&connected is { } phone&&(!phone.Ready||phone.Summary==null);
+        if(incomplete&&!local&&!silent&&!filesOnly&&!busy&&!closing)
         {
             await ReadPhone(false);
-            return;
+            return true;
         }
-        if(target.Same(profiles.Model.Target))
-        {
-            profiles.Sync(()=>profiles.Model.Apply(data.Rows));
-            MarkerUpdate();
-        }
+        if(!incomplete)RefreshPhoneFiles(data);
         if(ArchiveOnly)
         {
             RememberProblem(SupportReport.Issue("catalog",target,"signature"),silent);
             Say("Подписи пока не подтверждены. Доступна сверка с Apple для отдельного ZIP.","Warning");
-            return;
+            return true;
         }
         var counts=downloads.Model;
+        if(incomplete)
+        {
+            if(!silent)Say($"Проверено на ПК · скачано {counts.Saved}, ошибок {counts.Errors}. Для работы с устройством обновите его данные.","Warning");
+            return true;
+        }
         Say($"{counts.Total} в каталоге   ·   Скачано {counts.Saved}   ·   В комплекте {counts.Included}   ·   Осталось {counts.Cloud}   ·   Ошибок {counts.Errors}",counts.Errors>0?"Warning":"Good");
+        return true;
     }
     void ReportExceptions(CatalogData data)
     {
         if(data.Excluded.Length==0)return;
         Record("Не включены из-за неподдерживаемого формата ресурсов · "+string.Join(", ",data.Excluded),"warn");
     }
-    void AcceptDownloads(CatalogData data)
+    bool AcceptDownloads(CatalogData data)
     {
-        if(!data.Ready||data.Summary==null||data.Target?.Same(SelectedTarget)!=true)return;
+        if(!data.Ready||data.Summary==null||data.Target?.Same(SelectedTarget)!=true)return false;
         if(data.Summary is {} stats&&data.Rows.Count(d=>d.Source=="apple")!=stats.Total)
         {
             if(!HasIndex)downloads.Empty("Нужен полный каталог","В списке устройства часть пакетов скрыта из-за несовместимости.","Открыть каталог");
-            return;
+            return false;
         }
         var check=data.Sigcheck;
         if((check is null or {State:"pending"})&&diff?.Target.Same(data.Target)==true)check=diff.Sigcheck;
@@ -413,36 +517,42 @@ internal sealed partial class ShellWindow
         referenceHint=false;
         if(originalsOnly!=null)
         {
-            unsupported.Text="Подпись пока не подтверждена. Можно сохранить оригинал Apple в ZIP без установки.";
+            unsupported.Text=LocalOnly?"Подпись не подтверждена. Для сверки с Apple нужен запуск без параметра --offline.":
+                "Подпись пока не подтверждена. Можно сохранить оригинал Apple в ZIP без установки.";
             unsupported.Hint(check?.Summary??"");unsupported.Show(true);
         }
         else if(unverifiable.Count>0)
         {
-            unsupported.Text=unverifiable.Count==1
+            unsupported.Text=LocalOnly?$"Профилей без подтверждённой подписи — {unverifiable.Count}. Для сверки нужен запуск без параметра --offline.":unverifiable.Count==1
                 ?$"Профиль {unverifiable.First()} не прошёл проверку подписи. Его можно сохранить отдельно в ZIP."
                 :$"Профилей без подтверждённой подписи — {unverifiable.Count}. Их можно сверить и сохранить отдельно в ZIP.";
             unsupported.Hint(string.Join(", ",unverifiable.Take(20)));unsupported.Show(true);
         }
         else ReferenceNotice(data.NeedsReference&&data.Summary.Errors>0);
-        issues.Clear();
         downloads.Sync(()=>downloads.Model.SetLine(slot,ActiveSim(downloads),connected?.Target?.Same(data.Target)==true?plan.GetValueOrDefault(slot):null));
         SetDownloadAccess();
         BookRefresh(data.Target);
+        return true;
     }
+    void CatalogHint()=>openFirmware.Hint(LocalOnly?"Проверить файлы и открыть сохранённый каталог":HasIndex?
+        "Обновить каталог и получить недостающие параметры профилей с серверов Apple":
+        "Открыть каталог и получить параметры для сравнения. Нужен интернет.");
     void SetDownloadAccess()
     {
         if(getAll==null)return;
+        RefreshDownloadHeader();
         bool allow=ready&&!busy&&!closing;
-        downloads.CloudAvailable=allow||CanQueue(downloads);
+        downloads.CloudAvailable=!LocalOnly&&(allow||CanQueue(downloads));
+        verifyDisk.Show(!LocalOnly);
         usePhone.Show(Connected);usePhone.IsEnabled=allow&&Connected;
         iphone.IsEnabled=CanPickFirmware;
         ios.IsEnabled=CanPickFirmware&&ios.Items.Count>0;
         iphonePlaceholder.Show(iphone.SelectedIndex<0);
         iosPlaceholder.Show(ios.Items.Count==0);
         SetVersionAccess();
-        verifyDisk.IsEnabled=allow&&SelectedTarget!=null;
+        verifyDisk.IsEnabled=allow&&!LocalOnly&&SelectedTarget!=null;
         openFirmware.IsEnabled=allow&&SelectedTarget!=null;
-        if(HasIndex)openFirmware.Hint("Обновить список пакетов для текущей сборки");
+        CatalogHint();
         DisplayTotals();SelectedCount();
     }
     void DisplayTotals()
@@ -469,7 +579,7 @@ internal sealed partial class ShellWindow
             stat.IsEnabled=show&&progress==0;
             string help=i switch{
                 0=>"Все позиции каталога, включая комплект",
-                1=>progress>0?$"На диске. Ожидают итоговой сверки — {progress}":"Скачанные пакеты этой сборки, прошедшие проверку",
+                1=>progress>0?$"На диске. Ожидают итоговой сверки — {progress}":"Показать скачанные профили и выбрать копии для удаления с ПК",
                 2=>"Встроенные пакеты. Скачивать не нужно."+(show?"\n"+string.Join(", ",model.Rows.Where(r=>r.Bundled).Select(r=>r.Caption)):""),
                 3=>"Ещё не скачаны. Ошибки указаны отдельно.",
                 _=>"Пакеты с ошибками проверки или загрузки"
@@ -482,9 +592,8 @@ internal sealed partial class ShellWindow
     {
         if(getMarked==null)return;
         var model=downloads.Model;var picked=model.Marked;
-        int n=picked.Count,hidden=picked.Count(r=>!model.View.Contains(r));
+        int n=picked.Count,hidden=model.HiddenMarks(picked);
         bool can=HasIndex&&ready&&!busy&&!closing;
-        uncheck.Show(n>0);
         getDetails.IsEnabled=!outlineVisible&&downloads.Selected!=null&&!writing;
         getAll.IsEnabled=can&&model.Cloud+model.Errors>0;
         SetButton(getAll,compactTransfer?"Все":"Скачать все","cloud");
@@ -500,6 +609,15 @@ internal sealed partial class ShellWindow
             getAll.IsEnabled=can&&model.Rows.Any(row=>row.CanFetch&&!NeedsZip(row));
             getAll.Hint("Скачать в кеш только пакеты с подтверждёнными подписями");
         }
+        if(ShowRemovalActions(n,can))return;
+        if(LocalOnly)
+        {
+            uncheck.Show(false);seeMarks.Show(false);markSummary.Show(true);
+            markSummary.Text=compactTransfer?"Автономно · только с ПК":"Автономный режим · для скачивания запустите CarrierPrism без --offline";
+            markSummary.Hint("Запустите программу без --offline, чтобы скачать профили.");
+            return;
+        }
+        uncheck.Show(n>0);
         var one=n==0&&downloads.Selected is {CanFetch:true,Busy:false};
         bool saveZip=ArchiveOnly||HasIndex&&(n>0?picked.All(NeedsZip):one&&NeedsZip(downloads.Selected!));
         bool split=n>1&&!saveZip&&picked.Any(NeedsZip);
@@ -541,7 +659,16 @@ internal sealed partial class ShellWindow
     void DownloadSelection()
     {
         var group=downloads.Model.Marked;
-        if(group.Count==0&&downloads.Selected is {CanFetch:true} focused)group.Add(focused);
+        if(group.Count==0)
+        {
+            if(downloads.CommandRow() is not {CanFetch:true} focused)return;
+            group.Add(focused);
+        }
+        else
+        {
+            downloads.CommitPendingSearch();
+            if(busy&&downloads.Model.HiddenMarks(group)>0)return;
+        }
         if(group.Count>0)_=Fetch(downloads,group);
     }
 }

@@ -27,6 +27,23 @@ internal static class Smoke
         var body=(FrameworkElement)window.Content;
         body.Measure(new Size(width,height));
         body.Arrange(new Rect(0,0,width,height));body.UpdateLayout();
+        bool result=file.EndsWith("-cpu.png")||file.EndsWith("-narrow.png");
+        if(result)
+        {
+            window.RevealResult();
+            body.UpdateLayout();
+            var host=(ScrollViewer)body;
+            var content=(StackPanel)host.Content;
+            var output=content.Children.OfType<Border>().Last();
+            var area=(StackPanel)output.Child;
+            var text=area.Children.OfType<TextBlock>().Take(2).ToArray();
+            var bottom=text.Last().TranslatePoint(new Point(0,text.Last().ActualHeight),host).Y;
+            Check(text[0].TranslatePoint(new Point(),host).Y>=0&&bottom<=host.ViewportHeight+1,
+                "result text and heading visible "+Path.GetFileName(file));
+            Check(area.Children.OfType<CheckBox>().All(c=>c.Content is TextBlock t&&
+                t.TextWrapping==TextWrapping.Wrap&&System.Windows.Automation.AutomationProperties.GetName(c)==t.Text),
+                "checkboxes wrap and expose accessible labels");
+        }
         var img=new RenderTargetBitmap((int)Math.Round(width*scale),(int)Math.Round(height*scale),
             96*scale,96*scale,PixelFormats.Pbgra32);
         img.Render(body);
@@ -73,8 +90,8 @@ internal static class Smoke
                 "files-only test command in real application directory");
             Check(standard.Arguments==""&&noUsb.Arguments=="--no-device-window"&&!standard.UseShellExecute&&
                 !noUsb.UseShellExecute&&!standard.CreateNoWindow,"launch options are distinct");
-            Check(Probe.SupportsSoftware("8.8.0")&&!Probe.SupportsSoftware("8.7.0")&&Probe.SupportsSoftware("8.9.0")&&
-                !Probe.SupportsSoftware("8.8b")&&!Probe.SupportsSoftware(null),"software switch only on supported releases");
+            Check(Probe.SupportsSoftware("8.8.0")&&!Probe.SupportsSoftware("8.7.0")&&Probe.SupportsSoftware("8.9.0")&&Probe.SupportsSoftware("8.9.1")&&
+                Probe.SupportsSoftware("8.10.0")&&!Probe.SupportsSoftware("8.8b")&&!Probe.SupportsSoftware(null),"software switch only on supported releases");
             Check(Probe.Options(app,simple,false,false,true).Arguments=="--software"&&
                 Probe.Options(app,simple,false,true,true).Arguments=="--no-device-window --software"&&
                 Probe.Options(app,simple,true,false,true).Arguments=="--self-test","software option never alters the self-test");
@@ -102,6 +119,23 @@ internal static class Smoke
                     "Win32 code is distinct from self-test code");
             var fatal=new Finding(State.Failed,"8.6.5",-2146233082);
             Check(fatal.Code=="0x80131506"&&fatal.Report.Contains("0x80131506")&&!fatal.Report.Contains("папк"),"negative CLR exit preserves hex code without guessing");
+            foreach(int exit in new[]{unchecked((int)0x80131506),unchecked((int)0xc000001d)})
+            {
+                var legacy=new Finding(State.Failed,"8.9.0",exit,Failure.None,true,false);
+                Check(legacy.Description.Contains(".NET 10 LTS")&&legacy.Report.Contains("SSE4.2")&&
+                    legacy.Report.Contains(legacy.Code),"legacy runtime failure and missing SSE4.2");
+                foreach(bool? flag in new bool?[]{null,false,true})
+                {
+                    var current=new Finding(State.Failed,Pinned.Version,exit,Failure.Process,false,flag);
+                    Check(!current.Report.Contains("SSE4.2"),"new runtime never diagnoses SSE4.2");
+                    if(flag!=false)
+                        Check(!new Finding(State.Failed,"8.9.0",exit,Failure.Process,true,flag).Description.Contains("SSE4.2"),
+                            "no processor guess for available or unknown flag");
+                }
+            }
+            Check(!new Finding(State.Ready,"8.9.0",0,Failure.None,true,false).Description.Contains("SSE4.2")&&
+                !new Finding(State.Failed,"8.9.0",2,Failure.Integrity,true,false).Description.Contains("SSE4.2"),
+                "feature flag cannot block launch or hide integrity errors");
             foreach(State key in Enum.GetValues(typeof(State)))
             {
                 string report=new Finding(key,"8.8.0",key==State.Ready?0:2).Report;
@@ -120,10 +154,14 @@ internal static class Smoke
                 Frame(demo,Path.Combine(root,pair.Item1+"-new.png"),615,580,1);
                 demo.Display(fatal);
                 Frame(demo,Path.Combine(root,pair.Item1+"-failure.png"),425,564,1.25);
+                demo.Display(new Finding(State.Failed,"8.9.0",-2146233082,Failure.None,true,false));
+                Frame(demo,Path.Combine(root,pair.Item1+"-cpu.png"),405,445,2);
                 demo.Display(new Finding(State.Ready,Pinned.Version,0));
                 Frame(demo,Path.Combine(root,pair.Item1+"-ready.png"),615,602,1.25);
                 demo.Display(new Finding(State.Ready,"8.7.0",0));
                 Frame(demo,Path.Combine(root,pair.Item1+"-previous.png"),415,560,1);
+                demo.Display(new Finding(State.Ready,Pinned.Version,0));
+                Frame(demo,Path.Combine(root,pair.Item1+"-narrow.png"),340,350,2.5);
                 demo.Close();
             }
             string input=Path.Combine(root,"inputs");
@@ -138,11 +176,15 @@ internal static class Smoke
                     var label=Path.GetFileName(folder);
                     if(!File.Exists(path))continue;
                     Check(Probe.Run(path,false).Status==State.Replaced&&
-                        Probe.Run(path,false,expectedVersion:"0.0.0").Status==State.Replaced,
-                        "launch requires the exact tested version "+label);
+                        Probe.Run(path,false,expectedHash:label).Status==State.Replaced&&
+                        Probe.Run(path,false,expectedHash:new string('0',64)).Status==State.Replaced,
+                        "launch requires the exact tested binary "+label);
                     var actual=Probe.Run(path);
                     Check(actual.Good&&actual.Version==label&&actual.Exit==0&&actual.Code=="0x00000000",
                         "known "+label+" exited "+actual.Code+" "+actual.Status);
+                    Check(actual.VerifiedHash?.Length==64&&!actual.Report.Contains(actual.VerifiedHash)&&
+                        new Finding(State.Failed,label,exit:2,verifiedHash:actual.VerifiedHash).VerifiedHash==null,
+                        "only successful checks keep a private exact file reference");
                     Check(!actual.Report.Contains(folder)&&!actual.Report.Contains(fake)&&!actual.Report.Contains(app),
                         "actual output never includes application path "+label);
                     Check(!Directory.Exists(Path.Combine(folder,"Data","cdn"))||

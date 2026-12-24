@@ -46,7 +46,7 @@ class Node:
 
 def image(*entries):
     reader = object.__new__(ipsw.AEAImage)
-    reader.carrier_directory = lambda: (None, None)
+    reader.carrier_directory = lambda status: (None, None)
     reader.manifest = {'device': 'iPhone17,2'}
     reader._volume = Mock()
     reader._volume.get_file_entry_by_path.return_value = Node(BUNDLE, children=entries)

@@ -7,8 +7,9 @@ namespace CarrierSelector;
 
 // One serial operations channel. Progress, cancellation and approval travel independently
 // of UI selection. Never replay a command, including after a broken pipe.
-internal sealed class AdapterClient(bool filesOnly) : IAdapter
+internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) : IAdapter
 {
+    internal bool Offline {get;}=offline;
     readonly SemaphoreSlim activity=new(1,1);
     readonly SemaphoreSlim output=new(1,1);
     // A previous process may finish reporting after the replacement starts.
@@ -16,9 +17,11 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
     private sealed class BootStatus { public volatile string? Code; }
     private BootStatus boot=new();
     Process? process;
+    WorkerFrames? frames;
     long sequence;
     volatile bool closing;
     volatile bool inWrite;
+    Task? shutdown;
     readonly object lifetime=new();
     private Process? Detach()
     {
@@ -30,9 +33,13 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         }
     }
 
-    private Process Start()
+    private (Process,WorkerFrames) Start()
     {
-        lock(lifetime)return StartLocked();
+        lock(lifetime)
+        {
+            var active=StartLocked();
+            return (active,frames!);
+        }
     }
     private Process StartLocked()
     {
@@ -52,9 +59,14 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
                k.StartsWith("CARRIER_CDN_",StringComparison.OrdinalIgnoreCase)||k.StartsWith("_PYI_",StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);
         if(filesOnly)start.Environment["USBMUXD_SOCKET_ADDRESS"]="127.0.0.1:0";
+        if(Offline)start.Environment["CARRIER_CDN_OFFLINE"]="1";
         var current=boot=new BootStatus();
 #if QA
-        if(filesOnly&&Environment.GetEnvironmentVariable("TEST_MODE") is "actualversions" or "actualclean" or "actualreleaseoffline")
+        if(filesOnly&&Environment.GetEnvironmentVariable("TEST_MODE")=="adapterlife")
+            start.ArgumentList[0]="--lab-pipe";
+        // The isolated lab denies networking by default. Propagate its one
+        // explicit offline bit, never any of its configurable search paths.
+        if(filesOnly&&Environment.GetEnvironmentVariable("CARRIER_CDN_OFFLINE")=="1")
             start.Environment["CARRIER_CDN_OFFLINE"]="1";
         if(!filesOnly)Lab.UseVirtualTransport(start);
 #endif
@@ -64,21 +76,24 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
                  current.Code=TestCode(e.Data[8..].Trim());
         };
         process=child;
+        frames=new WorkerFrames(child.StandardOutput.BaseStream);
         child.BeginErrorReadLine();
         return child;
     }
 
-    private async Task Send(Process p,long id,string method,object args)
+    private async Task<bool> Send(Process p,long id,string method,object args)
     {
-        string encoded=JsonSerializer.Serialize(new{id,method,args},JsonFormat.Options);
+        var encoded=WorkerCommand.Encode(id,method,args);
         await output.WaitAsync().ConfigureAwait(false);
         try
         {
             if(p.HasExited)throw new EndOfStreamException();
-            await p.StandardInput.WriteLineAsync(encoded).ConfigureAwait(false);
-            await p.StandardInput.FlushAsync().ConfigureAwait(false);
+            var input=p.StandardInput.BaseStream;
+            await input.WriteAsync(encoded.WrittenMemory).ConfigureAwait(false);
+            await input.FlushAsync().ConfigureAwait(false);
+            return true;
         }
-        finally{output.Release();}
+        finally{encoded.Clear();output.Release();}
     }
 
     public async Task Answer(long id,string nonce,bool approved)
@@ -94,60 +109,84 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
     }
 
     // A USB driver may not return from a read, even after the coroutine has
-    // been cancelled. Keep a hard inactivity limit outside the worker. No
-    // write operation is ever subject to this rule.
-    internal static async Task<string?> Reader(Task<string?> line, string method,
-        CancellationToken cancel, int readSeconds=90, int stopMilliseconds=2500)
+    // been cancelled. Keep a hard inactivity limit outside the worker.
+    // Local settings use atomic replace. No device write is timed out here.
+    static bool IsTimedRead(string method)=>method is "probe" or "read" or "settings";
+    internal static async Task<T> Reader<T>(Task<T> line, string method,
+        CancellationToken stopDeadline, int readSeconds=90)
     {
-        if(method is not ("probe" or "read"))return await line.ConfigureAwait(false);
-        using var deadline=new CancellationTokenSource();
-        deadline.CancelAfter(TimeSpan.FromSeconds(method=="probe"?15:readSeconds));
-        using var reg=cancel.Register(()=>deadline.CancelAfter(stopMilliseconds));
-        try {return await line.WaitAsync(deadline.Token).ConfigureAwait(false);}
-        catch(OperationCanceledException) when(deadline.IsCancellationRequested)
+        bool timed=IsTimedRead(method);
+        if(!timed && !(stopDeadline.CanBeCanceled && CanRetireOnStop(method)))
+            return await line.ConfigureAwait(false);
+        var inactivity=timed?TimeSpan.FromSeconds(method switch {
+            "probe"=>15,"settings"=>Math.Min(12,readSeconds),_=>readSeconds}):Timeout.InfiniteTimeSpan;
+        try {return await line.WaitAsync(inactivity,stopDeadline).ConfigureAwait(false);}
+        catch(Exception ex) when(ex is TimeoutException || ex is OperationCanceledException && stopDeadline.IsCancellationRequested)
         {
             // Closing the specific worker will release its outstanding pipe read.
-            _=line.ContinueWith(t=>{_=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+            _=line.ContinueWith(t=>{_=t.Exception;},CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);
             throw new TimeoutException();
         }
     }
 
+    // Limit only the time AFTER an explicit stop of a file operation. Sending
+    // another progress frame must never renew this allowance. Never force a
+    // device command, a confirmed import or a deletion through this path.
+    internal static bool CanRetireOnStop(string method)=>method is
+        "download" or "originals" or "catalog" or "disk" or "compare_original" or "archive_check";
+
     public async Task<T> Call<T>(string method,object? args=null,IProgress<Notification>? stream=null,CancellationToken cancel=default)
     {
         await activity.WaitAsync(cancel).ConfigureAwait(false);
-        bool changing=method is "bind" or "reset" or "restore" or "apply" or "delete";
+        bool changing=method is "bind" or "reset" or "restore" or "apply" or "delete" or "delete_profiles";
         try
         {
-            var p=await Task.Run(Start,cancel).ConfigureAwait(false);
+            var (p,reader)=await Task.Run(Start,cancel).ConfigureAwait(false);
             long id=Interlocked.Increment(ref sequence);
             inWrite=changing;
-            await Send(p,id,method,args??new{}).ConfigureAwait(false);
-            using var registration=cancel.Register(()=>_ = Stop(p,id));
+            // Progress may reset the inactivity timer, never the deadline after Stop.
+            var grace=IsTimedRead(method)?2500:CanRetireOnStop(method)?8000:0;
+            using var retire=cancel.CanBeCanceled&&grace>0?new CancellationTokenSource():null;
+            using var limit=retire==null?default:cancel.Register(()=>retire.CancelAfter(grace));
+            cancel.ThrowIfCancellationRequested();
+            // A large request can fill stdin before we receive the first frame.
+            // Send Stop only after the full command, preserving request order.
+            await Reader(Send(p,id,method,args??new{}),method,retire?.Token??default).ConfigureAwait(false);
+            using var registration=cancel.Register(()=>_=Stop(p,id));
             for(;;)
             {
-                string? line=await Reader(p.StandardOutput.ReadLineAsync(),method,cancel).ConfigureAwait(false);
-                if(line is null || line.Length>32*1024*1024)throw new EndOfStreamException();
-                var msg=JsonSerializer.Deserialize<Notification>(line,JsonFormat.Options)??throw new InvalidDataException();
-                if(msg.Id!=id)throw new InvalidDataException();
+                if(retire is {IsCancellationRequested:true})throw new TimeoutException();
+                var msg=await Reader(reader.Next<T>(id),method,retire?.Token??default).ConfigureAwait(false);
+#if QA
+                if(method is "news" or "changes" or "catalog" or "download")Lab.FileProgress(msg);
+#endif
                 if(msg.Type=="final")
                 {
                     // Only a completed command can relinquish an unresponsive
                     // observation thread. All receipts and locks are settled.
-                    if(msg.Renew && changing && Detach() is {} spent)
-                        await Close(spent,false).ConfigureAwait(false);
+                    if(msg.Renew && Detach() is {} spent)
+                        await Close(spent,changing&&!msg.Success).ConfigureAwait(false);
                     if(!msg.Success) throw new AdapterException(msg.Code,msg.Message);
-                    return msg.Data.Deserialize<T>(JsonFormat.Options)??throw new InvalidDataException();
+                    return msg.Result();
                 }
                 if(msg.Type=="confirm" && stream is null)await Answer(id,msg.Nonce,false).ConfigureAwait(false);
                 else stream?.Report(msg);
             }
         }
-        catch(TimeoutException) when(method is "probe" or "read")
+        catch(TimeoutException) when(method is "probe" or "read" or "settings")
         {
             if(Detach() is {} spent)await Close(spent,false).ConfigureAwait(false);
             if(cancel.IsCancellationRequested)throw new OperationCanceledException(cancel);
+            if(method=="settings")throw new AdapterException("timeout",
+                "Не удалось подтвердить сохранение. Проверьте параметры при следующем запуске.");
             throw new AdapterException("usb_timeout",
                 "Служба USB не ответила вовремя. Разблокируйте устройство и обновите данные. Сеанс USB будет открыт заново.");
+        }
+        catch(TimeoutException) when(cancel.IsCancellationRequested&&CanRetireOnStop(method))
+        {
+            if(Detach() is {} spent)await Close(spent,false).ConfigureAwait(false);
+            throw new AdapterException("stopped_files","Загрузка или проверка не ответила на отмену. Обновите кеш выбранной сборки.");
         }
         catch(AdapterException){throw;}
         catch(OperationCanceledException){throw;}
@@ -156,6 +195,8 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         {
             var p=Detach();
             int? exit=p==null?null:await Close(p,changing).ConfigureAwait(false);
+            if(method is "delete" or "delete_profiles")
+                throw new AdapterException("storage","Связь с хранилищем прервалась. Проверьте кеш перед повторным удалением.");
             throw Failure(changing,boot.Code,exit);
         }
         finally{inWrite=false;activity.Release();}
@@ -163,7 +204,7 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
 
     internal static string TestCode(string? code)=>code switch
     {
-        "access" or "integrity" or "redirect" or "path" or "runtime-clr"=>code,
+        "access" or "integrity" or "redirect" or "path" or "runtime-clr" or "space" or "file-busy"=>code,
         _=>"runtime"
     };
     internal static AdapterException Failure(bool changing,string? cause,int? exit)
@@ -173,6 +214,8 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         string code=exit==unchecked((int)0x80131506)?"runtime-clr":TestCode(cause);
         return new(code,code switch
         {
+            "space"=>Startup.SpaceHelp,
+            "file-busy"=>Startup.LockedHelp,
             "access"=>"Нет доступа к файлам программы. Перенесите распакованную папку в место, где можно сохранять файлы.",
             "integrity"=>"Не прошла проверка файлов. Заново распакуйте исходный ZIP в чистую папку. Сохраните прежнюю Data отдельно.",
             "redirect"=>"Папка Data или часть пути перенаправлена. Распакуйте ZIP в обычную локальную папку без ссылок.",
@@ -182,16 +225,27 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         });
     }
 
-    private static async Task<int?> Close(Process p,bool changing)
+    private async Task<int?> Close(Process p,bool changing)
     {
         try
         {
-            try {p.StandardInput.Close();} catch (Exception ex) when(ex is IOException or InvalidOperationException) { }
+            // The input pipe must not be disposed during a write. If the
+            // child has stopped reading, let termination break the pipe first.
+            if(output.Wait(0))
+            {
+                try {p.StandardInput.Close();} catch (Exception ex) when(ex is IOException or InvalidOperationException) { }
+                finally {output.Release();}
+            }
             using var wait=new CancellationTokenSource(changing?2000:1600);
             try{await p.WaitForExitAsync(wait.Token).ConfigureAwait(false);return p.ExitCode;}
             catch(OperationCanceledException) when(!changing)
             {
                 if(!p.HasExited)p.Kill(false);
+                // Termination is asynchronous. Let the OS release worker
+                // handles before the next refresh attempts to use the cache.
+                using var killed=new CancellationTokenSource(2000);
+                try{await p.WaitForExitAsync(killed.Token).ConfigureAwait(false);return p.ExitCode;}
+                catch(OperationCanceledException){}
             }
             catch(OperationCanceledException) { } // No forced shutdown during a write.
         }
@@ -200,10 +254,19 @@ internal sealed class AdapterClient(bool filesOnly) : IAdapter
         return null;
     }
 
-    public async ValueTask DisposeAsync()
+    // Cancel, completion and window shutdown can race. They all join the
+    // same close, including while the process is still reacting to EOF.
+    internal Task ShutdownAsync()
     {
-        closing=true;
-        var p=Detach();
-        if(p!=null)await Close(p,inWrite).ConfigureAwait(false);
+        lock(lifetime)
+        {
+            if(shutdown!=null)return shutdown;
+            closing=true;
+            var p=process;
+            process=null;
+            bool protect=inWrite;
+            return shutdown=p==null?Task.CompletedTask:Task.Run(()=>Close(p,protect));
+        }
     }
+    public ValueTask DisposeAsync()=>new(ShutdownAsync());
 }

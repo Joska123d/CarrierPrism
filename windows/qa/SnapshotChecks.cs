@@ -128,8 +128,9 @@ internal sealed partial class ShellWindow
         await shot("snapshot-after",1);
         var exact=ProfileSnapshot.Examples(stamp,now,delta[1])!.Value;
         Require(exact.Left.Id=="MegaFon_ru@73.0"&&exact.Right.Id=="MobiCom_mn@74.0"&&
-            new ProfileComparison(exact.Left,exact.Right).Differences==15,"exact public guide pair");
-        Require(Has("Различий в гиде   15 из 31")&&Has("По данным гида различий нет"),"two guide summaries");
+            new ProfileComparison(exact.Left,exact.Right).Differences==17&&
+            new ProfileComparison(exact.Left with{DeviceEvidence=null},exact.Right).Differences==15,"exact public guide pair");
+        Require(Has("Различий в гиде   17 из 34")&&Has("По данным гида различий нет"),"two guide summaries");
         var badBoard=ProfileSnapshot.Capture(changed with{Target=release with{Hardware="V999AP"}});
         var oldName=ProfileSnapshot.Capture(original with{Lines=new(){["kOne"]=sim1 with{Version="98.7"}}});
         var stock=ProfileSnapshot.Capture(original with{Lines=new(){["kOne"]=sim1 with{Profile="MTN_cy",Version="72.0"}}});
@@ -140,7 +141,7 @@ internal sealed partial class ShellWindow
             ProfileSnapshot.Examples(stamp,tablet,delta[0])==null,
             "wrong board, missing version, included bundle, identical pair and other model have no inferred values");
         click(Button("Сравнить по гиду · SIM 2"));await wait(100);
-        Require(sheet.Title=="Сравнение профилей"&&Has("Различий   15 из 31")&&Has("Примеры гида")&&
+        Require(sheet.Title=="Сравнение профилей"&&Has("Различий   17 из 34")&&Has("Примеры гида")&&
             Has("Файлы с устройства не считывались"),"reference values are labelled as examples");
         var selected=BookVisual<ComboBox>(sheet).Select(x=>x.SelectedItem?.ToString()??"").ToArray();
         Require(selected.Length==2&&selected[0]=="MegaFon_ru 73.0 · iOS 27.2.1 (24B156)"&&
@@ -148,7 +149,7 @@ internal sealed partial class ShellWindow
         await shot("snapshot-compare",1);
         click(Button("К снимку"));await wait(120);
         click(Button("Сравнить по гиду · SIM 1"));await wait(120);
-        Require(Has("Различий   0 из 31")&&HasButton("Показать все значения"),"stable settings across release versions");
+        Require(Has("Различий   0 из 33")&&HasButton("Показать все значения"),"stable settings across release versions");
         click(Button("К снимку"));await wait(90);
         click(Button("Номер в iMessage"));await wait(90);
         Require(Has("24 часов")&&Has("международные SMS")&&Has("не переключайте"),"iMessage activation guidance");

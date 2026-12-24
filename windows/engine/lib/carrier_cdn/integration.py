@@ -3,8 +3,10 @@
 import os
 from pathlib import Path
 
-from .errors import IndexError as CDNIndexError, IntegrityError
+from .errors import (IndexError as CDNIndexError, IntegrityError, DynamicError,
+                     NetworkError, public_firmware_failure, source_problem, storage_problem)
 from .provider import DynamicProvider
+from .download_retry import ReadStopped
 
 _PROVIDER = None
 _LAST_ERROR: Exception | None = None
@@ -26,26 +28,44 @@ def provider() -> DynamicProvider:
 
 
 def reset_provider() -> None:
-    global _PROVIDER
+    global _PROVIDER, _LAST_ERROR
     _PROVIDER = None
+    _LAST_ERROR = None
+
+
+def catalog_notice(exc: Exception) -> DynamicError:
+    """Keep neither raw response text nor a traceback with USB and HTTP frames."""
+    failure = public_firmware_failure(exc)
+    if failure is not None:
+        return failure
+    public = source_problem(exc)
+    if public:
+        return DynamicError(public)
+    disk = storage_problem(exc)
+    if disk:
+        return DynamicError(str(disk))
+    if isinstance(exc, (IntegrityError, CDNIndexError)):
+        return DynamicError("Каталог не прошёл проверку. Заново откройте его в «Загрузках».")
+    if isinstance(exc, (NetworkError, ConnectionError, TimeoutError)):
+        return DynamicError("Не удалось получить каталог Apple. Проверьте подключение и повторите.")
+    return DynamicError("Каталог недоступен. Проверьте модель и версию системы в «Загрузках».")
 
 
 def dynamic_profiles(catalog: dict, overview: dict | None) -> list[dict]:
     global _LAST_ERROR
+    _LAST_ERROR = None
     if not enabled() or not overview:
         return []
     try:
-        result = provider().profiles(overview)
-        _LAST_ERROR = None
-        return result
+        return provider().profiles(overview)
+    except ReadStopped:
+        raise
     except (IntegrityError, CDNIndexError) as exc:
         # A tampered/wrong index must stop selection, never silently fall back.
-        _LAST_ERROR = exc
+        _LAST_ERROR = catalog_notice(exc)
         raise
     except Exception as exc:
-        # Network/unavailable index can fall back to embedded data, but retain
-        # the real diagnostic for the caller's log.
-        _LAST_ERROR = exc
+        _LAST_ERROR = catalog_notice(exc)
         return []
 
 

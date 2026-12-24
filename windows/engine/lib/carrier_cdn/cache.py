@@ -18,12 +18,9 @@ from pathlib import Path
 from .errors import DynamicError, IntegrityError, OfflineCacheMiss, SignatureError
 from .paths import ensure_private_dir
 from storage_safety import local_tree, redirected, check_subtree, json_object, regular_files
+from storage_safety import (PROFILE_FILE as MAX_FILE, PROFILE_COUNT as MAX_FILES,
+                            PROFILE_TOTAL as MAX_TOTAL, profile_files)
 from .util import require, safe_child, sha256_file, board_component, device_component, version_component
-
-MAX_FILE = 8 << 20
-MAX_FILES = 4096
-MAX_TOTAL = 16 << 20  # Same as an original bundle extracted from the firmware.
-
 
 def _regular_files(root: Path):
     for path,info in regular_files(root,max_dirs=MAX_FILES,invalid=DynamicError):
@@ -34,11 +31,8 @@ def _files(root: Path, *, collect: dict[str, bytes] | None = None) -> dict[str, 
     root = Path(root)
     require(root.is_dir() and not redirected(root), "Bundle missing")
     result = {}
-    total = 0
-    for path, size in _regular_files(root):
-        require(0 <= size <= MAX_FILE, "Bundle file too large")
-        total += size
-        require(len(result) < MAX_FILES and total <= MAX_TOTAL, "Bundle too large")
+    for path, info in profile_files(root,invalid=DynamicError,count=MAX_FILES,limit=MAX_TOTAL,per_file=MAX_FILE):
+        size=info.st_size
         name = path.relative_to(root)
         if collect is None:
             result[str(name)] = sha256_file(path)
@@ -86,6 +80,14 @@ def _read_record(path: Path) -> dict:
     if len(raw) != info.st_size:
         raise ValueError("Cache record changed during read")
     parsed = json_object(raw)
+    # Older records may omit either field. A URL is a historical note only,
+    # never used to open a connection, to judge provenance or to authorize a
+    # rollback. Never silently reinterpret a declared future record as v1.
+    version = parsed.get("format", 1)
+    if type(version) is not int or version != 1:
+        raise ValueError("Unsupported bundle record format")
+    if parsed.get("source_url") is not None and not isinstance(parsed["source_url"], str):
+        raise ValueError("Invalid bundle record source field")
     # Format 1 contains scalars, the file digest mapping and a group list.
     # The JSON decoder's recursion threshold varies with the Python runtime.
     for value in parsed.values():
@@ -182,13 +184,18 @@ class BundleCache:
 
     def invalidate(self, device: str, build: str, version: str, bundle: str, *, hardware: str) -> bool:
         """Remove a damaged entry so an online fetch can repair it."""
+        from storage_safety import profile_selection,remove_profiles
         target = self.entry_dir(device, build, version, bundle, hardware=hardware)
         if not target.exists() or redirected(target):
             return False
         if not target.is_dir():
             return False
-        check_subtree(target)
-        shutil.rmtree(target)
+        board=target.parent.parent
+        try:
+            listing=profile_selection(self.root,board,[target])
+            remove_profiles(self.root,board,listing)
+        except OSError:
+            return False
         return True
 
     def find_identities(self, identifier: str, version: str, *,
@@ -295,7 +302,7 @@ class BundleCache:
         validate_bundle(target, identifier, version, payload=payload)
         if display is not None:
             # Only top-level settings are needed for merging board overrides.
-            visible = {k: v for k, v in payload.items() if k == 'carrier.plist'
+            visible = {k: v for k, v in payload.items() if k in ('carrier.plist','supported_devices.plist')
                        or ('/' not in k and k.startswith('overrides_') and k.endswith('.plist'))}
             if sum(map(len, visible.values())) <= (256 << 10):
                 display.update(visible)
@@ -341,12 +348,15 @@ class BundleCache:
                 json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
             )
             previous = None
+            old_stamp = None
             if destination.exists():
                 # Never replace a sound entry published while we were copying.
                 try:
                     return self.get(device, build, version, bundle, identifier, hardware=hardware)
                 except (DynamicError, IntegrityError, OfflineCacheMiss):
                     check_subtree(destination)
+                from storage_safety import replaced_entry_stamp
+                old_stamp=replaced_entry_stamp(self.root,destination,expected)
                 previous = destination.parent / (".previous-" + uuid.uuid4().hex)
                 destination.rename(previous)
             published = False
@@ -365,9 +375,8 @@ class BundleCache:
                     previous.rename(destination)
                 raise
             if previous is not None:
-                try:
-                    check_subtree(previous)
-                    shutil.rmtree(previous)
-                except OSError:
-                    pass  # A locked staging remnant is not a failed download.
+                from storage_safety import retire_replaced_entry
+                if not retire_replaced_entry(destination,previous,old_stamp):
+                    from .download_retry import preserved_copy_notice
+                    preserved_copy_notice()
             return result

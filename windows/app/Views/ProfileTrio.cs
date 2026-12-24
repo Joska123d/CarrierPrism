@@ -81,8 +81,9 @@ internal sealed partial class ShellWindow
             var matches=fields.Where(f=>f.Includes(query)).ToArray();
             visible=only.IsChecked==true?matches.Where(t=>t.Different).ToArray():matches;
             bool unspecified=matches.Length>0&&matches.All(x=>x.Unspecified);
+            string preview=GuideFile.PreviewNote(trio.Native,trio.Options[left],trio.Options[right]);
             hint.Text=(unspecified?ProfileTrio.UnknownNote:"Цвет выделяет отличия от штатного профиля. Услуги зависят от модели и сети.")+
-                (trio.UsesPreview(left,right)?" Часть значений взята из примера для той же модели и сборки.":"");
+                (preview==""?"":" "+preview);
             count=$"Показано {visible.Length} из {fields.Length}   ·   "+
                 (unspecified?"Нет явных значений":$"С отличиями {matches.Count(x=>x.Different)}");
             summary.Text=count;summary.Ink("AccentInk");

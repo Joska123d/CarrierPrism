@@ -88,6 +88,8 @@ class _RangeClient:
         if (parsed.scheme!="https" or parsed.netloc!=_HOST or parsed.query or parsed.fragment or
             request.get_method()!="GET" or request.data is not None):
             raise IntegrityError("Неподходящий адрес прошивки Apple.")
+        from .http import require_network
+        require_network()
         if self.proxy or not request.get_header("Range"):
             # Preserve Windows proxy behaviour. The pinned HTTPS implementation
             # is used for CONNECT too. No direct retry on proxy/certificate errors.

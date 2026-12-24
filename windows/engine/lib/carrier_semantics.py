@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import datetime as _datetime
 import plistlib
+import re
 from pathlib import Path
 
 IGNORED_PATHS = {
@@ -58,22 +59,118 @@ def _merge(base, update):
     return update
 
 
+def listed_devices(bundle: Path) -> tuple[frozenset[str],bool,bool]:
+    """Public board list, exact-list flag and presence of SIM-dependent rules.
+
+    Never merge a subscriber-specific override into the general model list.
+    No SIM code or identifier leaves this function.
+    """
+    from storage_safety import private_bytes
+    try:
+        raw=private_bytes(Path(bundle)/"supported_devices.plist",1<<20)
+    except FileNotFoundError:
+        return frozenset(),False,False
+    return parse_device_rules(raw)
+
+
+def parse_device_rules(raw: bytes) -> tuple[frozenset[str],bool,bool]:
+    if not isinstance(raw,bytes) or len(raw)>1<<20:
+        raise ValueError("Неверный размер списка устройств.")
+    try:
+        obj=plistlib.loads(raw)
+    except Exception as exc:
+        raise ValueError("Не удалось прочитать список устройств из профиля.") from exc
+    if not isinstance(obj,dict):
+        raise ValueError("Неверная структура списка устройств.")
+    exact="SupportedDevicesExactMatch" in obj
+    values=obj.get("SupportedDevicesExactMatch" if exact else "SupportedDevices",[])
+    if isinstance(values,str):
+        values=[values]
+    if (not isinstance(values,list) or len(values)>4096 or
+            any(not isinstance(item,str) or not re.fullmatch(
+                r"(?:[a-zA-Z][0-9][a-zA-Z0-9]{0,30}|i(?:Phone|Pad)[0-9]{1,3},[0-9]{1,3})",item) for item in values)):
+        raise ValueError("Некорректные модели в списке устройств.")
+    return frozenset(values),exact,bool(obj.get("SupportedSIMOverrides"))
+
+
+def _board_sources(files,hardware):
+    board=str(hardware or "").casefold().removesuffix("ap")
+    available=sorted(name for name in files if "/" not in name
+                     and name.startswith("overrides_") and name.endswith(".plist"))
+    matching=[]
+    for name in available:
+        members=name.removeprefix("overrides_").removesuffix(".plist").split("_")
+        if board and any(board==part.casefold().removesuffix("ap") for part in members):
+            matching.append(name)
+    return available,matching
+
+
+def device_evidence(files: dict[str,bytes],hardware: str,product: str="") -> dict:
+    """UI metadata only, never a compatibility score or permission to write."""
+    available,matching=_board_sources(files,hardware)
+    result=dict(scope="board" if matching else "other" if available else "common",
+                list="none",exact=False,conditions=False)
+    if "supported_devices.plist" not in files:
+        return result
+    try:
+        values,exact,conditional=parse_device_rules(files["supported_devices.plist"])
+    except ValueError:
+        result["list"]="unknown"
+        return result
+    board=str(hardware or "").casefold().removesuffix("ap")
+    accepted={board,board+"ap",str(product or "").casefold()}
+    if not values or not board:
+        key="unknown"
+    elif any(value.casefold() in accepted for value in values):
+        key="listed"
+    elif not product and any("," in value for value in values):
+        key="unknown"
+    else:
+        key="outside"
+    return dict(result,list=key,exact=exact,conditions=conditional)
+
+
+def board_parameters(files: dict[str,bytes], hardware: str) -> dict:
+    """One deterministic view, shared by preview, package reader and comparison."""
+    def read(name):
+        try:
+            obj=plistlib.loads(files[name])
+        except Exception as exc:
+            raise ValueError("Не удалось прочитать параметры профиля.") from exc
+        if not isinstance(obj,dict):
+            raise ValueError("Неверная структура настроек профиля.")
+        return obj
+    base=read("carrier.plist")
+    for name in _board_sources(files,hardware)[1]:
+        base=_merge(base,read(name))
+    return base
+
+
+def read_parameters(bundle: Path) -> dict[str,bytes]:
+    """Read only regular, local, bounded parameter files."""
+    from storage_safety import PROFILE_COUNT, PROFILE_FILE, PROFILE_TOTAL, private_bytes, local_tree
+    import os
+    bundle=Path(bundle)
+    if not local_tree(bundle):
+        raise OSError("Путь к профилю перенаправлен.")
+    remaining=PROFILE_TOTAL
+    result={}
+    with os.scandir(bundle) as entries:
+        for entry in entries:
+            name=entry.name
+            if name not in ("carrier.plist","supported_devices.plist") and not (
+                    name.startswith("overrides_") and name.endswith(".plist")):
+                continue
+            if len(result)>=PROFILE_COUNT:
+                raise ValueError("Слишком много файлов настроек в одном профиле.")
+            raw=private_bytes(bundle/name,min(remaining,PROFILE_FILE))
+            remaining-=len(raw)
+            result[name]=raw
+    return result
+
+
 def effective_settings(bundle: Path, hardware: str) -> dict:
-    """Read carrier.plist merged with the override for this exact board."""
-    bundle = Path(bundle)
-    base = plistlib.loads((bundle / "carrier.plist").read_bytes())
-    if not isinstance(base, dict):
-        raise ValueError("carrier.plist root is not a dictionary")
-    board = str(hardware or "").casefold().removesuffix("ap")
-    for override in sorted(bundle.glob("overrides_*.plist")):
-        name = override.name.removeprefix("overrides_").removesuffix(".plist")
-        boards = {part.casefold().removesuffix("ap") for part in name.split("_")}
-        if board in boards:
-            value = plistlib.loads(override.read_bytes())
-            if isinstance(value, dict):
-                base = _merge(base, value)
-            # Merge every matching override; do not stop at the first file.
-    return _plain(base)
+    return _plain(board_parameters(read_parameters(bundle),hardware))
 
 
 def _flatten(value, prefix="") -> dict[str, object]:
@@ -177,15 +274,13 @@ def compare_bundles(current: Path, candidate: Path, hardware: str) -> dict[str, 
 def bundle_digest(bundle: Path) -> str:
     """Keep the original path order and byte format of saved recovery digests."""
     import hashlib
-    from storage_safety import local_tree, regular_files
+    from storage_safety import profile_files
     bundle=Path(bundle)
 
     def snapshot():
-        if not local_tree(bundle):
-            raise OSError("Путь к резервной копии перенаправлен.")
         files={}
-        for path,info in regular_files(bundle,max_dirs=4096):
-            if len(files)>=4096 or path in files:
+        for path,info in profile_files(bundle):
+            if path in files:
                 raise OSError("Неверный список файлов резервной копии.")
             files[path]=(info.st_size,info.st_mtime_ns)
         if not files:

@@ -47,6 +47,34 @@ internal sealed partial class ShellWindow
         if(t.Same(downloads.Model.Target))yield return downloads;
         if(t.Same(profiles.Model.Target))yield return profiles;
     }
+
+    // Both views can show the same firmware with different SIM recommendations.
+    // Validate both patches before changing either view or a pending selection.
+    bool ApplyTransfer(Firmware target,DownloadResult result)
+    {
+        var updates=new List<(CatalogPane Panel,PackageData[] Items)>();
+        foreach(var pane in ForFirmware(target))
+        {
+            var errors=result.Issues.Select(f=>pane.Model.Row(f.Key))
+                .OfType<ProfileRow>().Select(r=>r.Data.Rejected());
+            PackageData[] items=[..result.Items,..errors];
+            try{pane.Model.ValidatePatch(items);}
+            catch(System.IO.InvalidDataException){return false;}
+            updates.Add((pane,items));
+        }
+        foreach(var (panel,items) in updates)panel.Sync(()=>
+        {
+            panel.Model.Apply(items);
+            foreach(var failed in result.Issues)panel.Model.Row(failed.Key)?.ExplainFailure(failed.Kind);
+        });
+        if(HasIndex&&target.Same(downloads.Model.Target)&&!ArchiveOnly&&unverifiable.Count==0)
+        {
+            if(result.Issues.Any(x=>x.Kind=="reference"))ReferenceNotice(true);
+            else if(referenceHint&&downloads.Model.Errors==0)ReferenceNotice(false);
+        }
+        MarkerUpdate();SetDownloadAccess();BookRefresh(target);
+        return true;
+    }
     // A row can keep the same key across a reread. Review the exact entries the
     // user saw and their destination again after each await, before any I/O.
     bool ReviewCurrent(CatalogPane pane,Firmware target,PackageData[] approved,bool all=false,bool zip=false)
@@ -101,10 +129,10 @@ internal sealed partial class ShellWindow
         if(!ReviewCurrent(source,target,approved,zip:true))return;
         var result=await Run<OriginalArchive>("originals","Сверяем оригиналы с прошивкой Apple",new{target,keys},reportTarget:target);
         if(closing||result==null)return;
-        if(result.Count!=keys.Length)
+        if(result.Count!=keys.Length||!OriginalArchive.ValidName(result.Filename))
         {
             RememberProblem(SupportReport.Issue("originals",target,"mismatch"));
-            Say("Число профилей в архиве не соответствует выбору.","Warning");return;
+            Say("Данные архива не соответствуют выбору. Проверьте папку Data\\Originals.","Warning");return;
         }
         if(target.Same(downloads.Model.Target))
             foreach(var key in keys)if(downloads.Model.Row(key) is {} row)row.Marked=false;
@@ -117,7 +145,7 @@ internal sealed partial class ShellWindow
 
     async Task Fetch(CatalogPane origin,IReadOnlyList<ProfileRow> choices,bool all=false,bool queued=false,bool guided=false)
     {
-        if(!ready||closing||origin.Model.Target is not {} target)return;
+        if(LocalOnly||!ready||closing||origin.Model.Target is not {} target)return;
         if(busy)
         {
             if(!all&&!queued&&!sheet.Active)ChangeWaiting(origin,choices);
@@ -163,7 +191,7 @@ internal sealed partial class ShellWindow
             ((origin==profiles&&current==Section.Wizard)||
              (current==Section.Library&&bookActive?.Pane==origin&&BookSet.Target.Same(target)&&
               bookKey==choices[0].Name+"@"+choices[0].Version))
-            ?0:choices.Count(r=>!origin.Model.View.Contains(r));
+            ?0:origin.Model.OutsideView(choices);
         if(!queued&&(all||hidden>0||choices.Count>=15))
         {
             var approved=(all?origin.Model.Rows.Where(r=>!r.Bundled):choices).Select(r=>r.Data).ToArray();
@@ -214,37 +242,22 @@ internal sealed partial class ShellWindow
         }
         if(closing||result==null)return;
         if(!MatchesDownload(target,expected,result)||result.Items.Any(d=>
-            origin.Model.Row(d.Key) is not {} row||row.Name!=d.Name||row.Version!=d.Version))
+            origin.Model.Row(d.Key) is not {} row||row.Name!=d.Name||row.Version!=d.Version)||!ApplyTransfer(target,result))
         {
             RememberProblem(SupportReport.Issue("download",target,"mismatch"));
             ClearWaiting(target,true);
             Say("Результат не совпал с запросом. Проверьте кеш выбранной сборки.","Danger");return;
         }
-        foreach(var r in result.Items)issues.Remove(r.Key);
-        foreach(var failed in result.Issues)issues[failed.Key]=failed;
-        foreach(var pane in ForFirmware(target))
-        {
-            var errors=result.Issues.Select(f=>pane.Model.Row(f.Key))
-                .OfType<ProfileRow>().Select(r=>r.Data with {State="error",Features=[],Original=false,PreviewFacts=false});
-            pane.Sync(()=>pane.Model.Apply([..result.Items,..errors]));
-        }
-        foreach(var key in plan.Keys.ToArray())
-            if(profiles.Model.Row(plan[key]) is not {Available:true})plan.Remove(key);
-        if(HasIndex&&target.Same(downloads.Model.Target)&&!ArchiveOnly&&unverifiable.Count==0)
-        {
-            if(result.Issues.Any(x=>x.Kind=="reference"))ReferenceNotice(true);
-            else if(referenceHint&&downloads.Model.Errors==0)ReferenceNotice(false);
-        }
         if(result.Status=="cancelled"&&origin==downloads&&result.Issues.Length==0)
             OfferRemainder(target,marked);
-        MarkerUpdate();SetDownloadAccess();BookRefresh(target);
         var note=result.Status switch
         {
             "verified" when !all&&n==1=>choices[0].Caption+(result.Fetched>0?" · скачан и проверен":" · уже на компьютере, проверка пройдена"),
             "verified"=>$"Проверено {result.Saved} из {n}   ·   Скачано {result.Fetched}   ·   Уже было {result.Existing}",
             _=>$"{result.Message}   ·   Проверено {result.Saved} из {n}   ·   Ошибок {result.Issues.Length}"
         };
-        if(stopTransferRequested&&result.Status=="verified")note+="   ·   Очередь остановлена";
+        if(stopTransferRequested&&result.Status=="verified")
+            note+=hadWaiting?"   ·   Очередь остановлена":"   ·   Завершено до остановки";
         Say(note,result.Status switch{"verified"=>"Good","cancelled"=>"Muted",_=>"Warning"});
         if(later.Count>0)
         {
@@ -274,26 +287,17 @@ internal sealed partial class ShellWindow
         if(result.Total>1)
         {
             var status=$"Готово {result.Saved} из {result.Total}   ·   Ошибок {result.Issues.Length}";
-            if(pending>0)status+=$"   ·   В очереди осталось {pending}";
+            if(pending>0)status+=$"   ·   Не обработано {pending}";
             report.Put(Body(status,13,"Secondary").Pad(0,4));
         }
-        var shown=result.Issues.Take(14).ToArray();
-        foreach(var issue in shown)Record(issue.Title+" · "+issue.Reason,"error");
-        // Preserve distinct causes and the full log. A repeated "reference"
-        // failure has the same corrective action for this exact firmware.
-        var byReason=shown.GroupBy(f=>(f.Kind,Body:f.Kind=="reference"
-            ?"Для этой сборки не хватает контрольных данных. Проверьте подключение к интернету и повторите загрузку. До сверки с Apple установка этих профилей недоступна."
-            :f.Reason));
-        foreach(var group in byReason)
-        {
-            report.Put(Text(string.Join(", ",group.Select(f=>f.Title)),14,"Ink",true,true).Pad(0,14));
-            report.Put(Body(group.Key.Body,13.5).Pad(0,4));
-        }
-        if(result.Issues.Length>14)report.Put(Body("Остальные ошибки — в журнале.").Pad(0,12));
         // A stopped verification streak can leave a tail, just like a
         // shared disk failure. Recover the exact selection only on request.
         // Cancellation is intentional and never implies resuming a tail.
         bool interrupted=result.Status=="interrupted"||result.Status=="failed"&&pending>0;
+        var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
+        string heading=result.Total==1?"Не удалось скачать пакет":interrupted?"Загрузка прервана":"Загрузка не завершена";
+        void Summary()=>sheet.ShowContent(heading,report,buttons,"warning",600);
+        AddTransferProblems(report,result.Issues,Summary);
         var requested=interrupted
             ? all ? origin.Model.Rows.Select(r=>r.Key) : keys.AsEnumerable()
             : result.Issues.Select(f=>f.Key);
@@ -303,17 +307,17 @@ internal sealed partial class ShellWindow
             report.Put(Body($"При продолжении программа проверит ещё {retry.Length} {Files(retry.Length)}. Готовые пакеты пропустит.",13,"Secondary").Pad(0,14));
         var copy=CopyReportButton(RememberProblem(TransferReport(origin,result)));
         report.Put(Body(CopyHint,12.8,"Muted").Pad(0,15));
-        var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss),copy};
+        buttons.Add(copy);
         if(retry.Length>0)
         {
             var approved=retry.Select(r=>r.Data).ToArray();
             var caption=retry.Length==1?"Повторить":(interrupted?"Продолжить":"Повторить")+$" ({retry.Length})";
             buttons.Add(Btn(caption,()=>{
+                if(!sheet.Active||!report.IsVisible||!report.IsEnabled)return;
                 sheet.Hide();
                 if(ReviewCurrent(origin,target,approved))_=Fetch(origin,retry);
             },"refresh","Primary"));
         }
-        string heading=result.Total==1?"Не удалось скачать пакет":interrupted?"Загрузка прервана":"Загрузка не завершена";
-        sheet.ShowContent(heading,report,buttons,"warning",600);
+        Summary();
     }
 }

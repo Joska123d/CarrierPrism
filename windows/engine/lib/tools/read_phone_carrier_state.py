@@ -14,11 +14,14 @@ import json
 import os
 import re
 import sys
+from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 
 IMSI_KEY = "InternationalMobileSubscriberIdentity"
 ICCID_KEY = "IntegratedCircuitCardIdentity"
+ICCID_ALIAS = "IntegratedCircuitCardIdentifier"
 
 _PRIVATE_DIGITS = re.compile(r"\d{10,}")
 _PRIVATE_HEX = re.compile(r"\b[0-9A-Fa-f]{8}-?[0-9A-Fa-f]{16}\b|\b[0-9a-fA-F]{40}\b")
@@ -39,8 +42,17 @@ def normalize_iccid(value: object) -> str:
     return text
 
 
+def _subscriber_values(fields: dict, suffix: str = "") -> tuple[str, str, bool]:
+    """Read both spellings in one reply. Never join contradictory cards."""
+    identifiers = [fields.get(k + suffix) for k in (IMSI_KEY, ICCID_KEY, ICCID_ALIAS)]
+    invalid = any(v is not None and not isinstance(v, str) for v in identifiers)
+    imsi = identifiers[0].strip() if isinstance(identifiers[0], str) else ""
+    cards = {normalize_iccid(v) for v in identifiers[1:] if isinstance(v, str) and v.strip()}
+    return imsi, next(iter(cards)) if len(cards) == 1 else "", invalid or len(cards) > 1
+
+
 def normalize_gid1(value: object) -> str:
-    """Keep a complete hexadecimal GID1 only for diagnostics.
+    """Keep a complete hexadecimal GID1 for local operator identification.
 
     The interactive selector deliberately uses IMSI + ICCID and does not use
     GID1.  Some iOS/modem combinations expose a truncated nibble, an integer,
@@ -55,14 +67,52 @@ def normalize_gid1(value: object) -> str:
     return text
 
 
+def home_plmn(mcc: object, mnc: object) -> str:
+    """Keep the MNC width (E.212). Never try a shorter or longer prefix."""
+    country = str(mcc).strip()
+    network = str(mnc).strip()
+    if not re.fullmatch(r"[0-9]{3}", country):
+        return ""
+    # Some lockdown versions return numeric RU/BY codes, e.g. 2 for 02.
+    # Guessing elsewhere would also accept 002. In particular 250-20 must
+    # not match the first six digits of a 250-02 subscriber starting with 0.
+    if country in ("250", "257") and re.fullmatch(r"[0-9]", network):
+        network = "0" + network
+    return country + network if re.fullmatch(r"[0-9]{2,3}", network) else ""
+
+
 def imsi_matches_plmn(imsi: object, mcc: object, mnc: object) -> bool:
-    """True when the IMSI starts with MCC+MNC (MNC may be reported without zero padding)."""
     text = str(imsi or "").strip()
-    mcc_text, mnc_text = str(mcc or "").strip(), str(mnc or "").strip()
-    if not (text.isdigit() and mcc_text.isdigit() and mnc_text.isdigit()):
-        return False
-    return any(text.startswith(mcc_text + variant)
-               for variant in {mnc_text, mnc_text.zfill(2), mnc_text.zfill(3)})
+    prefix = home_plmn(mcc, mnc)
+    return bool(prefix and re.fullmatch(r"[0-9]{14,16}", text) and text.startswith(prefix))
+
+
+class NetworkAlias(NamedTuple):
+    key: str
+    bundle: str
+    operator: str
+
+
+_YOTA = NetworkAlias("25002_ID-8970111", "MegaFon_Yota_ru.bundle", "Yota")
+_SBER = NetworkAlias("25020_GID1-FA3207", "Tele2_Sberbank_ru.bundle", "СберМобайл")
+
+
+def virtual_network(line: dict, code: str) -> NetworkAlias | None:
+    """Public SupportedSIMs rules from Apple. No inference from the active profile."""
+    if line.get("conflict"):
+        return None
+    if code == "25002" and re.fullmatch(r"8970111[0-9]{11,15}", normalize_iccid(line.get("iccid"))):
+        return _YOTA
+    if code == "25020" and normalize_gid1(line.get("gid1")) == "FA3207":
+        return _SBER
+    return None
+
+
+def network_key(line: dict) -> str:
+    """Only rules that can change the operator choice belong in continuity checks."""
+    code = home_plmn(line.get("mcc"), line.get("mnc"))
+    alias = virtual_network(line, code)
+    return alias.key if alias else code
 
 
 def select_single_line_identity(candidates: list[tuple[str, str, str]],
@@ -86,16 +136,105 @@ def select_single_line_identity(candidates: list[tuple[str, str, str]],
 
 
 
+def valid_serial(value: object) -> bool:
+    return bool(isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9-]{0,95}", value)
+                and value.casefold() not in {"none", "null", "unknown"})
+
+
+def usb_serial(device: object) -> str:
+    value = getattr(device, "serial", None)
+    if not valid_serial(value):
+        raise RuntimeError("Не удалось определить устройство по USB. Переподключите кабель и повторите чтение.")
+    return value
+
+
+_FIRMWARE_FIELDS = {
+    "product": ("ProductType", r"i(?:Phone|Pad)[0-9]{1,3},[0-9]{1,3}"),
+    "hardware": ("HardwareModel", r"[A-Za-z][0-9][A-Za-z0-9]{0,30}"),
+    "version": ("ProductVersion", r"[0-9]{1,3}(?:\.[0-9]{1,4}){0,3}"),
+    "build": ("BuildVersion", r"[0-9]{1,4}[A-Z][0-9]{1,8}[a-z]?"),
+}
+
+
+def device_identity(record: object, *, stable=False) -> tuple[str,...]:
+    """Canonical validated USB identity. Stable owners can survive an OS update."""
+    if not isinstance(record,dict) or not valid_serial(record.get("udid")):
+        return ()
+    result = [record["udid"]]
+    for field, (_, pattern) in _FIRMWARE_FIELDS.items():
+        if stable and field in ("version", "build"):
+            continue
+        value = record.get(field)
+        if not isinstance(value, str) or not re.fullmatch(pattern, value):
+            return ()
+        result.append(value)
+    return tuple(result)
+
+
+def firmware_fields(values: object) -> dict[str, str]:
+    result = {}
+    for field, (key, pattern) in _FIRMWARE_FIELDS.items():
+        value = values.get(key) if isinstance(values, dict) else None
+        if not isinstance(value, str) or not re.fullmatch(pattern, value):
+            raise RuntimeError(
+                "Не удалось прочитать модель и версию системы по USB. "
+                "Подключите один разблокированный iPhone или iPad и обновите данные."
+            )
+        result[field] = value
+    return result
+
+
+def profile_name(value: object) -> str:
+    """Only transport the compact Apple bundle identifier to a view or log."""
+    if (isinstance(value, str) and re.fullmatch(r"com\.apple\.[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,139}", value)
+            and ".." not in value and not value.endswith(".") and not re.search(r"[0-9]{7,}", value)):
+        return value
+    return ""
+
+
+def profile_version(value: object) -> str:
+    if (isinstance(value, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){0,6}", value)
+            and value.strip("0.")):
+        return value
+    return ""
+
+
+class DeviceAbsent(RuntimeError):
+    """No USB device found, distinct from a wrong or ambiguous device."""
+
+
+CLOSE_TIMEOUT = 2.0
+
+
+async def close_device(device) -> None:
+    await close_transport(lambda: device.close())
+
+
+async def close_transport(action) -> None:
+    """Bound driver cleanup without replacing a transport result or caller cancellation."""
+    async def close():
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            await action()
+
+    pending = asyncio.create_task(close())
+    try:
+        # A self-cancelled driver task is independent of the operation owning it.
+        await asyncio.wait((pending,), timeout=CLOSE_TIMEOUT)
+    finally:
+        if not pending.done():
+            pending.cancel()
+
+
 async def read_states() -> dict[str, object]:
     """Return device metadata and every cellular line reported over lockdown."""
-    from pymobiledevice3.exceptions import MissingValueError, PyMobileDevice3Exception
+    from pymobiledevice3.exceptions import GetProhibitedError, MissingValueError
     from pymobiledevice3.lockdown import create_using_usbmux
     from pymobiledevice3.usbmux import list_devices
 
     devices = await asyncio.wait_for(list_devices(), 12)
     usb = [device for device in devices if device.connection_type == "USB"]
     if not usb:
-        raise RuntimeError(
+        raise DeviceAbsent(
             "Не найдено устройство USB. Подключите кабель, разблокируйте iPhone или iPad "
             "и подтвердите «Доверять этому компьютеру»"
         )
@@ -105,11 +244,12 @@ async def read_states() -> dict[str, object]:
     # device. The complete firmware and SIM identity are checked again later.
     from device_reconnect import expected_device
     expected = expected_device()
-    if expected and str(usb[0].serial) != expected:
+    serial = usb_serial(usb[0])
+    if expected and serial != expected:
         raise RuntimeError("Подключено другое устройство.")
     device = await asyncio.wait_for(
         create_using_usbmux(
-            serial=usb[0].serial,
+            serial=serial,
             connection_type="USB",
             autopair=True,
             pair_timeout=25,
@@ -118,50 +258,36 @@ async def read_states() -> dict[str, object]:
     )
     try:
         values = await asyncio.wait_for(device.get_value(), 10)
+        common = firmware_fields(values)
+        common["udid"] = serial  # Memory only. Never include in receipts or output.
         try:
             rows = await asyncio.wait_for(device.get_value(key="CarrierBundleInfoArray"), 10)
         except MissingValueError:
             rows = []
-        rows = rows or []
-        if not isinstance(values, dict) or not isinstance(rows, list):
-            raise RuntimeError("unsupported paired device response")
-        if not all(isinstance(row, dict) for row in rows):
-            raise RuntimeError("unsupported carrier row response")
+        if rows is None:
+            rows = []
+        if not isinstance(rows, list) or len(rows) > 2 or not all(isinstance(row, dict) for row in rows):
+            raise RuntimeError(
+                "Не удалось определить активные SIM. Проверьте линии на устройстве и повторите чтение."
+            )
 
-        common = {
-            "product": str(values.get("ProductType", "")),
-            "hardware": str(values.get("HardwareModel", "")),
-            "version": str(values.get("ProductVersion", "")),
-            "build": str(values.get("BuildVersion", "")),
-            # Kept only in memory so a reconnect cannot silently switch to a
-            # different attached phone.  safe_state() never writes it to a
-            # receipt and the command-line output never prints it.
-            "udid": str(usb[0].serial),
-        }
-
-        async def optional_value(keys: list[str]) -> str:
-            for key in keys:
-                current = values.get(key)
-                if current:
-                    return str(current)
-                try:
-                    current = await asyncio.wait_for(device.get_value(key=key), 5)
-                except (MissingValueError, PyMobileDevice3Exception, asyncio.TimeoutError):
+        async def identity_source(suffix: str) -> tuple[str, str, bool]:
+            imsi, card, invalid = _subscriber_values(values, suffix)
+            if invalid or (imsi and card):
+                return imsi, card, invalid
+            fetched = {IMSI_KEY: imsi, ICCID_KEY: card}
+            for key in (IMSI_KEY, ICCID_KEY, ICCID_ALIAS):
+                if fetched.get(key) or (key == ICCID_ALIAS and fetched.get(ICCID_KEY)):
                     continue
-                if current:
-                    return str(current)
-            return ""
+                try:
+                    fetched[key] = await asyncio.wait_for(device.get_value(key=key + suffix), 5)
+                except (MissingValueError, GetProhibitedError):
+                    continue
+            return _subscriber_values(fetched)
 
-        async def identity_source(suffix: str) -> tuple[str, str]:
-            imsi_value = await optional_value([f"{IMSI_KEY}{suffix}"])
-            iccid_value = normalize_iccid(await optional_value([
-                f"{ICCID_KEY}{suffix}", f"IntegratedCircuitCardIdentifier{suffix}",
-            ]))
-            return imsi_value, iccid_value
+        sources: dict[str, tuple[str, str, bool]] = {}
 
-        sources: dict[str, tuple[str, str]] = {}
-
-        async def source(name: str) -> tuple[str, str]:
+        async def source(name: str) -> tuple[str, str, bool]:
             if name not in sources:
                 sources[name] = await identity_source("" if name == "root" else "2")
             return sources[name]
@@ -178,15 +304,14 @@ async def read_states() -> dict[str, object]:
             # unsuffixed ("root") and "2"-suffixed.  For old responses without
             # Slot, row order is the only mapping available.
             second = slot == "kTwo" or (not slot and index == 1)
-            mcc = str(row.get("MCC", "") or "").strip()
-            mnc = str(row.get("MNC", "") or "").strip()
-            fallback = values if len(rows) == 1 and not second else {}
-            imsi = str(row.get(IMSI_KEY) or "")
-            iccid = normalize_iccid(row.get(ICCID_KEY) or row.get("IntegratedCircuitCardIdentifier"))
+            code = home_plmn(row.get("MCC"), row.get("MNC"))
+            mcc, mnc = code[:3], code[3:]
+            identifier = profile_name(row.get("CFBundleIdentifier"))
+            version = profile_version(row.get("CFBundleVersion"))
+            imsi, iccid, identity_conflict = _subscriber_values(row)
             identity_from = "row"
-            identity_conflict = False
-            conflict_reason = ""
-            if not (imsi and iccid):
+            conflict_reason = "ambiguous" if identity_conflict else ""
+            if not identity_conflict and not (imsi and iccid):
                 if len(rows) == 1 and second:
                     # One active line reported as kTwo (typical for eSIM-only
                     # US iPhones).  Lockdown can expose two identifier sets
@@ -204,7 +329,12 @@ async def read_states() -> dict[str, object]:
                     order = ["root"]
                 candidates = []
                 for name in order:
-                    cand_imsi, cand_iccid = await source(name)
+                    cand_imsi, cand_iccid, ambiguous = await source(name)
+                    if ambiguous:
+                        if not cand_imsi or imsi_matches_plmn(cand_imsi, mcc, mnc):
+                            identity_conflict = True
+                            conflict_reason = "ambiguous"
+                        continue
                     if ((imsi and cand_imsi and cand_imsi != imsi)
                             or (iccid and cand_iccid and cand_iccid != iccid)):
                         identity_conflict = True
@@ -215,7 +345,7 @@ async def read_states() -> dict[str, object]:
                     if cand_imsi and cand_iccid:
                         candidates.append((name, cand_imsi, cand_iccid))
                 chosen, conflict, reason = select_single_line_identity(candidates, mcc, mnc)
-                if chosen is not None:
+                if chosen is not None and not conflict_reason:
                     identity_from = chosen[0]
                     imsi = imsi or chosen[1]
                     iccid = iccid or chosen[2]
@@ -223,11 +353,23 @@ async def read_states() -> dict[str, object]:
                 elif conflict:
                     identity_conflict = True
                     conflict_reason = reason
-            gid1 = row.get("GID1") or fallback.get("GID1")
-            if not gid1 and len(rows) == 1:
+            if not identity_conflict and imsi and iccid and not (code and identifier and version):
+                identity_conflict = True
+                conflict_reason = "metadata"
+            if not identity_conflict and imsi and iccid and not imsi_matches_plmn(imsi, mcc, mnc):
+                identity_conflict = True
+                conflict_reason = "plmn_mismatch"
+            gid1 = row.get("GID1")
+            # A global GID can survive a SIM switch. Do not copy it when
+            # the same global reply identifies another card, even on kOne.
+            if not gid1 and not identity_conflict and len(rows) == 1 and (not second or identity_from == "root"):
+                shared_imsi, shared_iccid, invalid = _subscriber_values(values)
+                shared = (not invalid and (not shared_imsi or shared_imsi == imsi)
+                          and (not shared_iccid or shared_iccid == iccid))
                 try:
-                    gid1 = await asyncio.wait_for(device.get_value(key="GID1"), 5)
-                except (PyMobileDevice3Exception, asyncio.TimeoutError):
+                    if shared:
+                        gid1 = values.get("GID1") or await asyncio.wait_for(device.get_value(key="GID1"), 5)
+                except (MissingValueError, GetProhibitedError):
                     gid1 = ""
             lines.append({
                 **common,
@@ -237,8 +379,8 @@ async def read_states() -> dict[str, object]:
                              "physical" if row.get("IsEmbedded") is False else
                              str(row.get("SIMType") or "").lower() if str(row.get("SIMType") or "").lower() in
                              ("esim", "physical", "psim", "embedded") else ""),
-                "bundle_identifier": str(row.get("CFBundleIdentifier", "")),
-                "bundle_version": str(row.get("CFBundleVersion", "")),
+                "bundle_identifier": identifier,
+                "bundle_version": version,
                 "mcc": mcc,
                 "mnc": mnc,
                 "imsi": imsi,
@@ -248,23 +390,16 @@ async def read_states() -> dict[str, object]:
                 "conflict": identity_conflict,
                 "conflict_reason": conflict_reason,
             })
-        # Two lines must never share one selector: that would mean an
-        # identifier was attributed to the wrong slot.  Hide such data rather
-        # than prepare a package for the wrong SIM.
-        seen: dict[tuple[str, str], int] = {}
+        # A profile cannot represent two independently selectable cards. A
+        # stale subscriber or a missing IMSI in one row must not hide a
+        # duplicate ICCID. Ignore empty slots and never log the fingerprint.
+        seen = Counter(line["iccid"] for line in lines if line["iccid"])
         for line in lines:
-            key = (str(line["imsi"]), str(line["iccid"]))
-            if all(key):
-                seen[key] = seen.get(key, 0) + 1
-        for line in lines:
-            if seen.get((str(line["imsi"]), str(line["iccid"])), 0) > 1:
-                line["imsi"], line["iccid"] = "", ""
-                line["conflict"] = True
-                line["conflict_reason"] = "duplicate"
+            if seen[line["iccid"]] > 1:
+                line.update(imsi="", iccid="", gid1="", conflict=True, conflict_reason="duplicate")
         return {**common, "lines": lines}
     finally:
-        with contextlib.suppress(Exception):
-            await device.close()
+        await close_device(device)
 
 
 async def read_state(slot: str | None) -> dict[str, object]:

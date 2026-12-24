@@ -18,6 +18,7 @@ from .discovery import Discovery
 from .download_retry import check_read
 from .errors import IntegrityError
 from .paths import data_root, ensure_private_dir
+from storage_safety import PROFILE_COUNT, PROFILE_TOTAL, PROFILE_FILE
 from .util import (board_component, bundle_component, build_component, device_component,
                    require, safe_child, version_component)
 
@@ -41,8 +42,8 @@ def _members(name, files):
 def _read(image,name,meta):
     files=image.reference_files(name)
     probe._verify_identity(files,meta)
-    require(0<len(files)<=4096 and
-            sum(len(v) for v in files.values())<=16<<20,'Недопустимый размер профиля.')
+    require(0<len(files)<=PROFILE_COUNT and all(len(v)<=PROFILE_FILE for v in files.values())
+            and sum(len(v) for v in files.values())<=PROFILE_TOTAL,'Недопустимый размер профиля.')
     return files
 
 

@@ -17,6 +17,7 @@ import time
 _serial = contextvars.ContextVar("expected_usb_device", default="")
 _current = contextvars.ContextVar("reconnect_request", default=None)
 _state = contextvars.ContextVar("reconnect_state", default=None)
+_selection = contextvars.ContextVar("confirmed_selection", default=None)
 LABELS = {
     "down": "Ждём начала перезагрузки",
     "boot": "После включения разблокируйте устройство",
@@ -57,6 +58,28 @@ def expected_device():
     return _serial.get()
 
 
+@contextlib.contextmanager
+def watch_selection(check, mark):
+    """Keep the original slot assignment within a single adapter command."""
+    token = _selection.set((check,mark))
+    try:
+        yield
+    finally:
+        _selection.reset(token)
+
+
+def check_selection(snapshot, slots, targets=None, *, reset=False):
+    watch = _selection.get()
+    if watch is not None:
+        watch[0](snapshot, tuple(slots), targets, reset)
+
+
+def mark_transfer():
+    watch = _selection.get()
+    if watch is not None:
+        watch[1]()
+
+
 def progress(state, mismatches=()):
     # The progress feed only carries fixed states. On a version mismatch
     # retain at most two short numeric comparisons for the final notice.
@@ -71,6 +94,25 @@ def progress(state, mismatches=()):
                     label = "SIM 1" if slot == "kOne" else "SIM 2"
                     detail.append(f"{label} · ожидалась {expected}, прочитана {actual}.")
         update(state, " ".join(detail))
+
+
+def pairing_stopped():
+    observer = _current.get()
+    return bool(observer and observer.declined)
+
+
+def local_record_failed(slot):
+    """Only keep the affected display slot, never paths or driver text."""
+    observer = _current.get()
+    if observer is not None:
+        observer.local_slots.add("SIM 1" if slot == "kOne" else "SIM 2" if slot == "kTwo" else "SIM")
+
+
+def return_unavailable(slot):
+    """Keep the unsent line distinct from a failed post-send receipt."""
+    observer = _current.get()
+    if observer is not None:
+        observer.return_slot = "SIM 1" if slot == "kOne" else "SIM 2" if slot == "kTwo" else "SIM"
 
 
 def trust_declined(exc):
@@ -135,6 +177,8 @@ class Observer:
         self._active = False
         self._cancelled = threading.Event()
         self.declined = False
+        self.local_slots = set()
+        self.return_slot = ""
         self.retire = False
         self.used = False
         self.last = ""

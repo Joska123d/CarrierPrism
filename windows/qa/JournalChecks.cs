@@ -7,6 +7,40 @@ using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task ArchiveConsistency(Demo fake,Func<int,Task> wait,Action<ButtonBase> click)
+    {
+        Navigate(Section.Journal);await wait(180);
+        fake.sampleHistory=[new("09:10:11","Прежнее событие","warn")];
+        click(logTabs[2]);await wait(160);
+        Lab.Require(visible.Count==1&&exportLog.IsEnabled,"archive has public action after read");
+        busy=true;
+        try
+        {
+            await FetchHistory();
+            Lab.Require(visible.Count==0&&!exportLog.IsEnabled&&archiveDeferred&&logEmpty.Text.Contains("завершения"),
+                "deferred archive cannot export previous rows");
+        }
+        finally{busy=false;}
+        fake.sampleHistory=[new("10:10:10","Первое","info"),null!,new(null!,"Второе",null!),
+            new("03:04:05",null!,"error"),new("Email@example.invalid","Третье","unknown")];
+        var refresh=FetchHistory();
+        Lab.Require(!exportLog.IsEnabled&&visible.Count==0,"no export while loading");
+        await refresh;
+        Lab.Require(visible.Count==4&&exportLog.IsEnabled&&visible[3].Kind=="warn"&&visible[3].Text.EndsWith("2")&&
+            visible[1].Time=="—"&&visible[2].Time=="—"&&visible[2].Kind=="info",
+            "bad archive members isolated and counted");
+        fake.sampleHistory=[null!];await FetchHistory();
+        Lab.Require(visible.Count==0&&!exportLog.IsEnabled&&logEmpty.Text.Contains("целых"),"empty damaged file");
+        fake.sampleHistory=Enumerable.Repeat(new ArchiveLine("02:01:03","Лишнее","info"),901).ToArray();
+        await FetchHistory();
+        Lab.Require(visible.Count==0&&!exportLog.IsEnabled,"oversize archive rejected");
+        fake.sampleHistory=[new("10:10:10","Новое","info")];
+        refresh=FetchHistory();click(logTabs[0]);await refresh;
+        Lab.Require(logPage==0&&visible.All(x=>x.Text!="Новое"),"late archive cannot overwrite session");
+        click(logTabs[2]);await wait(160);
+        Lab.Require(visible.Count==1&&visible[0].Text=="Новое"&&exportLog.IsEnabled,"valid retry after partial results");
+    }
+
     async Task JournalChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
                              Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {

@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="docs/portable/Cover.svg" width="100%" alt="CarrierPrism 8.9.0. Профили операторов для iPhone и iPad. Windows 10 и 11 x64." />
+  <img src="docs/portable/Cover.svg" width="100%" alt="CarrierPrism 8.10.0. Профили операторов для iPhone и iPad. Windows 10 и 11 x64." />
 </p>
 
-<h1 align="center">CarrierPrism 8.9.0</h1>
+<h1 align="center">CarrierPrism 8.10.0</h1>
 <p align="center"><b>Сравните, что изменится на каждой SIM, до замены профиля</b><br>Windows x64 · Без установки · На русском языке</p>
 <p align="center">
-  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Portable-Windows-x64.zip"><b>Скачать для Windows · ZIP · 94,4 МиБ</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.9.0">Все файлы</a>
+  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.10.0/CarrierPrism-8.10.0-Portable-Windows-x64.zip"><b>Скачать для Windows · ZIP</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.10.0">Все файлы</a>
   &nbsp; · &nbsp; <a href="#upgrade">Как обновиться</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">Что изменилось</a>
   &nbsp; · &nbsp; <a href="docs/portable/Downloads.md">Архив версий</a>
@@ -16,6 +16,16 @@
 CarrierPrism показывает, как в профиле оператора настроены **звонки по Wi-Fi, VoLTE, SMS, 5G и раздача интернета**. Откройте гид или скачайте пакеты без подключения телефона. Если решите сменить профиль, подключите устройство по USB, выберите линию и проверьте план.
 
 [Совместимость](docs/portable/Compatibility.md) · [Моя сеть](docs/portable/Operators.md) · [Инструкция для Windows](docs/portable/Windows.md) · [Если окно не открывается](docs/portable/Windows.md#если-окно-программы-не-открывается)
+
+## Что нового в 8.10.0
+
+- Встроена **.NET 10 LTS**. Для запуска больше не нужна инструкция SSE4.2, из-за которой окно 8.9.0 могло не появиться на части процессоров.
+- В списке выпусков есть **iOS 27.4 beta 1 (24D5036l)** и **iPadOS 27.4 beta 1 (24D5036l)** от 22 декабря 2026 года, включая iPhone Air.
+- Если после сброса привязки остался прежний профиль, программа пишет, что результат не подтверждён, и просит сначала перечитать устройство по USB.
+- Скачанный профиль можно удалить с компьютера. Меню «Фильтры» закрывается повторным нажатием.
+- В гиде появились подробности профиля для той же модели и сборки, проверка звонков и сравнение приёма 5G.
+
+[Скачать таблицу для 13 сетей](https://github.com/Joska123d/CarrierPrism/releases/download/v8.10.0/CarrierPrism-8.10.0-Guide.html) · [Скачать справку по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.10.0/CarrierPrism-8.10.0-Compatibility.html)
 
 ## Что нового в 8.9.0
 
@@ -67,7 +77,7 @@ CarrierPrism показывает, как в профиле оператора �
 >
 > Сохраните резервную копию устройства и настройки APN, включая режим модема. Перед переносом номера дождитесь его завершения и проверьте связь со штатным профилем. Если нужные услуги уже работают, менять настройки необязательно.
 
-**Окно не появилось?** [Помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-StartCheck-x64.zip) проверяет известные EXE с 8.6.4 до 8.9.0 и позволяет открыть программу с отдельной временной папкой для этого процесса. Для обычной работы помощник не нужен. [Пошаговая инструкция](docs/portable/Windows.md#если-окно-программы-не-открывается)
+**Окно не появилось?** [Помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.10.0/CarrierPrism-8.10.0-StartCheck-x64.zip) проверяет известные EXE с 8.6.4 до 8.10.0 и позволяет открыть программу с отдельной временной папкой для этого процесса. Для обычной работы помощник не нужен. [Пошаговая инструкция](docs/portable/Windows.md#если-окно-программы-не-открывается)
 
 <a id="upgrade"></a>
 
@@ -75,7 +85,7 @@ CarrierPrism показывает, как в профиле оператора �
 
 Закройте приложение. Сохраните копию старой папки вместе с **Data**. Распакуйте новый архив отдельно и перенесите в рабочую папку только **CarrierPrism.exe** и **README.txt**. Оставьте свою **Data** на месте. Повторно устанавливать профили на устройство не нужно.
 
-У EXE нет подписи издателя Authenticode. Проверьте [контрольные суммы](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/SHA256SUMS.txt) скачанных файлов. Подпись пакета оператора проверяется отдельно. [Как программа сравнивает содержимое с оригиналом Apple](docs/portable/Signatures.md)
+У EXE нет подписи издателя Authenticode. Проверьте [контрольные суммы](https://github.com/Joska123d/CarrierPrism/releases/download/v8.10.0/SHA256SUMS.txt) скачанных файлов. Подпись пакета оператора проверяется отдельно. [Как программа сравнивает содержимое с оригиналом Apple](docs/portable/Signatures.md)
 
 ## Минимальные требования
 

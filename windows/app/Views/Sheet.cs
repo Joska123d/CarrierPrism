@@ -14,6 +14,7 @@ internal sealed class Sheet:Grid
 {
     readonly Grid underneath;
     readonly Border face;
+    readonly Grid header;
     readonly TextBlock heading;
     readonly Border main;
     readonly WrapPanel footer;
@@ -26,6 +27,7 @@ internal sealed class Sheet:Grid
     Action? closed;
     long generation;
     public bool Active {get;private set;}
+    internal bool Owns(UIElement content)=>Active&&IsEnabled&&ReferenceEquals(main.Child,content);
     public string Title=>heading.Text;
     public bool Critical {get;private set;}
     public Sheet(Grid root)
@@ -47,7 +49,7 @@ internal sealed class Sheet:Grid
         shadow.Margin=new Thickness(5);shadow.Opacity=.26;
         this.Put(shadow);
         this.Put(face);
-        var header=client.Put(Cols(0,-1,0).Pad(24,22,18,17));
+        header=client.Put(Cols(0,-1,0).Pad(24,22,18,17));
         accent=header.Put(Box("info").Pad(0,0,14));
         heading=header.Put(Text("",21,"Ink",true,true),1);
         header.Put(Icon("close","Закрыть",Dismiss),2);
@@ -59,6 +61,8 @@ internal sealed class Sheet:Grid
         footer=bottom.Put(new WrapPanel().Pad(18,10,18,16),0,2);
         footer.HorizontalAlignment=HorizontalAlignment.Right;
         SizeChanged+=(_,_)=>Resize();
+        main.GotKeyboardFocus+=RevealFocus;
+        PreviewKeyDown+=PageFromFooter;
         PreviewKeyDown+=(_,e)=>{
             if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control&&search!=null)
             {
@@ -73,14 +77,52 @@ internal sealed class Sheet:Grid
             Dismiss();
         };
     }
+    // Leave room for the focus outline between a control and either fixed
+    // edge of a dialog. Keep WPF's normal scroll routing, including nested
+    // scrollers, text selection and explicit requests for sub-regions.
+    void RevealFocus(object sender,KeyboardFocusChangedEventArgs e)
+    {
+        const double margin=8;
+        if(!Active||e.NewFocus is not Control item||
+           item is not (System.Windows.Controls.Primitives.ButtonBase or ComboBox or TextBox)||
+           !item.IsVisible||item.ActualHeight<=0||viewport.ScrollableHeight<=0||
+           viewport.ViewportHeight<item.ActualHeight+2*margin||Ui.Parent<ScrollViewer>(item)!=viewport||
+           Mouse.LeftButton==MouseButtonState.Pressed||item is ComboBox {IsDropDownOpen:true})return;
+        if(SmoothScroll.Running(viewport))SmoothScroll.Cancel(viewport);
+        item.BringIntoView(new Rect(0,-margin,item.ActualWidth,item.ActualHeight+2*margin));
+    }
+
+    // Buttons sit outside the scrolling content. Keep keyboard focus on the
+    // decision while allowing the entire explanation to be read.
+    void PageFromFooter(object sender,KeyEventArgs e)
+    {
+        if(!Active||e.Handled||Keyboard.Modifiers!=ModifierKeys.None||viewport.ScrollableHeight<=0||
+            e.Key is not (Key.PageUp or Key.PageDown or Key.Home or Key.End))return;
+        if(e.OriginalSource is not DependencyObject source||Ui.Parent<Control>(source) is not Button||
+            Ui.Parent<ScrollViewer>(source)!=null)return;
+        e.Handled=true;
+        SmoothScroll.Cancel(viewport);
+        switch(e.Key)
+        {
+            case Key.PageUp:viewport.PageUp();break;
+            case Key.PageDown:viewport.PageDown();break;
+            case Key.Home:viewport.ScrollToTop();break;
+            case Key.End:viewport.ScrollToBottom();break;
+        }
+    }
+
     void Resize()
     {
-        face.MaxHeight=Math.Max(215,ActualHeight-44);
+        bool compact=ActualHeight<520;
+        face.MaxHeight=Math.Max(215,ActualHeight-(compact?24:44));
         face.MaxWidth=Math.Max(300,ActualWidth-40);
+        header.Margin=compact?new Thickness(24,12,18,10):new Thickness(24,22,18,17);
+        footer.Margin=new Thickness(18,footerNote.Child==null?10:2,18,compact?10:16);
+        footerNote.Margin=new Thickness(25,compact?7:11,19,0);
     }
     public void ShowContent(string title,UIElement content,IEnumerable<ActionButton> buttons,string icon="info",
                             double width=570,Action? cancel=null,bool critical=false,ActionButton? focus=null,
-                            TextBox? query=null,TextBlock? note=null)
+                            TextBox? query=null,UIElement? note=null,double height=double.NaN)
     {
         if(Active)Hide(true);
         // Closing visuals are inert. A subsequent dialog can replace them
@@ -101,7 +143,6 @@ internal sealed class Sheet:Grid
         search=query;
         footerNote.Child=note;
         footerNote.Show(note!=null);
-        footer.Margin=new Thickness(18,note==null?10:2,18,16);
         footer.Children.Clear();
         foreach(var b in buttons)
         {
@@ -109,8 +150,12 @@ internal sealed class Sheet:Grid
             footer.Children.Add(b);
         }
         face.Width=width;
+        // Paged results can keep a stable viewport even on a short final
+        // page. Resize() always caps it to the available window height.
+        face.Height=height;
         this.Show(true);
         Resize();Motion.Fade(this,false,true,155);Motion.Fade(face,true,false,195);
+        SmoothScroll.Cancel(viewport);
         viewport.ScrollToTop();
         Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
         {
@@ -124,6 +169,7 @@ internal sealed class Sheet:Grid
         if(!Active)return;
         var version=++generation;
         Active=false;
+        SmoothScroll.Cancel(viewport);
         bool fade=Palette.Animate&&IsVisible&&!Critical;
         var action=closed;closed=null;
         Critical=false;

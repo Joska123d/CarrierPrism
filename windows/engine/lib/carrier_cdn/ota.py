@@ -3,9 +3,9 @@ from functools import lru_cache
 import plistlib
 from pathlib import Path
 import re
-from .tablets import TABLETS, supported_product
+from .tablets import PHONE_BOARDS, TABLETS, supported_product
 from .discovery import valid_ota_url, supported_ota_release
-from .errors import IntegrityError, SignatureError
+from .errors import SignatureError
 from .download_retry import check_read
 from .ota_archive import collect, member, MiB
 from .util import board_component, require, safe_child
@@ -19,9 +19,7 @@ def _plist(data):
 
 
 def confirm_target(archive, device, hardware, build, version):
-    from .reference import _PHONE_BOARDS
-    phones=dict(_PHONE_BOARDS)
-    require(supported_product(device) and (device in TABLETS or device in phones) and
+    require(supported_product(device) and (device in TABLETS or device in PHONE_BOARDS) and
             isinstance(version,str) and " " not in version and
             supported_ota_release(version,build),"Unsupported OTA request")
     names=archive.namelist()
@@ -30,7 +28,7 @@ def confirm_target(archive, device, hardware, build, version):
     if device in TABLETS:
         require(board==board_component(TABLETS[device][0]),"Unsupported iPad hardware")
     else:
-        require(board==board_component(phones[device]),"Unsupported iPhone hardware")
+        require(board==board_component(PHONE_BOARDS[device]),"Unsupported iPhone hardware")
     top=_plist(member(archive,"Info.plist",MiB)).get("MobileAssetProperties",{})
     item=_plist(member(archive,"AssetData/Info.plist",MiB))
     manifest=_plist(member(archive,"AssetData/boot/BuildManifest.plist",4*MiB))
@@ -65,7 +63,7 @@ def confirm_target(archive, device, hardware, build, version):
         # A scalar value can describe either member. Account for every
         # ProductType and board and require the selected update identity.
         require(isinstance(products,list) and 1<=len(products)<=32 and
-                all(isinstance(p,str) and p in phones for p in products) and
+                all(isinstance(p,str) and p in PHONE_BOARDS for p in products) and
                 len(set(products))==len(products) and device in products and
                 item.get("ProductType") in products and item.get("DeviceClass")=="iPhone" and
                 manifest.get("SupportedProductTypes")==products,"OTA ProductType mismatch")
@@ -73,7 +71,7 @@ def confirm_target(archive, device, hardware, build, version):
         available={board_component(v) for v in boards}
         require(len(available)==len(products) and board in available and
                 board_component(item.get("HardwareModel")) in available and
-                {board_component(phones[p]) for p in products}==available,
+                {board_component(PHONE_BOARDS[p]) for p in products}==available,
                 "OTA hardware mismatch")
     identities=manifest.get("BuildIdentities")
     require(isinstance(identities,list) and 0<len(identities)<=128,"No OTA update identity")

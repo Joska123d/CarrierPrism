@@ -4,6 +4,8 @@ import json
 import sys
 import re
 root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root/'qa'))
+from reference_fields import public_details
 def main(path,tablet):
     runs=json.loads(path.read_bytes())
     columns=list(next(iter(runs["24B156"]["rows"].values()))['features'])
@@ -23,7 +25,7 @@ def main(path,tablet):
             assert list(row['features'])==columns
             values=list(row['features'].values())
             assert all(isinstance(s,str) and len(s)<115 and not re.search(r'https?://|[A-Za-z]:[\\/]|[\r\n\x00]',s) for s in values),key
-            clean.append(dict(name=row['name'],version=row['version'],bundled=row['source']=='app',international=row['globalFlag'],values=values))
+            clean.append(dict(name=row['name'],version=row['version'],bundled=row['source']=='app',international=row['globalFlag'],values=values,**public_details(row)))
             names.add(row['name'])
         snapshots.append(dict(target=target,title=f"{phone} · iOS {label} ({build})",files=clean))
     pad=json.loads(tablet.read_bytes())
@@ -34,7 +36,7 @@ def main(path,tablet):
         assert row['state']=='saved' and row['source']=='apple' and list(row['features'])==columns
         values=list(row['features'].values())
         assert all(isinstance(s,str) and len(s)<115 and not re.search(r'https?://|[A-Za-z]:[\\/]|[\r\n\x00]',s) for s in values)
-        clean.append(dict(name=row['name'],version=row['version'],bundled=False,international=row['globalFlag'],values=values))
+        clean.append(dict(name=row['name'],version=row['version'],bundled=False,international=row['globalFlag'],values=values,**public_details(row)))
         names.add(row['name'])
     assert len(clean)==315
     snapshots.append(dict(target=pad['target'],title="iPad Pro 11″ (M5) · iPadOS 27.3 (24C69)",files=clean))

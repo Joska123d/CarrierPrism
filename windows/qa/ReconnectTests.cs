@@ -29,6 +29,8 @@ internal sealed partial class Demo
         }
         await Task.Delay(55);
         Emit("end","");
+        if(reconnectResult=="local")
+            return new("unconfirmed","Устройство ответило. Для SIM 1 не удалось подтвердить сохранение всех данных на ПК. Проверьте доступ к папке Data и свободное место. Сохраните папку целиком. Нажмите «Прочитать по USB» и проверьте каждую SIM. Не отправляйте пакет повторно.",LocalIssue:true);
         if(reconnectResult=="denied")
             return new("unconfirmed","На устройстве выбрано «Не доверять». Автоматическое чтение остановлено.",TrustDenied:true);
         if(reconnectResult=="stop"||reconnectResult=="timeout")
@@ -62,9 +64,9 @@ internal sealed partial class ShellWindow
         }
         var blocked=new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stop=new CancellationTokenSource();
-        var request=AdapterClient.Reader(blocked.Task,"read",stop.Token,30,45);
-        var send=AdapterClient.Reader(blocked.Task,"bind",stop.Token,0,1);
-        stop.Cancel();
+        var request=AdapterClient.Reader(blocked.Task,"read",stop.Token,30);
+        var send=AdapterClient.Reader(blocked.Task,"bind",stop.Token,0);
+        stop.CancelAfter(45);
         try{await request.WaitAsync(TimeSpan.FromSeconds(2));throw new Exception("blocked read succeeded");}
         catch(TimeoutException){Lab.Require(request.IsFaulted&&!send.IsCompleted,"only blocked read retired on stop");}
         var expiry=AdapterClient.Reader(blocked.Task,"read",CancellationToken.None,0);
@@ -155,6 +157,20 @@ internal sealed partial class ShellWindow
         await RefreshExplicit();await wait(170);
         Lab.Require(demo.readAttempts==previous+1&&CanChange&&!adapterUncertain&&demo.bindCount==8,
             "only one manual read after refusal and no second write");
+        demo.reconnectResult="local";
+        theme("dark",true,false);resize(540,575);
+        previous=demo.readAttempts;
+        await ExecuteDevice("bind","Проверка записи результата",new{});
+        await wait(240);
+        Lab.Require(adapterUncertain&&!CanChange&&sheet.Title=="Проверьте данные на ПК"&&
+                    demo.readAttempts==previous&&demo.bindCount==9,"no unsolicited second read or write on local issue");
+        click(RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle));
+        Lab.Require(copied.Contains("сохранение данных на ПК")&&!copied.Contains("SIM 1")&&
+                    !copied.Contains("Data"),"public report limited to local failure phase");
+        await shot("local-receipt",1);
+        sheet.ChooseForLab();
+        await Until(()=>CanChange&&!busy,"one manual read after receipt failure");
+        Lab.Require(demo.readAttempts==previous+1&&!adapterUncertain&&demo.bindCount==9,"no repeat on local issue");
     }
 }
 #endif

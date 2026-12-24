@@ -12,10 +12,204 @@ using static CarrierSelector.Ui;
 
 namespace CarrierSelector;
 
+public static partial class Motion
+{
+    // Only the test target can pause a clock. Production never manipulates
+    // input or render frequency to compensate for an occluded render surface.
+    internal static async Task TestPausedClocks(Func<int,Task> wait)
+    {
+        Lab.Require(Palette.Animate,"animations on, simulated stall");
+        FinishAll();
+        var b=new Border{Opacity=0};
+        var key=new Key(b,UIElement.OpacityProperty);
+        int replaced=0,done=0,followup=0;
+        long firstEnd=0,lastEnd=0;
+        var ended=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        To(b,UIElement.OpacityProperty,.6,Hover,finished:()=>replaced++);
+        var prior=active[key].Clock;
+        // Move to an actual intermediate value without yielding before the
+        // replacement. Under load a 26 ms delay could outlive the transition.
+        prior.Controller!.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(26),
+            System.Windows.Media.Animation.TimeSeekOrigin.BeginTime);
+        prior.Controller.Pause();
+        Lab.Require(b.Opacity is >0 and <.6,"first clock reached mid-transition");
+        To(b,UIElement.OpacityProperty,1,Release,finished:()=>
+        {
+            done++;
+            firstEnd=timer.ElapsedMilliseconds;
+            To(b,UIElement.OpacityProperty,.75,Leave,finished:()=>
+            {
+                followup++;
+                lastEnd=timer.ElapsedMilliseconds;
+                ended.TrySetResult();
+            });
+            active[key].Clock.Controller!.Pause();
+        });
+        var next=active[key].Clock;
+        next.Controller!.Pause();
+        Lab.Require(!ReferenceEquals(prior,next)&&replaced==0&&done==0,"superseded clock has no callback");
+        await Task.WhenAny(ended.Task,Task.Delay(2000));
+        Lab.Log($"STALLED {timer.ElapsedMilliseconds}ms first={firstEnd} last={lastEnd} replaced={replaced} end={done} chained={followup} opacity={b.Opacity:F3} retained={active.ContainsKey(key)}");
+        Lab.Require(replaced==0&&done==1&&followup==1&&b.Opacity==.75&&!active.ContainsKey(key),
+            "paused clock and chained transition release their targets exactly once");
+        Lab.Require(firstEnd>=Release&&lastEnd-firstEnd>=Leave&&lastEnd<2000,
+            "neither paused animation finishes early or depends on a new gesture");
+        prior.Controller!.Resume();
+        next.Controller!.Resume();
+        var group=Enumerable.Range(0,512).Select(i=>new Border {Opacity=0}).ToArray();
+        int n=0;
+        foreach(var item in group)
+        {
+            To(item,UIElement.OpacityProperty,.5,Switch,finished:()=>n++);
+            active[new Key(item,UIElement.OpacityProperty)].Clock.Controller!.Pause();
+        }
+        await wait(620);
+        Lab.Require(n==group.Length&&group.All(x=>x.Opacity==.5)&&done==1&&followup==1&&replaced==0,
+            "512 paused targets reach their destination, no late callbacks");
+        int cut=0;
+        To(b,UIElement.OpacityProperty,.25,Travel,finished:()=>cut++);
+        active[key].Clock.Controller!.Pause();
+        FinishAll();FinishAll();
+        await wait(470);
+        Lab.Require(cut==1&&b.Opacity==.25&&Count==0&&!deadlineTimer.IsEnabled,"synchronous motion cancellation leaves no owner or pending callback");
+    }
+}
+
 internal sealed partial class ShellWindow
 {
+    async Task DetailWheel(Func<int,Task> wait,Func<string,double,Task> shot,
+                           Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        SetReleaseOptions(false,false);resize(1265,639);theme("light",true,false);
+        Navigate(Section.Profiles);profiles.Reset();await wait(300);
+        var rows=profiles.Model.Rows.Where(x=>x.Available&&x.Data.Features.Count>2).Take(2).ToArray();
+        profiles.Select(rows[0]);await wait(185);
+        var sc=(ScrollViewer)inspectorBody.Parent;
+        void Wheel()=>sc.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120)
+            {RoutedEvent=Mouse.PreviewMouseWheelEvent,Source=sc});
+        Lab.Require(sc.ScrollableHeight>80&&Palette.Animate,"scrollable inspector");
+        Wheel();await wait(40);
+        profiles.Select(rows[1]);await wait(300);
+        Lab.Log($"New panel offset {sc.VerticalOffset:F1}");
+        Lab.Require(!SmoothScroll.Running(sc)&&sc.VerticalOffset<1,"previous motion cannot move the next profile");
+        sc.ScrollToVerticalOffset(69);await wait(100);
+        var body=inspectorBody.Child;
+        RenderDetail();await wait(90);
+        Lab.Require(ReferenceEquals(inspectorBody.Child,body)&&Math.Abs(sc.VerticalOffset-69)<1,"unchanged panel retained");
+        Wheel();ChooseSim(slot=="kOne"?"kTwo":"kOne");await wait(280);
+        Lab.Require(!SmoothScroll.Running(sc)&&sc.VerticalOffset<1,"new SIM begins at top");
+        Lab.Require(AtStage(inspectorBody).Right-AtStage(inspectorBody.Child as FrameworkElement??inspectorBody).Right>=8,"separation from scrollbar");
+        await shot("inspector",1);
+    }
+
+    async Task WheelBurst(Func<int,Task> wait,Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        SetReleaseOptions(false,false);resize(1130,735);Navigate(Section.Downloads);
+        foreach(bool animate in new[]{false,true})
+        {
+            theme("light",animate,false);await wait(250);
+            var sc=downloads.Viewport!;
+            sc.ScrollToVerticalOffset(3400);await wait(140);
+            double step=Math.Min(sc.ViewportHeight,SystemParameters.WheelScrollLines<0?sc.ViewportHeight:SystemParameters.WheelScrollLines*31.0);
+            void Wheel(int delta)=>sc.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,delta)
+                {RoutedEvent=Mouse.PreviewMouseWheelEvent,Source=sc});
+            double top=sc.VerticalOffset;
+            for(int i=0;i<15;i++)Wheel(-30);
+            await wait(340);
+            Lab.Log($"Burst {animate} distance {sc.VerticalOffset-top:F2} expected {step*3.75:F2}");
+            Lab.Require(Math.Abs(sc.VerticalOffset-top-3.75*step)<1.1&&!SmoothScroll.Running(sc),"same turn wheel distance");
+            if(!animate)
+            {
+                top=sc.VerticalOffset;
+                Wheel(120);Wheel(-120);await wait(170);
+                Lab.Require(Math.Abs(sc.VerticalOffset-top)<1.1,"opposite impulses cancel");
+                Wheel(-120);SmoothScroll.Cancel(sc);sc.ScrollToVerticalOffset(1711);await wait(160);
+                Wheel(120);await wait(190);
+                Lab.Require(Math.Abs(sc.VerticalOffset-1711+step)<1.1,"direct scroll clears prior target");
+            }
+            sc.ScrollToTop();await wait(160);Wheel(120);Wheel(-60);await wait(270);
+            Lab.Require(Math.Abs(sc.VerticalOffset-.5*step)<1.1,"reverse at upper bound");
+        }
+    }
+
+    static void SaveImage(BitmapSource bitmap,string file)
+    {
+        var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream=File.Create(file);
+        encoder.Save(stream);
+    }
+
     // Tests exercise our own template and event handlers in an isolated window.
     // No OS preference is changed, and there is no device transport in this test.
+    async Task ThemeCost(string folder,Func<int,Task> wait,Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        SetReleaseOptions(false,false);
+        resize(1160,748);Navigate(Section.Settings);theme("light",true,false);await wait(400);
+        var costs=new List<(double Ms,long Bytes)>();
+        var saved=stage.Children.Count;
+        var clock=new System.Diagnostics.Stopwatch();
+        for(int i=0;i<16;i++)
+        {
+            long start=GC.GetAllocatedBytesForCurrentThread();
+            clock.Restart();
+            QuickTheme();
+            clock.Stop();
+            long allocated=GC.GetAllocatedBytesForCurrentThread()-start;
+            Lab.Log($"ThemeCost {i}: {clock.Elapsed.TotalMilliseconds:F3} ms · {allocated} B");
+            if(i>=2)costs.Add((clock.Elapsed.TotalMilliseconds,allocated));
+            if(i==2)
+            {
+                await wait(95);
+                Lab.Require(themeCover!=null&&themeScale is {ScaleX:>0 and <1},"live spatial mask for inspection");
+                var bmp=new RenderTargetBitmap(1160,748,96,96,PixelFormats.Pbgra32);
+                bmp.Render(stage);
+                var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bmp));
+                using var f=File.Create(Path.Combine(folder,"between.png"));encoder.Save(f);
+            }
+            await wait(330);
+            Lab.Require(stage.Children.Count==saved&&themeCover==null&&themeScale==null&&
+                Palette.Dark==(i%2==0),"palette released "+i);
+        }
+        Lab.Log($"ThemeMean {costs.Average(x=>x.Ms):F3} ms · {costs.Average(x=>x.Bytes):F0} B");
+    }
+
+    async Task ReadableTransition(Func<int,Task> wait,Func<string,double,Task> shot,
+                                  Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        static double Y(Color c)
+        {
+            double V(double b)=>b<=.04045?b/12.92:Math.Pow((b+.055)/1.055,2.4);
+            return .2126*V(c.R/255d)+.7152*V(c.G/255d)+.0722*V(c.B/255d);
+        }
+        static double Contrast(string a,string b)
+        {
+            double lo=Y(Palette.Brush(a).Color),hi=Y(Palette.Brush(b).Color);
+            return (Math.Max(lo,hi)+.05)/(Math.Min(lo,hi)+.05);
+        }
+        SetReleaseOptions(false,false);
+        resize(1160,748);
+        Navigate(Section.Settings);theme("light",true,false);await wait(400);
+        var frames=new List<(double Text,double Primary,double Secondary)>();
+        void Sample(object? sender,EventArgs e)=>frames.Add((Contrast("Ink","Page"),
+            Contrast("ActionText","Action"),Contrast("Muted","Surface")));
+        CompositionTarget.Rendering+=Sample;
+        try
+        {
+            for(int i=0;i<4;i++)
+            {
+                var elapsed=System.Diagnostics.Stopwatch.StartNew();
+                QuickTheme();
+                Lab.Log($"Theme input {elapsed.Elapsed.TotalMilliseconds:F2} ms");
+                if(i==2){await wait(73);await shot("transition",1);}
+                await wait(365);
+            }
+        }
+        finally{CompositionTarget.Rendering-=Sample;}
+        Lab.Log($"Theme frames {frames.Count}, minima {frames.Min(x=>x.Text):F2}, {frames.Min(x=>x.Primary):F2}, {frames.Min(x=>x.Secondary):F2}, dim {frames.Count(x=>x.Text<4.5||x.Primary<4.5||x.Secondary<4.5)}");
+        Lab.Require(frames.Count>=8&&frames.All(x=>x.Text>=4.5&&x.Primary>=4.5&&x.Secondary>=4.5),"foreground remains readable during theme change");
+    }
+
     async Task TestTransitions(string folder,Func<int,Task> wait,Func<string,double,Task> shot,
                                Action<string,bool,bool> theme,Action<double,double> resize)
     {
@@ -29,12 +223,6 @@ internal sealed partial class ShellWindow
         var close=ByIcon("winClose");
         var heads=new[]{quickTheme,min,windowMax};
         static Border Surface(ActionButton b)=>(Border)b.Template.FindName("Wash",b);
-        static void SaveImage(BitmapSource bitmap,string file)
-        {
-            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using var stream=File.Create(file);
-            encoder.Save(stream);
-        }
         // Render the live top bar, not a reconstruction from the colour resources.
         RenderTargetBitmap Capture(string name)
         {
@@ -68,11 +256,33 @@ internal sealed partial class ShellWindow
                 var baseColor=Sample(idle,b);
                 Lab.Require(b.Face==ButtonFace.Caption&&wash.Background is SolidColorBrush {Color.A:>0 and <100}&&wash.Opacity==0,"translucent brush at rest "+name);
                 var levels=new List<double>();
-                void SampleLevel(object? sender,EventArgs args)=>levels.Add(wash.Opacity);
-                CompositionTarget.Rendering+=SampleLevel;
-                b.NonClientHover(true);
-                await wait(245);
-                CompositionTarget.Rendering-=SampleLevel;
+                var hoverTime=System.Diagnostics.Stopwatch.StartNew();
+                var ticks=new List<long>();
+                void SampleLevel(object? sender,EventArgs args)
+                {
+                    ticks.Add(hoverTime.ElapsedMilliseconds);
+                    levels.Add(wash.Opacity);
+                }
+                // Do not infer dropped visual states from an occluded desk
+                // which delivered no frame between the start and the end.
+                // Keep every real observation, including the final colour and
+                // geometry. A gesture that had no sampling opportunity can be
+                // observed again; the test still requires an actual inner frame.
+                for(int trial=0;trial<5;trial++)
+                {
+                    ticks.Clear();levels.Clear();hoverTime.Restart();
+                    CompositionTarget.Rendering+=SampleLevel;
+                    try{b.NonClientHover(true);await wait(245);}
+                    finally{CompositionTarget.Rendering-=SampleLevel;}
+                    Lab.Log($"HOVER {name} tier={RenderCapability.Tier>>16} elapsed={hoverTime.ElapsedMilliseconds} end={wash.Opacity:F5} base={wash.GetAnimationBaseValue(OpacityProperty)} frames={string.Join("|",levels.Select((v,i)=>$"{ticks[i]}={v:F3}"))}");
+                    Lab.Require(Math.Abs(wash.Opacity-.62)<.001&&bounds==AtStage(b)&&
+                        levels.Zip(levels.Skip(1)).All(x=>x.Second+.001>=x.First),"stable final hover "+name);
+                    if(levels.Any(v=>v>0&&v<.62)||trial==4||ticks.Any(t=>t>=16&&t<Motion.Hover-8))break;
+                    Lab.Log($"NO INTERMEDIATE RENDER {name} trial={trial+1}");
+                    b.NonClientHover(false);
+                    await wait(260);
+                    Lab.Require(wash.Opacity==0&&AtStage(b)==bounds,"settled before resampling "+name);
+                }
                 var hover=Capture(name);
                 var color=Sample(hover,b);
                 var gap=scheme=="light"?baseColor.R-color.R:color.R-baseColor.R;
@@ -113,19 +323,20 @@ internal sealed partial class ShellWindow
             WindowState=WindowState.Normal;await wait(400);
         }
 
-        // Repeated clicks should pick up the current colour and never snap back
-        // to an older palette or leave a clock running.
+        // The intermediate frame is spatial. Text and background never cross
+        // mid-grey together. Repeated clicks must not leave the old cover.
         var old=Palette.Brush("Rail").Color;
         QuickTheme();
-        await wait(65);
-        for(int i=0;i<8&&old==Palette.Brush("Rail").Color;i++)await wait(11);
+        await wait(60);
+        for(int i=0;i<8&&themeScale?.ScaleX==0;i++)await wait(11);
         var middle=Palette.Brush("Rail").Color;
         var end=Palette.Color("Rail");
         Lab.Log($"PALETTE {old} -> {middle} -> {end}");
-        Lab.Require(old!=end&&middle!=old&&middle!=end,"intermediate theme colour");
+        Lab.Require(old!=end&&middle==end&&themeScale is {ScaleX:>0 and <1}&&
+            themeCover is {IsHitTestVisible:false},"intermediate spatial theme frame");
         for(int i=0;i<6;i++){QuickTheme();await wait(42);}
         await wait(420);
-        Lab.Require(!Palette.Dark&&Palette.Brush("Rail").Color==end&&Palette.Brush("Rail").IsFrozen,
+        Lab.Require(!Palette.Dark&&Palette.Brush("Rail").Color==end&&Palette.Brush("Rail").IsFrozen&&themeCover==null,
                     "theme settles on last choice with immutable brushes");
 
         for(int i=0;i<7;i++)
@@ -199,6 +410,9 @@ internal sealed partial class ShellWindow
         Lab.Require(Motion.Count==0,"all transient clocks released");
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    static extern bool CreateHardLinkW(string file,string existing,IntPtr security);
+
     async Task FirstAppearance(Func<int,Task> wait)
     {
         var path=Path.Combine(AdapterFiles.LocalRoot,"gui-settings.json");
@@ -213,6 +427,71 @@ internal sealed partial class ShellWindow
             var prefs=Startup.InitialAppearance();
             Lab.Require(prefs.Conserve==save&&prefs.Animations&&Startup.DrawingMode(prefs)==(save?RenderMode.SoftwareOnly:RenderMode.Default),
                        "restart respects Memory Saver "+save);
+        }
+        var old=File.ReadAllBytes(path);
+        var link=path+".testlink";
+        const string fields="\"theme\":\"dark\",\"memory_saver\":true,\"compact_rows\":true,\"motion_enabled\":false";
+        bool expected(bool valid)
+        {
+            var p=Startup.InitialAppearance();
+            return p.Theme==(valid?"dark":"system")&&p.Conserve==valid&&p.Compact==valid&&p.Animations!=valid;
+        }
+        try
+        {
+            foreach(var schema in new[]{"","0","1","2","3","-1","null","true","2.0","\"2\""})
+            {
+                var meta=schema==""?"":"\"settings_schema\":"+schema+",";
+                File.WriteAllText(path,"{"+meta+fields+"}",System.Text.Encoding.UTF8);
+                Lab.Require(expected(schema is "" or "0" or "1" or "2"),"consistent first frame schema "+schema);
+            }
+            foreach(var key in new[]{"\"theme\":\"light\"","\"more\":{\"x\":1,\"\\u0078\":2}","\"more\":\"\\uD800\"","\"other\":1e999"})
+            {
+                File.WriteAllText(path,"{\"settings_schema\":2,"+key+","+fields+"}");
+                Lab.Require(expected(false),"ignore invalid appearance data "+key);
+            }
+            // Match the exact startup decision against our isolated service.
+            // No writes via the adapter. Each file must be byte-identical afterwards.
+            await using var parser=new AdapterClient(true);
+            int tested=0,accepted=0,discordant=0;
+            async Task Compare(string raw,bool valid)
+            {
+                tested++;
+                var body=System.Text.Encoding.UTF8.GetBytes(raw);
+                File.WriteAllBytes(path,body);
+                var actual=await parser.Call<Initialization>("hello");
+                var prefs=actual.Settings;
+                if((string.IsNullOrEmpty(actual.Warning)!=valid)||prefs.Animations==valid||
+                   prefs.Theme!=(valid?"dark":"system")||prefs.Conserve!=valid||prefs.Compact!=valid||
+                   (!valid&&(prefs.AutoCheck||prefs.AutoPackages)))
+                    throw new Exception($"settings worker disagrees with specification {tested}");
+                if(!File.ReadAllBytes(path).SequenceEqual(body))throw new Exception("introduction rewrote edited file");
+                if(!expected(valid))discordant++;
+                if(valid)accepted++;
+            }
+            const string textStart="{"+fields+",\"extension\":";
+            foreach(int n in new[]{1,31,34,35,36,64,126,127,128,129,160})
+                await Compare(textStart+new string('[',n)+"true"+new string(']',n)+"}",n<128);
+            foreach(int n in new[]{308,309,400,4299,4300,4301,4400})
+                foreach(string sign in new[]{"","-"})
+                    await Compare(textStart+sign+new string('9',n)+"}",n<=4300);
+            foreach(var value in new[]{"1e999","-1e400","42.0e500","1.75e308","1e-500",
+                                       "\"\\udc00\"","{\"active\":1,\"\\u0061ctive\":0}"})
+                await Compare(textStart+value+"}",value is "1.75e308" or "1e-500");
+            string prefix=textStart+"\"";
+            foreach(int delta in new[]{-1,0,1})
+                await Compare(prefix+new string('a',2097152-prefix.Length-2+delta)+"\"}",delta<1);
+            Lab.Log($"SETTINGS tested={tested} valid={accepted} mismatches={discordant}");
+            Lab.Require(discordant==0,"first frame and worker agree on settings boundaries");
+            File.WriteAllText(path,"{\"settings_schema\":2,"+fields+"}");
+            Lab.Require(CreateHardLinkW(link,path,IntPtr.Zero),"test file link created");
+            Lab.Require(expected(false),"ignore multiply linked settings");
+            File.Delete(link);
+            Lab.Require(expected(true),"unchanged settings usable after second link removed");
+        }
+        finally
+        {
+            if(File.Exists(link))File.Delete(link);
+            File.WriteAllBytes(path,old);
         }
     }
 }

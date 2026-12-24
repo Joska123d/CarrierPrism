@@ -71,6 +71,8 @@ internal sealed partial class ShellWindow
         var viewer = (ScrollViewer)pages[Section.Settings];
         var zip = RenderedItems<ActionButton>(viewer).Single(b=>AutomationProperties.GetName(b)=="Проверить ZIP");
         var local = (StackPanel)zip.Parent;
+        Lab.Require(local.Children.OfType<TextBlock>().Any(x => x.Text.Contains("идентификаторы")
+            && x.Text.Contains("Data") && x.Text.Contains(CopyTitle)), "SIM privacy and report route");
         var card = (Border)local.Parent;
         var stack = (StackPanel)card.Parent;
         var open = RenderedItems<ActionButton>(card).Single(b=>AutomationProperties.GetName(b)=="Открыть Data");

@@ -22,13 +22,15 @@ internal sealed class ProgressStrip:Grid
     readonly TranslateTransform move=new();
     readonly DispatcherTimer timer=new(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(225)};
     readonly Stopwatch clock=new();
-    bool enabled,stopping;
+    bool enabled,stopping,packages;
     long bytes;
     int total,done,queued,remaining;
     double target;
     string phase="",caption="";
     bool indeterminate;
     public string Message=>status.Text;
+    internal string FullMessage {get;private set;}="";
+    internal long Revision {get;private set;}
     public string Tone {get;private set;}="Muted";
     public event Action? Cancel,Details;
     public ProgressStrip()
@@ -48,6 +50,7 @@ internal sealed class ProgressStrip:Grid
         panel.Put(counter.Pad(12,0,4,0),2);
         panel.Put(cancel=Btn("Отменить",()=>Cancel?.Invoke(),"close","QuietButton",14).Show(false).Pad(7),3);
         cancel.FontSize=12.8;cancel.VerticalAlignment=VerticalAlignment.Center;
+        ToolTipService.SetShowOnDisabled(cancel,true);
         panel.Put(show=Icon("journal","Открыть журнал",()=>Details?.Invoke(),16).Pad(6),4);
         counter.SetValue(System.Windows.Documents.Typography.NumeralAlignmentProperty,FontNumeralAlignment.Tabular);
         SizeChanged+=(_,_)=>{if(enabled)Tick();};
@@ -59,6 +62,8 @@ internal sealed class ProgressStrip:Grid
     }
     void Label(string message,string tone)
     {
+        Revision++;
+        FullMessage=message;
         Tone=tone;
         string first=message.Split('\n')[0].Trim();
         if(status.Text!=first)
@@ -75,16 +80,18 @@ internal sealed class ProgressStrip:Grid
         timer.Stop();clock.Stop();enabled=false;remaining=0;
         Label(message,tone);
         rail.Show(false);cancel.Show(false);counter.Text="";
+        if(counter.ToolTip!=null)counter.Hint("");
         Motion.To(scale,ScaleTransform.ScaleXProperty,0,0);
         move.BeginAnimation(TranslateTransform.XProperty,null);
         indeterminate=false;target=0;scale.ScaleX=0;move.X=0;
         show.Show(true);
     }
-    public void Begin(string label,bool allowCancel)
+    public void Begin(string label,bool allowCancel,bool savingPackages=false)
     {
         Idle(label,"Accent");enabled=true;stopping=false;caption=label;phase="";
         total=done=queued=0;bytes=0;clock.Restart();cancel.Show(allowCancel);cancel.IsEnabled=true;
-        SetButton(cancel,"Отменить","close");cancel.Hint("Отменить");show.Show(false);
+        packages=savingPackages;
+        UpdateStopAction();show.Show(false);
         rail.Show(true);indeterminate=true;Sweep();Tick();timer.Start();
         Motion.Fade(rail,false,true,Motion.Hover);
     }
@@ -116,14 +123,24 @@ internal sealed class ProgressStrip:Grid
     {
         queued=count;
         if(!enabled)return;
-        SetButton(cancel,count>0?"Отменить всё":"Отменить","close");
-        cancel.IsEnabled=!stopping&&(phase!="disk"||queued>0);
+        UpdateStopAction();
         Tick();
+    }
+    void UpdateStopAction()
+    {
+        bool saving=packages||queued>0;
+        bool finishing=saving&&phase=="disk"&&queued==0;
+        SetButton(cancel,saving?"Остановить":"Отменить","close");
+        cancel.IsEnabled=!stopping&&!finishing;
+        cancel.Hint(finishing?"Дожидаемся проверки уже сохранённых пакетов.":
+            saving?(queued>0?"Остановить загрузку и снять очередь. ":"Остановить загрузку. ")+
+                "Текущий пакет может успеть сохраниться. Скачанные файлы останутся на компьютере.":
+            "Отменить текущую операцию");
     }
     public void StopRequested()
     {
         stopping=true;cancel.IsEnabled=false;
-        Label(phase switch {"download"=>"Завершаем текущий пакет…","reconnect"=>"Завершаем ожидание…",
+        Label(phase switch {"download"=>"Останавливаем загрузку…","reconnect"=>"Завершаем ожидание…",
             _=>"Останавливаем операцию…"},"Warning");
     }
     void Tick()
@@ -136,7 +153,22 @@ internal sealed class ProgressStrip:Grid
         if(bytes>0 && !compact)parts.Add(SizeString(bytes));
         parts.Add(phase=="reconnect"?(compact?"":"Осталось ")+Clock(TimeSpan.FromSeconds(remaining)):Clock(clock.Elapsed));
         counter.Text=string.Join(compact?"  ·  ":"   ·   ",parts);
-        if(compact&&queued>0)counter.Hint($"В очереди — {queued}");
+        // Bytes count completed ranges only. The changing fragment in the
+        // main caption must never be added here before the reader accepts it.
+        if(queued>0 || bytes>0)
+        {
+            var detail=queued>0?$"В очереди — {queued}":"";
+            if(bytes>0)detail+=(queued>0?"\n":"")+"Получено целиком — "+SizeString(bytes);
+            if(counter.ToolTip is TextBlock old)
+            {
+                if(old.Text!=detail)
+                {
+                    old.Text=detail;
+                    System.Windows.Automation.AutomationProperties.SetHelpText(counter,detail);
+                }
+            }
+            else counter.Hint(detail);
+        }
         else if(counter.ToolTip!=null)counter.Hint("");
     }
     internal void MotionChanged()
@@ -158,6 +190,7 @@ internal sealed class ProgressStrip:Grid
     {
         if(!enabled)return;
         bytes=Math.Max(n.Bytes,bytes);
+        bool changed=phase!=n.Phase;
         phase=n.Phase;
         if(n.Total>0){total=n.Total;done=Math.Clamp(n.Done,0,total);}
         if(!stopping)
@@ -170,7 +203,8 @@ internal sealed class ProgressStrip:Grid
                 _=>string.IsNullOrWhiteSpace(n.Label)?caption:n.Label
             };
             Label(name,n.Phase=="retry"?"Warning":"Accent");
-            if(phase=="disk")cancel.IsEnabled=queued>0;
+            if(phase=="download")packages=true;
+            if(changed)UpdateStopAction();
         }
         // The size of an extracted bundle is unknown until Apple has sent it.
         // Keep real transferred bytes visible and the track alive before that point.

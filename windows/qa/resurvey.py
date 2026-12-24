@@ -15,6 +15,7 @@ import time
 import zipfile
 
 from compile_catalogs import ROOT, sha, compile_rows
+from partial_survey import check_survey, denied_for
 
 os.environ['USBMUXD_SOCKET_ADDRESS']='127.0.0.1:0'
 from carrier_cdn import origin, snapshot, reference
@@ -57,7 +58,8 @@ def survey(target,details,expected):
         full_ota=valid_ota_url(url) and supported_ota_release(version,code)
         if not (restorable or full_ota):
             raise ValueError('Expected an exact Apple restore archive or full OTA')
-    packages={}
+    packages,errors={},{}
+    denied=denied_for(target)
     with firmware_download(lambda:False,lambda msg:None), \
          origin.apple_image(url,device,board.upper()+'AP',code,version,repeat=True) as (image,reader):
         data=image.index()
@@ -67,12 +69,20 @@ def survey(target,details,expected):
         if valid_ota_url(url) and (reader is not None or data.get('source_type')!='ota' or
                                       not all(row.get('apple_signatures_verified') is True for row in data['profiles'].values())):
             raise ValueError('An OTA profile has not passed verification for '+target)
-        if expected is not None and set(data['profiles'])!=expected.keys():
+        if expected is not None and set(data['profiles'])!=expected.keys()|denied:
             raise ValueError('Directory changed for '+target)
         for name,meta in sorted(data['profiles'].items()):
             files=image.reference_files(name) if reader is not None else image._tree[name]
             _verify_identity(files,meta)
             digest=reference.fingerprint(files)
+            if name in denied:
+                # Never add this item to the trusted set, even in this process.
+                try:
+                    checks.verify_apple_signatures(files)
+                except checks.UnrecognizedSigner:
+                    errors[name]=dict(reason='UnrecognizedSigner',fingerprint=digest.hex())
+                    continue
+                raise ValueError('Previously excluded profile needs manual review')
             if expected is not None and digest!=expected[name]:
                 raise ValueError('Apple content differs for '+target+' / '+name)
             origin.witness(device,code,board,name,files)
@@ -87,8 +97,10 @@ def survey(target,details,expected):
                     raise ValueError('Invalid signed group '+group)
             packages[name]=dict(version=meta['version'],hash=digest.hex(),
                                 groups=len(verified),signer=sha(public))
-    return dict(record=dict(device=device,version=version,build=code,urls=[url]),
-                board=board,packages=packages,errors={},count=len(packages))
+    result=dict(record=dict(device=device,version=version,build=code,urls=[url]),
+                board=board,packages=packages,errors=errors,count=len(data['profiles']))
+    check_survey(result,target)
+    return result
 
 
 def main():
@@ -114,7 +126,8 @@ def main():
         if args.save:
             with (args.save/(name+'.json')).open('x',encoding='utf-8') as f:
                 json.dump(result,f,sort_keys=True)
-        print(f'{i}/{len(selected)} {name} {result["count"]} packages verified in {time.monotonic()-t:.1f} s',
+        print(f'{i}/{len(selected)} {name} {len(result["packages"])} verified, '
+              f'{len(result["errors"])} excluded in {time.monotonic()-t:.1f} s',
               flush=True)
     if args.save and set(selected)==set(targets):
         if compile_rows([args.save])!=snapshot._load()[0]:

@@ -28,6 +28,84 @@ internal sealed partial class ShellWindow
         finally{SetKeyboardState(keep);}
     }
 
+    async Task SheetFocus(Func<int,Task> wait,Func<string,double,Task> shot,
+                         Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        Activate();int steps=0,clipped=0;double worst=double.MaxValue;
+        foreach(var (w,h) in new[]{(430,455),(500,675),(890,725)})
+        {
+            resize(w,h);theme(w==500?"dark":"light",false,w==430);await wait(140);
+            var cells=new List<Control>();
+            var stack=Ui.Stack();
+            for(int i=1;i<=12;i++)
+            {
+                stack.Put(Ui.Body("Параметр "+i).Pad(0,14,0,6));
+                Control control;
+                if(i%3==0)
+                {
+                    var item=Picker("Выбор "+i);item.ItemsSource=new[]{"Сотовая сеть","Wi-Fi"};
+                    item.SelectedIndex=0;
+                    control=item;
+                }
+                else if(i%3==1)control=Ui.Btn("Сравнить");
+                else control=new TextBox{Text="Профиль "+i,MinHeight=36};
+                stack.Put(control);
+                cells.Add(control);
+            }
+            var back=Ui.Btn("Закрыть",sheet.Dismiss);
+            sheet.ShowContent("Проверка полей",stack,[back],focus:back,
+                    note:Ui.Body("Результат остаётся доступен при прокрутке."));
+            await wait(170);
+            var port=Ui.Parent<ScrollViewer>(cells.First())!;
+            Lab.Require(port.ScrollableHeight>0&&port.VerticalOffset<=1,"long modal starts at the top");
+            var offsets=new List<double>();
+            void Track(object sender,ScrollChangedEventArgs e)
+            {
+                if(e.OriginalSource==port&&Math.Abs(e.VerticalChange)>.5)offsets.Add(e.VerticalChange);
+            }
+            port.ScrollChanged+=Track;
+            foreach(var item in cells.Concat(cells.AsEnumerable().Reverse().Skip(1)))
+            {
+                offsets.Clear();
+                Rect Field()=>item.TransformToAncestor(stage).TransformBounds(new Rect(item.RenderSize));
+                var bounds=AtStage(port);var start=Field();
+                bool inView=start.Top-bounds.Top>9&&bounds.Bottom-start.Bottom>9;
+                if(!item.Focus())throw new InvalidOperationException("test field refused keyboard focus");
+                await wait(58);
+                sheet.UpdateLayout();
+                var area=AtStage(port);var box=Field();
+                if(box.IsEmpty||AtStage(item).IsEmpty||!item.IsKeyboardFocusWithin)
+                    throw new InvalidOperationException("field not visible while focused");
+                double gap=Math.Min(box.Top-area.Top,area.Bottom-box.Bottom);
+                if(inView&&offsets.Count!=0||offsets.Any(n=>n>0)&&offsets.Any(n=>n<0))
+                    throw new InvalidOperationException("focus bounced or moved an already visible field");
+                if(gap<5)clipped++;
+                worst=Math.Min(gap,worst);
+                if(w==500&&steps==31)await shot("dialog-focus",1);
+                steps++;
+            }
+            port.ScrollChanged-=Track;
+            double offset=port.VerticalOffset;
+            back.Focus();await wait(88);
+            Lab.Require(Math.Abs(port.VerticalOffset-offset)<=1,"footer does not move the focused list");
+            sheet.Dismiss();await wait(85);
+
+            var inner=Ui.Stack();
+            for(int i=1;i<=12;i++)inner.Put(Ui.Btn("Выбор "+i).Pad(0,5));
+            var scroll=Ui.Scroll(inner);scroll.Height=125;
+            var outer=Ui.Stack(scroll,new Border{Height=880});
+            sheet.ShowContent("Список",outer,[back=Ui.Btn("Готово",sheet.Dismiss)],focus:back);
+            await wait(144);
+            var view=Ui.Parent<ScrollViewer>(outer)!;
+            var nested=(Control)inner.Children[10];nested.Focus();
+            await wait(165);
+            Lab.Require(scroll.VerticalOffset>0&&view.VerticalOffset<1&&nested.IsKeyboardFocusWithin,
+                "nested control only scrolls its nearest container");
+            sheet.Dismiss();await wait(75);
+        }
+        Lab.Require(clipped==0&&steps==69,$"keyboard margins {steps} steps, tight {clipped}, minimum {worst:F1}");
+    }
+
     async Task KeyboardChecks(Func<int,Task> pause,Func<string,double,Task> shot)
     {
         Activate();

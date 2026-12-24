@@ -1,13 +1,16 @@
 """Strict HTTPS access to the small set of Apple endpoints the provider uses."""
 
 from http.client import HTTPException
-import json
+import os
+from storage_safety import json_document
 import ssl
+import time
 import urllib.error
 import urllib.request
+import zlib
 from urllib.parse import urlsplit
 
-from .errors import DynamicError, IntegrityError, NetworkError
+from .errors import DynamicError, IntegrityError, NetworkError, OfflineCacheMiss
 from .util import require
 
 APPLE_HOSTS = {
@@ -16,7 +19,12 @@ APPLE_HOSTS = {
     "fcs-keys-pub-prod.cdn-apple.com",
 }
 METADATA_HOSTS = {"raw.githubusercontent.com"}
-USER_AGENT = "CarrierPrism/8.9.0"
+USER_AGENT = "CarrierPrism/8.10.0"
+
+
+def require_network():
+    if os.environ.get('CARRIER_CDN_OFFLINE')=='1':
+        raise OfflineCacheMiss("В автономном режиме доступны только сохранённые данные.")
 
 
 def _validate(url: str, hosts: set[str], *, query: bool = False) -> None:
@@ -55,10 +63,48 @@ def opener_for(hosts: set[str], *, apple: bool = False):
     )
 
 
-def _bounded_response(response, max_bytes: int, source: str) -> bytes:
+def _listing_bytes(response, max_bytes: int, expected: int | None, source: str) -> bytes:
+    """Keep long metadata transfers interruptible even if the socket trickles."""
+    from .download_retry import check_read
+    reader = getattr(response, 'read1', None) or response.read
+    data = bytearray()
+    due = time.monotonic() + 6
+    name = 'AppleDB' if source == 'Metadata' else 'Apple'
+    check_read(network=True)
+    while len(data) <= max_bytes:
+        part = reader(min(64 << 10, max_bytes + 1 - len(data)))
+        check_read(network=True)
+        if not part:
+            break
+        data.extend(part)
+        now = time.monotonic()
+        if now >= due and (expected is None or len(data) < expected):
+            total = f' из {(expected + 1023) // 1024}' if expected else ''
+            check_read(f'Список выпусков {name} · получено {(len(data) + 1023) // 1024}{total} КБ')
+            check_read(network=True)  # A progress listener may itself request a stop.
+            due = now + 10
+    return bytes(data)
+
+
+def _bounded_response(response, max_bytes: int, source: str, *, allow_gzip=False) -> bytes:
     """An incomplete HTTP body can still be valid JSON. Never publish it."""
     require(isinstance(max_bytes, int) and max_bytes >= 0, "Invalid response limit")
-    length = response.headers.get("Content-Length")
+    headers=response.headers
+    for key in ("Content-Length","Content-Encoding","Transfer-Encoding"):
+        if hasattr(headers,"get_all") and len(headers.get_all(key) or ())>1:
+            raise IntegrityError(f"{source} response has ambiguous headers")
+    if allow_gzip:
+        # Metadata is never requested with a byte range. A valid JSON array
+        # can still be a fragment of a different (or incomplete) directory.
+        if getattr(response, 'status', 200) != 200 or 'Content-Range' in headers:
+            raise IntegrityError(f"{source} response is partial")
+        transfer = headers.get("Transfer-Encoding")
+        if transfer is not None and (transfer.strip().lower() != 'chunked' or 'Content-Length' in headers):
+            raise IntegrityError(f"{source} response has ambiguous framing")
+    coding=headers.get("Content-Encoding","identity").strip().lower()
+    if coding!="identity" and (not allow_gzip or coding!="gzip"):
+        raise IntegrityError(f"{source} response has an unsupported content encoding")
+    length = headers.get("Content-Length")
     expected = None
     if length is not None:
         text = str(length).strip()
@@ -67,26 +113,48 @@ def _bounded_response(response, max_bytes: int, source: str) -> bytes:
         expected = int(text)
         if expected > max_bytes:
             raise IntegrityError(f"{source} response is too large")
-    data = response.read(max_bytes + 1)
+    if allow_gzip:
+        data = _listing_bytes(response, max_bytes, expected, source)
+    else:
+        data = response.read(max_bytes + 1)
     if len(data) > max_bytes:
         raise IntegrityError(f"{source} response is too large")
     if expected is not None and len(data) != expected:
+        if allow_gzip:
+            if len(data) > expected:
+                raise IntegrityError(f"{source} response exceeds the announced length")
+            from .download_retry import ShortListing
+            raise ShortListing(f"{source} response ended early")
         raise NetworkError(f"{source} response length mismatch")
+    if coding=="gzip":
+        # A single complete member. Limit the *decoded* size even when the
+        # wire size is tiny. No unbounded flush and no ignored suffix.
+        decoder=zlib.decompressobj(zlib.MAX_WBITS+16)
+        try:
+            decoded=decoder.decompress(data,max_bytes+1)
+        except zlib.error as exc:
+            raise IntegrityError(f"{source} compressed response is invalid") from exc
+        if len(decoded)>max_bytes or decoder.unconsumed_tail:
+            raise IntegrityError(f"{source} decoded response is too large")
+        if not decoder.eof or decoder.unused_data:
+            raise IntegrityError(f"{source} response is incomplete or ambiguous")
+        return decoded
     return data
 
 
 def request_json(url: str, *, headers: dict[str, str] | None = None,
                  timeout: int = 60, max_bytes: int = 64 << 20) -> tuple[object, object]:
     _validate(url, METADATA_HOSTS)
+    require_network()
     request = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT,
-        "Accept-Encoding": "identity",
+        "Accept-Encoding": "gzip",
         **(headers or {}),
     })
     try:
         with opener_for(METADATA_HOSTS).open(request, timeout=timeout) as response:
-            raw = _bounded_response(response, max_bytes, "Metadata")
-            return json.loads(raw), response.headers
+            raw = _bounded_response(response, max_bytes, "Metadata", allow_gzip=True)
+            return json_document(raw.removeprefix(b"\xef\xbb\xbf")), response.headers
     except urllib.error.HTTPError:
         raise
     except (urllib.error.URLError, HTTPException, TimeoutError, OSError) as exc:
@@ -99,6 +167,7 @@ def request_json(url: str, *, headers: dict[str, str] | None = None,
 
 def apple_open(url: str, *, headers: dict[str, str] | None = None, timeout: int = 30):
     _validate(url, APPLE_HOSTS)
+    require_network()
     request = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT,
         "Accept-Encoding": "identity",
