@@ -11,6 +11,8 @@ internal sealed partial class ShellWindow
     SupportReport? lastProblem;
     ActionButton journalCopy=null!;
     readonly TextBlock supportHeading=Text("",14,"Ink",true,true);
+    readonly TextBlock supportSummary=Text("",13,"Secondary",false,true);
+    bool shortJournal;
     const string CopyTitle="Скопировать сводку";
     const string CopyHint="Сводку можно сразу вставить на 4PDA. В ней нет номеров телефонов, идентификаторов SIM и устройства, путей и строк журнала.";
 
@@ -27,7 +29,10 @@ internal sealed partial class ShellWindow
     {
         if(journalCopy==null)return;
         var report=lastProblem??SupportReport.Session(connected?.Target);
-        supportHeading.Text=lastProblem==null?"Сводка для 4PDA":"Последняя проблема за сеанс · "+report.Stage;
+        supportHeading.Text=lastProblem==null?"Сводка для 4PDA":
+            shortJournal?"Последняя проблема":"Последняя проблема за сеанс · "+report.Stage;
+        supportSummary.Text=shortJournal?lastProblem?.Stage??"Без личных данных":
+            "Можно сразу отправить на 4PDA. Без личных данных и текста журнала.";
         if(journalCopy.Tag is SupportReport old&&old.Text==report.Text)return;
         journalCopy.Tag=report;
         SetButton(journalCopy,CopyTitle,"copy");
@@ -36,9 +41,13 @@ internal sealed partial class ShellWindow
 
 #if QA
     // QA never accesses the user's clipboard. Simulate a busy clipboard too.
-    Action<string> publishToClipboard=_=>throw new InvalidOperationException("Set up a test clipboard");
+    Action<System.Windows.DataObject> submitClipboard=_=>throw new InvalidOperationException("Set up a test clipboard");
+    Action<string> publishToClipboard
+    {
+        set=>submitClipboard=data=>value(data.GetText(TextDataFormat.UnicodeText));
+    }
 #else
-    static void publishToClipboard(string text)=>Clipboard.SetText(text,TextDataFormat.UnicodeText);
+    static void submitClipboard(System.Windows.DataObject data)=>Clipboard.SetDataObject(data,true);
 #endif
     ActionButton CopyReportButton(SupportReport report,bool primary=false)
     {
@@ -48,7 +57,12 @@ internal sealed partial class ShellWindow
         int sequence=0;
         b.Click+=async(_,_)=>
         {
-            if(b.Tag is not SupportReport snapshot)return;
+            if(closed||closing||!b.IsVisible||!b.IsEnabled||b.Tag is not SupportReport snapshot)return;
+            if(ReferenceEquals(b,journalCopy))
+            {
+                if(current!=Section.Journal||sheet.Active)return;
+            }
+            else if(!sheet.OwnsCommand(b))return;
             var attempt=++sequence;
             // Keep the footer stable while the feedback is shorter than the label.
             if(b.ActualWidth>0)b.MinWidth=b.ActualWidth;
@@ -72,7 +86,7 @@ internal sealed partial class ShellWindow
     {
         var bar=Cols(0,-1,0);
         var shield=bar.Put(Box("shield","Accent","Tint",38,20).Pad(0,0,13));
-        var info=bar.Put(Stack(supportHeading,Body("Можно сразу отправить на 4PDA. Без личных данных и текста журнала.",13,"Secondary").Pad(0,3)),1);
+        var info=bar.Put(Stack(supportHeading,supportSummary.Pad(0,3)),1);
         info.VerticalAlignment=VerticalAlignment.Center;
         journalCopy=bar.Put(CopyReportButton(SupportReport.Session(null),true).Pad(14),2);
         journalCopy.VerticalAlignment=VerticalAlignment.Center;

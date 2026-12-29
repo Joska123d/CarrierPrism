@@ -148,8 +148,9 @@ internal sealed partial class ShellWindow
         Lab.Require(demo.askedEarly&&releaseStep.Text.Contains("29.4 (26D105)")&&feed==null&&
                     diff==null&&demo.saveAttempts==0&&releaseStep.IsVisible,"pending release shown before historical lookup");
         await shot("pending",1);
+        Lab.Require(old!=null&&old.Same(checkingBasis),"manual check uses connected device even after selecting a future release");
         check.SetResult(new ReleaseFeed(main.Product,main.Hardware,null,[finalHint,final],false,false,
-            "","","live","offline",false,null));
+            "","","live","offline",false,old));
         await action;await wait(90);
         Lab.Require(!readingFeed&&feed?.Target==null&&releaseIssue==""&&demo.saveAttempts==0,
                     "an early list never substitutes a completed check");
@@ -229,6 +230,24 @@ internal sealed partial class ShellWindow
         var partial=demo.Hold();refresh=Versions();
         partial.SetResult(Reply(main,[Demo.PhoneBuild],live:false));await refresh;
         Lab.Require(Is(Demo.Beta)&&ios.Items.Contains(Demo.Previous),"partial offline reply retains history");
+        var notices=new List<string>();
+        foreach(var (apple,history,word) in new[]{
+            ("offline","live","AppleDB"),("missing","live","AppleDB"),
+            ("live","offline","Apple"),("offline","offline","сохран"),
+            ("recent","recent","сохран")})
+        {
+            var one=demo.Hold();refresh=Versions();
+            one.SetResult(Reply(main,[Demo.Previous,Demo.PhoneBuild]) with{
+                Apple=apple,Archive=history,Fresh=apple=="live"||history=="live"||history=="recent"
+            });
+            await refresh;
+            if(strip.Tone!="Warning"||!strip.FullMessage.Contains(word,StringComparison.OrdinalIgnoreCase)||
+                !Is(Demo.Beta))notices.Add(apple+"/"+history);
+        }
+        var finish=demo.Hold();refresh=Versions();
+        finish.SetResult(Reply(main,[Demo.Previous,Demo.PhoneBuild]));await refresh;
+        Lab.Require(strip.Tone=="Good"&&Is(Demo.Beta),"both live sources replace a partial-source notice");
+        Lab.Require(notices.Count==0,"accurate partial refresh notices "+string.Join(", ",notices));
         var broken=demo.Hold();refresh=Versions();
         broken.SetException(new AdapterException("network","Нет сети."));await refresh;
         Lab.Require(!busy&&!sheet.Active&&Is(Demo.Beta)&&ios.IsEnabled&&loadVersions.IsEnabled,"network failure keeps picker usable");
@@ -277,7 +296,19 @@ internal sealed partial class ShellWindow
             Reply(main,[unlisted],[Demo.Future with{Released="2026-02-29"}]),
             Reply(main,[unlisted],[Demo.Future with{Label="29.3\n29.4"}]),
             Reply(main,[unlisted]) with{Latest=Demo.Candidate},
-            Reply(main,[unlisted,unlisted with{Channel="rc"}])
+            Reply(main,[unlisted,unlisted with{Channel="rc"}]),
+            Reply(main,[unlisted]) with{Versions=[unlisted with{Channel="rc"}]},
+            Reply(main,[unlisted]) with{Versions=[unlisted,Demo.Previous],Latest=unlisted},
+            Reply(main,[unlisted]) with{VersionLists=new(){{other.Product,[Demo.Previous]}}},
+            Reply(main,[unlisted]) with{VersionLists=new(){{main.Product,[unlisted]},{"UNKNOWN",[Demo.Previous]}}},
+            Reply(main,[unlisted]) with{IncompleteModels=[null!]},
+            Reply(main,[unlisted]) with{Archive="other"},
+            Reply(main,[unlisted]) with{Apple="other"},
+            Reply(main,[unlisted]) with{Apple="memory",Fresh=true},
+            Reply(main,[unlisted]) with{Apple="offline",Archive="offline",Fresh=true},
+            Reply(main,[unlisted]) with{Apple="missing",Official=true},
+            Reply(main,[unlisted]) with{Newer=true,Fresh=false},
+            Reply(main,[unlisted]) with{IncompleteModels=[other.Product,other.Product]}
         })
         {
             var invalid=demo.Hold();refresh=Versions();
@@ -291,17 +322,28 @@ internal sealed partial class ShellWindow
         Lab.Require(pendingChoices&&Is(Demo.Beta),"defer catalog mutation while busy");
         busy=false;UpdateAccess();
         Lab.Require(!pendingChoices&&Is(Demo.Beta)&&ios.Items.Contains(Demo.Future),"apply deferred directory on idle");
-        var cancel=demo.Hold();nextVersionCheck=DateTime.MinValue;TryRefreshVersions();
+        var cancel=demo.Hold();nextVersionCheck=TimeSpan.Zero;TryRefreshVersions();
         await UntilPicker(()=>versionRequest!=null,wait);
         SetReleaseOptions(false,preferences.Preview);
         await UntilPicker(()=>versionRequest==null,wait);
         int count=demo.directoryCalls;
         cancel.TrySetResult(Reply(main,[Demo.Replacement]));
-        nextVersionCheck=DateTime.MinValue;Navigate(Section.Profiles);Navigate(Section.Downloads);await wait(70);
+        nextVersionCheck=TimeSpan.Zero;Navigate(Section.Profiles);Navigate(Section.Downloads);await wait(70);
         Lab.Require(Is(Demo.Beta)&&!ios.Items.Contains(Demo.Replacement)&&demo.directoryCalls==count,"disable cancels auto and ignores late result");
         var forced=demo.Hold();refresh=Versions();
         forced.SetResult(Reply(main,[Demo.Replacement,Demo.PhoneBuild]));await refresh;
         Lab.Require(Is(Demo.Beta)&&ios.Items.Contains(Demo.Replacement)&&demo.directoryCalls==count+1,"manual refresh remains available with automatic checks off");
+        var collision=Demo.Future with {Build=Demo.Beta.Build};
+        var oneBuild=demo.Hold();refresh=Versions();
+        oneBuild.SetResult(Reply(main,[collision,Demo.PhoneBuild]));await refresh;
+        var choices=ios.Items.Cast<IosChoice>().ToArray();
+        Lab.Require(Is(Demo.Beta)&&choices.Count(x=>x.Build==Demo.Beta.Build)==1&&
+            !choices.Contains(collision)&&choices.Contains(Demo.PhoneBuild)&&versionHint.Contains("другая версия"),
+            "keep the exact user choice and suppress the conflicting duplicate");
+        var recovered=demo.Hold();refresh=Versions();
+        recovered.SetResult(Reply(main,[Demo.Beta,Demo.PhoneBuild]));await refresh;
+        Lab.Require(Is(Demo.Beta)&&!versionHint.Contains("другая версия")&&ios.Items.Count==2,
+            "a consistent refresh clears the conflict");
         SetReleaseOptions(true,preferences.Preview);
         pickedBuilds.Clear();releases.Clear();LoadPickers(null);
         Lab.Require(releases.Count==models.Length&&releases.Values.All(x=>x.Length>1),"built-in history for every model without cache");
@@ -385,21 +427,45 @@ internal sealed partial class ShellWindow
                     throw new Exception("Invalid release title for "+m.Product+" "+row.Build);
             }
         }
+        int reissued=0;
+        foreach(var m in models)
+        {
+            var pair=releases[m.Product].Where(r=>r.Build is "24D5036h" or "24D5036l").ToArray();
+            if(pair.Length==0)continue;
+            iphone.SelectedItem=m;
+            Lab.Require(pair.Length==2&&pair.Select(r=>r.Build).Distinct().Count()==2&&
+                pair.All(r=>r.Channel=="beta"&&r.Version=="27.4"&&r.DisplayLabel=="27.4 beta 1"),
+                "two distinct builds of the first beta "+m.Product);
+            foreach(var r in pair)
+            {
+                string title=m.SystemName+" 27.4 beta 1 ("+r.Build+")";
+                string day=r.Build=="24D5036h"?"15.12.2026":"22.12.2026";
+                if(PickerText(r)!=title+" · "+day||r.Describe(m.SystemName)!=title||
+                    SystemTitle(new(m.Product,m.Hardware,"—",r.Build))!=title)
+                    throw new Exception("Incorrect date or cache label on "+m.Product+" "+r.Build);
+            }
+            reissued++;
+        }
+        Lab.Require(reissued==57,"correct tooltip dates and compact cache titles for all first-beta reissues");
         var pad=models.Single(m=>m.Product=="iPad13,2");
         iphone.SelectedItem=pad;
         var betaPad=releases[pad.Product].Single(v=>v.Build=="24D5036h");
         ios.SelectedItem=betaPad;
-        Lab.Require(PickerText(betaPad)=="iPadOS 27.4 beta 1 (24D5036h)"&&
-                    SystemTitle(new(pad.Product,pad.Hardware,"—","24D5036h"))==PickerText(betaPad)&&
+        Lab.Require(PickerText(betaPad)=="iPadOS 27.4 beta 1 (24D5036h) · 15.12.2026"&&
+                    SystemTitle(new(pad.Product,pad.Hardware,"—","24D5036h"))=="iPadOS 27.4 beta 1 (24D5036h)"&&
                     SelectedTarget?.Version=="27.4"&&SelectedTarget.Build=="24D5036h"&&
                     SystemTitle(new(pad.Product,pad.Hardware,"—","99A123"))=="iPadOS · версия неизвестна (99A123)",
                     "iPad beta and cache without index, unknown build not guessed");
         var main=models.Single(m=>m.Product=="iPhone18,1");iphone.SelectedItem=main;
         var embedded=releases[main.Product];
         string Title(string id)=>PickerText(embedded.Single(v=>v.Build==id));
-        Lab.Require(Title("24D5036h")=="iOS 27.4 beta 1 (24D5036h)"&&
-                    Title("24C5049f")=="iOS 27.3 beta 2 (24C5049f)"&&Title("24C5049d")=="iOS 27.3 beta 2 (24C5049d)"&&
-                    Title("24C65")=="iOS 27.3 RC (24C65)"&&Title("24C69")=="iOS 27.3 (24C69)"&&
+        Lab.Require(Title("24D5036h")=="iOS 27.4 beta 1 (24D5036h) · 15.12.2026"&&
+                    Title("24D5036l")=="iOS 27.4 beta 1 (24D5036l) · 22.12.2026"&&
+                    Title("24C5049f")=="iOS 27.3 beta 2 (24C5049f) · 19.11.2026"&&
+                    Title("24C5049d")=="iOS 27.3 beta 2 (24C5049d) · 16.11.2026"&&
+                    Title("24C65")=="iOS 27.3 RC (24C65) · 07.12.2026"&&Title("24C69")=="iOS 27.3 (24C69) · 14.12.2026"&&
+                    PickerText(new("28.2","28.2","25B5123c","local"))=="iOS 28.2 (25B5123c)"&&
+                    PickerText(new("28.2","28.2","25B5123c","local","2027-02-29"))=="iOS 28.2 (25B5123c)"&&
                     new IosChoice("28.2 beta · OTA","28.2","25B5123c","beta").Describe("iPadOS")=="iPadOS 28.2 beta 1 (25B5123c) · OTA"&&
                     new IosChoice("28.2 beta 11","28.2","25B5200z","beta").DisplayLabel=="28.2 beta 11"&&
                     new IosChoice("28.2","28.2","25B5200z","local").DisplayLabel=="28.2",
@@ -419,7 +485,7 @@ internal sealed partial class ShellWindow
         Lab.Require(!busy&&loadVersions.IsEnabled&&ios.Items.Count>=count&&ios.IsEnabled&&
                     SelectedTarget?.Build==chosen.Build&&SelectedTarget.Product==main.Product&&!sheet.Active,
                     "choice preserved after automatic "+(online?"online refresh":"offline failure"));
-        if(online)Lab.Require(nextVersionCheck>DateTime.UtcNow.AddMinutes(50)&&nextVersionCheck<=DateTime.UtcNow.AddMinutes(61),"fresh shared online directory for the whole application");
+        if(online)Lab.Require(nextVersionCheck>Uptime+TimeSpan.FromMinutes(50)&&nextVersionCheck<=Uptime+TimeSpan.FromMinutes(61),"fresh shared online directory for the whole application");
         Lab.Require(!HasIndex&&plan.Count==0&&downloads.Model.Total==0,"no package download or device change");
         await shot(online?"new-user-online":"new-user-offline",1);
     }

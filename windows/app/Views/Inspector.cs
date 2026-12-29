@@ -38,7 +38,7 @@ internal sealed partial class ShellWindow
     ProfileRow? lastDetail;
     PackageData? lastDetailData;
     Firmware? lastDetailTarget;
-    (string slot,string state,Location region,string notes,bool preview,bool heart,bool active,bool recommended,bool tablet,bool incoming,DownloadFailure? cause) lastFacts;
+    (string slot,string state,Location region,string notes,bool preview,bool heart,bool active,bool recommended,bool tablet,bool incoming,DownloadFailure? cause,(LineWish,string?,bool) preferences) lastFacts;
     void ClearDetailCache()
     {
         lastDetail=null;lastDetailData=null;lastDetailTarget=null;lastFacts=default;
@@ -56,9 +56,10 @@ internal sealed partial class ShellWindow
         }
         // Keep the side-panel widgets, scroll offset and keyboard focus on an
         // unchanged snapshot, including repeated device reads during scrolling.
-        bool incoming=!ConnectedTablet&&entry.Name is "Ufone_pk" or "Algar_br"&&MyOperatorId()=="beeline";
+        string? incoming=entry.Data.IncomingNotice(MyOperatorId(),ConnectedTablet);
+        var wishes=SelectedWants(profiles);
         var facts=(slot,entry.State,entry.Region,entry.Explanation,entry.Preview,entry.Favorite,
-            entry.Current,entry.Recommended,ConnectedTablet,incoming,entry.TransferCause);
+            entry.Current,entry.Recommended,ConnectedTablet,incoming!=null,entry.TransferCause,wishes.CacheKey);
         bool animate=previouslyShown!=entry.Key||lastFacts.slot!=slot||lastDetailTarget!=profiles.Model.Target;
         if(!animate&&ReferenceEquals(lastDetail,entry)&&lastFacts==facts&&lastDetailData is {} oldData&&
            oldData.Compatibility==entry.Data.Compatibility&&oldData.SameDetails(entry.Data)&&
@@ -76,7 +77,8 @@ internal sealed partial class ShellWindow
         head.Put(TitleBlock(entry).Pad(1,7,0,12));
         var tags=head.Put(new WrapPanel());
         if(entry.Current)tags.Put(Pill("На "+Slot(slot),"Good","GoodTint","sim").Pad(0,0,5,4));
-        if(entry.Recommended)tags.Put(Pill("Рекомендован","Warning","WarningTint","star").Pad(0,0,5,4));
+        if(entry.Recommended)tags.Put(Pill("Выбор для сети","Warning","WarningTint","star").Pad(0,0,5,4))
+            .Hint("Общий вариант для оператора. Пожелания из мастера проверьте отдельно по файлу.");
         tags.Put(Pill(entry.Bundled?"В комплекте":entry.Available?"Скачан":entry.State=="error"?"Ошибка":"В облаке",
             entry.Available?"Good":entry.State=="error"?"Danger":"AccentInk",
             entry.Available?"GoodTint":entry.State=="error"?"DangerTint":"Tint",
@@ -84,6 +86,9 @@ internal sealed partial class ShellWindow
         head.Put(Divider().Pad(0,11,0,2));
         var content=Stack();
         inspectorBody.Child=content;
+        bool reference=CanReadArchived(profiles,entry);
+        if(incoming!=null)content.Put(Body(incoming,13,"Warning").Pad(0,10));
+        IndicateWishes(content,wishes,entry);
         if(entry is {State:"error",TransferCause:{} cause})
         {
             content.Put(Card(Stack(
@@ -91,15 +96,18 @@ internal sealed partial class ShellWindow
                 Body(cause.Title,14,"Danger").Pad(0,5)),14,"Subtle",12,null).Pad(0,13,0,9));
             content.Put(Body(cause.Advice,13));
         }
+        else if(entry.State=="checking")
+            content.Put(Body("Проверяем файлы этого пакета…",13).Pad(0,12,0,6));
         else if(!entry.CanCompare)
         {
             var box=Card(Stack(Box("download","Accent","Tint",40,21).Center(),
                 Text("Настройки профиля",15,"Ink",true,true).Center().Pad(0,12,0,6)),15,"Subtle",12,null);
-            var about=Body(ConnectedTablet?"Скачайте пакет, чтобы проверить настройки интернета, 5G и режима модема.":"Скачайте этот пакет, чтобы увидеть настройки звонков, интернета и режима модема.",13);
+            var about=Body(reference?"Сверьте название и версию в гиде. Скачивать пакет для просмотра не нужно.":
+                ConnectedTablet?"Скачайте пакет, чтобы проверить настройки интернета, 5G и режима модема.":"Скачайте этот пакет, чтобы увидеть настройки звонков, интернета и режима модема.",13);
             about.TextAlignment=TextAlignment.Center;
             ((StackPanel)box.Child).Put(about);
             content.Put(box.Pad(0,12,0,3));
-            content.Put(Body("На компьютер сохранится один пакет. Настройки SIM останутся без изменений.",12.8).Pad(0,9,0,8));
+            if(!reference)content.Put(Body("При загрузке на компьютер сохранится один пакет. Настройки SIM останутся без изменений.",12.8).Pad(0,9,0,8));
         }
         else
         {
@@ -107,30 +115,42 @@ internal sealed partial class ShellWindow
                 content.Put(Body("Параметры из проверенной прошивки Apple. Пакет ещё не сохранён.",12.9,"AccentInk").Pad(0,12,0,6));
             if(entry.Data.DeviceEvidence is {} device)
                 DeviceSummary(content,device,true);
+            if(GuideFile.AirplaneNote(entry.Data.AirplaneCalls,ConnectedTablet) is {} rule)
+                content.Put(Body(rule,13.1,"AccentInk").Pad(0,9,0,7));
             if(entry.Data.Features.Count==0)
                 content.Put(Body("В пакете не удалось прочитать параметры этой модели.").Pad(0,14,0,10));
             else
             {
+                var file=GuideFile.From(entry);
                 foreach(string k in ConnectedTablet?new[]{"APN интернета","Режим модема","5G по умолчанию","5G Авто по умолчанию","Выбор 5G в меню","Подпись сети LTE"}:new[]{"VoLTE по умолчанию","Приоритет звонков","VoWiFi без проверки услуги","EVS","Выбор 5G в меню","Режим модема"})
                 {
-                    var value=entry.Data.Features.GetValueOrDefault(k,"Нет данных");
+                    var cell=FieldReading.For(file,k);
                     string label=k=="Приоритет звонков"?"Приоритет связи":k;
-                    content.Put(Fact(label,value,FeatureTone(value),13.1));
+                    content.Put(Fact(label,cell.Display,cell.Direct?FeatureTone(cell.Value):"Secondary",13.1))
+                        .Hint(cell.Help);
                 }
             }
         }
         if(entry.CanCompare&&entry.Data.Features.TryGetValue(Handbook.Server,out var server))
-            content.Put(ServiceNotice(server,compact:true).Pad(0,9,0,1));
-        if(entry.Explanation.Length>0)
-        {
-            var shortNote=string.Join(" · ",entry.Explanation.Split(" · ").Where(x=>x!=entry.Data.Compatibility)).Trim();
-            if(shortNote.Length>0)content.Put(Body(shortNote,13,"Secondary").Pad(0,10));
-        }
+            content.Put(ServiceNotice(server,compact:true,file:GuideFile.From(entry)).Pad(0,9,0,1));
+        var shortNote=LineAdvice(entry);
+        if(shortNote.Length>0)content.Put(Body(shortNote,13,"Secondary").Pad(0,10));
         if(entry.Region.International)content.Put(Body(entry.Region.Note,12.5,"International").Pad(0,7));
-        if(incoming)
-            content.Put(Body("Для билайна есть сообщения о пропущенных входящих. Этот вариант не рекомендуется.",13,"Warning").Pad(0,10));
-        var bookmark=content.Put(Btn("Гид по профилям",()=>BookForFile(profiles,entry),"book","SecondaryButton",16).Pad(0,8,0,2));
-        bookmark.Hint("Отзывы, ограничения и сравнение для этой версии");
+        if(reference&&profiles.Model.Target is {} target)
+        {
+            string id=GuideFile.Selection(entry);
+            // Archive reads can finish after a selection, slot or page change.
+            // Only the currently displayed card may open its exact match.
+            ReferenceButton(content,target,id,()=>current==Section.Profiles&&attachedDetails&&!sheet.Active&&
+                ReferenceEquals(inspectorBody.Child,content)&&profiles.Selected==entry&&
+                profiles.Model.Row(entry.Key)==entry&&target.Same(profiles.Model.Target)&&
+                GuideFile.Selection(entry)==id&&CanReadArchived(profiles,entry),false);
+        }
+        else if(entry.State!="checking")
+        {
+            var bookmark=content.Put(Btn("Гид по профилям",()=>BookForFile(profiles,entry),"book","SecondaryButton",16).Pad(0,8,0,2));
+            bookmark.Hint("Отзывы, ограничения и сравнение для этой версии");
+        }
         var more=content.Put(Btn("Все сведения",()=>ViewProfile(profiles,entry),"info","QuietButton",16).Pad(0,5,0,7));
         more.Ink("AccentInk");more.HorizontalAlignment=HorizontalAlignment.Left;more.Padding=new Thickness(1,5,7,5);
         if(animate)
@@ -224,6 +244,18 @@ internal sealed partial class ShellWindow
         sheet.ShowContent("Сверка с Apple",body,buttons,clean?"verified":"warning");
     }
 
+    // The adapter includes board compatibility as a separate part of each
+    // line's note. Do not turn that alone into a starred recommendation.
+    static string LineAdvice(ProfileRow row)
+    {
+        var value=row.Explanation;
+        var board=row.Data.Compatibility;
+        if(value.Length==0||value==board)return "";
+        if(board.Length==0||!value.Contains(board,StringComparison.Ordinal))return value.Trim();
+        return string.Join(" · ",value.Split(" · ",StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries)
+            .Where(x=>x!=board));
+    }
+
     void ViewProfile(CatalogPane pane,ProfileRow row)
     {
         if(writing||row.State=="checking"||pane.Model.Row(row.Key)!=row)return;
@@ -234,10 +266,19 @@ internal sealed partial class ShellWindow
             row.Available?"Good":row.State=="error"?"Danger":"AccentInk",
             row.Available?"GoodTint":row.State=="error"?"DangerTint":"Tint",
             row.Available?"verified":row.State=="error"?"warning":"cloud"),1);
-        if(row.Region.Note!="")body.Put(Body(row.Region.Note,13.2,"International").Pad(0,13));
-        if(row.Explanation!="")body.Put(BoxedInfo(row.Explanation,"star","Warning","WarningTint").Pad(0,13));
+        if(ConfirmationCheck.General(row.Name))
+            body.Put(BoxedInfo("Это название файла с общими настройками Apple. Его можно скачать и сравнить. " +
+                "Добавить в план нельзя, потому что по этому имени приложение не сможет подтвердить профиль оператора.","info").Pad(0,12));
+        else if(row.Region.Note!="")body.Put(Body(row.Region.Note,13.2,"International").Pad(0,13));
+        if(pane==profiles&&row.Data.IncomingNotice(MyOperatorId(),ConnectedTablet) is {} incoming)
+            body.Put(BoxedInfo(incoming,"warning","Danger","DangerTint").Pad(0,12));
+        var adviceForLine=LineAdvice(row);
+        if(adviceForLine.Length>0)
+            body.Put((!row.Recommended && adviceForLine=="Активен" ? BoxedInfo(adviceForLine) :
+                BoxedInfo(adviceForLine,row.Recommended?"star":"info","Warning","WarningTint")).Pad(0,13));
         if(pane.Model.Target is {} t)body.Put(Fact("Сборка",TargetName(t,models)).Pad(0,10));
         body.Put(Fact("Источник",row.Bundled?"Комплект CarrierPrism":"Каталог Apple"));
+        IndicateWishes(body,SelectedWants(pane),row);
         if(row is {State:"error",TransferCause:{} failure})
         {
             body.Put(BoxedInfo(failure.Title,"warning","Danger","DangerTint").Pad(0,12));
@@ -260,15 +301,25 @@ internal sealed partial class ShellWindow
             }
         }
         if(row.CanCompare&&row.Data.Features.TryGetValue(Handbook.Server,out var host))
-            body.Put(ServiceNotice(host).Pad(0,7,0,8));
+            body.Put(ServiceNotice(host,file:GuideFile.From(row)).Pad(0,7,0,8));
         if(row.Data.Compatibility!="")body.Put(Fact("Совместимость",row.Data.Compatibility));
-        if(!row.Data.Eligible)body.Put(Body("Эта версия доступна для изучения. Добавление в план недоступно.",13.5,"Warning").Pad(0,12));
+        if(!row.Data.Eligible&&!ConfirmationCheck.General(row.Name))
+            body.Put(Body("Эта версия доступна для изучения. Добавление в план недоступно.",13.5,"Warning").Pad(0,12));
         var tablet=pane.Model.Target?.Tablet==true;
         var atlas=Handbook.Manual;
         var note=atlas.NoteFor(row.Name,row.Version);
         var net=atlas.ByNative(row.Name);
         var guide=Stack();
-        if(tablet)BookInfo(guide,"tablet","iPad Cellular","Это пакет для передачи данных. Параметры голоса в файле не означают, что iPad умеет звонить через собственную SIM.");
+        var advice=GuideScope.ForNote(pane.Model.Target,GuideFile.From(row));
+        bool archived=CanReadArchived(pane,row);
+        if(archived)
+            BookInfo(guide,"book","Встроенный справочник",tablet?
+                "Откройте настройки мобильного интернета для этой модели iPad и сборки iPadOS. Сам пакет останется в облаке.":
+                "Посмотрите настройки звонков, сообщений и интернета для этой модели и сборки iOS. Пакет останется в облаке.");
+        else if(tablet)BookInfo(guide,"tablet","iPad Cellular","Это пакет для передачи данных. Параметры голоса в файле не означают, что iPad умеет звонить через собственную SIM.");
+        else if((note!=null||net!=null)&&!advice.Reviewed())
+            BookInfo(guide,"book","Об этом пакете",advice.Reason()+
+                (row.CanCompare?" Ориентируйтесь на параметры прочитанного файла.":" Сведения о других версиях доступны в гиде."));
         else if(note!=null)
         {
             BookInfo(guide,"book","Из гида",note.Benefit);
@@ -276,19 +327,27 @@ internal sealed partial class ShellWindow
         }
         else if(net!=null)BookInfo(guide,"sim",net.Caption,net.Base);
         else BookInfo(guide,"book","Гид по профилям","Сравните этот пакет с другими и прочитайте пояснения к параметрам.");
-        BookAction(guide,"Открыть в гиде",()=>BookForFile(pane,row),"book");
+        if(archived&&pane.Model.Target is {} reading)
+            ReferenceButton(guide,reading,GuideFile.Selection(row),
+                ()=>sheet.Owns(body)&&pane.Model.Row(row.Key)==row&&reading.Same(pane.Model.Target)&&CanReadArchived(pane,row),true);
+        else BookAction(guide,"Открыть в гиде",()=>BookForFile(pane,row),"book");
         body.Put(Card(guide,14,"Subtle",12,null).Pad(0,14,0,16));
         if(row.CanCompare && row.Data.Features.Count!=0)
         {
             if(row.Preview)
                 body.Put(BoxedInfo("Параметры прочитаны из проверенного пакета Apple для выбранной модели. Для установки скачайте пакет на компьютер.","cloud").Pad(0,0,0,14));
-            BookFacts(body,GuideFile.From(row),tablet:tablet);
+            if(GuideFile.AirplaneNote(row.Data.AirplaneCalls,tablet) is {} airplane)
+                body.Put(BoxedInfo(airplane).Pad(0,0,0,14)).Hint(Handbook.Tip(ProfileAttribute.Airplane));
+            var reference=GuideFile.From(row);
+            NetworkStamp(body,reference,tablet);
+            RegionLink(body,pane.Model.Target,reference);
+            BookFacts(body,reference,tablet:tablet);
             body.Put(BoxedInfo(Caveat).Pad(0,16));
             body.Put(ServiceCheck(tablet).Pad(0,12));
         }
         else body.Put(BoxedInfo(row.Available?"Параметры этой версии не удалось прочитать.":
-                           LocalOnly?"На компьютере нет параметров этого пакета. Для скачивания запустите CarrierPrism без --offline.":
-                           "Чтобы прочитать параметры, скачайте один пакет на компьютер. Это действие не изменит устройство.","cloud").Pad(0,16));
+                           LocalOnly?"Для чтения самого пакета нужна его копия. Чтобы скачать её, запустите CarrierPrism без --offline.":
+                           "Чтобы проверить сам пакет, скачайте его на компьютер. Это действие не изменит устройство.","cloud").Pad(0,16));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
         if(row.CanCompare)buttons.Add(Btn("Сравнить",()=>{sheet.Hide();Compare(pane,row);},"compare"));
         if(CanRequest(pane,row))buttons.Add(Btn(row.Queued?"Убрать из очереди":RequiresArchive(pane,row)?"В ZIP":CanQueue(pane)?"В очередь":"Скачать",()=>{sheet.Hide();_=Fetch(pane,[row]);},row.Queued?"minus":"download","Primary"));

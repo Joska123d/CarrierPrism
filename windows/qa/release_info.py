@@ -1,10 +1,61 @@
 """Fail a package build when a public version or a download URL has drifted."""
 from pathlib import Path
+import ast
 import re
 import xml.etree.ElementTree as ET
 
 ROOT=Path(__file__).resolve().parents[1]
 def text(rel):return (ROOT/rel).read_text('utf-8-sig')
+
+def check_assignment(source, key, expected, path):
+    """Check the active declaration, without importing setup or application code."""
+    tree=ast.parse(source,filename=path)
+    declared=[node for node in tree.body if isinstance(node,ast.Assign) and len(node.targets)==1
+              and isinstance(node.targets[0],ast.Name) and node.targets[0].id==key]
+    writes=[node for node in ast.walk(tree) if isinstance(node,ast.Name)
+            and node.id==key and not isinstance(node.ctx,ast.Load)]
+    if (len(declared)!=1 or len(writes)!=1 or not isinstance(declared[0].value,ast.Constant)
+            or declared[0].value.value!=expected):
+        raise ValueError(f'{path}: expected a single literal {key} = {expected!r}')
+
+
+def check_downloads(version):
+    """Validate both the displayed links and the preview's permitted targets."""
+    import json
+    screens=json.loads(text('dev/gallery.json'))
+    assert len(screens)==4 and len({row[2].casefold() for row in screens})==4
+    assert len({tuple(row[:2]) for row in screens})==4
+    for mode,key,name,title,description in screens:
+        assert all(re.fullmatch('[a-zA-Z0-9-]+',part) for part in (mode,key,name))
+        assert mode in text('qa/Lab.cs') and len(title)>5 and len(description)>24
+    project='https://github.com/Joska123d/CarrierPrism'
+    preview='dev/preview82.py'
+    check_assignment(text(preview),'project',project,preview)
+    prefix=f'/releases/download/v{version}/CarrierPrism-{version}-'
+    required={prefix+asset for asset in ('Portable-Windows-x64.zip','StartCheck-x64.zip','Guide.html')}
+    allowed=required|{prefix+asset for asset in ('Compatibility.html','source-and-tests.zip')}
+    post=text('dev/post82.txt')
+    links=re.findall(r'\[url=([^\]]+)\]',post,flags=re.I)
+    assert post.startswith(f'[size=3][b]CarrierPrism {version} ')
+    assert sorted(re.findall(r'\{\{(\w+)\}\}',post))==['EXE_HASH','MB','ZIP_HASH']
+    assert len(links)==len(set(links))==9 and post.count('[spoiler=')==post.count('[/spoiler]')==6
+    assert all(url.startswith(project+'/') or url=='https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1' for url in links)
+    previous={item['version'] for item in json.loads(text('app/Assets/PublishedArchives.json'))}
+    listed=re.findall(r'^\[b\](\d+\.\d+\.\d+)\[/b\]',post,re.M)
+    assert listed==sorted(previous|{version},key=lambda v:tuple(map(int,v.split('.'))),reverse=True)
+    assert '«Проверить файлы»' in post or 'Восстановление → Проверить файлы' in post
+    assert 'Возврат' in post or 'возврат' in post
+    assert post.index('iPad Wi-Fi + Cellular')<post.index('[spoiler=История версий]')
+    assert 'yvl86' in post and 'авторам CarrierSelector' not in post
+    assert not re.search(r'(?<!\()\b\d{2}[A-Z]\d{2,5}[a-z]?\b',post)
+    actual=[url for url in links if '/releases/download/' in url]
+    if any(not url.startswith(project+'/')for url in actual):
+        raise ValueError('Unexpected public download location')
+    expected={url.removeprefix(project) for url in actual}
+    previews={n.value for n in ast.walk(ast.parse(text(preview))) if isinstance(n,ast.Constant)
+              and isinstance(n.value,str) and n.value.startswith('/releases/download/')}
+    if not required<=expected<=allowed or previews!=expected:
+        raise ValueError('The announcement and preview must refer to the current release assets')
 
 def check_identity(root, version, name):
     def item(tag):
@@ -79,6 +130,43 @@ def check_components(project):
     for spec in ('.NET '+fx,'C# '+lang.split('.')[0],'CPython '+cpython):
         assert spec in docs, spec
 
+def check_quick_start(version):
+    """Stop the build if packaged help describes data or controls that are absent."""
+    import json
+    import zipfile
+    doc=text('dev/readme82.txt')
+    history=json.loads(text('app/Assets/PublishedArchives.json'))
+    versions=sorted({h['version'] for h in history}, key=lambda v:tuple(map(int,v.split('.'))))
+    assert f"ЧТО НОВОГО В {version}" in doc
+    assert f"{len(history)} архивов" in doc and f"от {versions[0]} до {versions[-1]}" in doc
+    with zipfile.ZipFile(ROOT/'engine/AppleCatalogs.zip') as archive:
+        catalogs=len(json.loads(archive.read('sources.json')))
+    assert f"{catalogs} каталог" in doc
+    examples=json.loads(text('app/Assets/GuideExamples.json'))['snapshots']
+    examples.extend(json.loads(f.read_bytes()) for f in (ROOT/'app/Assets/Guides').glob('*.json'))
+    assert f"{len(examples)} примеров" in doc
+    for view, labels in {
+        'Recovery':['Проверить файлы','Вернуть исходный профиль','Сбросить привязку'],
+        'Snapshot':['Снимок профилей'],
+        'LibraryPackage':['Три профиля рядом'],
+        'LibraryArchive':['Сравнить выпуски'],
+        'SetupConditions':['Регион и перенос номера'],
+        'SetupWishes':['Что ещё важно'],
+        'CallCheck':['Звонки и SMS'],
+        'Support':['Скопировать сводку'],
+        'Tools':['Проверить ZIP','Совместимость'],
+        'ProjectDownload':['Распознать ZIP программы','Сверить ZIP программы','Как обновить'],
+    }.items():
+        source=text(f'app/Views/{view}.cs')
+        for label in labels:
+            assert label in source and label in doc, (view,label)
+    assert '8.9.0' in doc and 'Новые точки' in doc and '8.10.0' in doc
+    compact=" ".join(doc.split())
+    assert "После записи на устройство не подменяйте текущую Data" in compact
+    assert "Повторно устанавливать профиль из-за обновления программы не требуется" in compact
+    assert not re.search(r'(?:(?<![A-Za-z])[A-Za-z]:[\\/]|@(?:VERSION|DATE)@|(?:^|\s)4\u041f\u0414\u0410\b)',doc,re.I)
+
+
 def check():
     if not __debug__:raise RuntimeError('Assertions required')
     project=ET.parse(ROOT/'app/CarrierSelector.csproj')
@@ -93,14 +181,17 @@ def check():
     for field in ('AssemblyVersion','FileVersion'):
         assert project.findtext('./PropertyGroup/'+field)==version+'.0',field
     name=f'CarrierPrism-{version}-Portable-Windows-x64.zip'
+    for path,key,value in (
+            ('engine/lib/carrier_app.py','APP_VERSION',version),
+            ('engine/lib/carrier_cdn/http.py','USER_AGENT',f'CarrierPrism/{version}'),
+            ('dev/portable82.py','NAME',name),('dev/preview82.py','zipname',name)):
+        check_assignment(text(path),key,value,path)
+    check_downloads(version)
+    check_quick_start(version)
     check_identity(ET.parse(ROOT/'app/app.manifest').getroot(),version,'CarrierPrism.Windows')
     check_identity(ET.parse(ROOT/'startup/start.manifest').getroot(),version,'CarrierPrism.StartCheck')
     prefixes={
-        'engine/lib/carrier_app.py':f'APP_VERSION = "{version}"',
-        'engine/lib/carrier_cdn/http.py':f'USER_AGENT = "CarrierPrism/{version}"',
-        'dev/portable82.py':f"NAME='{name}'",
         'dev/build82.ps1':'artifacts/package/'+name,
-        'dev/preview82.py':f"zipname='{name}'",
         'dev/table82.py':f'CarrierPrism <b>{version}</b>',
         'dev/readme82.txt':f'CarrierPrism {version} ',
         'dev/post82.txt':f'CarrierPrism {version} ',
@@ -110,6 +201,7 @@ def check():
     }
     for path,marker in prefixes.items():
         assert marker in text(path),f'{path}: expected {marker}'
+    assert f"app.command('health')['release']=='{version}'" in text('qa/upgrade.py')
     assert text('dev/readme82.txt').startswith(prefixes['dev/readme82.txt'])
     for path in ('dev/post82.txt','dev/preview82.py'):
         data=text(path)

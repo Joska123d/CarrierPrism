@@ -6,12 +6,16 @@ import carrier_app as core
 from carrier_cdn import integration
 from carrier_cdn.provider import DynamicProvider
 from carrier_cdn.errors import DynamicError, SignatureError, IntegrityError, PackageReadError, storage_problem
-from carrier_cdn.ipsw import observe_ranges,fetch_bundle
 from carrier_cdn.download_retry import firmware_download,ReadStopped,FirmwareUnavailable
 from gui_backend import batch_bundle_fetcher, identity, BatchSourceProblem, eligible_for_target
 from cs_status import exclusions,source_problem
 from privacy import export_text
 from profile_info import describe
+
+def observe_ranges(notify,fragment=None):
+    """Keep the firmware reader out of a simple local greeting and inventory."""
+    from carrier_cdn.ipsw import observe_ranges as observe
+    return observe(notify,fragment)
 
 def require(condition,text):
     if not condition: raise core.BuildError(text)
@@ -32,10 +36,21 @@ def display(row,status,info=(),notes=None,recommended=(),offered=True,internatio
     elif status not in ('В комплекте','Проверен'):
         info,international,evidence=(),None,None
     voice=evidence.get('voiceModes') if evidence else None
-    if voice:
-        evidence={k:v for k,v in evidence.items() if k!='voiceModes'}
+    airplane=evidence.get('airplaneCalls') if evidence else None
+    risk=evidence.get('beelineIncomingRisk') if evidence else None
+    basis=evidence.get('fieldBasis') if evidence else None
+    context=evidence.get('systemBasis') if evidence else None
+    if basis and not context and status=='Проверен':
+        context=catalog_facts.context(row)
+    extras=('voiceModes','airplaneCalls','beelineIncomingRisk','fieldBasis','systemBasis')
+    if evidence and any(k in evidence for k in extras):
+        evidence={k:v for k,v in evidence.items() if k not in extras}
     return dict(key=public_id(row),name=item,version=str(row['version']),state=mode[status],
                 previewFacts=bool(preview),deviceEvidence=evidence,voiceModes=voice,
+                fieldBasis=basis if isinstance(basis,str) and len(basis)<=1200 else None,
+                systemBasis=context,
+                airplaneCalls=airplane if type(airplane) is bool else None,
+                beelineIncomingRisk=risk if type(risk) is bool else None,
                 eligible=offered,source='apple' if row.get('cdn') else 'app',globalFlag=international,
                 original=status=='Проверен' and confirmed(row),
                 notes=notes or {},recommended=list(recommended),compatibility=str(row.get('compatibility') or ''),
@@ -70,16 +85,42 @@ def device_view(engine,view):
     rows=[]
     for r in view['rows']:
         src=raw[r['choice']]
-        rows.append(display(src,r['cache'],r['info'],r['notes'],r['recommended'],
-                            international=r.get('globalFlag'),evidence=r.get('deviceEvidence')))
+        package=display(src,r['cache'],r['info'],r['notes'],r['recommended'],
+                        international=r.get('globalFlag'),evidence=r.get('deviceEvidence'))
+        if r.get('fileNotes') and package['state'] in ('saved','included'):
+            package['fileNotes']=r['fileNotes']
+        rows.append(package)
     ready=bool(view['catalog_ready'] and view.get('cache_summary') and engine.dynamic_rows)
     warning=view.get('warning') or ''
     if not ready:
         reason=source_problem(warning) or export_text(warning)[:330] or 'Сведения о прошивке недоступны.'
         warning=('Каталог системы не получен. Показаны только встроенные пакеты. ' if rows else 'Каталог системы не получен. ')+reason
-    return dict(target=view['device'],lines=view['lines'],ready=ready,rows=rows,
+    extra=[]
+    if ready:
+        for src,status in view.get('download_only',()):
+            info,glob,evidence=settings(src,view['device'],status=='Проверен')
+            extra.append(display(src,status,info,offered=False,international=glob,evidence=evidence))
+    output=dict(target=view['device'],lines=view['lines'],ready=ready,rows=rows,downloadOnly=extra,
                 restriction=view.get('restriction','') if ready else '',
-                warning=warning,summary=view.get('cache_summary'),excluded=exclusions(view['device']) if ready else [])
+                warning=warning,summary=view.get('cache_summary'),excluded=[])
+    if ready and integration.enabled():
+        catalog_notice(output,integration.provider())
+    return output
+
+
+def catalog_notice(result,provider):
+    """Use one local index and one existing review for either presentation."""
+    if not isinstance(provider,DynamicProvider):
+        return
+    from carrier_cdn.probe import report as release_report
+    t=result['target']
+    known=provider.index_for(t['product'],t['build'],t['hardware'])
+    if known is not None:
+        provider._check_index(known,t['product'],t['build'],t['hardware'],t['version'])
+    result['excluded']=exclusions(known)
+    result['sigcheck']=release_report(known)
+    if result['summary'].get('errors') and needs_reference(provider,known):
+        result['needsReference']=True
 
 def enumerate_rows(engine,t,req,report=True,*,preview=False):
     """For the download screen include every firmware entry, even one not eligible to bind."""
@@ -107,7 +148,7 @@ def enumerate_rows(engine,t,req,report=True,*,preview=False):
     output=[]
     core.bundle_settings.cache_clear()
     try:
-        with provider.display_snapshot(rows,stopped=req.stopped,single_pass=True) as inventory:
+        with provider.display_snapshot(rows,stopped=req.stopped,single_pass=True,local_listing=True) as inventory:
             for n,row in enumerate(inventory):
                 if req.stopped():raise ReadStopped('Проверка отменена.')
                 if report:req.meter('verify',n,len(rows),'Проверка кеша')
@@ -118,13 +159,8 @@ def enumerate_rows(engine,t,req,report=True,*,preview=False):
     finally:core.bundle_settings.cache_clear()
     require(len(stats)==len(dynamic),'Получен противоречивый каталог. Обновите список.')
     require(len({x['key'] for x in output})==len(rows),'Профили имеют неоднозначные ключи.')
-    from carrier_cdn.probe import report as release_report
-    result=dict(target=t,rows=output,summary=engine.count_cache(stats),ready=True,excluded=exclusions(t))
-    if isinstance(provider,DynamicProvider):
-        known=provider.index_for(t['product'],t['build'],t['hardware'])
-        result['sigcheck']=release_report(known)
-        if 'Ошибка проверки' in stats and needs_reference(provider,known):
-            result['needsReference']=True
+    result=dict(target=t,rows=output,summary=engine.count_cache(stats),ready=True,excluded=[])
+    catalog_notice(result,provider)
     return result
 
 def needs_reference(provider,data):
@@ -187,6 +223,7 @@ def observe_fetches(provider):
     original=provider.fetcher
     fetched=[0]
     def collect(**params):
+        from carrier_cdn.ipsw import fetch_bundle
         result=(original or fetch_bundle)(**params)
         fetched[0]+=1
         return result
@@ -264,9 +301,12 @@ def originals(engine,t,args,req):
         data=p.index_for(t['product'],t['build'],t['hardware'])
         require(data,'Откройте каталог этой сборки.')
         p._check_index(data,t['product'],t['build'],t['hardware'],t['version'])
-        return save(data,[index[k] for k in keys],
-                    lambda n,total,label:req.meter('originals',n,total,label,force=n==0),
-                    automatic=args.get('automatic') is True)
+        saved=save(data,[index[k] for k in keys],
+                   lambda n,total,label:req.meter('originals',n,total,label,force=n==0),
+                   automatic=args.get('automatic') is True)
+        # Bind the successful response to this request, not just its cardinality.
+        # ZIP metadata remains untrusted and is independently checked on import.
+        return dict(saved,target=t,keys=list(keys))
 
 
 def check_archive(engine,args,req,*,publish=False):
@@ -292,7 +332,8 @@ def delete_profiles(engine,t,args,req):
     from carrier_cdn.errors import DynamicError
     from carrier_cdn.paths import cdn_cache_root,cdn_data_root
     from carrier_cdn.os_labels import os_title
-    from storage_safety import local_tree,profile_selection,remove_profiles,selection_summary,standard_cache_location,ManualStateError
+    from storage_safety import (local_tree,profile_selection,remove_profiles,selection_summary,
+                                standard_cache_location,ManualStateError,RemovalInterrupted)
     from gui_polish import cache_set_path
     from device_art import model_name
     keys=args.get('keys')
@@ -350,9 +391,10 @@ def delete_profiles(engine,t,args,req):
             return reread('Файлы недоступны или изменились. Удаление отменено. Проверьте кеш.')
         title=f"{model_name(t['product'])} · {os_title(t['product'],t['build'],t['version'])}"
         details=selection_summary(approved,profiles=True)
-        notice=title+'\n'+details+'\nДля этой сборки удалённые пакеты можно будет скачать снова вручную. Избранное сохранится.'
-        req.local_intent=('DELETE_PROFILES',tuple(keys))
-        if not req.ask('DELETE_PROFILES',notice,profile_keys=keys):
+        from storage_safety import DOWNLOAD_NOTICE
+        notice=title+'\n'+details+'\n'+DOWNLOAD_NOTICE
+        req.local_intent=('DELETE_PROFILES',tuple(keys),frozenset(t.items()))
+        if not req.ask('DELETE_PROFILES',notice,profile_keys=keys,cache_target=t):
             return result('cancelled','Удаление отменено. Файлы сохранены.')
         try:
             if (not standard_cache_location() or not local_tree(indexes) or not local_tree(cdn_cache_root()) or
@@ -360,7 +402,7 @@ def delete_profiles(engine,t,args,req):
                 return reread('Состав выбранных профилей изменился. Удаление отменено.')
             req.meter('verify',len(rows),len(rows),'Удаляем выбранные копии',force=True)
             remove_profiles(root,board,approved)
-        except ManualStateError as exc:
+        except (ManualStateError,RemovalInterrupted) as exc:
             return reread(str(exc))
         except (OSError,DynamicError,core.BuildError):
             return reread('Удаление остановлено. Проверьте кеш и закройте программы, занявшие файлы.')

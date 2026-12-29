@@ -2,6 +2,8 @@
 No device access, downloaded code or real settings. Both ZIPs are supplied by the tester.
 """
 import argparse
+import json
+import hashlib
 from pathlib import Path
 import shutil
 import time
@@ -11,6 +13,8 @@ from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    'd084ee7786a6911f43b57753ca38d19950c3fdbfd42b5ac5a7cbb6d1887bedb5':
+        ('8.10.0', 'CarrierPrism.exe', 'ad19d58e15e21f58b764f088c63067291a72803946a835bdf4163046ab1bf7e5'),
     'b31414fb162ff122dac3b880f285a1c641fcf7e93d3394a00fd45df7196195fb':
         ('8.3.0', 'CarrierSelector.exe', '78e9d4adaaf5a557515473fcb053b918635a8fe8250d7547e66fca0d08a8783b'),
     '1c01819106b892fe290af94d792f93975b1c14a79f70408d21f3d148fbeb34ab':
@@ -65,18 +69,35 @@ def replace_test_exe(src, dest):
             time.sleep(.2)
 
 
+def check_new(new):
+    """Bind the copy used by the migration test to this build, not a filename."""
+    archive=(ROOT/'artifacts/package').resolve(strict=True)
+    if new.resolve(strict=True).parent!=archive:
+        raise ValueError('Use this build from artifacts/package')
+    receipt=json.loads((archive/'package.json').read_bytes())
+    built=ROOT/'artifacts/rebuilt/CarrierPrism.exe'
+    if (new.name!=receipt['package'] or sha(new)!=receipt['packageSha256']
+            or sha(built)!=receipt['exeSha256']):
+        raise ValueError('The archive no longer matches this build')
+    with zipfile.ZipFile(new) as z, z.open('CarrierPrism.exe') as payload:
+        if hashlib.file_digest(payload,'sha256').hexdigest()!=receipt['exeSha256']:
+            raise ValueError('The packaged application differs from the tested build')
+    return receipt
+
+
 def upgrade(old, new):
     reference=KNOWN.get(sha(old))
     if not __debug__ or not reference:
         raise ValueError('Use a pinned portable archive and enable Python assertions')
     version,filename,digest=reference
-    if not new.resolve(strict=True).is_relative_to(ROOT/'artifacts'):
-        raise ValueError('Use this build from artifacts/package')
+    receipt=check_new(new)
+    if digest==receipt['exeSha256']:
+        raise ValueError('Cannot test an upgrade with two identical applications')
     with tempfile.TemporaryDirectory(dir=ROOT/'tmp',prefix='upgrade_') as folder:
-        roundtrip(old,new,Path(folder),version,filename,digest)
+        roundtrip(old,new,Path(folder),version,filename,digest,receipt)
 
 
-def roundtrip(old,new,folder,version,filename,digest):
+def roundtrip(old,new,folder,version,filename,digest,receipt):
     home=folder/'Проверка переноса'
     home.mkdir(exist_ok=False,parents=True)
     with zipfile.ZipFile(old) as src:
@@ -99,6 +120,8 @@ def roundtrip(old,new,folder,version,filename,digest):
     baseline=inventory(data)
     other=folder/'Чистая сборка'
     current=unpack(new,other)
+    assert sha(current)==receipt['exeSha256']
+    assert sha(other/'README.txt')==receipt['readmeSha256']
     assert inventory(other/'Data/Profiles')==inventory(data/'Profiles')
     kept=folder/prev.name
     shutil.copyfile(prev,kept)
@@ -112,9 +135,10 @@ def roundtrip(old,new,folder,version,filename,digest):
         assert sha(target)==sha(exe)
         with Client(home,False,target) as app:
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
+            if exe==current:assert app.command('health')['release']=='8.11.0'
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.10.0 -> {version} -> 8.10.0, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.11.0 -> {version} -> 8.11.0, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the two new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
     extra=new_settings | dict(betas=True, autoPackages=False)
@@ -131,7 +155,10 @@ def roundtrip(old,new,folder,version,filename,digest):
               name.endswith('keep.txt') or name in ('Originals/Сохранённый архив.zip',
                                                    'state/Журнал профилей/проверка № 1.txt')}
     assert len(sentinel)==166 and all(final.get(name)==h for name,h in sentinel.items())
+    assert sha(home/'README.txt')==receipt['readmeSha256']
+    assert sha(home/current.name)==receipt['exeSha256']
     print('PASS 161 profile files and 5 sentinels unchanged after preference writes')
+    print('PASS distinct archived executables',digest[:12],receipt['exeSha256'][:12])
 
 if __name__=='__main__':
     args=argparse.ArgumentParser()

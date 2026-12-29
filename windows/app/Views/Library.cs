@@ -10,13 +10,19 @@ namespace CarrierSelector;
 // Examples are read-only. Only a selected live catalog can save a verified file, never change the SIM plan.
 internal sealed partial class ShellWindow
 {
-    sealed record BookSource(GuideSet Set,CatalogPane? Pane,string Label):IPickerLines
+    sealed record BookSource(GuideSet Set,CatalogPane? Pane,string Label,bool Snapshot=false,bool Archive=false):IPickerLines
     {
         int Split=>Math.Max(Label.LastIndexOf(" · iOS ",StringComparison.Ordinal),
                             Label.LastIndexOf(" · iPadOS ",StringComparison.Ordinal));
         public string Device=>Split>=0?Label[..Split]:Label;
         public string Release=>Split>=0?Label[(Split+3)..]:"";
         public string Caption=>Release==""?Label:Device+"\n"+Release;
+        public string Evidence=>Archive?
+            "Параметры из прошивки Apple для выбранной модели. Услуги зависят от оператора, SIM и тарифа.":
+            Snapshot?
+            "Каталог закрыт. Чтобы скачать пакет, откройте «Загрузки» или подключите устройство.":
+            Set.Match is {} m?
+            $"Файлы всех профилей совпали с образцом из {m.SourceLabel}. Проверено пакетов — {m.Count}. Параметры взяты из этого образца.":"";
         public override string ToString()=>Label;
     }
     readonly Grid bookLayout=Cols(280,-1);
@@ -37,6 +43,9 @@ internal sealed partial class ShellWindow
     ScrollViewer bookScroll=null!,bookCards=null!;
     bool bookSuppress,bookHasDetails,bookPackages,bookFirst=true;
     string bookId="",bookKey="",bookReturn="",bookSavedQuery="",bookAutoLine="",bookUnavailable="";
+    // Both directions of the operator card must open the same pair. In
+    // particular, switching to SIM 2 in the guide does not select it for a write.
+    (string Opened,string Other)? bookCompareOrigin;
     BookSource bookActive=null!;
     GuideSet BookSet=>bookActive.Set;
     int bookLimit;
@@ -59,7 +68,7 @@ internal sealed partial class ShellWindow
             string requested=bookKey==""?bookUnavailable:bookKey;
             if(bookPackages&&requested!="")
             {
-                if(BookSet.Find(requested)==null)
+                if(BookSet.Selected(requested)==null)
                 {
                     bookUnavailable=requested;bookKey="";
                     BookList(false);BookTop(bookCards);
@@ -73,6 +82,8 @@ internal sealed partial class ShellWindow
             BookList(filter);
             if(!filter)BookDraw();
         };
+        allModels=tools.Put(Btn(ArchiveTitle,()=>_=OpenArchive(),"device","SecondaryButton",17)
+            .Hint("Выбрать модель и версию iOS или iPadOS для просмотра без интернета").Pad(0,0,6));
         tools.Put(Icon("info","Как читать гид и обозначения",BookHelp,20));
         pageButtons[Section.Library]=tools;
         var panel=Rows(0,0,0,-1);
@@ -89,9 +100,11 @@ internal sealed partial class ShellWindow
         bookClear=searchAndFilter.Put(Btn("Сбросить фильтры",BookClearFilter,"close","QuietButton").Pad(0,6));
         bookClear.Ink("AccentInk");
         bookQuery.PreviewKeyDown+=(_,e)=>{
-            if(e.Key is not (Key.Enter or Key.Down)||bookRows.Count==0)return;
+            if(e.Key is not (Key.Enter or Key.Down)||bookRows.Count==0||e.IsRepeat||
+                e.KeyboardDevice.Modifiers!=ModifierKeys.None)return;
             e.Handled=true;
-            var button=bookRows[0].Button;
+            var selected=bookPackages?bookKey:bookId;
+            var button=bookRows.FirstOrDefault(b=>b.Id==selected).Button??bookRows[0].Button;
             if(e.Key==Key.Down){button.Focus();return;}
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
@@ -109,7 +122,7 @@ internal sealed partial class ShellWindow
     {
         bool thin=BookTight;
         double w=bookLayout.ActualWidth;
-        bookSource.Width=Math.Clamp(w-(ActualWidth<610?139:309),173,348);
+        FitArchiveButton(w);
         bookLayout.ColumnDefinitions[0].Width=Size(thin?0:w<900?247:w>1350?300:275);
         bookLayout.ColumnDefinitions[1].Width=Size(-1);
         Grid.SetColumn(bookNav,thin?1:0);
@@ -134,19 +147,41 @@ internal sealed partial class ShellWindow
         bookHasDetails=false;BookLayout();
         if(BookTight)Motion.Fade(bookNav,false,true,135);
     }
-    void BookSources(CatalogPane? prefer=null)
+    void BookSources(CatalogPane? prefer=null,BookSource? retained=null)
     {
         var all=Handbook.Examples.Snapshots.Select(s=>new BookSource(s,null,"Пример · "+s.Title)).ToList();
         foreach(var pane in new[]{profiles,downloads})
         {
             if(pane.Model.Target is not {} t||pane.Model.Rows.Count==0)continue;
+            // Event handlers on the current card hold its exact snapshot. A
+            // passive change on another target should update only its own entry.
+            if(retained?.Pane==pane&&retained.Set.Target.Same(t))
+            {
+                all.Add(retained);
+                continue;
+            }
             var label=TargetName(t,models);
             var saved=new GuideSet(t,label,pane.Model.Rows.Select(GuideFile.From).ToArray());
             all.Add(new(saved,pane,(pane==profiles?"Профили SIM · ":"Загрузки · ")+label));
         }
         var previous=bookActive;
-        var exact=Handbook.Exact(profiles.Model.Target??downloads.Model.Target);
-        var chosen=all.FirstOrDefault(x=>prefer!=null&&x.Pane==prefer)??
+        // A catalog can go away while a card is being read. Keep at most
+        // one read-only view, separate from a reference for the same target.
+        BookSource? snapshot=null;
+        if(prefer==null&&previous!=null)
+        {
+            if(previous.Snapshot)snapshot=previous;
+            else if(previous.Pane is {} prior&&(!previous.Set.Target.Same(prior.Model.Target)||prior.Model.Rows.Count==0))
+                snapshot=new(previous.Set,null,"Снимок · "+previous.Set.Title,true);
+            if(snapshot!=null)all.Add(snapshot);
+        }
+        // Every same-board catalog with verified package equality is useful
+        // offline, even if this session has never opened Downloads.
+        foreach(var same in Handbook.Matches)
+            all.Add(new(same,null,"Сверено · "+same.Title));
+        if(archiveSelection!=null)all.Add(archiveSelection);
+        var exact=Handbook.Reference(profiles.Model.Target??downloads.Model.Target??SelectedTarget);
+        var chosen=snapshot??all.FirstOrDefault(x=>prefer!=null&&x.Pane==prefer)??
             all.FirstOrDefault(x=>previous!=null&&x.Pane==previous.Pane&&x.Set.Target.Same(previous.Set.Target))??
             all.FirstOrDefault(x=>x.Pane!=null&&x.Set.Target.Tablet&&x.Set.Target.Same(profiles.Model.Target??downloads.Model.Target))??
             all.FirstOrDefault(x=>x.Set==exact)??all.FirstOrDefault(x=>x.Pane!=null)??all.FirstOrDefault(x=>x.Set.Target.Build=="24C69")??all[0];
@@ -162,12 +197,12 @@ internal sealed partial class ShellWindow
     {
         if(current!=Section.Library||bookActive==null)return;
         // Never navigate away from an example or silently change the target on a passive update.
-        bool repaint=bookActive.Pane!=null&&BookSet.Target.Same(target);
         var pane=bookActive.Pane;
-        if(pane!=null&&!BookSet.Target.Same(pane.Model.Target))return;
+        bool removed=pane!=null&&(!BookSet.Target.Same(pane.Model.Target)||pane.Model.Rows.Count==0);
+        bool repaint=removed||pane!=null&&BookSet.Target.Same(target);
         double listOffset=bookScroll.VerticalOffset,detailOffset=bookCards.VerticalOffset;
         int limit=bookLimit;
-        BookSources(pane);
+        BookSources(removed?null:pane,repaint?null:bookActive);
         if(!repaint)return;
         BookList(false,limit);
         BookDraw(false);
@@ -202,17 +237,47 @@ internal sealed partial class ShellWindow
         if(packages&&Handbook.Manual.ById(bookId) is {} network)
         {
             var key=BookChoice(network).Key;
-            bookKey=BookSet.Find(BookSet.Target.Tablet||key==""?network.Native:key)?.Id??"";
+            string requested=BookSet.Target.Tablet||key==""?network.Native:key;
+            var file=BookSet.Find(requested);
+            bookKey=file!=null&&BookMatches(file)?file.Id:"";
+            if(bookKey=="")bookUnavailable=file?.Id??requested;
         }
         bookReturn="";
         BookResetQuery();
-        BookList(true);
+        // Do not display the first hit in place of a specific missing or
+        // filtered choice. The user can still pick another row explicitly.
+        BookList(bookUnavailable=="");
+        if(bookUnavailable!="")BookMissing(bookUnavailable);
         BookFocus();
     }
     void BookResetQuery(string q="")
     {
         bookSuppress=true;bookQuery.Text=q;bookSuppress=false;
     }
+    // APN instructions refer to a particular device. An operator can have
+    // different recommendations for an iPad and an iPhone on the same release.
+    void BookFromAccess(string id,Firmware? target)
+    {
+        if(target!=null&&!new[]{profiles,downloads}.Any(p=>target.Same(p.Model.Target)&&p.Model.Rows.Count>0)
+            &&Handbook.Reference(target)==null)
+        {
+            sheet.Explain("Нужен каталог для этой сборки",TargetName(target,models)+
+                ". Откройте «Загрузки» и получите каталог для этого устройства или обновите сведения по USB. Параметры другой сборки могут отличаться.");
+            return;
+        }
+        Navigate(Section.Library);
+        bool Fits(BookSource s)=>!s.Snapshot&&(target?.Same(s.Set.Target)??!s.Set.Target.Tablet);
+        if(!Fits(bookActive))
+        {
+            var available=bookSource.Items.OfType<BookSource>().Where(Fits);
+            var selected=available.FirstOrDefault(x=>x.Pane==profiles)??available.FirstOrDefault(x=>x.Pane==downloads)??
+                available.FirstOrDefault();
+            if(selected==null)return;
+            bookSource.SelectedItem=selected;
+        }
+        BookForOperator(id);
+    }
+
     void BookForOperator(string id,string? choice=null)
     {
         if(Handbook.Manual.ById(id)==null)return;
@@ -232,12 +297,32 @@ internal sealed partial class ShellWindow
         if(current!=Section.Library)Navigate(Section.Library);
         BookSources(pane);
         bookReturn="";
-        BookFile(row.Name+"@"+row.Version,false);
+        string key=GuideFile.Selection(row);
+        if(BookSet.Selected(key)==null)
+        {
+            bookPackages=true;bookKey="";bookUnavailable=key;
+            BookResetQuery(row.Name);BookList(false);BookMissing(key);return;
+        }
+        BookFile(key,false);
     }
     void BookFile(string key,bool fromOperator=true)
     {
         if(BookSet.Find(key) is not {} entry)return;
-        if(fromOperator){bookReturn=bookId;bookSavedQuery=bookQuery.Text;}
+        bookCompareOrigin=null;
+        if(fromOperator)
+        {
+            bookReturn=bookId;bookSavedQuery=bookQuery.Text;
+            if(!BookSet.Target.Tablet&&Handbook.Manual.ById(bookId) is {} owner)
+            {
+                var native=BookSet.Find(owner.Native);
+                var suggested=BookSet.Find(BookChoice(owner).Key);
+                if(native!=null&&suggested!=null&&native.Id!=suggested.Id)
+                {
+                    if(entry.Id==native.Id)bookCompareOrigin=(entry.Id,suggested.Id);
+                    else if(entry.Id==suggested.Id)bookCompareOrigin=(entry.Id,native.Id);
+                }
+            }
+        }
         bookPackages=true;bookKey=entry.Id;bookUnavailable="";
         bookSelected.Clear();
         BookResetQuery(entry.Name);
@@ -268,35 +353,97 @@ internal sealed partial class ShellWindow
         }
     }
     static void BookTop(ScrollViewer view){SmoothScroll.Cancel(view);view.ScrollToTop();}
+    // A queued click must belong to this particular rendered card, even when
+    // a refresh has selected the very same operator and package again.
+    object bookPage=new();
+    Action OnBookPage(Action go)
+    {
+        var captured=bookPage;
+        return ()=>{
+            if(current!=Section.Library||closing||sheet.Active||!bookCanvas.IsVisible||
+                !ReferenceEquals(captured,bookPage))return;
+            go();
+        };
+    }
+    void ClearBookPage()
+    {
+        bookPage=new();
+        syncBookButton=null;
+        operatorHeading=null;
+        bookCanvas.Children.Clear();
+    }
+    ActionButton BookCommand(Panel parent,string label,Action go,string icon="",bool primary=false)=>
+        BookAction(parent,label,OnBookPage(go),icon,primary);
+    ActionButton BookSwitch(Panel parent,string label,Action go,bool active)=>
+        BookOption(parent,label,OnBookPage(go),active);
+
     void BookDraw(bool reveal=true)
     {
-        syncBookButton=null;
         if(reveal)bookHasDetails=true;
         BookLayout();
         BookTop(bookCards);
-        bookCanvas.Children.Clear();
+        ClearBookPage();
+        if(bookActive.Snapshot)BookSnapshotNotice();
+        else if(bookActive.Evidence is {Length:>0} evidence)
+            bookCanvas.Put(Body(evidence,13.2,"Secondary").Pad(3,0,3,10));
         if(bookPackages)
         {
-            if(BookSet.Find(bookKey) is {} file)BookPackage(file);else {BookMissing(bookKey==""?bookUnavailable:bookKey);return;}
+            if(BookSet.Selected(bookKey) is {} file)BookPackage(file);else {BookMissing(bookKey==""?bookUnavailable:bookKey);return;}
         }
         else if(Handbook.Manual.ById(bookId) is {} op)BookOperator(op);
         else BookEmpty("Выберите оператора в списке.");
         if(reveal)Motion.Fade(bookCanvas,false,true,145);
     }
+    void BookSnapshotNotice()
+    {
+        var grid=Cols(-1,0);
+        grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+        var text=grid.Put(Stack());
+        BookInfo(text,"info","Снимок каталога · только для чтения",bookActive.Evidence);
+        var pick=BookCommand(grid,"Выбрать источник",()=>{
+            if(!bookSource.IsEnabled||!bookSource.IsVisible)return;
+            bookSource.Focus();
+            bookSource.IsDropDownOpen=true;
+        },"book");
+        pick.VerticalAlignment=VerticalAlignment.Center;
+        void Arrange()
+        {
+            bool wide=grid.ActualWidth>=580;
+            Grid.SetColumnSpan(text,wide?1:2);
+            Grid.SetColumn(pick,wide?1:0);
+            Grid.SetColumnSpan(pick,wide?1:2);
+            Grid.SetRow(pick,wide?0:1);
+            pick.Margin=wide?new Thickness(14,0,0,0):new Thickness(29,9,0,0);
+        }
+        Arrange();
+        grid.SizeChanged+=(_,_)=>Arrange();
+        bookCanvas.Put(Card(grid,15,"Tint",13,null).Pad(0,0,0,11));
+    }
+
     void BookMissing(string key)
     {
-        bookCanvas.Children.Clear();
-        string hint=key==""?"Выберите профиль из списка.":key.Replace('@',' ')+" отсутствует в этой сборке. Выберите другую версию в списке.";
+        ClearBookPage();
+        var catalog=BookSet;
+        var found=catalog.Selected(key);
+        bool hidden=found!=null&&!BookMatches(found);
+        string hint=key==""?"Выберите профиль из списка.":GuideFile.DescribeId(key)+
+            (hidden?" скрыт фильтрами.":" недоступен в этом источнике. Выберите другую версию в списке.");
+        if(bookActive.Snapshot)BookSnapshotNotice();
         BookEmpty(hint);
-        if(key!=""&&BookSet.Find(key.Split('@')[0]) is {} alt)
+        if(key!=""&&(found??catalog.Find(key)??catalog.Find(key.Split('@')[0])) is {} alt)
         {
-            var next=bookCanvas.Put(Btn("Открыть "+alt.Caption,()=>BookFile(alt.Id,false),"package","SecondaryButton").Pad(0,12));
+            var next=bookCanvas.Put(Btn(hidden?"Показать без фильтров":"Открыть "+alt.LongTitle,OnBookPage(()=>{
+                if(current==Section.Library&&bookPackages&&ReferenceEquals(catalog,BookSet)&&!sheet.Active&&
+                   (bookKey==""?bookUnavailable:bookKey)==key)BookFile(alt.Id,false);
+            }),"package","SecondaryButton").Pad(0,12));
             next.HorizontalAlignment=HorizontalAlignment.Center;
         }
         BookLayout();
     }
     void BookEmpty(string text)
     {
+        operatorHeading=null;
         bookCanvas.Put(Card(Stack(Box("book").Center().Pad(0,6),Text(text,15,"Secondary",true,true).Center().Pad(4,13,4,8)),22));
     }
 }

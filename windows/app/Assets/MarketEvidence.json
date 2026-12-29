@@ -1,0 +1,2760 @@
+{
+  "schema": 1,
+  "items": [
+    {
+      "key": "Afghanistan",
+      "label": "Афганистан",
+      "codes": [
+        "AF"
+      ],
+      "carriers": [
+        "412"
+      ]
+    },
+    {
+      "key": "Albania",
+      "label": "Албания",
+      "codes": [
+        "AL"
+      ],
+      "carriers": [
+        "276"
+      ]
+    },
+    {
+      "key": "Algeria",
+      "label": "Алжир",
+      "codes": [
+        "DZ"
+      ],
+      "carriers": [
+        "603"
+      ]
+    },
+    {
+      "key": "AmericanSamoa",
+      "label": "Американское Самоа",
+      "codes": [
+        "AS"
+      ],
+      "carriers": [
+        "544"
+      ]
+    },
+    {
+      "key": "Andorra",
+      "label": "Андорра",
+      "codes": [
+        "AD"
+      ],
+      "carriers": [
+        "213"
+      ]
+    },
+    {
+      "key": "Angola",
+      "label": "Ангола",
+      "codes": [
+        "AO"
+      ],
+      "carriers": [
+        "631"
+      ]
+    },
+    {
+      "key": "Anguilla",
+      "label": "Ангилья",
+      "codes": [
+        "AI"
+      ],
+      "carriers": [
+        "365"
+      ]
+    },
+    {
+      "key": "AntiguaAndBarbuda",
+      "label": "Антигуа и Барбуда",
+      "codes": [
+        "AG"
+      ],
+      "carriers": [
+        "344"
+      ]
+    },
+    {
+      "key": "Argentina",
+      "label": "Аргентина",
+      "codes": [
+        "AR"
+      ],
+      "carriers": [
+        "722"
+      ]
+    },
+    {
+      "key": "Armenia",
+      "label": "Армения",
+      "codes": [
+        "AM"
+      ],
+      "carriers": [
+        "283"
+      ]
+    },
+    {
+      "key": "Aruba",
+      "label": "Аруба",
+      "codes": [
+        "AW"
+      ],
+      "carriers": [
+        "363"
+      ]
+    },
+    {
+      "key": "Australia",
+      "label": "Австралия",
+      "codes": [
+        "AU",
+        "CX",
+        "CC"
+      ],
+      "carriers": [
+        "505"
+      ]
+    },
+    {
+      "key": "Austria",
+      "label": "Австрия",
+      "codes": [
+        "AT"
+      ],
+      "carriers": [
+        "232"
+      ]
+    },
+    {
+      "key": "Azerbaijan",
+      "label": "Азербайджан",
+      "codes": [
+        "AZ"
+      ],
+      "carriers": [
+        "400"
+      ]
+    },
+    {
+      "key": "Bahrain",
+      "label": "Бахрейн",
+      "codes": [
+        "BH"
+      ],
+      "carriers": [
+        "426"
+      ]
+    },
+    {
+      "key": "Bangladesh",
+      "label": "Бангладеш",
+      "codes": [
+        "BD"
+      ],
+      "carriers": [
+        "470"
+      ]
+    },
+    {
+      "key": "Barbados",
+      "label": "Барбадос",
+      "codes": [
+        "BB"
+      ],
+      "carriers": [
+        "342"
+      ]
+    },
+    {
+      "key": "Belarus",
+      "label": "Беларусь",
+      "codes": [
+        "BY"
+      ],
+      "carriers": [
+        "257"
+      ]
+    },
+    {
+      "key": "Belgium",
+      "label": "Бельгия",
+      "codes": [
+        "BE"
+      ],
+      "carriers": [
+        "206"
+      ]
+    },
+    {
+      "key": "Belize",
+      "label": "Белиз",
+      "codes": [
+        "BZ"
+      ],
+      "carriers": [
+        "702"
+      ]
+    },
+    {
+      "key": "Benin",
+      "label": "Бенин",
+      "codes": [
+        "BJ"
+      ],
+      "carriers": [
+        "616"
+      ]
+    },
+    {
+      "key": "Bermuda",
+      "label": "Бермуды",
+      "codes": [
+        "BM"
+      ],
+      "carriers": [
+        "350"
+      ]
+    },
+    {
+      "key": "Bhutan",
+      "label": "Бутан",
+      "codes": [
+        "BT"
+      ],
+      "carriers": [
+        "402"
+      ]
+    },
+    {
+      "key": "Bolivia",
+      "label": "Боливия",
+      "codes": [
+        "BO"
+      ],
+      "carriers": [
+        "736"
+      ]
+    },
+    {
+      "key": "BosniaAndHerzegovina",
+      "label": "Босния и Герцеговина",
+      "codes": [
+        "BA"
+      ],
+      "carriers": [
+        "218"
+      ]
+    },
+    {
+      "key": "Botswana",
+      "label": "Ботсвана",
+      "codes": [
+        "BW"
+      ],
+      "carriers": [
+        "652"
+      ]
+    },
+    {
+      "key": "Brazil",
+      "label": "Бразилия",
+      "codes": [
+        "BR"
+      ],
+      "carriers": [
+        "724"
+      ]
+    },
+    {
+      "key": "BritishVirginIslands",
+      "label": "Британские Виргинские о-ва",
+      "codes": [
+        "VG"
+      ],
+      "carriers": [
+        "348"
+      ]
+    },
+    {
+      "key": "Brunei",
+      "label": "Бруней",
+      "codes": [
+        "BN"
+      ],
+      "carriers": [
+        "528"
+      ]
+    },
+    {
+      "key": "Bulgaria",
+      "label": "Болгария",
+      "codes": [
+        "BG"
+      ],
+      "carriers": [
+        "284"
+      ]
+    },
+    {
+      "key": "BurkinaFaso",
+      "label": "Буркина-Фасо",
+      "codes": [
+        "BF"
+      ],
+      "carriers": [
+        "613"
+      ]
+    },
+    {
+      "key": "Burundi",
+      "label": "Бурунди",
+      "codes": [
+        "BI"
+      ],
+      "carriers": [
+        "642"
+      ]
+    },
+    {
+      "key": "Cambodia",
+      "label": "Камбоджа",
+      "codes": [
+        "KH"
+      ],
+      "carriers": [
+        "456"
+      ]
+    },
+    {
+      "key": "Cameroon",
+      "label": "Камерун",
+      "codes": [
+        "CM"
+      ],
+      "carriers": [
+        "624"
+      ]
+    },
+    {
+      "key": "Canada",
+      "label": "Канада",
+      "codes": [
+        "CA"
+      ],
+      "carriers": [
+        "302"
+      ]
+    },
+    {
+      "key": "CapeVerde",
+      "label": "Кабо-Верде",
+      "codes": [
+        "CV"
+      ],
+      "carriers": [
+        "625"
+      ]
+    },
+    {
+      "key": "CaymanIslands",
+      "label": "Каймановы острова",
+      "codes": [
+        "KY"
+      ],
+      "carriers": [
+        "346"
+      ]
+    },
+    {
+      "key": "CentralAfricanRepublic",
+      "label": "ЦАР",
+      "codes": [
+        "CF"
+      ],
+      "carriers": [
+        "623"
+      ]
+    },
+    {
+      "key": "Chad",
+      "label": "Чад",
+      "codes": [
+        "TD"
+      ],
+      "carriers": [
+        "622"
+      ]
+    },
+    {
+      "key": "Chile",
+      "label": "Чили",
+      "codes": [
+        "CL"
+      ],
+      "carriers": [
+        "730"
+      ]
+    },
+    {
+      "key": "China",
+      "label": "Китай",
+      "codes": [
+        "CN"
+      ],
+      "carriers": [
+        "460"
+      ]
+    },
+    {
+      "key": "Colombia",
+      "label": "Колумбия",
+      "codes": [
+        "CO"
+      ],
+      "carriers": [
+        "732"
+      ]
+    },
+    {
+      "key": "Congo",
+      "label": "Республика Конго",
+      "codes": [
+        "CG"
+      ],
+      "carriers": [
+        "629"
+      ]
+    },
+    {
+      "key": "CookIslands",
+      "label": "Острова Кука",
+      "codes": [
+        "CK"
+      ],
+      "carriers": [
+        "548"
+      ]
+    },
+    {
+      "key": "CostaRica",
+      "label": "Коста-Рика",
+      "codes": [
+        "CR"
+      ],
+      "carriers": [
+        "712"
+      ]
+    },
+    {
+      "key": "Croatia",
+      "label": "Хорватия",
+      "codes": [
+        "HR"
+      ],
+      "carriers": [
+        "219"
+      ]
+    },
+    {
+      "key": "Cuba",
+      "label": "Куба",
+      "codes": [
+        "CU"
+      ],
+      "carriers": [
+        "368"
+      ]
+    },
+    {
+      "key": "Curacao",
+      "label": "Кюрасао",
+      "codes": [
+        "CW",
+        "BQ",
+        "SX"
+      ],
+      "carriers": [
+        "362"
+      ]
+    },
+    {
+      "key": "Cyprus",
+      "label": "Кипр",
+      "codes": [
+        "CY"
+      ],
+      "carriers": [
+        "280"
+      ]
+    },
+    {
+      "key": "CzechRepublic",
+      "label": "Чехия",
+      "codes": [
+        "CZ"
+      ],
+      "carriers": [
+        "230"
+      ]
+    },
+    {
+      "key": "DemocraticRepublicOfTheCongo",
+      "label": "ДР Конго",
+      "codes": [
+        "CD"
+      ],
+      "carriers": [
+        "630"
+      ]
+    },
+    {
+      "key": "Denmark",
+      "label": "Дания",
+      "codes": [
+        "DK"
+      ],
+      "carriers": [
+        "238"
+      ]
+    },
+    {
+      "key": "Djibouti",
+      "label": "Джибути",
+      "codes": [
+        "DJ"
+      ],
+      "carriers": [
+        "638"
+      ]
+    },
+    {
+      "key": "Dominica",
+      "label": "Доминика",
+      "codes": [
+        "DM"
+      ],
+      "carriers": [
+        "366"
+      ]
+    },
+    {
+      "key": "DominicanRepublic",
+      "label": "Доминиканская Республика",
+      "codes": [
+        "DO"
+      ],
+      "carriers": [
+        "370"
+      ]
+    },
+    {
+      "key": "Ecuador",
+      "label": "Эквадор",
+      "codes": [
+        "EC"
+      ],
+      "carriers": [
+        "740"
+      ]
+    },
+    {
+      "key": "Egypt",
+      "label": "Египет",
+      "codes": [
+        "EG"
+      ],
+      "carriers": [
+        "602"
+      ]
+    },
+    {
+      "key": "ElSalvador",
+      "label": "Сальвадор",
+      "codes": [
+        "SV"
+      ],
+      "carriers": [
+        "706"
+      ]
+    },
+    {
+      "key": "EquatorialGuinea",
+      "label": "Экваториальная Гвинея",
+      "codes": [
+        "GQ"
+      ],
+      "carriers": [
+        "627"
+      ]
+    },
+    {
+      "key": "Eritrea",
+      "label": "Эритрея",
+      "codes": [
+        "ER"
+      ],
+      "carriers": [
+        "657"
+      ]
+    },
+    {
+      "key": "Estonia",
+      "label": "Эстония",
+      "codes": [
+        "EE"
+      ],
+      "carriers": [
+        "248"
+      ]
+    },
+    {
+      "key": "Eswatini",
+      "label": "Эсватини",
+      "codes": [
+        "SZ"
+      ],
+      "carriers": [
+        "653"
+      ]
+    },
+    {
+      "key": "FaroeIslands",
+      "label": "Фарерские острова",
+      "codes": [
+        "FO"
+      ],
+      "carriers": [
+        "288"
+      ]
+    },
+    {
+      "key": "Fiji",
+      "label": "Фиджи",
+      "codes": [
+        "FJ"
+      ],
+      "carriers": [
+        "542"
+      ]
+    },
+    {
+      "key": "Finland",
+      "label": "Финляндия",
+      "codes": [
+        "FI",
+        "AX"
+      ],
+      "carriers": [
+        "244"
+      ]
+    },
+    {
+      "key": "France",
+      "label": "Франция",
+      "codes": [
+        "FR"
+      ],
+      "carriers": [
+        "208"
+      ]
+    },
+    {
+      "key": "FrenchPolynesia",
+      "label": "Французская Полинезия",
+      "codes": [
+        "PF"
+      ],
+      "carriers": [
+        "547"
+      ]
+    },
+    {
+      "key": "FrenchWestIndies",
+      "label": "Французская Вест-Индия",
+      "codes": [
+        "GP",
+        "MQ",
+        "BL",
+        "MF"
+      ],
+      "carriers": [
+        "340"
+      ]
+    },
+    {
+      "key": "Gabon",
+      "label": "Габон",
+      "codes": [
+        "GA"
+      ],
+      "carriers": [
+        "628"
+      ]
+    },
+    {
+      "key": "Georgia",
+      "label": "Грузия",
+      "codes": [
+        "GE"
+      ],
+      "carriers": [
+        "282"
+      ]
+    },
+    {
+      "key": "Germany",
+      "label": "Германия",
+      "codes": [
+        "DE"
+      ],
+      "carriers": [
+        "262"
+      ]
+    },
+    {
+      "key": "Ghana",
+      "label": "Гана",
+      "codes": [
+        "GH"
+      ],
+      "carriers": [
+        "620"
+      ]
+    },
+    {
+      "key": "Gibraltar",
+      "label": "Гибралтар",
+      "codes": [
+        "GI"
+      ],
+      "carriers": [
+        "266"
+      ]
+    },
+    {
+      "key": "Greece",
+      "label": "Греция",
+      "codes": [
+        "GR"
+      ],
+      "carriers": [
+        "202"
+      ]
+    },
+    {
+      "key": "Greenland",
+      "label": "Гренландия",
+      "codes": [
+        "GL"
+      ],
+      "carriers": [
+        "290"
+      ]
+    },
+    {
+      "key": "Grenada",
+      "label": "Гренада",
+      "codes": [
+        "GD"
+      ],
+      "carriers": [
+        "352"
+      ]
+    },
+    {
+      "key": "Guatemala",
+      "label": "Гватемала",
+      "codes": [
+        "GT"
+      ],
+      "carriers": [
+        "704"
+      ]
+    },
+    {
+      "key": "Guinea",
+      "label": "Гвинея",
+      "codes": [
+        "GN"
+      ],
+      "carriers": [
+        "611"
+      ]
+    },
+    {
+      "key": "GuineaBissau",
+      "label": "Гвинея-Бисау",
+      "codes": [
+        "GW"
+      ],
+      "carriers": [
+        "632"
+      ]
+    },
+    {
+      "key": "Guyana",
+      "label": "Гайана",
+      "codes": [
+        "GY"
+      ],
+      "carriers": [
+        "738"
+      ]
+    },
+    {
+      "key": "Haiti",
+      "label": "Гаити",
+      "codes": [
+        "HT"
+      ],
+      "carriers": [
+        "372"
+      ]
+    },
+    {
+      "key": "Honduras",
+      "label": "Гондурас",
+      "codes": [
+        "HN"
+      ],
+      "carriers": [
+        "708"
+      ]
+    },
+    {
+      "key": "HongKong",
+      "label": "Гонконг",
+      "codes": [
+        "HK"
+      ],
+      "carriers": [
+        "454"
+      ]
+    },
+    {
+      "key": "Hungary",
+      "label": "Венгрия",
+      "codes": [
+        "HU"
+      ],
+      "carriers": [
+        "216"
+      ]
+    },
+    {
+      "key": "Iceland",
+      "label": "Исландия",
+      "codes": [
+        "IS"
+      ],
+      "carriers": [
+        "274"
+      ]
+    },
+    {
+      "key": "India",
+      "label": "Индия",
+      "codes": [
+        "IN"
+      ],
+      "carriers": [
+        "404",
+        "405"
+      ]
+    },
+    {
+      "key": "Indonesia",
+      "label": "Индонезия",
+      "codes": [
+        "ID"
+      ],
+      "carriers": [
+        "510"
+      ]
+    },
+    {
+      "key": "Iran",
+      "label": "Иран",
+      "codes": [
+        "IR"
+      ],
+      "carriers": [
+        "432"
+      ]
+    },
+    {
+      "key": "Iraq",
+      "label": "Ирак",
+      "codes": [
+        "IQ"
+      ],
+      "carriers": [
+        "418"
+      ]
+    },
+    {
+      "key": "Ireland",
+      "label": "Ирландия",
+      "codes": [
+        "IE"
+      ],
+      "carriers": [
+        "272"
+      ]
+    },
+    {
+      "key": "IsleOfMan",
+      "label": "Остров Мэн",
+      "codes": [
+        "IM",
+        "GG"
+      ],
+      "carriers": [
+        "23455",
+        "23458"
+      ]
+    },
+    {
+      "key": "Israel",
+      "label": "Израиль",
+      "codes": [
+        "IL"
+      ],
+      "carriers": [
+        "425"
+      ]
+    },
+    {
+      "key": "Italy",
+      "label": "Италия",
+      "codes": [
+        "IT"
+      ],
+      "carriers": [
+        "222"
+      ]
+    },
+    {
+      "key": "IvoryCoast",
+      "label": "Кот-д’Ивуар",
+      "codes": [
+        "CI"
+      ],
+      "carriers": [
+        "612"
+      ]
+    },
+    {
+      "key": "Jamaica",
+      "label": "Ямайка",
+      "codes": [
+        "JM"
+      ],
+      "carriers": [
+        "338"
+      ]
+    },
+    {
+      "key": "Japan",
+      "label": "Япония",
+      "codes": [
+        "JP"
+      ],
+      "carriers": [
+        "440",
+        "441"
+      ]
+    },
+    {
+      "key": "Jersey",
+      "label": "Джерси",
+      "codes": [
+        "JE",
+        "GG"
+      ],
+      "carriers": [
+        "23403",
+        "23450"
+      ]
+    },
+    {
+      "key": "Jordan",
+      "label": "Иордания",
+      "codes": [
+        "JO"
+      ],
+      "carriers": [
+        "416"
+      ]
+    },
+    {
+      "key": "Kazakhstan",
+      "label": "Казахстан",
+      "codes": [
+        "KZ"
+      ],
+      "carriers": [
+        "401"
+      ]
+    },
+    {
+      "key": "Kenya",
+      "label": "Кения",
+      "codes": [
+        "KE"
+      ],
+      "carriers": [
+        "639"
+      ]
+    },
+    {
+      "key": "Kiribati",
+      "label": "Кирибати",
+      "codes": [
+        "KI"
+      ],
+      "carriers": [
+        "545"
+      ]
+    },
+    {
+      "key": "Kosovo",
+      "label": "Косово",
+      "codes": [
+        "XK"
+      ],
+      "carriers": [
+        "221"
+      ]
+    },
+    {
+      "key": "Kuwait",
+      "label": "Кувейт",
+      "codes": [
+        "KW"
+      ],
+      "carriers": [
+        "419"
+      ]
+    },
+    {
+      "key": "Kyrgyzstan",
+      "label": "Кыргызстан",
+      "codes": [
+        "KG"
+      ],
+      "carriers": [
+        "437"
+      ]
+    },
+    {
+      "key": "Laos",
+      "label": "Лаос",
+      "codes": [
+        "LA"
+      ],
+      "carriers": [
+        "457"
+      ]
+    },
+    {
+      "key": "Latvia",
+      "label": "Латвия",
+      "codes": [
+        "LV"
+      ],
+      "carriers": [
+        "247"
+      ]
+    },
+    {
+      "key": "Lebanon",
+      "label": "Ливан",
+      "codes": [
+        "LB"
+      ],
+      "carriers": [
+        "415"
+      ]
+    },
+    {
+      "key": "Lesotho",
+      "label": "Лесото",
+      "codes": [
+        "LS"
+      ],
+      "carriers": [
+        "651"
+      ]
+    },
+    {
+      "key": "Liberia",
+      "label": "Либерия",
+      "codes": [
+        "LR"
+      ],
+      "carriers": [
+        "618"
+      ]
+    },
+    {
+      "key": "Libya",
+      "label": "Ливия",
+      "codes": [
+        "LY"
+      ],
+      "carriers": [
+        "606"
+      ]
+    },
+    {
+      "key": "Liechtenstein",
+      "label": "Лихтенштейн",
+      "codes": [
+        "LI"
+      ],
+      "carriers": [
+        "295"
+      ]
+    },
+    {
+      "key": "Lithuania",
+      "label": "Литва",
+      "codes": [
+        "LT"
+      ],
+      "carriers": [
+        "246"
+      ]
+    },
+    {
+      "key": "Luxembourg",
+      "label": "Люксембург",
+      "codes": [
+        "LU"
+      ],
+      "carriers": [
+        "270"
+      ]
+    },
+    {
+      "key": "Macau",
+      "label": "Макао",
+      "codes": [
+        "MO"
+      ],
+      "carriers": [
+        "455"
+      ]
+    },
+    {
+      "key": "Macedonia",
+      "label": "Северная Македония",
+      "codes": [
+        "MK"
+      ],
+      "carriers": [
+        "294"
+      ]
+    },
+    {
+      "key": "Madagascar",
+      "label": "Мадагаскар",
+      "codes": [
+        "MG"
+      ],
+      "carriers": [
+        "646"
+      ]
+    },
+    {
+      "key": "Malawi",
+      "label": "Малави",
+      "codes": [
+        "MW"
+      ],
+      "carriers": [
+        "650"
+      ]
+    },
+    {
+      "key": "Malaysia",
+      "label": "Малайзия",
+      "codes": [
+        "MY"
+      ],
+      "carriers": [
+        "502"
+      ]
+    },
+    {
+      "key": "Maldives",
+      "label": "Мальдивы",
+      "codes": [
+        "MV"
+      ],
+      "carriers": [
+        "472"
+      ]
+    },
+    {
+      "key": "Mali",
+      "label": "Мали",
+      "codes": [
+        "ML"
+      ],
+      "carriers": [
+        "610"
+      ]
+    },
+    {
+      "key": "Malta",
+      "label": "Мальта",
+      "codes": [
+        "MT"
+      ],
+      "carriers": [
+        "278"
+      ]
+    },
+    {
+      "key": "MarshallIslands",
+      "label": "Маршалловы Острова",
+      "codes": [
+        "MH"
+      ],
+      "carriers": [
+        "551"
+      ]
+    },
+    {
+      "key": "Mauritania",
+      "label": "Мавритания",
+      "codes": [
+        "MR"
+      ],
+      "carriers": [
+        "609"
+      ]
+    },
+    {
+      "key": "Mauritius",
+      "label": "Маврикий",
+      "codes": [
+        "MU"
+      ],
+      "carriers": [
+        "617"
+      ]
+    },
+    {
+      "key": "Mexico",
+      "label": "Мексика",
+      "codes": [
+        "MX"
+      ],
+      "carriers": [
+        "334"
+      ]
+    },
+    {
+      "key": "Micronesia",
+      "label": "Микронезия",
+      "codes": [
+        "FM"
+      ],
+      "carriers": [
+        "550"
+      ]
+    },
+    {
+      "key": "Moldova",
+      "label": "Молдова",
+      "codes": [
+        "MD"
+      ],
+      "carriers": [
+        "259"
+      ]
+    },
+    {
+      "key": "Monaco",
+      "label": "Монако",
+      "codes": [
+        "MC"
+      ],
+      "carriers": [
+        "212"
+      ]
+    },
+    {
+      "key": "Mongolia",
+      "label": "Монголия",
+      "codes": [
+        "MN"
+      ],
+      "carriers": [
+        "428"
+      ]
+    },
+    {
+      "key": "Montenegro",
+      "label": "Черногория",
+      "codes": [
+        "ME"
+      ],
+      "carriers": [
+        "297"
+      ]
+    },
+    {
+      "key": "Montserrat",
+      "label": "Монтсеррат",
+      "codes": [
+        "MS"
+      ],
+      "carriers": [
+        "354"
+      ]
+    },
+    {
+      "key": "Morocco",
+      "label": "Марокко",
+      "codes": [
+        "MA"
+      ],
+      "carriers": [
+        "604"
+      ]
+    },
+    {
+      "key": "Mozambique",
+      "label": "Мозамбик",
+      "codes": [
+        "MZ"
+      ],
+      "carriers": [
+        "643"
+      ]
+    },
+    {
+      "key": "Myanmar",
+      "label": "Мьянма",
+      "codes": [
+        "MM"
+      ],
+      "carriers": [
+        "414"
+      ]
+    },
+    {
+      "key": "Namibia",
+      "label": "Намибия",
+      "codes": [
+        "NA"
+      ],
+      "carriers": [
+        "649"
+      ]
+    },
+    {
+      "key": "Nauru",
+      "label": "Науру",
+      "codes": [
+        "NR"
+      ],
+      "carriers": [
+        "536"
+      ]
+    },
+    {
+      "key": "Nepal",
+      "label": "Непал",
+      "codes": [
+        "NP"
+      ],
+      "carriers": [
+        "429"
+      ]
+    },
+    {
+      "key": "Netherlands",
+      "label": "Нидерланды",
+      "codes": [
+        "NL"
+      ],
+      "carriers": [
+        "204"
+      ]
+    },
+    {
+      "key": "NewCaledonia",
+      "label": "Новая Каледония",
+      "codes": [
+        "NC"
+      ],
+      "carriers": [
+        "546"
+      ]
+    },
+    {
+      "key": "NewZealand",
+      "label": "Новая Зеландия",
+      "codes": [
+        "NZ"
+      ],
+      "carriers": [
+        "530"
+      ]
+    },
+    {
+      "key": "Nicaragua",
+      "label": "Никарагуа",
+      "codes": [
+        "NI"
+      ],
+      "carriers": [
+        "710"
+      ]
+    },
+    {
+      "key": "Niger",
+      "label": "Нигер",
+      "codes": [
+        "NE"
+      ],
+      "carriers": [
+        "614"
+      ]
+    },
+    {
+      "key": "Nigeria",
+      "label": "Нигерия",
+      "codes": [
+        "NG"
+      ],
+      "carriers": [
+        "621"
+      ]
+    },
+    {
+      "key": "Niue",
+      "label": "Ниуэ",
+      "codes": [
+        "NU"
+      ],
+      "carriers": [
+        "555"
+      ]
+    },
+    {
+      "key": "NorfolkIsland",
+      "label": "Остров Норфолк",
+      "codes": [
+        "NF"
+      ],
+      "carriers": [
+        "50510"
+      ]
+    },
+    {
+      "key": "NorthKorea",
+      "label": "КНДР",
+      "codes": [
+        "KP"
+      ],
+      "carriers": [
+        "467"
+      ]
+    },
+    {
+      "key": "Norway",
+      "label": "Норвегия",
+      "codes": [
+        "NO"
+      ],
+      "carriers": [
+        "242"
+      ]
+    },
+    {
+      "key": "Oman",
+      "label": "Оман",
+      "codes": [
+        "OM"
+      ],
+      "carriers": [
+        "422"
+      ]
+    },
+    {
+      "key": "Pakistan",
+      "label": "Пакистан",
+      "codes": [
+        "PK"
+      ],
+      "carriers": [
+        "410"
+      ]
+    },
+    {
+      "key": "Palau",
+      "label": "Палау",
+      "codes": [
+        "PW"
+      ],
+      "carriers": [
+        "552"
+      ]
+    },
+    {
+      "key": "PalestinianTerritory",
+      "label": "Палестина",
+      "codes": [
+        "PS"
+      ],
+      "carriers": [
+        "42505",
+        "42506"
+      ]
+    },
+    {
+      "key": "Panama",
+      "label": "Панама",
+      "codes": [
+        "PA"
+      ],
+      "carriers": [
+        "714"
+      ]
+    },
+    {
+      "key": "PapuaNewGuinea",
+      "label": "Папуа — Новая Гвинея",
+      "codes": [
+        "PG"
+      ],
+      "carriers": [
+        "537"
+      ]
+    },
+    {
+      "key": "Paraguay",
+      "label": "Парагвай",
+      "codes": [
+        "PY"
+      ],
+      "carriers": [
+        "744"
+      ]
+    },
+    {
+      "key": "Peru",
+      "label": "Перу",
+      "codes": [
+        "PE"
+      ],
+      "carriers": [
+        "716"
+      ]
+    },
+    {
+      "key": "Philippines",
+      "label": "Филиппины",
+      "codes": [
+        "PH"
+      ],
+      "carriers": [
+        "515"
+      ]
+    },
+    {
+      "key": "Poland",
+      "label": "Польша",
+      "codes": [
+        "PL"
+      ],
+      "carriers": [
+        "260"
+      ]
+    },
+    {
+      "key": "Portugal",
+      "label": "Португалия",
+      "codes": [
+        "PT"
+      ],
+      "carriers": [
+        "268"
+      ]
+    },
+    {
+      "key": "PuertoRico",
+      "label": "Пуэрто-Рико",
+      "codes": [
+        "PR"
+      ],
+      "carriers": [
+        "330"
+      ]
+    },
+    {
+      "key": "Qatar",
+      "label": "Катар",
+      "codes": [
+        "QA"
+      ],
+      "carriers": [
+        "427"
+      ]
+    },
+    {
+      "key": "Reunion",
+      "label": "Реюньон",
+      "codes": [
+        "RE",
+        "YT"
+      ],
+      "carriers": [
+        "647"
+      ]
+    },
+    {
+      "key": "Romania",
+      "label": "Румыния",
+      "codes": [
+        "RO"
+      ],
+      "carriers": [
+        "226"
+      ]
+    },
+    {
+      "key": "Russia",
+      "label": "Россия",
+      "codes": [
+        "RU"
+      ],
+      "carriers": [
+        "250"
+      ]
+    },
+    {
+      "key": "Rwanda",
+      "label": "Руанда",
+      "codes": [
+        "RW"
+      ],
+      "carriers": [
+        "635"
+      ]
+    },
+    {
+      "key": "SaintHelenaAscensionAndTristanDaCunha",
+      "label": "Острова Святой Елены, Вознесения и Тристан-да-Кунья",
+      "codes": [
+        "SH"
+      ],
+      "carriers": [
+        "658"
+      ]
+    },
+    {
+      "key": "SaintKittsAndNevis",
+      "label": "Сент-Китс и Невис",
+      "codes": [
+        "KN"
+      ],
+      "carriers": [
+        "356"
+      ]
+    },
+    {
+      "key": "SaintLucia",
+      "label": "Сент-Люсия",
+      "codes": [
+        "LC"
+      ],
+      "carriers": [
+        "358"
+      ]
+    },
+    {
+      "key": "SaintPierreAndMiquelon",
+      "label": "Сен-Пьер и Микелон",
+      "codes": [
+        "PM"
+      ],
+      "carriers": [
+        "308"
+      ]
+    },
+    {
+      "key": "SaintVincentAndTheGrenadines",
+      "label": "Сент-Винсент и Гренадины",
+      "codes": [
+        "VC"
+      ],
+      "carriers": [
+        "360"
+      ]
+    },
+    {
+      "key": "Samoa",
+      "label": "Самоа",
+      "codes": [
+        "WS"
+      ],
+      "carriers": [
+        "549"
+      ]
+    },
+    {
+      "key": "SanMarino",
+      "label": "Сан-Марино",
+      "codes": [
+        "SM"
+      ],
+      "carriers": [
+        "292"
+      ]
+    },
+    {
+      "key": "SaoTomeAndPrincipe",
+      "label": "Сан-Томе и Принсипи",
+      "codes": [
+        "ST"
+      ],
+      "carriers": [
+        "626"
+      ]
+    },
+    {
+      "key": "SaudiArabia",
+      "label": "Саудовская Аравия",
+      "codes": [
+        "SA"
+      ],
+      "carriers": [
+        "420"
+      ]
+    },
+    {
+      "key": "Senegal",
+      "label": "Сенегал",
+      "codes": [
+        "SN"
+      ],
+      "carriers": [
+        "608"
+      ]
+    },
+    {
+      "key": "Serbia",
+      "label": "Сербия",
+      "codes": [
+        "RS"
+      ],
+      "carriers": [
+        "220"
+      ]
+    },
+    {
+      "key": "Seychelles",
+      "label": "Сейшелы",
+      "codes": [
+        "SC"
+      ],
+      "carriers": [
+        "633"
+      ]
+    },
+    {
+      "key": "SierraLeone",
+      "label": "Сьерра-Леоне",
+      "codes": [
+        "SL"
+      ],
+      "carriers": [
+        "619"
+      ]
+    },
+    {
+      "key": "Singapore",
+      "label": "Сингапур",
+      "codes": [
+        "SG"
+      ],
+      "carriers": [
+        "525"
+      ]
+    },
+    {
+      "key": "Slovakia",
+      "label": "Словакия",
+      "codes": [
+        "SK"
+      ],
+      "carriers": [
+        "231"
+      ]
+    },
+    {
+      "key": "Slovenia",
+      "label": "Словения",
+      "codes": [
+        "SI"
+      ],
+      "carriers": [
+        "293"
+      ]
+    },
+    {
+      "key": "SolomonIslands",
+      "label": "Соломоновы острова",
+      "codes": [
+        "SB"
+      ],
+      "carriers": [
+        "540"
+      ]
+    },
+    {
+      "key": "Somalia",
+      "label": "Сомали",
+      "codes": [
+        "SO"
+      ],
+      "carriers": [
+        "637"
+      ]
+    },
+    {
+      "key": "SouthAfrica",
+      "label": "ЮАР",
+      "codes": [
+        "ZA"
+      ],
+      "carriers": [
+        "655"
+      ]
+    },
+    {
+      "key": "SouthKorea",
+      "label": "Южная Корея",
+      "codes": [
+        "KR"
+      ],
+      "carriers": [
+        "450"
+      ]
+    },
+    {
+      "key": "SouthSudan",
+      "label": "Южный Судан",
+      "codes": [
+        "SS"
+      ],
+      "carriers": [
+        "659"
+      ]
+    },
+    {
+      "key": "Spain",
+      "label": "Испания",
+      "codes": [
+        "ES"
+      ],
+      "carriers": [
+        "214"
+      ]
+    },
+    {
+      "key": "SriLanka",
+      "label": "Шри-Ланка",
+      "codes": [
+        "LK"
+      ],
+      "carriers": [
+        "413"
+      ]
+    },
+    {
+      "key": "Sudan",
+      "label": "Судан",
+      "codes": [
+        "SD"
+      ],
+      "carriers": [
+        "634"
+      ]
+    },
+    {
+      "key": "Suriname",
+      "label": "Суринам",
+      "codes": [
+        "SR"
+      ],
+      "carriers": [
+        "746"
+      ]
+    },
+    {
+      "key": "Sweden",
+      "label": "Швеция",
+      "codes": [
+        "SE"
+      ],
+      "carriers": [
+        "240"
+      ]
+    },
+    {
+      "key": "Switzerland",
+      "label": "Швейцария",
+      "codes": [
+        "CH"
+      ],
+      "carriers": [
+        "228"
+      ]
+    },
+    {
+      "key": "Syria",
+      "label": "Сирия",
+      "codes": [
+        "SY"
+      ],
+      "carriers": [
+        "417"
+      ]
+    },
+    {
+      "key": "Taiwan",
+      "label": "Тайвань",
+      "codes": [
+        "TW"
+      ],
+      "carriers": [
+        "466"
+      ]
+    },
+    {
+      "key": "Tajikistan",
+      "label": "Таджикистан",
+      "codes": [
+        "TJ"
+      ],
+      "carriers": [
+        "436"
+      ]
+    },
+    {
+      "key": "Tanzania",
+      "label": "Танзания",
+      "codes": [
+        "TZ"
+      ],
+      "carriers": [
+        "640"
+      ]
+    },
+    {
+      "key": "Thailand",
+      "label": "Таиланд",
+      "codes": [
+        "TH"
+      ],
+      "carriers": [
+        "520"
+      ]
+    },
+    {
+      "key": "TheBahamas",
+      "label": "Багамы",
+      "codes": [
+        "BS"
+      ],
+      "carriers": [
+        "364"
+      ]
+    },
+    {
+      "key": "TheComoros",
+      "label": "Коморы",
+      "codes": [
+        "KM"
+      ],
+      "carriers": [
+        "654"
+      ]
+    },
+    {
+      "key": "TheFalklandIslands",
+      "label": "Фолклендские острова",
+      "codes": [
+        "FK"
+      ],
+      "carriers": [
+        "750"
+      ]
+    },
+    {
+      "key": "TheGambia",
+      "label": "Гамбия",
+      "codes": [
+        "GM"
+      ],
+      "carriers": [
+        "607"
+      ]
+    },
+    {
+      "key": "TimorLeste",
+      "label": "Восточный Тимор",
+      "codes": [
+        "TL"
+      ],
+      "carriers": [
+        "514"
+      ]
+    },
+    {
+      "key": "Togo",
+      "label": "Того",
+      "codes": [
+        "TG"
+      ],
+      "carriers": [
+        "615"
+      ]
+    },
+    {
+      "key": "Tokelau",
+      "label": "Токелау",
+      "codes": [
+        "TK"
+      ],
+      "carriers": [
+        "554"
+      ]
+    },
+    {
+      "key": "Tonga",
+      "label": "Тонга",
+      "codes": [
+        "TO"
+      ],
+      "carriers": [
+        "539"
+      ]
+    },
+    {
+      "key": "TrinidadAndTobago",
+      "label": "Тринидад и Тобаго",
+      "codes": [
+        "TT"
+      ],
+      "carriers": [
+        "374"
+      ]
+    },
+    {
+      "key": "Tunisia",
+      "label": "Тунис",
+      "codes": [
+        "TN"
+      ],
+      "carriers": [
+        "605"
+      ]
+    },
+    {
+      "key": "Turkey",
+      "label": "Турция",
+      "codes": [
+        "TR"
+      ],
+      "carriers": [
+        "286"
+      ]
+    },
+    {
+      "key": "Turkmenistan",
+      "label": "Туркменистан",
+      "codes": [
+        "TM"
+      ],
+      "carriers": [
+        "438"
+      ]
+    },
+    {
+      "key": "TurksAndCaicosIslands",
+      "label": "Теркс и Кайкос",
+      "codes": [
+        "TC"
+      ],
+      "carriers": [
+        "376"
+      ]
+    },
+    {
+      "key": "Tuvalu",
+      "label": "Тувалу",
+      "codes": [
+        "TV"
+      ],
+      "carriers": [
+        "553"
+      ]
+    },
+    {
+      "key": "Uganda",
+      "label": "Уганда",
+      "codes": [
+        "UG"
+      ],
+      "carriers": [
+        "641"
+      ]
+    },
+    {
+      "key": "Ukraine",
+      "label": "Украина",
+      "codes": [
+        "UA"
+      ],
+      "carriers": [
+        "255"
+      ]
+    },
+    {
+      "key": "UnitedArabEmirates",
+      "label": "ОАЭ",
+      "codes": [
+        "AE"
+      ],
+      "carriers": [
+        "424"
+      ]
+    },
+    {
+      "key": "UnitedKingdom",
+      "label": "Великобритания",
+      "codes": [
+        "GB"
+      ],
+      "carriers": [
+        "234"
+      ]
+    },
+    {
+      "key": "UnitedStates",
+      "label": "США",
+      "codes": [
+        "US"
+      ],
+      "carriers": [
+        "310",
+        "311",
+        "312",
+        "313",
+        "314",
+        "315",
+        "316"
+      ]
+    },
+    {
+      "key": "Unknown",
+      "label": "Регион не определён",
+      "codes": [],
+      "carriers": []
+    },
+    {
+      "key": "Uruguay",
+      "label": "Уругвай",
+      "codes": [
+        "UY"
+      ],
+      "carriers": [
+        "748"
+      ]
+    },
+    {
+      "key": "Uzbekistan",
+      "label": "Узбекистан",
+      "codes": [
+        "UZ"
+      ],
+      "carriers": [
+        "434"
+      ]
+    },
+    {
+      "key": "Vanuatu",
+      "label": "Вануату",
+      "codes": [
+        "VU"
+      ],
+      "carriers": [
+        "541"
+      ]
+    },
+    {
+      "key": "Venezuela",
+      "label": "Венесуэла",
+      "codes": [
+        "VE"
+      ],
+      "carriers": [
+        "734"
+      ]
+    },
+    {
+      "key": "Vietnam",
+      "label": "Вьетнам",
+      "codes": [
+        "VN"
+      ],
+      "carriers": [
+        "452"
+      ]
+    },
+    {
+      "key": "WallisAndFutuna",
+      "label": "Уоллис и Футуна",
+      "codes": [
+        "WF"
+      ],
+      "carriers": [
+        "543"
+      ]
+    },
+    {
+      "key": "Yeman",
+      "label": "Йемен",
+      "codes": [
+        "YE"
+      ],
+      "carriers": [
+        "421"
+      ]
+    },
+    {
+      "key": "Zambia",
+      "label": "Замбия",
+      "codes": [
+        "ZM"
+      ],
+      "carriers": [
+        "645"
+      ]
+    },
+    {
+      "key": "Zimbabwe",
+      "label": "Зимбабве",
+      "codes": [
+        "ZW"
+      ],
+      "carriers": [
+        "648"
+      ]
+    }
+  ],
+  "providers": {
+    "202": "GR",
+    "204": "NL",
+    "206": "BE",
+    "208": "FR",
+    "212": "MC",
+    "213": "AD",
+    "214": "ES",
+    "216": "HU",
+    "218": "BA",
+    "219": "HR",
+    "220": "RS",
+    "221": "XK",
+    "222": "IT",
+    "225": "VA",
+    "226": "RO",
+    "228": "CH",
+    "230": "CZ",
+    "231": "SK",
+    "232": "AT",
+    "234": "GB",
+    "235": "GB",
+    "238": "DK",
+    "240": "SE",
+    "242": "NO",
+    "244": "FI",
+    "246": "LT",
+    "247": "LV",
+    "248": "EE",
+    "250": "RU",
+    "255": "UA",
+    "257": "BY",
+    "259": "MD",
+    "260": "PL",
+    "262": "DE",
+    "266": "GI",
+    "268": "PT",
+    "270": "LU",
+    "272": "IE",
+    "274": "IS",
+    "276": "AL",
+    "278": "MT",
+    "280": "CY",
+    "282": "GE",
+    "283": "AM",
+    "284": "BG",
+    "286": "TR",
+    "288": "FO",
+    "290": "GL",
+    "292": "SM",
+    "293": "SI",
+    "294": "MK",
+    "295": "LI",
+    "297": "ME",
+    "302": "CA",
+    "308": "PM",
+    "310": "US",
+    "311": "US",
+    "312": "US",
+    "313": "US",
+    "314": "US",
+    "315": "US",
+    "316": "US",
+    "330": "PR",
+    "332": "VI",
+    "334": "MX",
+    "338": "JM",
+    "340": "GP",
+    "342": "BB",
+    "344": "AG",
+    "346": "KY",
+    "348": "VG",
+    "350": "BM",
+    "352": "GD",
+    "354": "MS",
+    "356": "KN",
+    "358": "LC",
+    "360": "VC",
+    "362": "AN",
+    "363": "AW",
+    "364": "BS",
+    "365": "AI",
+    "366": "DM",
+    "368": "CU",
+    "370": "DO",
+    "372": "HT",
+    "374": "TT",
+    "376": "TC",
+    "400": "AZ",
+    "401": "KZ",
+    "402": "BT",
+    "404": "IN",
+    "405": "IN",
+    "410": "PK",
+    "412": "AF",
+    "413": "LK",
+    "414": "MM",
+    "415": "LB",
+    "416": "JO",
+    "417": "SY",
+    "418": "IQ",
+    "419": "KW",
+    "420": "SA",
+    "421": "YE",
+    "422": "OM",
+    "424": "AE",
+    "425": "IL",
+    "426": "BH",
+    "427": "QA",
+    "428": "MN",
+    "429": "NP",
+    "430": "AE",
+    "431": "AE",
+    "432": "IR",
+    "434": "UZ",
+    "436": "TJ",
+    "437": "KG",
+    "438": "TM",
+    "440": "JP",
+    "441": "JP",
+    "450": "KR",
+    "452": "VN",
+    "454": "HK",
+    "455": "MO",
+    "456": "KH",
+    "457": "LA",
+    "460": "CN",
+    "461": "CN",
+    "466": "TW",
+    "467": "KP",
+    "470": "BD",
+    "472": "MV",
+    "502": "MY",
+    "505": "AU",
+    "510": "ID",
+    "514": "TL",
+    "515": "PH",
+    "520": "TH",
+    "525": "SG",
+    "528": "BN",
+    "530": "NZ",
+    "534": "MP",
+    "535": "GU",
+    "536": "NR",
+    "537": "PG",
+    "539": "TO",
+    "540": "SB",
+    "541": "VU",
+    "542": "FJ",
+    "543": "WF",
+    "544": "AS",
+    "545": "KI",
+    "546": "NC",
+    "547": "PF",
+    "548": "CK",
+    "549": "WS",
+    "550": "FM",
+    "551": "MH",
+    "552": "PW",
+    "553": "TV",
+    "554": "TK",
+    "555": "NU",
+    "602": "EG",
+    "603": "DZ",
+    "604": "MA",
+    "605": "TN",
+    "606": "LY",
+    "607": "GM",
+    "608": "SN",
+    "609": "MR",
+    "610": "ML",
+    "611": "GN",
+    "612": "CI",
+    "613": "BF",
+    "614": "NE",
+    "615": "TG",
+    "616": "BJ",
+    "617": "MU",
+    "618": "LR",
+    "619": "SL",
+    "620": "GH",
+    "621": "NG",
+    "622": "TD",
+    "623": "CF",
+    "624": "CM",
+    "625": "CV",
+    "626": "ST",
+    "627": "GQ",
+    "628": "GA",
+    "629": "CG",
+    "630": "CD",
+    "631": "AO",
+    "632": "GW",
+    "633": "SC",
+    "634": "SD",
+    "635": "RW",
+    "636": "ET",
+    "637": "SO",
+    "638": "DJ",
+    "639": "KE",
+    "640": "TZ",
+    "641": "UG",
+    "642": "BI",
+    "643": "MZ",
+    "645": "ZM",
+    "646": "MG",
+    "647": "RE",
+    "648": "ZW",
+    "649": "NA",
+    "650": "MW",
+    "651": "LS",
+    "652": "BW",
+    "653": "SZ",
+    "654": "KM",
+    "655": "ZA",
+    "657": "ER",
+    "658": "SH",
+    "659": "SS",
+    "702": "BZ",
+    "704": "GT",
+    "706": "SV",
+    "708": "HN",
+    "710": "NI",
+    "712": "CR",
+    "714": "PA",
+    "716": "PE",
+    "722": "AR",
+    "724": "BR",
+    "730": "CL",
+    "732": "CO",
+    "734": "VE",
+    "736": "BO",
+    "738": "GY",
+    "740": "EC",
+    "742": "GF",
+    "744": "PY",
+    "746": "SR",
+    "748": "UY",
+    "750": "FK"
+  },
+  "codes": {
+    "AD": "Андорра",
+    "AE": "ОАЭ",
+    "AF": "Афганистан",
+    "AG": "Антигуа и Барбуда",
+    "AI": "Ангилья",
+    "AL": "Албания",
+    "AM": "Армения",
+    "AN": "Нидерландские Антильские острова",
+    "AO": "Ангола",
+    "AR": "Аргентина",
+    "AS": "Американское Самоа",
+    "AT": "Австрия",
+    "AU": "Австралия",
+    "AW": "Аруба",
+    "AX": "Аландские острова",
+    "AZ": "Азербайджан",
+    "BA": "Босния и Герцеговина",
+    "BB": "Барбадос",
+    "BD": "Бангладеш",
+    "BE": "Бельгия",
+    "BF": "Буркина-Фасо",
+    "BG": "Болгария",
+    "BH": "Бахрейн",
+    "BI": "Бурунди",
+    "BJ": "Бенин",
+    "BL": "Сен-Бартелеми",
+    "BM": "Бермуды",
+    "BN": "Бруней",
+    "BO": "Боливия",
+    "BQ": "Карибские Нидерланды",
+    "BR": "Бразилия",
+    "BS": "Багамы",
+    "BT": "Бутан",
+    "BW": "Ботсвана",
+    "BY": "Беларусь",
+    "BZ": "Белиз",
+    "CA": "Канада",
+    "CC": "Кокосовые острова",
+    "CD": "ДР Конго",
+    "CF": "ЦАР",
+    "CG": "Республика Конго",
+    "CH": "Швейцария",
+    "CI": "Кот-д’Ивуар",
+    "CK": "Острова Кука",
+    "CL": "Чили",
+    "CM": "Камерун",
+    "CN": "Китай",
+    "CO": "Колумбия",
+    "CR": "Коста-Рика",
+    "CU": "Куба",
+    "CV": "Кабо-Верде",
+    "CW": "Кюрасао",
+    "CX": "Остров Рождества",
+    "CY": "Кипр",
+    "CZ": "Чехия",
+    "DE": "Германия",
+    "DJ": "Джибути",
+    "DK": "Дания",
+    "DM": "Доминика",
+    "DO": "Доминиканская Республика",
+    "DZ": "Алжир",
+    "EC": "Эквадор",
+    "EE": "Эстония",
+    "EG": "Египет",
+    "ER": "Эритрея",
+    "ES": "Испания",
+    "ET": "Эфиопия",
+    "FI": "Финляндия",
+    "FJ": "Фиджи",
+    "FK": "Фолклендские острова",
+    "FM": "Микронезия",
+    "FO": "Фарерские острова",
+    "FR": "Франция",
+    "GA": "Габон",
+    "GB": "Великобритания",
+    "GD": "Гренада",
+    "GE": "Грузия",
+    "GF": "Французская Гвиана",
+    "GG": "Гернси",
+    "GH": "Гана",
+    "GI": "Гибралтар",
+    "GL": "Гренландия",
+    "GM": "Гамбия",
+    "GN": "Гвинея",
+    "GP": "Гваделупа",
+    "GQ": "Экваториальная Гвинея",
+    "GR": "Греция",
+    "GT": "Гватемала",
+    "GU": "Гуам",
+    "GW": "Гвинея-Бисау",
+    "GY": "Гайана",
+    "HK": "Гонконг",
+    "HN": "Гондурас",
+    "HR": "Хорватия",
+    "HT": "Гаити",
+    "HU": "Венгрия",
+    "ID": "Индонезия",
+    "IE": "Ирландия",
+    "IL": "Израиль",
+    "IM": "Остров Мэн",
+    "IN": "Индия",
+    "IQ": "Ирак",
+    "IR": "Иран",
+    "IS": "Исландия",
+    "IT": "Италия",
+    "JE": "Джерси",
+    "JM": "Ямайка",
+    "JO": "Иордания",
+    "JP": "Япония",
+    "KE": "Кения",
+    "KG": "Кыргызстан",
+    "KH": "Камбоджа",
+    "KI": "Кирибати",
+    "KM": "Коморы",
+    "KN": "Сент-Китс и Невис",
+    "KP": "КНДР",
+    "KR": "Южная Корея",
+    "KW": "Кувейт",
+    "KY": "Каймановы острова",
+    "KZ": "Казахстан",
+    "LA": "Лаос",
+    "LB": "Ливан",
+    "LC": "Сент-Люсия",
+    "LI": "Лихтенштейн",
+    "LK": "Шри-Ланка",
+    "LR": "Либерия",
+    "LS": "Лесото",
+    "LT": "Литва",
+    "LU": "Люксембург",
+    "LV": "Латвия",
+    "LY": "Ливия",
+    "MA": "Марокко",
+    "MC": "Монако",
+    "MD": "Молдова",
+    "ME": "Черногория",
+    "MF": "Сен-Мартен",
+    "MG": "Мадагаскар",
+    "MH": "Маршалловы Острова",
+    "MK": "Северная Македония",
+    "ML": "Мали",
+    "MM": "Мьянма",
+    "MN": "Монголия",
+    "MO": "Макао",
+    "MP": "Северные Марианские острова",
+    "MQ": "Мартиника",
+    "MR": "Мавритания",
+    "MS": "Монтсеррат",
+    "MT": "Мальта",
+    "MU": "Маврикий",
+    "MV": "Мальдивы",
+    "MW": "Малави",
+    "MX": "Мексика",
+    "MY": "Малайзия",
+    "MZ": "Мозамбик",
+    "NA": "Намибия",
+    "NC": "Новая Каледония",
+    "NE": "Нигер",
+    "NF": "Остров Норфолк",
+    "NG": "Нигерия",
+    "NI": "Никарагуа",
+    "NL": "Нидерланды",
+    "NO": "Норвегия",
+    "NP": "Непал",
+    "NR": "Науру",
+    "NU": "Ниуэ",
+    "NZ": "Новая Зеландия",
+    "OM": "Оман",
+    "PA": "Панама",
+    "PE": "Перу",
+    "PF": "Французская Полинезия",
+    "PG": "Папуа — Новая Гвинея",
+    "PH": "Филиппины",
+    "PK": "Пакистан",
+    "PL": "Польша",
+    "PM": "Сен-Пьер и Микелон",
+    "PR": "Пуэрто-Рико",
+    "PS": "Палестина",
+    "PT": "Португалия",
+    "PW": "Палау",
+    "PY": "Парагвай",
+    "QA": "Катар",
+    "RE": "Реюньон",
+    "RO": "Румыния",
+    "RS": "Сербия",
+    "RU": "Россия",
+    "RW": "Руанда",
+    "SA": "Саудовская Аравия",
+    "SB": "Соломоновы острова",
+    "SC": "Сейшелы",
+    "SD": "Судан",
+    "SE": "Швеция",
+    "SG": "Сингапур",
+    "SH": "Острова Святой Елены, Вознесения и Тристан-да-Кунья",
+    "SI": "Словения",
+    "SK": "Словакия",
+    "SL": "Сьерра-Леоне",
+    "SM": "Сан-Марино",
+    "SN": "Сенегал",
+    "SO": "Сомали",
+    "SR": "Суринам",
+    "SS": "Южный Судан",
+    "ST": "Сан-Томе и Принсипи",
+    "SV": "Сальвадор",
+    "SX": "Синт-Мартен",
+    "SY": "Сирия",
+    "SZ": "Эсватини",
+    "TC": "Теркс и Кайкос",
+    "TD": "Чад",
+    "TG": "Того",
+    "TH": "Таиланд",
+    "TJ": "Таджикистан",
+    "TK": "Токелау",
+    "TL": "Восточный Тимор",
+    "TM": "Туркменистан",
+    "TN": "Тунис",
+    "TO": "Тонга",
+    "TR": "Турция",
+    "TT": "Тринидад и Тобаго",
+    "TV": "Тувалу",
+    "TW": "Тайвань",
+    "TZ": "Танзания",
+    "UA": "Украина",
+    "UG": "Уганда",
+    "US": "США",
+    "UY": "Уругвай",
+    "UZ": "Узбекистан",
+    "VA": "Ватикан",
+    "VC": "Сент-Винсент и Гренадины",
+    "VE": "Венесуэла",
+    "VG": "Британские Виргинские о-ва",
+    "VI": "Виргинские Острова (США)",
+    "VN": "Вьетнам",
+    "VU": "Вануату",
+    "WF": "Уоллис и Футуна",
+    "WS": "Самоа",
+    "XK": "Косово",
+    "YE": "Йемен",
+    "YT": "Майотта",
+    "ZA": "ЮАР",
+    "ZM": "Замбия",
+    "ZW": "Зимбабве"
+  },
+  "highDataOff": [
+    "Belarus",
+    "Russia"
+  ]
+}

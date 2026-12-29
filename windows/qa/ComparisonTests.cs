@@ -9,6 +9,105 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    static void VerifyServerGaps()
+    {
+        int tested=0;
+        foreach(var guide in Handbook.Examples.Snapshots.Concat(Handbook.Matches))
+        {
+            var files=guide.Files.Where(f=>!f.Bundled).ToArray();
+            var absent=files.Where(f=>f.Field(Handbook.Server)==Handbook.Absent).Take(2).ToArray();
+            var declared=files.Where(f=>f.Field(Handbook.Server)!=Handbook.Hidden&&
+                Handbook.HasServer(f.Field(Handbook.Server))).Take(2).ToArray();
+            bool ShowsServer(GuideFile a,GuideFile b)=>
+                new ProfileComparison(a,b,tablet:guide.Target.Tablet).Filter(false,new ProfileSearch(""),true)
+                    .SelectMany(g=>g.Items).Any(row=>row.Name==Handbook.Server);
+            if(!ShowsServer(absent[0],absent[1])||!ShowsServer(absent[0],declared[0])||
+               !ShowsServer(declared[0],absent[0])||ShowsServer(declared[0],declared[1]))
+                throw new Exception("Incorrect server gap filter "+guide.Title);
+            if(!guide.Target.Tablet&&guide.Find("MegaFon_ru") is {} native&&guide.Find("MobiCom_mn") is {} donor)
+            {
+                var check=new ProfileComparison(native,donor);
+                var search=new ProfileSearch("VoWiFi");
+                if(check.Filter(false,search).SelectMany(g=>g.Items).Any(row=>row.Name==Handbook.Server)||
+                    check.Filter(false,search).SelectMany(g=>g.Items).Count(row=>row.Name=="Приоритет звонков")!=1)
+                    throw new Exception("Server notes displaced Wi-Fi calling rows "+guide.Title);
+            }
+            tested++;
+        }
+        Lab.Require(tested==41&&!ComparedValue.Incomplete("VoLTE по умолчанию","Выключено")&&
+            !ComparedValue.Incomplete("VoLTE по умолчанию","Включено"),"server gaps across all guides, on and off remain explicit");
+    }
+
+    // Recreate the examples printed in docs/portable/Operators.md. Additional
+    // device and speech observations make the denominator depend on the pair.
+    static void CheckGuideExamples()
+    {
+        var fields=Handbook.Examples.Fields;
+        var examples=Handbook.Examples.Snapshots.Where(x=>x.Target.Product=="iPhone18,1"
+            && x.Target.Build is "24C69" or "24B156").ToArray();
+        Lab.Require(examples.Length==2&&fields.Length==31,"two guide editions with all base observations");
+        (string Left,string Right)[] pairs=[
+            ("MTS_ru","Vodafone_tr"),("VimpelCom_ru","MobiCom_mn"),("MegaFon_ru","MTN_cy"),
+            ("Tele2_ru","MTN_cy"),("MegaFon_Yota_ru","MTN_cy"),("Tele2_Sberbank_ru","MTN_cy"),
+            ("MTS_by","Telia_dk"),("life_by","MTS_ua"),("mobilkom_by","MTN_cy"),
+            ("Tele2_ru","MobiCom_mn"),("Tele2_ru","Vodafone_hu"),("MegaFon_ru","MobiCom_mn")];
+        foreach(var set in examples)
+        foreach(var (a,b) in pairs)
+        {
+            var x=set.Find(a)!;
+            var y=set.Find(b)!;
+            Lab.Require(x is {Bundled:false}&&y is {Bundled:false},"guide pair from Apple "+a+" / "+b);
+            var ab=new ProfileComparison(x!,y!);
+            var ba=new ProfileComparison(y!,x!);
+            var items=ab.Groups.SelectMany(g=>g.Items).ToArray();
+            var names=items.Select(r=>r.Name).ToHashSet(StringComparer.Ordinal);
+            var baseline=items.Where(r=>fields.Contains(r.Name)).ToArray();
+            var changed=baseline.Count(r=>r.Changed);
+            Lab.Require(names.Count==ab.Total&&baseline.Length==fields.Length&&
+                ab.Total==ba.Total&&ab.Differences==ba.Differences&&
+                items.SequenceEqual(ba.Groups.SelectMany(g=>g.Items).Select(r=>new ComparedValue(r.Name,r.Right,r.Left)))&&
+                changed==x!.Values.Zip(y!.Values).Count(v=>v.First!=v.Second)&&
+                ab.Total>=fields.Length+2&&ab.Differences>=changed,"base, details and reverse comparison");
+            Lab.Log($"GUIDE {set.Target.Build} {a} {b} {changed} {ab.Differences} {ab.Total}");
+        }
+    }
+
+    async Task ComparisonGaps(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        CheckGuideExamples();
+        VerifyServerGaps();
+        Activate();Navigate(Section.Profiles);resize(1260,820);await wait(140);
+        var target=profiles.Model.Rows.First(r=>r.Name=="MobiCom_mn");
+        Compare(profiles,target);await wait(150);
+        var toggles=BookVisual<CheckBox>(sheet).ToArray();
+        var search=BookVisual<TextBox>(sheet).Single(t=>t.Name=="SearchBox");
+        bool Includes(string label)=>BookVisual<TextBlock>(sheet).Any(t=>t.IsVisible&&t.Text.Contains(label));
+        ActionButton ByName(string label)=>BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==label);
+        await shot("initial",1);
+        foreach(string value in new[]{Handbook.Hidden,Handbook.Absent,"Не указано","Неизвестно","Не задан","Нет данных","IMS"})
+        {
+            string key=value=="IMS"?"Приоритет звонков":Handbook.Server;
+            string text=ComparisonText.Format("a","b","c","s","n",[new("g",[new(key,value,value)])],false);
+            Lab.Require(!text.Contains("одинаково")&&text.Contains("в обоих файлах"),"no false match "+value);
+        }
+        var gaps=toggles.Single(t=>AutomationProperties.GetName(t)=="Неполные данные");
+        gaps.IsChecked=true;await wait(120);
+        Lab.Require(toggles[0].IsChecked==false&&Includes("Приоритет звонков")&&Includes("Неполные данные   "),"exclusive gaps view");
+        string payload="";publishToClipboard=t=>payload=t;
+        search.Text="Приоритет звонков";await wait(125);
+        click(ByName("Скопировать"));await wait(60);
+        Lab.Require(payload.Contains("Приоритет звонков")&&payload.Contains("Неполные данные")&&!payload.Contains("Режим модема")&&!payload.Contains("одинаково"),"scope of copied gap list");
+        search.Clear();theme("dark",false,false);resize(498,687);await wait(155);
+        Lab.Require(gaps.IsChecked==true&&Includes("Приоритет звонков"),"narrow update retains selection");
+        await shot("narrow",1);
+        click(ByName("Поменять местами"));await wait(90);
+        Lab.Require(gaps.IsChecked==true&&Includes("Приоритет звонков"),"symmetric missing data");
+        toggles[0].IsChecked=true;await wait(90);
+        Lab.Require(gaps.IsChecked==false&&!Includes("Приоритет звонков")&&plan.Count==0,"standard view restored");
+        sheet.Dismiss();
+    }
+
     async Task ComparisonChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
                                Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -31,6 +130,31 @@ internal sealed partial class ShellWindow
         var later=new ProfileComparison(GuideFile.From(original),GuideFile.From(selected),original.Data,extra);
         Lab.Require(later.Total==17&&later.Differences==stored.Differences+1&&later.Groups[^1].Items[0].Name=="Новый параметр",
                     "unknown future field stays visible once");
+        foreach(var table in new[]{true,false})
+        {
+            var clean=GuideFile.From(original);
+            var trio=new ProfileTrio(clean,[clean,clean],0,1);
+            foreach(var pairTest in new[]{("IMEI 2","SyntheticOnly"),("s.e.s.s.i.o.n_Id","SyntheticOnly"),
+                    ("SSID","SyntheticOnly"),("номер телефона","SyntheticOnly"),("ICCID[1]","SyntheticOnly"),
+                    ("UDID","SyntheticOnly"),("Пример","IMEI: SyntheticOnly"),("Пример","Bearer SyntheticOnly"),
+                    ("Пример",@"C:\Users\SyntheticOnly\work"),("Пример","SyntheticOnly@test.invalid"),
+                    ("Пример","LPA:1$example.invalid$SyntheticOnly"),("Пример","+7 900 000 11 22"),
+                    ("Новый параметр","89 0000 1234 5678 9012"),("Пример","access_token=SyntheticOnly")})
+            {
+                string key=pairTest.Item1,value=pairTest.Item2;
+                string dual=ComparisonText.Format("Источник","Слева","Справа","Кратко","Конец",
+                    [new("Другие параметры",[new(key,value,"Нет данных")])],table);
+                string triple=trio.Export("Источник",0,1,[new("Раздел",key,value,"Нет данных",value)],table);
+                foreach(string text in new[]{dual,triple})
+                    Lab.Require(!text.Contains(value)&&!text.Contains("SyntheticOnly")&&text.Contains("Источник")&&
+                                text.Contains("Скрыто"),"comparison output privacy "+key);
+            }
+        }
+        var samples=Handbook.Examples.Snapshots.SelectMany(s=>s.Files)
+            .SelectMany(f=>f.Values.Append(f.LongTitle)).Distinct().ToArray();
+        Lab.Require(samples.Length>50&&samples.All(v=>ComparisonText.Cell(v)==(v.StartsWith('+')?"'"+v:v)),"unchanged public values "+samples.Length);
+        foreach(var token in new[]{"\"=1+2\"","\"line","\u2069＝1","\"a\"\t=1"})
+            Lab.Require(ComparisonText.Cell(token).StartsWith("'"),"literal table contents");
         var options=BookVisual<CheckBox>(sheet).ToArray();
         Lab.Require(options.Length>=2&&options[0].IsChecked==true,"same toggles as in guide");
         options[1].IsChecked=true;

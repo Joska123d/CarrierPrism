@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.IO;
 using System.Diagnostics;
@@ -14,11 +13,15 @@ internal sealed partial class ShellWindow
     readonly Dictionary<string,TextBlock> themeTexts=[];
     readonly SlideSwitch motionCheck=new(),compactCheck=new(),conserveCheck=new();
     readonly TextBlock themeCaption=Text("",13,"Muted",false,true),motionCaption=Body("");
+    readonly TextBlock packageCaption=Body("");
+    ActionButton backToReleases=null!;
+    Border releaseSettingsBlock=null!;
     bool painting;
     Border? settingsNotice;
     TextBlock? settingsHeading,settingsExplanation;
     ActionButton? saveAgain;
     string lastSettingsError="",loadWarning="";
+    bool settingsConflict;
     void UpdateSaveNotice()
     {
         if(settingsNotice==null||settingsHeading==null||settingsExplanation==null||saveAgain==null)return;
@@ -33,13 +36,23 @@ internal sealed partial class ShellWindow
     void RetryPreferences()
     {
         if(lastSettingsError.Length==0||!ready||busy||saving||closing||writing)return;
+        bool applyConflict=settingsConflict||loadWarning.Length!=0;
+        settingsConflict=false;
         pendingSettings=true;
-        _=FlushSettings();
+        _=FlushSettings(applyConflict);
     }
 
     bool TryCopy(string data)
     {
-        try{publishToClipboard(data);return true;}
+        // CF_UNICODETEXT stops at the first NUL. Do not copy a truncated report.
+        if(string.IsNullOrEmpty(data)||data.Contains('\0'))return false;
+        try
+        {
+            var payload=new System.Windows.DataObject();
+            payload.SetText(data,TextDataFormat.UnicodeText);
+            submitClipboard(payload);
+            return true;
+        }
         catch(Exception ex) when(ex is System.Runtime.InteropServices.ExternalException or
             InvalidOperationException or System.Security.SecurityException){return false;}
     }
@@ -52,6 +65,8 @@ internal sealed partial class ShellWindow
     const string OfflineCommand=@".\CarrierPrism.exe --offline";
     UIElement MakeSettings()
     {
+        pageButtons[Section.Settings]=backToReleases=Btn("К выпускам",LeaveReleasePreferences,"back")
+            .NameAs("Вернуться к выпускам ОС").Hint("К выпускам ОС · Esc").Show(false);
         var stack=Stack();
         var notice=Stack();
         settingsHeading=notice.Put(Text("",15,"Ink",true,true));
@@ -79,27 +94,20 @@ internal sealed partial class ShellWindow
             b.Padding=new Thickness(10);
             var view=Rows(0,0);
             b.Content=view;
-            var preview=Cols(-.34,-1);
-            Color C(string value)=>(Color)ColorConverter.ConvertFromString("#"+value);
-            Brush Dual(string day,string night)=>id=="system"?new LinearGradientBrush(new GradientStopCollection{
-                new(C(day),0),new(C(day),.48),new(C(night),.485),new(C(night),1)},19):new SolidColorBrush(C(id=="dark"?night:day));
-            var block=view.Put(Card(preview,10,"Clear",9,null));block.Height=85;
-            block.Background=Dual("E2E9F8","171A25");
-            var list=preview.Put(Stack().Pad(0,0,8));
-            for(int j=0;j<4;j++)
-            {
-                var item=Card(null,0,"Clear",3,null);item.Height=j==1?13:8;
-                item.Background=j==1?Dual("4168DD","7197FF"):Dual("B8C8E6","393F57");
-                list.Put(item.Pad(0,5));
-            }
-            var demo=preview.Put(Rows(-1,7,-1),1);
-            for(int j=0;j<2;j++)
-            {
-                var tile=Card(null,0,"Clear",5,null);tile.Background=Dual("FFFFFF","30374F");demo.Put(tile,0,j*2);
-            }
-            var contents=view.Put(Cols(0,-1),0,1);contents.Margin=new Thickness(3,11,0,1);
-            contents.Put(Glyph(i==0?"devicepc":i==1?"sun":"moon",17));
-            themeTexts[id]=contents.Put(Text(label,13.5,"Ink",true,true).Pad(8),1);
+            var block=view.Put(new ThemePreview(id){Height=85,IsHitTestVisible=false});
+            var contents=view.Put(Cols(0,-1),0,1);
+            contents.Margin=new Thickness(0,10,0,1);
+            var icon=contents.Put(Glyph(i==0?"devicepc":i==1?"sun":"moon",17).Pad(2,0,8));
+            var title=themeTexts[id]=contents.Put(Text(label,13.5,"Ink",true,true),1);
+            view.SizeChanged+=(_,args)=>{
+                double width=args.NewSize.Width;
+                bool small=width<132;
+                icon.Show(!small);
+                title.Text=small&&id=="system"?"Система":label;
+                title.TextAlignment=small?TextAlignment.Center:TextAlignment.Left;
+                block.Height=width<100?62:85;
+            };
+            b.Hint(label);
             row.Put(b,i*2);
         }
         stack.Put(Card(appearance,21));
@@ -108,15 +116,15 @@ internal sealed partial class ShellWindow
         heading.Put(Text("Интерфейс",18,"Ink",true));
         heading.Put(Btn("Клавиши · F1",KeyReference,"keyboard","QuietButton").Hint("Сочетания клавиш"),1);
         if(softwareOnly)pref.Put(BoxedInfo("Программа запущена без графического ускорения. Параметр --software действует один раз. Настройка экономии памяти сохранена.","devicepc","Accent","Tint").Pad(0,0,0,14));
-        void Add(string glyph,string title,TextBlock description,CheckBox c)
+        void Add(string glyph,string title,TextBlock description,SlideSwitch c)
         {
-            var g=Cols(0,-1,0);g.Cursor=Cursors.Hand;
+            var g=Cols(0,-1);
             g.Put(Box(glyph,"Accent","Tint",37,19).Pad(0,0,15));
             g.Put(Stack(Text(title,15,"Ink",true,true),description.Pad(0,3)),1);
-            g.Cursor=LocalOnly&&(c==autoRelease||c==previewRelease||c==betaRelease||c==packageRelease)?Cursors.Arrow:Cursors.Hand;
-            g.Put(c.Pad(18,0,5).NameAs(title),2);c.VerticalAlignment=VerticalAlignment.Center;
-            g.MouseLeftButtonUp+=(_,e)=>{if(Ui.Parent<CheckBox>(e.OriginalSource as DependencyObject)==null&&c.IsEnabled)c.IsChecked=c.IsChecked!=true;};
-            c.Checked+=(_,_)=>SaveDisplay();c.Unchecked+=(_,_)=>SaveDisplay();pref.Put(g);
+            c.Content=g;
+            c.SetBinding(System.Windows.Automation.AutomationProperties.HelpTextProperty,
+                new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=description,Mode=System.Windows.Data.BindingMode.OneWay});
+            c.Checked+=(_,_)=>SaveDisplay();c.Unchecked+=(_,_)=>SaveDisplay();pref.Put(c.NameAs(title));
         }
         Add("bolt","Плавные переходы",motionCaption,motionCheck);
         pref.Put(Divider(16));
@@ -127,14 +135,14 @@ internal sealed partial class ShellWindow
         pref=Stack();
         pref.Put(Text("Проверка выпусков iOS и iPadOS",18,"Ink",true,true).Pad(0,0,0,15));
         if(LocalOnly)pref.Put(BoxedInfo("Проверки приостановлены до обычного запуска. Здесь показаны сохранённые настройки.","storage","Accent","Tint").Pad(0,0,0,15));
-        Add("release","Автоматическая проверка",Body("Проверять новые выпуски при открытии «Выпусков ОС», смене модели и каждый час, пока программа открыта. Список в «Загрузках» обновляется в фоне. Выбранная сборка сохраняется."),autoRelease);
+        Add("release","Автоматическая проверка",Body("Проверять при первом открытии «Выпусков ОС», смене модели и раз в час в фоне. При возврате показывать прежний результат. Для обновления вручную нажмите F5."),autoRelease);
         pref.Put(Divider(16));
-        Add("download","Автозагрузка моих профилей",Body("Сохранять избранное и проверенные профили прошлой сборки. До 12 за раз. Удалённые пакеты пропускаются до следующей сборки. Если новый формат подписи неизвестен, сохранять только сверенный ZIP в Data\\Originals. Установка всегда вручную."),packageRelease);
+        Add("download","Автозагрузка моих профилей",packageCaption,packageRelease);
         pref.Put(Divider(16));
         Add("calendar","Показывать кандидаты в релиз",Body("Учитывать сборки Release Candidate (RC) при поиске новых выпусков. Предварительные версии могут отличаться от финальных."),previewRelease);
         pref.Put(Divider(16));
         Add("release","Уведомлять о бета-версиях",Body("Включить бета-версии в поиск новых выпусков и сравнение каталогов. В «Загрузках» они видны всегда. Программа не устанавливает систему."),betaRelease);
-        stack.Put(Card(pref,21).Pad(0,14));
+        releaseSettingsBlock=stack.Put(Card(pref,21).Pad(0,14));
         stack.Put(BoxedInfo("Размер интерфейса задаёт Windows для каждого экрана. Изменить его можно в разделе «Параметры → Система → Дисплей → Масштаб».","devicepc","Accent","Tint").Pad(0,14));
         var offline=Stack(Text("Автономный режим",18,"Ink",true));
         offline.Put(Body(LocalOnly?OfflineDetails:"Для работы с сохранёнными каталогами без сети и USB выполните команду в терминале из папки программы. Режим действует только в новом окне.").Pad(0,6));
@@ -319,7 +327,8 @@ internal sealed partial class ShellWindow
             {
                 var pick=id==preferences.Theme;
                 b.Paint(Control.BorderBrushProperty,pick?"Accent":"Stroke");
-                b.Paint(Control.BackgroundProperty,pick?"Hint":"Surface");
+                b.Show(!Palette.Contrast);
+                OnOff(b,pick,"Hint","Surface");
                 b.Paint(ActionButton.HotBrushProperty,pick?"Hint":"Hover");
                 themeTexts[id].Ink(pick?"AccentInk":"Secondary");
                 b.IsEnabled=ready&&!writing&&!Palette.Contrast;
@@ -328,6 +337,9 @@ internal sealed partial class ShellWindow
                 "Приложение следует системной теме Windows.":"Выбранная тема действует только в CarrierPrism.";
             motionCaption.Text=SystemParameters.ClientAreaAnimation&&!Palette.Contrast?
                "Плавная смена темы, подсветка кнопок, переходы между разделами и прокрутка.":"Эффекты движения отключены в параметрах Windows.";
+            packageCaption.Text=LocalOnly?"В автономном режиме автозагрузка приостановлена. Выбор сохранён.":
+                !preferences.AutoCheck?"Чтобы скачивать новые версии профилей, включите автоматическую проверку. Ранее выбранное значение сохраняется.":
+                "Сохранять избранное и проверенные профили прошлой сборки. До 12 за раз. Удалённые пакеты пропускаются до следующей сборки. При неизвестной подписи сохраняется только сверенный ZIP в Data\\Originals. Установка всегда вручную.";
             motionCheck.IsChecked=preferences.Animations;
             compactCheck.IsChecked=preferences.Compact;
             conserveCheck.IsChecked=preferences.Conserve;
@@ -357,6 +369,11 @@ internal sealed partial class ShellWindow
         return (stable.FirstOrDefault(),stable.LastOrDefault());
     }
 
+    // A partial or interrupted live refresh must not erase the embedded
+    // endpoints. Keep any additional public versions already seen locally.
+    static (CatalogueVersion? First,CatalogueVersion? Last) CompatibilityRange(string product,IosChoice[] live)
+        =>PublicBounds((BuiltInReleases.All.GetValueOrDefault(product)??[]).Concat(live));
+
     void Compatibility()
     {
         var panel=Stack();
@@ -364,6 +381,27 @@ internal sealed partial class ShellWindow
         var details=Stack();
         var info=Body("",13.5,"Secondary");
         var catalogue=new Dictionary<string,IosChoice[]>(releases,StringComparer.Ordinal);
+        const string reviewLabel="Четыре оператора России";
+        var overview=Stack().Show(false);
+        var toggle=overview.Put(Btn(reviewLabel,icon:"down",style:"QuietButton").Pad(0,7));
+        toggle.HorizontalAlignment=HorizontalAlignment.Left;
+        var card=Stack();
+        var edition=card.Put(Text("",13.7,"AccentInk",true,true));
+        var match=card.Put(Body("",13.5,"Ink").Pad(0,7));
+        var contents=card.Put(Body("",13.5,"Ink").Pad(0,7));
+        card.Put(Body(ModelReview.Common,13.5,"Ink").Pad(0,7));
+        card.Put(Body(ModelReview.Scope,12.9,"Secondary").Pad(0,8));
+        var preview=overview.Put(Card(card,12,"Field",11).Pad(0,6,0,3).Show(false));
+        void Expand(bool open)
+        {
+            preview.Show(open);
+            SetButton(toggle,open?"Свернуть сравнение":reviewLabel,open?"up":"down");
+            OnOff(toggle,open);
+            if(!open)return;
+            Motion.Fade(preview,false,true,130);
+            SmoothScroll.RevealSection(toggle,preview);
+        }
+        toggle.Click+=(_,_)=>{if(overview.IsVisible)Expand(preview.Visibility!=Visibility.Visible);};
         var desktop=WindowsDesktop.Current;
         var active=Connected?connected?.Target?.Product:null;
         var choice=models.FirstOrDefault(m=>m.Product==active)??iphone.SelectedItem as PhoneModel??WatchModel??models.FirstOrDefault();
@@ -372,10 +410,24 @@ internal sealed partial class ShellWindow
             details.Children.Clear();
             if(pick.SelectedItem is not PhoneModel m)
             {
+                overview.Show(false);Expand(false);
                 info.Text="Список моделей пока недоступен. Закройте окно и повторите после загрузки каталога.";
                 return;
             }
-            var (first,last)=PublicBounds(catalogue.GetValueOrDefault(m.Product)??[]);
+            var (first,last)=CompatibilityRange(m.Product,catalogue.GetValueOrDefault(m.Product)??[]);
+            var review=ModelReview.For(m);
+            overview.Show(review!=null);
+            if(review!=null)
+            {
+                edition.Text=m.Label+" · "+review.Title;
+                match.Text=review.List;
+                contents.Text=review.Files;
+            }
+            else
+            {
+                Expand(false);
+                edition.Text=match.Text=contents.Text="";
+            }
             string Build(CatalogueVersion v)=>$"{m.SystemName} {v.Version} ({v.Builds})";
             details.Put(Fact("Модель",m.Product+(m.Numbers==""?"":" · "+m.Numbers)));
             if(first is not null&&last is not null)
@@ -387,7 +439,7 @@ internal sealed partial class ShellWindow
                     details.Put(Fact("Последняя версия в каталоге",Build(last),"AccentInk",line:false));
                 }
             }
-            else details.Put(Fact("Релизы в каталоге","Нет данных","Warning",line:false));
+            else details.Put(Fact("Релизы в каталоге","В каталоге пока нет обычных выпусков","Warning",line:false));
             info.Text=m.Tablet?
                 "iPadOS 18 и новее. Только Wi-Fi + Cellular. Поддержка экспериментальная. Для записи нужна одна распознанная SIM или eSIM и исходный пакет для возврата.":
                 "Для программы нужна iOS 18 или новее. В каталоге есть серия iPhone 12, более новые модели и iPhone SE 3-го поколения. Сверьте номер сборки в «Настройки → Основные → Об этом устройстве».";
@@ -396,6 +448,7 @@ internal sealed partial class ShellWindow
         panel.Put(pick.Pad(0,9,0,9));
         panel.Put(Card(details,12,"Field",11));
         panel.Put(info.Pad(0,12));
+        panel.Put(overview);
         panel.Put(Body("Здесь показаны обычные релизы из локального каталога, без бета-версий и RC. Наличие сборки в списке не гарантирует, что Apple разрешает её установку или что для неё доступны все пакеты.",12.8).Pad(0,8));
         panel.Put(Divider(16));
         panel.Put(Text("Компьютер",16,"Ink",true));
@@ -412,26 +465,121 @@ internal sealed partial class ShellWindow
     }
     ActionButton appCheck=null!,appPage=null!;
     TextBlock appUpdate=null!;
+    IAdapter? programLookup;
+    System.Windows.Threading.DispatcherTimer? programRetry;
+
+    void RefreshLookupAccess()
+    {
+        programRetry?.Stop();
+        if(closing||closed)return;
+        ProgramCheckAccess();
+        if(publicRelease?.RetryTime is not {} next)
+        {
+            if(publicRelease is {State:"limited",RetryAt:>0}&&
+                publicRelease.RetryAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                appUpdate.Text="Можно снова проверить версию CarrierPrism на GitHub.";
+            return;
+        }
+        // Only restore the button. Never make a network request on this timer.
+        if(programRetry==null)
+        {
+            programRetry=new();
+            programRetry.Tick+=(_,_)=>RefreshLookupAccess();
+        }
+        programRetry.Interval=TimeSpan.FromSeconds(Math.Clamp((next-DateTimeOffset.Now).TotalSeconds+.1,.1,30));
+        programRetry.Start();
+    }
     async Task CheckPrism()
     {
-        if(LocalOnly||!ready||busy||closing||zipReading!=null)return;
+        if(LocalOnly||!ready||busy||closing||closed||zipReading!=null||programLookup!=null||publicRelease?.RetryTime!=null)return;
+        programRetry?.Stop();
+        var reveal=FollowAboutResult(appCheck,appUpdate);
+        // A slow GitHub lookup must never occupy or invalidate a USB session.
+        var reader=programLookup=CreateFilesWorker();
         publicRelease=null;
+        programMetadataConflict=false;
         ShowZipCheck("","Secondary");
         ProgramCheckAccess();
         appUpdate.Text="Проверяем последний выпуск на GitHub…";appUpdate.Ink("Secondary");
         appPage.Visibility=Visibility.Collapsed;
-        var release=await Run<AppRelease>("app_release","Проверяем версию CarrierPrism",quiet:true);
+        AppRelease? release=null;
+        try
+        {
+            release=await reader.Call<AppRelease>("app_release");
+        }
+        catch(Exception ex)
+        {
+            if(!closing&&!closed)RememberProblem(SupportReport.Failure("app_release",null,ex),true);
+        }
+        finally
+        {
+            if(reader is AdapterClient client)await client.DisposeAsync();
+            programLookup=null;
+        }
         if(closing||closed)return;
         var state=(release??new("unavailable","")).Describe(SupportReport.AppVersion);
         publicRelease=release;
+        programMetadataConflict=release?.WindowsZip is {} candidate&&PublishedArchives.Conflicts(candidate);
         ProgramCheckAccess();
         appUpdate.Text=state.Message;appUpdate.Ink(state.Tone);
-        if(release?.WindowsZip is {} readyZip)
+        if(programMetadataConflict)appUpdate.Text+=" Прямая ссылка скрыта.";
+        else if(release?.WindowsZip is {} readyZip)
             appUpdate.Text+="\nZIP для Windows · "+readyZip.Title+" · "+SizeString(readyZip.Size);
         else if(release is {Tagged:true,State:"ready"})
-            appUpdate.Text+="\nGitHub не передал данные для сверки SHA-256. Ссылка на сам ZIP и сверка недоступны.";
-        bool samePackage=release?.WindowsZip?.Version==SupportReport.AppVersion;
-        appPage.Show(state.Download||samePackage||state.Tone=="Warning");
+            appUpdate.Text+="\nGitHub не передал SHA-256. Для этого выпуска нет прямой ссылки на ZIP. Доступна сверка с историей выпусков.";
+        // The same version can have a later ZIP revision with updated data.
+        bool sameVersion=release is {State:"ready",Tagged:true,Revision:>=1 and <=999}&&
+            release.Version==SupportReport.AppVersion;
+        appPage.Show(state.Download||sameVersion||state.Tone=="Warning");
+        if(release is {State:"limited"})RefreshLookupAccess();
+        reveal();
+    }
+
+    FrameworkElement AboutPaths()
+    {
+        var grid=new Grid{Margin=new Thickness(-5,5,-5,-5)};
+        void PathTo(string label,string symbol,string hint,Section destination)
+        {
+            if(NeedsDeviceWindow(destination))return;
+            var button=grid.Put(Btn(label,()=>{
+                if(current!=Section.About||closing||sheet.Active)return;
+                if(destination==Section.About)Compatibility();else Navigate(destination);
+            }).Pad(5,5,5,5));
+            button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+            button.VerticalContentAlignment=VerticalAlignment.Top;
+            button.Padding=new Thickness(16,14,16,15);
+            button.Radius=new CornerRadius(14);
+            button.Paint(Control.BackgroundProperty,"Surface");
+            button.Paint(ActionButton.HotBrushProperty,"Tint");
+            var header=Cols(0,-1,0);
+            header.Put(Box(symbol,"AccentInk","Tint",34,18).Pad(0,0,10));
+            header.Put(Text(label,15.2,"Ink",true,true),1);
+            header.Put(Glyph("arrow",16,"Muted").Pad(6),2);
+            button.Content=Stack(header,Body(hint,13.7,"Secondary").Pad(0,8));
+            System.Windows.Automation.AutomationProperties.SetHelpText(button,hint);
+        }
+        PathTo("Совместимость","tablet","Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18 и новее. Запись и возврат на физических iPad не проверялись.",Section.About);
+        PathTo("Подбор для SIM","wizard","Мастер учитывает устройство и нужные услуги. Выбирается целый профиль. Изменить только одну функцию в нём нельзя.",Section.Wizard);
+        PathTo("Сравнение профилей","compare","В гиде можно сравнить штатный профиль с двумя вариантами. Поиск по настройкам и значениям — Ctrl + F.",Section.Library);
+        PathTo("Перед обновлением ОС","restore","Сохраните снимок профилей в «Восстановлении», чтобы сравнить настройки после обновления. Для возврата нужен исходный пакет.",Section.Recovery);
+        PathTo("После перезагрузки","sim","Проверьте обе SIM в «Профилях». Если результат не подтверждён, перечитайте устройство по USB до повторной записи.",Section.Profiles);
+        PathTo("Помощь на 4PDA","journal","В журнале скопируйте сводку без номеров, идентификаторов SIM и устройства, путей и строк журнала.",Section.Journal);
+        void Arrange()
+        {
+            int columns=grid.ActualWidth>=1030?3:grid.ActualWidth>=670?2:1;
+            if(columns==grid.ColumnDefinitions.Count)return;
+            grid.ColumnDefinitions.Clear();grid.RowDefinitions.Clear();
+            for(int i=0;i<columns;i++)grid.ColumnDefinitions.Add(new ColumnDefinition());
+            for(int i=0;i<grid.Children.Count;i++)
+            {
+                if(i%columns==0)grid.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
+                Grid.SetColumn(grid.Children[i],i%columns);
+                Grid.SetRow(grid.Children[i],i/columns);
+            }
+        }
+        Arrange();
+        grid.SizeChanged+=(_,_)=>Arrange();
+        return grid;
     }
 
     UIElement MakeAbout()
@@ -442,7 +590,9 @@ internal sealed partial class ShellWindow
         header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
         header.Put(Pill(SupportReport.AppVersion,"AccentInk","Tint").Pad(11),2);
         var summary=Stack(header,Divider(15));
-        appUpdate=summary.Put(Body(LocalOnly?"Для проверки обновлений на GitHub запустите CarrierPrism без --offline.":"Можно проверить версию на GitHub. Загрузка и установка выполняются вручную.",14,"Secondary"));
+        appUpdate=summary.Put(Body(LocalOnly?
+            "Без интернета можно распознать ZIP прошлых выпусков. Для проверки обновлений на GitHub запустите CarrierPrism без --offline.":
+            "Проверьте версию на GitHub или выберите ZIP программы. Для распознавания прежних выпусков интернет не нужен.",14,"Secondary"));
         System.Windows.Automation.AutomationProperties.SetLiveSetting(appUpdate,System.Windows.Automation.AutomationLiveSetting.Polite);
         var links=new WrapPanel();
         appCheck=links.Put(Btn("Проверить обновления",()=>_=CheckPrism(),"refresh").Pad(0,10,9,0));
@@ -452,44 +602,68 @@ internal sealed partial class ShellWindow
         appPage.Visibility=Visibility.Collapsed;
         MakeProgramCheck(summary,links);
         stack.Put(Card(summary,22));
+        stack.Put(Text("Возможности и помощь",18,"Ink",true,true).Pad(1,18));
+        stack.Put(AboutPaths());
         var info=Stack();
-        info.Put(Text("Об этом выпуске",18,"Ink",true));
-        info.Put(Body("Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18 и новее. Каталоги и проверка совместимости разделены по устройствам. Запись и возврат на физических iPad не проверялись.",14,"Secondary").Pad(0,8));
-        info.Put(Body("В гиде откройте «Три профиля рядом», чтобы сопоставить штатный профиль и два варианта для одной сборки. Ctrl + F ищет по параметрам и значениям.",14,"Secondary").Pad(0,8));
-        info.Put(Body("Перед обновлением системы сохраните снимок профилей в разделе «Восстановление». При следующем чтении по USB можно увидеть, что изменилось. Снимок служит для сравнения и не заменяет резервную копию.",14,"Secondary").Pad(0,8));
-        info.Put(Body("Мастер учитывает возможности модели и предупреждает, если выбранный профиль меняет важные для вас настройки. Отдельно включить одну функцию внутри профиля нельзя.",14,"Secondary").Pad(0,8));
-        info.Put(Body("После перезагрузки программа проверяет и соседнюю SIM. Если результат не подтверждён, перечитайте устройство по USB, прежде чем повторять запись.",14,"Secondary").Pad(0,8));
-        info.Put(Body("В журнале можно скопировать сводку для 4PDA. В ней нет телефонных номеров, идентификаторов SIM и устройства, путей и строк журнала.",14,"Secondary").Pad(0,8));
+        info.Put(Text("Система и компоненты",16,"Ink",true));
         info.Put(Body($"Оформление {WindowsDesktop.Current.FrameName}   ·   Сборка ОС {WindowsDesktop.Current.Build}   ·   Системный масштаб",13,"Muted").Pad(0,11));
         info.Put(Body(BuildComponents.Summary).Pad(0,8));
         var quick=new WrapPanel();
-        quick.Put(Btn("Совместимость",Compatibility,"device","Primary").Pad(0,0,9,7));
         quick.Put(Btn("Тема на 4PDA",()=>OpenProject("https://4pda.to/forum/index.php?showtopic=1131653"),"external").Pad(0,0,9,7));
         quick.Put(Btn("История версий",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/CHANGELOG.md"),"external").Pad(0,0,9,7));
         info.Put(quick.Pad(0,15));
-        info.Put(Divider(13));
-        info.Put(Text("Быстрые действия",16,"Ink",true));
-        info.Put(Fact("Поиск в текущем разделе","Ctrl + F"));
-        info.Put(Fact("Очистить поиск в сравнении","Esc"));
-        info.Put(Fact("Обновить данные","F5"));
-        info.Put(Fact("Сведения о выделенном профиле","Enter / двойной щелчок"));
-        info.Put(Fact("Отметить профиль в «Загрузках»","Пробел"));
-        info.Put(Fact("Удалить копию с ПК в «Загрузках»","Del"));
-        info.Put(Fact("Открыть мастер","Ctrl + 0"));
-        info.Put(Fact("Перейти в раздел","Ctrl + 1 … 9"));
-        info.Put(Fact("Гид по профилям","Ctrl + G"));
-        info.Put(Fact("Журнал","Ctrl + J",line:false));
+        quick.Put(Btn("Сочетания клавиш · F1",KeyReference,"keyboard").Pad(0,0,9,7));
         stack.Put(Card(info,21).Pad(0,14));
+        var resources=Stack();
+        resources.Put(Text("Проекты и материалы",16,"Ink",true,true));
+        resources.Put(Body("CarrierPrism — самостоятельная сборка для Windows. Автор исходного проекта CarrierSelector — yvl86.",14,"Secondary").Pad(0,7,0,12));
         var actions=new WrapPanel();
-        actions.Put(Btn("Проект на GitHub",()=>OpenProject("https://github.com/Joska123d/CarrierPrism"),"external").Pad(0,0,9,9));
+        actions.Put(Btn("CarrierPrism на GitHub",()=>OpenProject("https://github.com/Joska123d/CarrierPrism"),"external").Pad(0,0,9,9));
         actions.Put(Btn("Сравнение операторов",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/docs/portable/Operators.md"),"external").Pad(0,0,9,9));
         actions.Put(Btn("Совместимость iPad",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/docs/portable/iPad.md"),"external").Pad(0,0,9,9));
-        actions.Put(Btn("Исходный проект",OpenUpstream,"external").Pad(0,0,9,9));
+        actions.Put(Btn("CarrierSelector на GitHub",OpenUpstream,"external").Pad(0,0,9,9));
         actions.Put(Btn("Лицензии",Licenses,"book").Pad(0,0,9,9));
-        stack.Put(actions.Pad(0,14));
+        resources.Put(actions);
+        stack.Put(Card(resources,21).Pad(0,14,0,9));
         stack.Put(Body("Приложение не связано с Apple или операторами связи. Перед изменениями сохраните резервную копию данных и проверьте способ возврата настроек.",13).Pad(0,5,0,16));
         return Scroll(stack);
     }
+    // Archive member paths remain searchable, but shouldn't obscure the
+    // actual document (for instance LICENSE.APACHE vs LICENSE.BSD).
+    static string NoticeTitle(string path)
+    {
+        if(path=="Versions.txt")return "Версии компонентов";
+        var parts=path.Split('/');
+        if(parts.Length<2)return path;
+        var owner=parts[0];
+        string version="";
+        var areas=new List<string>();
+        foreach(var part in parts[1..^1])
+        {
+            if(part.EndsWith(".dist-info",StringComparison.Ordinal))
+            {
+                var name=part[..^10];
+                int split=name.LastIndexOf('-');
+                if(split>0&&split+1<name.Length)version=" "+name[(split+1)..];
+            }
+            else if(part!=owner&&part is not ("licenses" or "third_party" or "_vendor" or "src"))
+                areas.Add(part);
+        }
+        var label=parts[^1].ToLowerInvariant() switch{
+            "license" or "license.txt" or "license.md" or "licence.md" or "license.rst"=>"Лицензия",
+            "notice" or "notice.md"=>"Уведомление",
+            "copying" or "copying.rst" or "copying.txt"=>"Условия копирования",
+            "authors" or "authors.md" or "authors.txt" or "authors.rst"=>"Авторы",
+            "readme.txt"=>"Условия использования",
+            "metadata.txt"=>"Сведения о компоненте",
+            "license.bsd"=>"Лицензия BSD",
+            "license.apache" or "license_apache"=>"Лицензия Apache",
+            _=>parts[^1]
+        };
+        var scope=areas.Count>0?" · "+string.Join(" › ",areas):"";
+        return owner+version+scope+" · "+label;
+    }
+
     void Licenses()
     {
         var stack=Stack();
@@ -510,28 +684,81 @@ internal sealed partial class ShellWindow
         Stream Zip()=>typeof(ShellWindow).Assembly.GetManifestResourceStream("CarrierSelector.Transport")!;
         using(var archive=new System.IO.Compression.ZipArchive(Zip()))
             foreach(var entry in archive.Entries)
-                options[entry.FullName.Replace("/licenses/"," / ").Replace("/"," / ").Replace("  "," ")]="@"+entry.FullName;
+            {
+                var label=NoticeTitle(entry.FullName);
+                string candidate=label;
+                for(int n=2;!options.TryAdd(candidate,"@"+entry.FullName);n++)candidate=label+" ("+n+")";
+            }
+        var count=Body("",13,"Muted");
+        int fixedCount=0;
+        string? last=null;
+        bool changing=true;
+        var query=Search("Поиск по компонентам",out var field,Filter);
+        stack.Put(query);
+        stack.Put(count.Pad(0,8,0,6));
         stack.Put(selector.Pad(0,0,0,12));
-        selector.ItemsSource=options.Keys.ToArray();
-        selector.SelectionChanged+=(_,_)=>{
-            while(stack.Children.Count>1)stack.Children.RemoveAt(1);
-            if(selector.SelectedItem is not string title)return;
+        fixedCount=stack.Children.Count;
+        changing=false;
+        void Filter(string text)
+        {
+            string[] words=text.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+            var matches=options.Keys.Where(key=>words.All(term=>key.Contains(term,StringComparison.OrdinalIgnoreCase)||
+                options[key].Contains(term,StringComparison.OrdinalIgnoreCase))).ToArray();
+            changing=true;
+            selector.ItemsSource=matches;
+            selector.IsEnabled=matches.Length>0;
+            selector.SelectedItem=matches.FirstOrDefault(x=>x==last)??matches.FirstOrDefault();
+            changing=false;
+            count.Text=matches.Length==0?"Ничего не найдено. Измените запрос или очистите поиск.":
+                $"Документов — {matches.Length} из {options.Count}";
+            DrawDocument();
+        }
+        void DrawDocument()
+        {
+            if(changing)return;
+            string? selected=selector.SelectedItem as string;
+            if(selected!=null&&selected==last&&stack.Children.Count>fixedCount)return;
+            while(stack.Children.Count>fixedCount)stack.Children.RemoveAt(fixedCount);
+            if(selected is not {} title)return;
+            last=title;
             var id=options[title];
             if(!id.StartsWith('@')){Add(title,id);return;}
+            stack.Put(Text(title,15,"Ink",true,true).Pad(0,5,0,4));
             using var archive=new System.IO.Compression.ZipArchive(Zip());
             using var reader=new StreamReader(archive.GetEntry(id[1..])!.Open(),Encoding.UTF8);
             stack.Put(Body(reader.ReadToEnd(),13,"Secondary").Pad(0,6,0,12));
-        };
-        selector.SelectedIndex=0;
-        sheet.ShowContent("Лицензии",stack,[Btn("Закрыть",sheet.Dismiss,style:"Primary")],"book",710);
+        }
+        selector.SelectionChanged+=(_,_)=>DrawDocument();
+        Filter("");
+        sheet.ShowContent("Лицензии",stack,[Btn("Закрыть",sheet.Dismiss,style:"Primary")],"book",710,query:field);
     }
     void OpenUpstream()=>OpenProject("https://github.com/carrierselector/CarrierSelector");
     void OpenProject(string url)
     {
-        if(LocalOnly){sheet.ShowContent("Ссылка для браузера",Stack(Body("Автономный режим. Адрес можно скопировать и открыть позже."),Body(url).Pad(0,10)),
-            [Btn("Закрыть",sheet.Dismiss),Btn("Скопировать",()=>{CopyText(url);sheet.Hide();},"copy","Primary")],"external");return;}
+        if(LocalOnly){OfferProjectLink(url,true);return;}
         try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});}
-        catch(Exception){sheet.Explain("Не удалось открыть браузер","Адрес проекта — "+url);}
+        catch(Exception){OfferProjectLink(url,false);}
+    }
+    void OfferProjectLink(string url,bool offline)
+    {
+        var notice=Body(offline?"Автономный режим. Адрес можно скопировать и открыть позже.":
+            "Браузер не открылся. Скопируйте адрес и вставьте его в адресную строку.");
+        var content=Stack(notice,Body(url,14,"AccentInk").Pad(0,10));
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(notice,System.Windows.Automation.AutomationLiveSetting.Polite);
+        void Copy()
+        {
+            if(!sheet.Owns(content)||closing)return;
+            if(!TryCopy(url))
+            {
+                notice.Text="Буфер обмена занят. Повторите копирование, когда он освободится.";
+                notice.Ink("Warning");
+                return;
+            }
+            sheet.Hide();
+            if(!busy)strip.Idle("Адрес скопирован");
+        }
+        sheet.ShowContent("Ссылка для браузера",content,
+            [Btn("Закрыть",sheet.Dismiss),Btn("Скопировать",Copy,"copy","Primary")],"external");
     }
     void ArrangeTools(double w)
     {

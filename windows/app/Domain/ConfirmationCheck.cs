@@ -13,16 +13,23 @@ internal static partial class ConfirmationCheck
     [GeneratedRegex(@"\A[0-9]{1,6}(?:\.[0-9]{1,6}){0,6}\z")]
     private static partial Regex Version();
 
-    static bool Identifier(string? id,int length) =>
+    internal static bool Identifier(string? id,int length) =>
         id!=null && id.Length==length && id.All(char.IsAsciiHexDigitLower);
 
-    internal static bool ValidPackageLabel(string? value)=>
-        value is {Length:>0 and <=189}&&Target(value.Split(' '),false);
+    internal static bool General(string? name)=>
+        name is not null&&(name.Equals("Unknown",StringComparison.OrdinalIgnoreCase)
+            ||name.Equals("Carrier",StringComparison.OrdinalIgnoreCase)
+            ||name.Equals("None",StringComparison.OrdinalIgnoreCase)
+            ||name.Equals("Null",StringComparison.OrdinalIgnoreCase));
 
-    static bool Target(string[]? pair,bool reset)
+    internal static bool ValidPackageLabel(string? value)=>
+        value is {Length:>0 and <=189}&&Target(value.Split(' '),false,fileOnly:true);
+
+    static bool Target(string[]? pair,bool reset,bool fileOnly=false)
     {
         if(pair is not [string name,string version])return false;
         if(reset && name=="" && version=="")return true;
+        if(!fileOnly&&General(name))return false;
         return PackageName().IsMatch(name) && !name.EndsWith('.') && !name.Contains("..") &&
             !LongNumber().IsMatch(name) && ((reset && version=="0") ||
             Version().IsMatch(version) && version.Any(c=>c is >= '1' and <= '9'));
@@ -30,19 +37,24 @@ internal static partial class ConfirmationCheck
 
     // The engine compares integer components and ignores trailing zeroes.
     // A changed package or a reset belongs to a different operation.
-    static bool Newer(SimLine line,string[] proposed)
+    static bool Newer(SimLine line,string[] proposed)=>
+        line.Profile==proposed[0]&&CompareVersions(line.Version,proposed[1]) is >0;
+
+    // Positive when the proposed version is newer. Do not treat unreadable
+    // components as a tie, even for an informational inventory.
+    internal static int? CompareVersions(string? version,string? proposed)
     {
-        if(line.Profile!=proposed[0] || line.Version is not {} version || !Version().IsMatch(version))
-            return false;
+        if(version==null||proposed==null||!Version().IsMatch(version)||!Version().IsMatch(proposed))
+            return null;
         var old=version.Split('.');
-        var next=proposed[1].Split('.');
+        var next=proposed.Split('.');
         for(int i=0;i<Math.Max(old.Length,next.Length);i++)
         {
             int current=i<old.Length?int.Parse(old[i],System.Globalization.CultureInfo.InvariantCulture):0;
             int candidate=i<next.Length?int.Parse(next[i],System.Globalization.CultureInfo.InvariantCulture):0;
-            if(current!=candidate)return candidate>current;
+            if(current!=candidate)return candidate.CompareTo(current);
         }
-        return false;
+        return 0;
     }
 
     internal static bool ValidOffer(string method,CatalogData? device,UpdatePlan plan)
@@ -71,6 +83,12 @@ internal static partial class ConfirmationCheck
            msg.ProfileKeys is not {Length:<=5000} keys || msg.Targets is not {Count:<=2} lines ||
            msg.Servers is not {Count:<=2} servers || msg.Prompt is not {Length:<=1800} ||
            msg.Summary is not {Length:<=16000} || msg.Details is not {Length:<=24000})return false;
+        if(msg.KindName is "DELETE_CACHE" or "DELETE_PROFILES")
+        {
+            static bool Field(string? s)=>s is {Length:>0 and <=48}&&!string.IsNullOrWhiteSpace(s)&&!s.Any(char.IsControl);
+            if(msg.CacheTarget is not {} t||!Field(t.Product)||!Field(t.Hardware)||!Field(t.Version)||!Field(t.Build))return false;
+        }
+        else if(msg.CacheTarget!=null)return false;
         if(msg.KindName is "CLEAR" or "DELETE_CACHE" or "DELETE_PROFILES")
             return lines.Count==0 && servers.Count==0 &&
                 (msg.KindName!="DELETE_PROFILES" ? keys.Length==0 :

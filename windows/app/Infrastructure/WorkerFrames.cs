@@ -19,12 +19,30 @@ internal sealed class WorkerFrames(Stream input,int maxBytes=32*1024*1024)
     // never a large one-off inventory or a shared pool of device replies.
     const int ReuseLimit=512*1024;
     byte[] scratch=[];
+    // Consecutive rich inventories can exceed the normal buffer. Keep at
+    // most a weak reference to one cleared spill block per reader, so the
+    // next large answer can reuse it without pinning a large object in idle
+    // sessions or putting private replies into a process-wide pool.
+    const int SpillLimit=4*1024*1024;
+    WeakReference<byte[]>? spill;
+    byte[] Grow(int size)
+    {
+        if(size<=ReuseLimit)return scratch=new byte[size];
+        if(size>SpillLimit)return new byte[size];
+        if(spill!=null&&spill.TryGetTarget(out var prior)&&prior.Length>=size)return prior;
+        var buffer=new byte[size];
+        if(spill==null)spill=new(buffer);
+        else spill.SetTarget(buffer);
+        return buffer;
+    }
+
     // Decode the final payload as the requested type once. A missing
     // value is not a successful receipt, including for value types.
     internal sealed class Reply<T>:Notification
     {
         bool supplied;
         public T? Data{get;init{field=value;supplied=true;}}
+        internal bool HasData=>supplied;
         internal T Result()=>supplied&&Data is not null?Data:throw new InvalidDataException();
     }
 
@@ -57,11 +75,10 @@ internal sealed class WorkerFrames(Stream input,int maxBytes=32*1024*1024)
                     if(used+size>buffer.Length)
                     {
                         int capacity=(int)Math.Min(maxBytes,Math.Max(chunk.Length*2,buffer.LongLength*2));
-                        var larger=new byte[Math.Max(capacity,used+size)];
+                        var larger=Grow(Math.Max(capacity,used+size));
                         buffer.AsSpan(0,used).CopyTo(larger);
                         buffer.AsSpan(0,used).Clear();
                         buffer=larger;
-                        if(buffer.Length<=ReuseLimit)scratch=buffer;
                     }
                     piece.Span.CopyTo(buffer.AsSpan(used));
                     used+=size;
@@ -83,11 +100,40 @@ internal sealed class WorkerFrames(Stream input,int maxBytes=32*1024*1024)
     internal static Reply<T> Parse<T>(ReadOnlyMemory<byte> frame,long expected)
     {
         var msg=JsonSerializer.Deserialize<Reply<T>>(frame.Span,WireOptions);
-        if(msg==null||msg.Id!=expected||msg.Type is not
-           ("final" or "confirm" or "log" or "progress" or "items" or "outline" or "reconnect"))
+        if(msg==null||expected<=0||msg.Id!=expected||msg.Code==null||msg.Message==null)
             throw new InvalidDataException();
-        if(msg.Type=="final"&&msg.Success)_=msg.Result();
-        if(msg.Type=="confirm"&&!ConfirmationCheck.Complete(msg))throw new InvalidDataException();
+        if(msg.Type=="final")
+        {
+            if(msg.Success!=(msg.Code.Length==0)||msg.Success!=msg.HasData)throw new InvalidDataException();
+            if(msg.Success)
+            {
+                var result=msg.Result();
+                if(result is DeviceProbe probe&&!probe.Consistent()||
+                   result is ReturnInventory inventory&&!inventory.Consistent()||
+                   result is CatalogData {Observation:{} observed} catalog&&
+                   (!observed.Consistent()||observed.Matched&&!catalog.Ready))
+                    throw new InvalidDataException();
+            }
+            return msg;
+        }
+        // Progress is posted asynchronously to WPF. A malformed update must
+        // be rejected here, before a dispatcher callback can consume it.
+        if(msg.Success||msg.HasData||msg.Renew||msg.Code.Length!=0)throw new InvalidDataException();
+        bool valid=msg.Type switch
+        {
+            "confirm"=>ConfirmationCheck.Complete(msg),
+            "log"=>msg.Text!=null,
+            "progress"=>msg.Phase!=null&&msg.Label!=null&&msg.Key!=null&&
+                msg.Done>=0&&msg.Total>=0&&(msg.Total==0||msg.Done<=msg.Total)&&
+                msg.Bytes>=0&&msg.Failures>=0&&msg.Verified>=0,
+            "items"=>msg.Items is {Length:>0 and <=18} items&&
+                items.All(x=>x is {State:"saved"}&&ConfirmationCheck.Identifier(x.Key,32))&&
+                items.DistinctBy(x=>x.Key,StringComparer.Ordinal).Count()==items.Length,
+            "outline"=>msg.Outline!=null,
+            "reconnect"=>!string.IsNullOrEmpty(msg.Phase)&&msg.Label!=null&&msg.Remaining>=0,
+            _=>false
+        };
+        if(!valid)throw new InvalidDataException();
         return msg;
     }
 }

@@ -12,13 +12,10 @@ internal sealed partial class ShellWindow
 
     UIElement SnapshotCard()
     {
-        var g=Cols(0,-1,0);
-        g.Put(Box("compare","Accent","Tint",39,20).Pad(0,0,15));
-        g.Put(Stack(Text("До и после обновления",15.5,"Ink",true,true),
-            Body("Перед обновлением ОС сохраните названия и версии профилей. После него заново прочитайте устройство по USB и сравните линии.",13.5).Pad(0,4)),1);
-        openSnapshot=g.Put(Btn("Снимок профилей",ShowSnapshot).Pad(16),2);
-        openSnapshot.VerticalAlignment=VerticalAlignment.Center;
-        return Card(g,18).Pad(0,0,0,14);
+        const string note="Снимок хранит названия и версии для сравнения после обновления ОС. Восстановить из него профиль нельзя.";
+        openSnapshot=Btn("Снимок профилей",ShowSnapshot).Hint(note);
+        System.Windows.Automation.AutomationProperties.SetHelpText(openSnapshot,note);
+        return RecoveryAction("compare","До и после обновления",Body(note,13.5),openSnapshot);
     }
 
     ProfileSnapshot? CurrentSnapshot()=>Connected&&!adapterUncertain?ProfileSnapshot.Capture(connected):null;
@@ -29,7 +26,7 @@ internal sealed partial class ShellWindow
         {
             SnapshotStore.Changed=>"Снимок изменился в другой копии программы. Откройте его заново.",
             JsonException or InvalidDataException=>"Формат Data\\ProfileSnapshot.json не распознан. Файл оставлен без изменений. Если он вам нужен, перенесите его из Data в отдельную папку.",
-            AdapterFiles.RedirectedPath=>"Путь к снимку перенаправлен. Откройте программу в обычной локальной папке.",
+            AdapterFiles.RedirectedPath=>"Папка снимка перенаправлена или у файла несколько имён. Оригинал сохранён. Используйте обычную копию файла в локальной папке Data.",
             _=>"Проверьте доступ к Data и свободное место. Если файл занят, закройте другую копию программы и повторите."
         };
         sheet.Explain("Снимок недоступен",detail,"warning");
@@ -42,10 +39,28 @@ internal sealed partial class ShellWindow
         {
             string note=previous.Model+" · "+previous.SystemLabel+" от "+previous.Taken.ToLocalTime().ToString("dd.MM.yyyy HH:mm")+". ";
             bool erase=next==null;
-            note+=erase?"Будет удалён только снимок. Настройки на устройстве, кеш и файлы для возврата сохранятся.":
-                "В Data останется только новый снимок для "+next!.Model+". Вернуть прежний снимок будет нельзя.";
+            bool missing=false;
+            if(next==null)
+                note+="Будет удалён только снимок. Настройки на устройстве, кеш и файлы для возврата сохранятся.";
+            else
+            {
+                note+="В Data останется только новый снимок для "+next.Model+". Вернуть прежний снимок будет нельзя.";
+                var lost=ProfileSnapshot.Compare(previous,next)
+                    .Where(x=>x.Before is {Known:true}&&x.After is not {Known:true})
+                    .Select(x=>x.Before!).OrderBy(x=>x.Slot).ToArray();
+                missing=lost.Length>0;
+                if(missing)
+                {
+                    note+="\n\nЭти данные из прежнего снимка не попадут в новый.";
+                    foreach(var line in lost)
+                        note+="\nSIM "+line.Slot+" · "+line.Operator+" · "+line.Caption;
+                    note+=previous.Product==next.Product?
+                        "\n\nЕсли вы ожидали увидеть те же линии, отмените замену и повторите чтение по USB.":
+                        "\n\nВы выбрали другую модель устройства.";
+                }
+            }
             if(!await sheet.Decide(erase?"Удалить снимок?":"Заменить снимок?",Body(note,14,"Secondary"),
-                    erase?"Удалить":"Заменить",erase,erase?"remove":"compare",560))return;
+                    erase?"Удалить":"Заменить",erase||missing,erase?"remove":"compare",560))return;
         }
         if(closing||closed||busy||writing)return;
         if(next!=null&&(reading!=connected||!next.SameReading(CurrentSnapshot())))
@@ -114,6 +129,10 @@ internal sealed partial class ShellWindow
         {
             body.Put(Text("Последнее чтение по USB",13.3,"Muted",true,true));
             body.Put(Text(now.Model+" · "+now.SystemLabel,15,"Ink",true,true).Pad(0,3,0,13));
+            if(reading is { } current&&(current.Handle==""||!current.Ready)&&
+               current.Lines.Values.Any(l=>l.Identified==true))
+                body.Put(BoxedInfo("Доступен только просмотр. Видны данные, которые устройство передало по USB. " +
+                    "Сохранение снимка не меняет настройки SIM и не разрешает установку.","info").Pad(0,0,0,12));
         }
         else
         {
@@ -152,9 +171,12 @@ internal sealed partial class ShellWindow
     void ShowActivationHelp()
     {
         var body=Stack();
-        BookInfo(body,"sim","Проверьте линию","Убедитесь, что нужная SIM активна. В «Настройки → Приложения → Сообщения → Отправка/прием» проверьте галочку у номера.");
+        BookInfo(body,"sim","Проверьте линию","Убедитесь, что нужная SIM активна. В «Настройки → Приложения → Сообщения → Отправка/прием» проверьте галочку у номера. Выбор почты для переписки сам по себе не останавливает проверку номера.");
         body.Put(Body("Для активации могут потребоваться платные SMS. Если возле номера крутится индикатор, не переключайте iMessage повторно. Проверка может занять до 24 часов.",14,"Secondary").Pad(29,9,0,12));
-        BookInfo(body,"info","Если номер не активировался","Уточните у оператора, доступны ли входящие и исходящие международные SMS. См. инструкцию Apple. Программа не управляет активацией iMessage.");
+        BookInfo(body,"info","Если номер не активировался","Уточните у оператора, доступны ли входящие и исходящие международные SMS. Доставка SMS через Wi-Fi не подтверждает активацию номера в iMessage.");
+        BookInfo(body.Put(Stack().Pad(0,10)),"sim","Если недавно заменили SIM","В первые сутки после замены SIM или eSIM оператор может ограничить приём и отправку SMS. Обычное сообщение внутри страны не проверяет международную связь.");
+        BookInfo(body.Put(Stack().Pad(0,10)),"journal","При повторных списаниях","Проверьте детализацию каждой SIM у оператора. Служебные SMS могут не отображаться в переписке. Проверьте и FaceTime, для него тоже может потребоваться SMS.");
+        BookInfo(body.Put(Stack().Pad(0,10)),"settings","Если нужно остановить попытки","В разделе «Настройки → Приложения» можно выключить iMessage в «Сообщениях» и отдельно FaceTime. Тогда оба сервиса на этом iPhone будут недоступны и по почте. CarrierPrism не меняет эти настройки.");
         sheet.ShowContent("Номер в iMessage",body,[Btn("К снимку",()=>{sheet.Hide();ShowSnapshot();}),
             Btn("Справка Apple",()=>BookReferences(["phoneApple","smsApple"]),"external","Primary")],"info",580);
     }

@@ -15,8 +15,9 @@ internal static class Startup
     // local path or arbitrary HRESULT across the support-report boundary.
     internal static string ComponentCode(Exception reason)=>reason switch
     {
-        UnauthorizedAccessException=>"access",
+        UnauthorizedAccessException or IOException {HResult: unchecked((int)0x80070005)}=>"access",
         AdapterFiles.RedirectedPath=>"redirect",
+        PortablePath.TemporaryPathError=>"temp-path",
         PathTooLongException=>"path",
         InvalidDataException or FileNotFoundException or DllNotFoundException or BadImageFormatException=>"integrity",
         IOException {HResult: unchecked((int)0x80070070) or unchecked((int)0x80070027)}=>"space",
@@ -25,6 +26,9 @@ internal static class Startup
     };
     internal const string SpaceHelp="Недостаточно места. Освободите место на диске с программой и на диске временных файлов Windows. Папку Data сохраните.";
     internal const string LockedHelp="Файл программы занят. Закройте другие копии CarrierPrism и дождитесь завершения копирования файлов.";
+    internal const string TemporaryHelp="Не удалось использовать временную папку Windows. Если меняли имя приложения, верните CarrierPrism.exe. Проверьте TMP и TEMP. Если задана папка распаковки .NET (DOTNET_BUNDLE_EXTRACT_BASE_DIR), проверьте и её. Нужен короткий локальный путь без точки с запятой. Папку Data сохраните.";
+    internal const string AccessHelp="Нет доступа к файлам. Проверьте права на запись в папке программы и временной папке Windows. Сохраните Data перед переносом.";
+    internal const string RedirectHelp="В пути есть ссылка или у файла несколько имён. Проверьте папку программы и временную папку Windows. Распакуйте ZIP в обычную локальную папку без ссылок. Сохраните прежнюю Data отдельно.";
     internal static bool LaunchOptions(string[] args,out bool filesOnly,out bool software)
     {
         filesOnly=args.Contains("--no-device-window")||args.Contains("--offline");
@@ -37,10 +41,11 @@ internal static class Startup
         var reason=error.GetBaseException();
         string hint=reason switch
         {
-            PortablePath.TemporaryPathError=>"Путь к временной папке Windows слишком длинный. Для запуска укажите в TMP и TEMP доступную локальную папку с коротким путём. Данные приложения сохранены.",
+            PortablePath.TemporaryPathError=>TemporaryHelp,
             IOException io when ComponentCode(io)=="space"=>SpaceHelp,
             IOException io when ComponentCode(io)=="file-busy"=>LockedHelp,
-            UnauthorizedAccessException=>"Проверьте доступ на запись к папке приложения и временной папке Windows.",
+            AdapterFiles.RedirectedPath=>RedirectHelp,
+            UnauthorizedAccessException or IOException {HResult: unchecked((int)0x80070005)}=>AccessHelp,
             PathTooLongException=>"Закройте приложение. Перенесите всю папку вместе с Data в каталог с коротким путём.",
             FileNotFoundException or FileLoadException or BadImageFormatException or DllNotFoundException or InvalidDataException
                 =>"Распакуйте исходный ZIP в новую папку. Сохраните прежнюю папку Data.",

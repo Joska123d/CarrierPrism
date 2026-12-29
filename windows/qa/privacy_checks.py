@@ -11,6 +11,163 @@ from privacy import HIDDEN,clean_record,export_text,saved_tail
 import cs_operations as op
 
 class PrivateFields(unittest.TestCase):
+    def test_long_archive_text_is_replaced_as_a_unit_without_touching_original(self):
+        from privacy import journal_rows
+        import privacy
+        raw='FixtureOnlyVV'+' a b c d = '*30000+'the_end'
+        text='г'*16384
+        with tempfile.TemporaryDirectory() as base:
+            archive=Path(base)/'log.jsonl'
+            body='\n'.join(json.dumps(dict(message=m,event='error')) for m in ['Начало',raw,'Конец'])+'\n'
+            archive.write_text(body,'utf-8')
+            with patch.object(privacy,'export_text',wraps=privacy.export_text)as hide:
+                rows=journal_rows(archive)
+                checked=saved_tail(archive)
+                self.assertEqual(len(rows),3)
+                self.assertTrue(all(x['kind']=='error' for x in rows))
+                self.assertEqual(rows[0]['text'],'Начало')
+                self.assertEqual(rows[-1]['text'],'Конец')
+                self.assertIn('длинн',rows[1]['text'])
+                self.assertIn(rows[1]['text'],checked)
+                archive.write_text(raw+'\n','utf-8')
+                self.assertEqual(saved_tail(archive).strip(),rows[1]['text'])
+                safe=clean_record({raw:raw,'message':raw,'ok':True})
+                self.assertNotIn('FixtureOnlyVV',repr(safe)+str(rows)+checked)
+                self.assertEqual(safe['message'],rows[1]['text'])
+                self.assertTrue(safe['ok'])
+                self.assertTrue(all(len(str(z.args[0]))<=16384 for z in hide.call_args_list))
+                self.assertEqual(clean_record(text),text)
+            self.assertEqual(archive.read_text(encoding='utf-8'),raw+'\n')
+
+    def test_sanitized_device_and_environment_paths(self):
+        roots=['%OneDrive%\\','%OneDriveCommercial%/','%HOMEDRIVE%%HOMEPATH%\\',
+               '%homepath%/', '%userProfile%/', '$env:LOCALAPPDATA\\', '$env:USERPROFILE\\',
+               '$HOME/', '$env:OneDrive/', '~/Documents/', '~\\Desktop\\',
+               '/private/var/mobile/', '/var/mobile/', '/var/folders/', '/private/var/containers/',
+               'C%3A%5CUsers%5C', 'd%3a%2fHome%2f', '%5c%5cfiles%5cdocs%5c',
+               'file:/Users/test/', 'C:/Документы/', '\\\\?\\UNC\\server\\dir\\',
+               '\\\\S\\Home\\', '%USERPROFILE%%5C', '%25USERPROFILE%25%5C']
+        for index,root in enumerate(roots):
+            for tail in ('CaseA2600', 'Работа · CaseA2600\\файл', 'Личные файлы/CaseA2600',
+                         "O'Brien · CaseA2600.txt", 'O%27Brien%20CaseA2600%2eini'):
+                with self.subTest(path=index,tail=tail):
+                    raw='Папка «'+root+tail+'» · SIM 1 · USB'
+                    safe=export_text(raw)
+                    self.assertEqual(safe,'Папка «'+HIDDEN+'» · SIM 1 · USB')
+                    self.assertEqual(export_text(safe),safe)
+                    raw='Ошибка · '+root+tail+' · iPadOS 27.3 (24C69)'
+                    self.assertEqual(export_text(raw),'Ошибка · '+HIDDEN+' · iPadOS 27.3 (24C69)')
+        for label in ('Data\\Originals','Data/ProfileCache','Откройте Data\\Logs',
+                      '.\\CarrierPrism.exe --offline', 'Пакеты 17/679 · осталось 98%'):
+            self.assertEqual(export_text(label),label)
+
+    def test_grouped_equipment_serial_and_national_numbers(self):
+        for sep in (' ', '\u00a0', '/', '／', '\u202f', '‐', '\u2009', '_', '-'):
+            for cap,number in (
+                    ('', '+7 (900) 000/11/22'), ('', '8/900/000/22/11'), ('','29/000/11/22'),
+                    ('', '+375/44/000/11/22'), ('','01/234567/890123/4'), ('','250/01/000/011/22/33/44'),
+                    ('', '89/0123/4567/8901/2345/F'), ('', '89/1234/5678/9012/3456/7890/f'),
+                    ('','89/0000/9999/0011/2277/3322/4488/7799/00'),
+                    ('S/N ', 'AA/BB/CC/DD/EE/22'), ('Serial No ', 'X7/A12/B90/C4'),
+                    ('Серийный номер ', 'MF/Zz/01/BB/CC'), ('UDID ','12345678/abcdefabcdefabcd')):
+                with self.subTest(cap=cap, sep=sep, length=len(number)):
+                    raw='USB · '+cap+number.replace('/',sep)+' · SIM 2 · iOS 27.3 (24C69)'
+                    safe=export_text(raw)
+                    self.assertEqual(safe,'USB · '+cap+HIDDEN+' · SIM 2 · iOS 27.3 (24C69)')
+                    self.assertEqual(safe,export_text(safe))
+        for sample in ['USB · 24.12.2026 10:52:30', '1/678 · 900 КБ', 'iPad13,11 · 24C69',
+                       'Диапазон n78/79', '250/01', '5G/4G/3G', 'S/N · пока нет', 'Серийный номер не задан']:
+            self.assertEqual(export_text(sample),sample)
+
+    def test_incomplete_values_and_unusual_keys_in_driver_messages(self):
+        from privacy import journal_rows
+        keys=('i\u200bc\u200ccid','ＭＳＩＳＤＮ','phone.number','I M E I','sim.id','ICCID[1]',
+              'IMEI (SIM 2)','unique-device-id-data','International_Mobile_Subscriber_Identity',
+              'Serial Number','DeviceName','SSID','Authorization','token')
+        marker='FixtureOnlyVV'
+        values=('"Ann '+marker+'"',"'O\\'Neil "+marker+"'",'guest '+marker,'\\"'+marker+'\\"',
+                '"'+marker,'\n'+marker,'{"id":["'+marker+'"]}','[{"id":"'+marker+'"}]',
+                'Company · '+marker, '["a", {"text":"x · SIM 2 · '+marker+'"}]',
+                "'O'Neil "+marker+"'",'"Quoted" additional '+marker,'{"name":"a"} '+marker,
+                '"two \\"quoted\\" words '+marker+'"')
+        with tempfile.TemporaryDirectory()as folder:
+            log=Path(folder)/'archive.jsonl'
+            lines=[]
+            for key in keys:
+                with self.subTest(key=key):
+                    self.assertEqual(list(clean_record({key:{'name':marker}}).values()),[HIDDEN])
+                    for join in (': ',' = ','\u00a0:\u00a0','：','＝'):
+                        for value in values:
+                            raw='USB · '+key+join+value+' · SIM 2 · iOS 27.3 (24C69)'
+                            safe=export_text(raw)
+                            self.assertNotIn(marker,safe)
+                            self.assertIn(HIDDEN,safe)
+                            self.assertTrue(safe.endswith(' · SIM 2 · iOS 27.3 (24C69)'),safe)
+                            self.assertEqual(export_text(safe),safe)
+                            lines.append(json.dumps(dict(event='error',message=raw)))
+            for offset in range(0,len(lines),600):
+                batch=lines[offset:offset+600]
+                log.write_text('\n'.join(batch),'utf-8')
+                rows=journal_rows(log)
+                self.assertEqual(len(rows),len(batch))
+                self.assertNotIn(marker,str(rows))
+                self.assertNotIn(marker,saved_tail(log))
+        for public in ('iOS 27.3 (24C69)', '12:00:54 · 14 из 15', 'has_iccid=true',
+                       'has_imsi=0 · LTE', 'CFBundleIdentifier=com.apple.Tele2_ru', 'Режим модема: доступен'):
+            self.assertEqual(export_text(public),public)
+
+    def test_driver_auth_and_profile_activations_stay_out_of_records(self):
+        sample='FixtureOnlyVV'
+        fields=('ActivationCode','SMDPAddress','MatchingID','eSIM_Activation_Code',
+                'SM-DP+ Address','ЕID','AuthToken','ClientSecret','UDID2','subscriberNumber',
+                'SIM Identifier','номер SIM-карты','UDID устройства','secretKey','_auth',
+                'credentials','SessionID','SessionToken','session_id','cookie','Set-Cookie',
+                'x-api-key','nonce','sim-identifier','EID 2','eSIM Confirmation Code',
+                'activation_code','IMEI_1','IMSI2','Пароль','код активации')
+        with tempfile.TemporaryDirectory() as folder:
+            log=Path(folder)/'archive.jsonl'
+            for key in fields:
+                text='Ошибка USB · '+key+'='+sample+' · SIM 2 · iOS 27.3 (24C69)'
+                doc={'message':text,'event':'error','extra':[{key:{'part':sample}}]}
+                raw=json.dumps(doc,ensure_ascii=False)
+                log.write_text(raw+'\n','utf-8')
+                with self.subTest(key=key):
+                    self.assertNotIn(sample,export_text(text))
+                    self.assertNotIn(sample,saved_tail(log))
+                    self.assertEqual(clean_record(doc)['extra'][0][key],HIDDEN)
+                    with patch.object(op.core,'log_path',return_value=log):
+                        result=op.safe_log()[0]['text']
+                    self.assertNotIn(sample,result)
+                    self.assertIn('Ошибка USB',result)
+                    self.assertIn('iOS 27.3',result)
+                    self.assertEqual(json.dumps(doc,ensure_ascii=False),raw)
+        self.assertNotIn(sample,export_text('Authorization: Digest username="public", nonce='+sample))
+        self.assertEqual(clean_record({'has_esim':True,'activation_required':False}),
+                         {'has_esim':True,'activation_required':False})
+
+    def test_bare_credentials_in_nested_errors_are_hidden_without_destroying_the_error(self):
+        dummy = "Ex9mPle" * 6
+        examples = [prefix + dummy for prefix in ("ghp_", "github_pat_", "sk-proj-", "xoxb-",
+                    "Basic ", "Bearer ", "bEARer\t", "eyJkeyvalue.eyJbodyvalue.",
+                    "LPA:1$activation.invalid$", "lpa:1$test.invalid$match$id$")]
+        for i, secret in enumerate(examples):
+            with self.subTest(case=i):
+                text = "Загрузка прервана · " + secret + " · SIM 2 · 2 из 14"
+                raw = {"call": [{"details": {"cause": text}}], "status": "io"}
+                safe = clean_record(raw)["call"][0]["details"]["cause"]
+                self.assertEqual(safe, "Загрузка прервана · " + HIDDEN + " · SIM 2 · 2 из 14")
+                self.assertEqual(export_text(safe), safe)
+                self.assertIn(dummy, raw["call"][0]["details"]["cause"])
+                with tempfile.TemporaryDirectory() as folder:
+                    f = Path(folder) / "data.jsonl"
+                    f.write_text(json.dumps({"time":"12:30:45", "event":"error", "message":text}) + "\n", "utf-8")
+                    exported = saved_tail(f)
+                    self.assertNotIn(dummy, exported)
+                    self.assertEqual(json.loads(exported)["message"], safe)
+        for label in ("Basic", "Carrier · поддержка eSIM", "LPA: нет данных", "ask-profile-available",
+                      "SIM 1 · раздел Basic · коды LTE", "MobiCom_mn 74.5.1 · iOS 27.4 beta 1 (24D5036l)"):
+            self.assertEqual(export_text(label), label)
+
     def test_projected_archive_only_touches_display_messages(self):
         import privacy
         with tempfile.TemporaryDirectory() as folder:
@@ -175,6 +332,8 @@ class PrivateFields(unittest.TestCase):
                 raw.append(str(old.exception))
             for idx,value in enumerate(raw):
                 with self.subTest(product=product,index=idx):
+                    self.assertNotRegex(value,r'пункт\w*\s+[347]|не вводите INSTALL')
+                    self.assertIn('F5',value)
                     text=gui_message(value)
                     self.assertIn('SIM 1',text)
                     self.assertIn('F5',text)
@@ -185,9 +344,29 @@ class PrivateFields(unittest.TestCase):
                     if idx<2:self.assertNotIn('Телефон не изменён',text)
                     self.assertEqual(text,gui_message(text))
         after=gui_message(c._send_failure_message(True,'данные не записаны'))
+        self.assertIn('F5',c._send_failure_message(True,'ошибка'))
+        self.assertIn('каждую SIM',after)
         self.assertNotIn('iPhone',after)
         self.assertNotIn('Сбросить привязку',after)
         self.assertIn('повторно',after.lower())
+
+    def test_device_messages_do_not_route_through_a_terminal_menu(self):
+        import ast,inspect
+        import cs_operations as op
+        from gui_polish import display_text
+        from gui_backend import gui_message
+        for function in (op.core.execute_reset,op.core.execute_plan,op.core.choice_warnings,
+                         op.core._binding_steps,op.core._send_failure_message):
+            source=ast.parse(inspect.getsource(function))
+            for node in ast.walk(source):
+                if isinstance(node,ast.Constant) and isinstance(node.value,str):
+                    self.assertNotRegex(node.value,r'(?i)пункт\w*\s+[347]\b|ответьте Q|не вводите INSTALL')
+        for product in ('iPad13,2','iPhone18,1',''):
+            raw=op.core._binding_steps(dict(product=product))
+            self.assertEqual(raw,display_text(gui_message(raw)))
+            self.assertIn('каждую SIM',raw)
+            self.assertIn('ограничение',raw.lower())
+            self.assertEqual('Восстановление' in raw,product.startswith('iPhone'))
 
     def test_grouped_numbers_and_serial_labels(self):
         for kind,number in (

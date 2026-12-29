@@ -69,6 +69,18 @@ internal sealed record NetworkGuide(RadioClass Radio,string Equipment,string Men
                 refs.Add("specse3");
                 hardware="iPhone SE третьего поколения поддерживает 5G. "+variations;
                 break;
+            case "iPhone19,3":
+            case "iPhone19,7":
+                refs.AddRange(["phoneNumbers","appleBands"]);
+                var model=new PhoneModel(t.Product,t.Hardware,"iPhone 18 Pro Max");
+                var variants=RadioVariant.For(t.Product);
+                if(model.Numbers.Length>0&&string.Join(", ",variants.Select(v=>v.Model))==model.Numbers&&
+                    variants.All(v=>v.HasSpecs&&v.Bands.Contains(1)&&v.Bands.Contains(78)&&v.Bands.Contains(79)))
+                    hardware=(t.Product=="iPhone19,3"?"A3473 · США и Пуэрто-Рико. ":
+                        "A3716, A3717, A3718 · сверьте свой номер в «Об этом устройстве». ")+
+                        "В спецификации Apple есть n1, n78 и n79. Доступ в сети зависит от оператора и настроек системы.";
+                else hardware="Не удалось подтвердить модификацию iPhone 18 Pro Max. "+variations;
+                break;
         }
         var menu=file?.Values.Length>0?file.Field("Выбор 5G в меню") switch
         {

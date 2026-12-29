@@ -4,11 +4,22 @@ ROOT=Path(__file__).resolve().parents[1]
 def sha(p):
     with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 t=dict(product='iPhone18,1',hardware='V53AP',version='27.2.1',build='24B156')
-def isolate(home,online=False):
+def isolate(home,online=False,*,runtime=None):
     home=home.resolve()
     assert home.is_relative_to(ROOT/'tmp')
     home.mkdir(exist_ok=True,parents=True)
-    env={k:v for k,v in os.environ.items() if not k.startswith(('CARRIER_','PYTHON','CS_'))}
+    # Keep test-only extractions out of the signed-in user's .net tree.
+    # One component cache per checkout is enough, even with many clients.
+    runtime=ROOT/'tmp'/'client-runtime' if runtime is None else Path(runtime)
+    for path in (runtime,runtime/'bundles'):
+        if (not path.is_absolute() or path.is_symlink() or path.is_junction()
+                or not path.resolve().is_relative_to(ROOT/'tmp')):
+            raise ValueError('Expected test runtime inside tmp')
+    runtime.mkdir(exist_ok=True,parents=True)
+    env={k:v for k,v in os.environ.items() if not k.startswith(('CARRIER_','PYTHON','CS_','_CARRIERPRISM_',
+              'COREHOST_TRACE','DOTNET_HOST_TRACE','DOTNET_ROOT','DOTNET_HOST_PATH','DOTNET_ADDITIONAL_DEPS',
+              'DOTNET_SHARED_STORE','DOTNET_STARTUP_HOOKS'))}
+    env.update(TEMP=str(runtime),TMP=str(runtime),DOTNET_BUNDLE_EXTRACT_BASE_DIR=str(runtime/'bundles'))
     for key in ('APPDATA','LOCALAPPDATA','HOME','USERPROFILE'):env[key]=str(home)
     env['CS_QA_HOME']=str(home)
     env['PATH']=os.environ['SystemRoot']+'\\System32;'+os.environ['SystemRoot']
@@ -17,7 +28,7 @@ def isolate(home,online=False):
     return env
 class Client:
     def approve_deletion(self,keys):return False
-    def __init__(self,home,online=False,exe=None,directory=None):
+    def __init__(self,home,online=False,exe=None,directory=None,*,runtime=None):
         self.home=home.resolve()
         self.exe=(exe or ROOT/'tmp/modern/CarrierPrism.exe').resolve()
         assert self.exe.is_relative_to(ROOT/'tmp') or self.exe.is_relative_to(ROOT/'artifacts')
@@ -34,7 +45,7 @@ class Client:
             assert not online and directory.resolve(strict=True)==self.home==self.exe.parent and spelled.samefile(self.exe)
             self.exe=spelled
         self.p=subprocess.Popen([str(self.exe),'--adapter-files'],cwd=self.home.parent,creationflags=subprocess.CREATE_NO_WINDOW,
-            env=isolate(self.home,online),stdout=subprocess.PIPE,stdin=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=-1)
+            env=isolate(self.home,online,runtime=runtime),stdout=subprocess.PIPE,stdin=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=-1)
         self.answers=queue.Queue();self.events=[];self.errors=[];self.count=0
         def listen():
             for line in self.p.stdout:

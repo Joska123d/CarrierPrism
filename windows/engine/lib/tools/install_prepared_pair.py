@@ -42,7 +42,7 @@ else:
     sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 
 from storage_safety import (
-    local_tree, private_file, private_bytes, receipt as read_private_receipt, receipt_bytes,
+    local_tree, private_file, private_bytes, private_stamp, receipt as read_private_receipt, receipt_bytes, RECEIPT_LIMIT,
     PROFILE_COUNT, PROFILE_DEPTH, PROFILE_FILE, PROFILE_TOTAL,
 )
 
@@ -368,7 +368,7 @@ async def _open_selected_usb(expected_serial: str | None, *, restart: bool):
     """Retry only opening the chosen device. Never retry a command or a refusal."""
     from pymobiledevice3.lockdown import create_using_usbmux
     from pymobiledevice3.usbmux import list_devices
-    from pymobiledevice3.exceptions import UserDeniedPairingError
+    from device_reconnect import trust_declined
 
     if not valid_serial(expected_serial):
         raise PreTransferConnectionError("Сначала прочитайте подключённое устройство по USB.")
@@ -394,9 +394,9 @@ async def _open_selected_usb(expected_serial: str | None, *, restart: bool):
             )
         except PreTransferConnectionError:
             raise
-        except UserDeniedPairingError as exc:
-            raise PreTransferConnectionError("На устройстве выбрано «Не доверять».") from exc
         except (PyMobileDevice3Exception, OSError, asyncio.TimeoutError) as exc:
+            if trust_declined(exc):
+                raise PreTransferConnectionError("На устройстве выбрано «Не доверять».") from exc
             if password_required(exc):
                 raise PreTransferConnectionError("Устройство заблокировано.") from exc
             last_error = exc
@@ -537,27 +537,52 @@ def auxiliary_receipt(path: Path | None, receipt: dict[str, object]) -> str | No
     return None
 
 
-def write_receipt(path: Path, receipt: dict[str, object]) -> None:
+def write_receipt(path: Path, receipt: dict[str, object], *, create_only: bool=False) -> None:
     data=receipt_bytes(receipt)
-    if not private_file(path):
-        raise OSError("Проверьте доступ к файлу восстановления.")
-    name=None
+    conflict="Запись для восстановления изменилась во время сохранения. Проверьте папку Data."
+    def previous():
+        try:
+            stamp=private_stamp(path)
+        except FileNotFoundError:
+            return None
+        try:
+            return stamp,private_bytes(path,RECEIPT_LIMIT)
+        except FileNotFoundError as exc:
+            raise OSError(conflict) from exc
+
+    before=previous()
+    if create_only and before is not None:
+        raise FileExistsError("Запись в истории уже существует. Проверьте прежнюю копию.")
+    draft=None
+    owner=None
+    written=False
+
+    def ours():
+        return (owner is not None and private_stamp(draft)[2:]==owner and
+                (not written or private_bytes(draft,len(data))==data))
+
     try:
         with tempfile.NamedTemporaryFile(prefix=".receipt-", dir=path.parent,delete=False) as handle:
-            name=handle.name
+            draft=Path(handle.name)
+            info=os.fstat(handle.fileno())
+            owner=info.st_dev,info.st_ino
             if handle.write(data)!=len(data):
                 raise OSError("Файл восстановления записан не полностью.")
             handle.flush()
+            written=True
             os.fsync(handle.fileno())
-        if not private_file(path) or not private_file(Path(name)):
-            raise OSError("Путь к файлу восстановления изменился.")
-        os.replace(name, path)
-        name=None
+        if not ours() or previous()!=before:
+            raise OSError(conflict)
+        if before is None and os.name=='nt':
+            os.rename(draft,path)  # On Windows rename cannot overwrite a new file.
+        else:
+            os.replace(draft,path)
+        draft=None
     finally:
-        if name is not None:
+        if draft is not None:
             with contextlib.suppress(OSError):
-                if private_file(Path(name)):
-                    os.unlink(name)
+                if ours():
+                    draft.unlink()
 
 
 def app_module():

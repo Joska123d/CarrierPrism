@@ -14,13 +14,20 @@ _TITLE = re.compile(
 )
 
 
+def device_title(label):
+    """The same grammar for source hints, single-build cards and UI labels."""
+    if not isinstance(label,str) or len(label)>90 or not (match:=_TITLE.fullmatch(label)):
+        return None
+    return match if int(match["number"].partition(".")[0])>=18 else None
+
+
 def release_title(label,channel):
     # The version in an external catalog may spell out Release Candidate.
     # Emit one public form for the menu, status, and portable diagnostics.
-    if not isinstance(label,str) or len(label)>90 or not (match:=_TITLE.fullmatch(label)):
+    if not (match:=device_title(label)):
         return None
     version=match["number"]
-    if int(version.partition(".")[0])<18 or channel not in ("beta","rc","local","public","release","stable"):
+    if channel not in ("beta","rc","local","public","release","stable"):
         return None
     if not match["name"]:
         return version,version

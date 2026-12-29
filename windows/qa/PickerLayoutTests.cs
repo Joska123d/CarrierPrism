@@ -224,6 +224,23 @@ internal sealed partial class ShellWindow
         }
         Lab.Log("Missed bands "+misses);
         Lab.Require(misses==0,"layout depends on resize direction");
+        // The journal has its own search box threshold on its local toolbar.
+        // Crossing that width in Downloads must not rebuild *all* SIM controls.
+        resize(902,745);await wait(140);
+        Lab.Require(collapsed&&!pocket,"compact sidebar for band replay");
+        var stable=orient;
+        var card=simButtons["kOne"].Content;
+        int changes=0;
+        for(int i=0;i<8;i++)
+        {
+            resize(i%2==0?913:902,745);await wait(88);
+            if(stable!=orient||!ReferenceEquals(card,simButtons["kOne"].Content))changes++;
+        }
+        Lab.Require(changes==0,"no hidden page or SIM reflow at nominal body width 800");
+        // Account for the wider margins above 940 DIPs and the sidebar.
+        resize(963,745);await wait(130);
+        Lab.Require(orient!=stable&&downloadPanelWidth>=830&&!compactTransfer,
+            "real picker breakpoint still updates layout");
     }
 
     static void DetailShot(FrameworkElement element,string folder,string name)
@@ -263,6 +280,21 @@ internal sealed partial class ShellWindow
             viewer.ScrollToTop();await wait(65);
             Lab.Log($"Popup {name} rows={picker.Items.Count} view={area.ActualHeight:F2} first={Row(0).ActualHeight:F2} extent={viewer.ExtentHeight:F2} max={viewer.ScrollableHeight:F2}");
             DetailShot(child,folder,name+"-start");
+            if(picker==ios)
+            {
+                foreach(var (code,date) in new[]{("24D5036l","22.12.2026"),("24D5036h","15.12.2026")})
+                {
+                    var item=picker.Items.Cast<IosChoice>().Single(x=>x.Build==code);
+                    var row=Row(picker.Items.IndexOf(item));
+                    var cells=BookVisual<TextBlock>(row).Where(x=>x.IsVisible).ToArray();
+                    string FullText(TextBlock x)=>new System.Windows.Documents.TextRange(x.ContentStart,x.ContentEnd).Text;
+                    Lab.Log("Popup build cells "+code+" · "+string.Join(" | ",cells.Select(FullText)));
+                    var day=cells.Single(x=>FullText(x)==date);
+                    var title=cells.Single(x=>FullText(x).Contains("27.4 beta 1 ("+code+")"));
+                    Lab.Require(title.TranslatePoint(new Point(title.ActualWidth,0),day).X<=0&&
+                        day.ActualWidth>40&&item.ReleaseDay==date,name+" separate reissue "+code+" "+date);
+                }
+            }
             // Drive the real row handlers on an isolated desktop without
             // touching the interactive desktop's physical pointer.
             void Hover(ComboBoxItem row,bool clipped)
@@ -339,14 +371,18 @@ internal sealed partial class ShellWindow
         {
             var device=models.Single(m=>m.Product==id);
             iphone.SelectedItem=device;
-            var beta=ios.Items.Cast<IosChoice>().Single(x=>x.Build=="24D5036h");
-            ios.SelectedItem=beta;await wait(100);
-            var label=Descendant<TextBlock>(ios)!;
-            var text=new TextBlock{Text=label.Text,FontFamily=label.FontFamily,FontSize=label.FontSize,FontWeight=label.FontWeight};
-            text.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
-            Lab.Require(label.Text==device.SystemName+" 27.4 beta 1 (24D5036h)"&&text.DesiredSize.Width<=label.ActualWidth+.5,
-                $"full release name in a narrow field {label.Text} · {text.DesiredSize.Width:F1}/{label.ActualWidth:F1}");
-            await shot(device.Tablet?"ipad-beta-small":"iphone-beta-small",1);
+            foreach(var code in new[]{"24D5036l","24D5036h"})
+            {
+                var beta=ios.Items.Cast<IosChoice>().Single(x=>x.Build==code);
+                ios.SelectedItem=beta;await wait(100);
+                var label=Descendant<TextBlock>(ios)!;
+                var text=new TextBlock{Text=label.Text,FontFamily=label.FontFamily,FontSize=label.FontSize,FontWeight=label.FontWeight};
+                text.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+                Lab.Require(label.Text==device.SystemName+" 27.4 beta 1 ("+code+")"&&text.DesiredSize.Width<=label.ActualWidth+.5&&
+                            SelectedTarget?.Build==code&&PickerText(beta).Contains(beta.ReleaseDay),
+                    $"full release name in a narrow field {label.Text} · {text.DesiredSize.Width:F1}/{label.ActualWidth:F1}");
+                await shot((device.Tablet?"ipad-beta-small":"iphone-beta-small")+(code.EndsWith('l')?"-new":""),1);
+            }
         }
     }
 }

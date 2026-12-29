@@ -20,6 +20,88 @@ from cs_service import Request
 from reconnect import A, B, view
 
 
+class CallbackLifetime(unittest.TestCase):
+    def test_worker_must_not_approve_another_threads_confirmation(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from contextvars import copy_context
+        from gui_backend import Engine
+        with patch.object(op.core,'load_catalog',return_value=[]):
+            engine=Engine(op.core)
+            other=Engine(op.core)
+        seen=[]
+        ask=Mock(return_value=True)
+        with engine.callbacks(seen.append,ask),ThreadPoolExecutor(1) as pool:
+            def read():
+                op.core.print('foreign')
+                return op.core.confirm_action('INSTALL')
+            self.assertFalse(pool.submit(copy_context().run,read).result(3))
+            ask.assert_not_called()
+            self.assertFalse(seen)
+            def competing():
+                with engine.callbacks(lambda x:None,ask):pass
+            with self.assertRaises(op.core.BuildError):
+                pool.submit(competing).result(3)
+            def second():
+                out=[]
+                with other.callbacks(out.append,lambda *_:False):
+                    op.core.print('two')
+                    self.assertFalse(op.core.confirm_action('RESET'))
+                return out
+            self.assertEqual(pool.submit(second).result(3),['two\n'])
+            self.assertTrue(op.core.confirm_action('INSTALL'))
+            op.core.print('one')
+            self.assertEqual(seen,['one\n'])
+        ask.assert_called_once()
+
+    def test_completed_and_aborted_commands_release_session_references(self):
+        import gc
+        import weakref
+        from gui_backend import Engine
+        class Listener:
+            def emit(self,text): pass
+            def ask(self,*args): return True
+        core=SimpleNamespace(load_catalog=lambda:[],scrub=str)
+        eng=Engine(core)
+        original=eng.emit,eng.ask,eng.transcript
+        for error in (False,True):
+            with self.subTest(error=error):
+                recipient=Listener()
+                ref=weakref.ref(recipient)
+                try:
+                    with eng.callbacks(recipient.emit, recipient.ask):
+                        op.core.print("Только во время запроса")
+                        self.assertTrue(eng.transcript)
+                        if error:raise LookupError
+                except LookupError:pass
+                del recipient
+                gc.collect()
+                self.assertIsNone(ref())
+                self.assertEqual((eng.emit,eng.ask,eng.transcript),original)
+                self.assertFalse(eng.ask('CLEAR',''))
+                self.assertFalse(hasattr(core,'print') or hasattr(core,'input'))
+
+    def test_nested_callbacks_are_scoped_even_after_failure(self):
+        from gui_backend import Engine
+        outer,inner=[],[]
+        core=SimpleNamespace(load_catalog=lambda:[],scrub=str,input='outside')
+        eng=Engine(core)
+        with eng.callbacks(outer.append,lambda *_:False):
+            from contextvars import copy_context
+            op.core.print('one')
+            with self.assertRaises(RuntimeError):
+                with eng.callbacks(inner.append,lambda *_:True):
+                    op.core.print('two')
+                    old=copy_context()
+                    raise RuntimeError
+            old.run(op.core.print,'too late')
+            self.assertFalse(old.run(op.core.confirm_action,'RESET'))
+            self.assertFalse(eng.ask('CLEAR',''))
+            op.core.print('three')
+            self.assertEqual(eng.transcript,outer)
+        self.assertEqual(core.input,'outside')
+        self.assertEqual((outer,inner),(['one\n','three\n'],['two\n']))
+
+
 class SystemRelease(unittest.TestCase):
     def test_whole_shipped_version_menu(self):
         release_list=json.loads((ROOT/'app/Assets/Builds.json').read_text(encoding="utf-8-sig"))
@@ -67,6 +149,77 @@ def connected():
 
 
 class USBSession(unittest.TestCase):
+    def test_preview_owns_the_usb_session_until_its_last_result(self):
+        for action in sorted(op.PREVIEWS):
+            for after in [(), ('unit-B',), ('unit-A','unit-B'), OSError('private'), ('unit-A',)]:
+                scope=connected()
+                req=Mock(stopped=Mock(return_value=False))
+                def complete(*args):
+                    if action!='return_files':
+                        scope.pending=('new',action,{'updates':[]})
+                    return {'up_to_date':True}
+                with self.subTest(action=action,after=after), \
+                        patch.object(op,'read_usb_ids',side_effect=[scope.devices,after]) as probes, \
+                        patch.object(scope,'prepare',side_effect=complete), \
+                        patch.object(op,'return_files',side_effect=complete):
+                    if after==scope.devices:
+                        self.assertTrue(scope._execute(action,{'handle':'view-A'},req)['up_to_date'])
+                        self.assertTrue(scope.verified and scope.handle=='view-A')
+                    else:
+                        with self.assertRaises(op.core.BuildError):
+                            scope._execute(action,{'handle':'view-A'},req)
+                        self.assert_revoked(scope)
+                    self.assertEqual(probes.call_count,2)
+
+    def test_preview_rejects_stale_session_but_plain_stop_preserves_view(self):
+        for action in sorted(op.PREVIEWS):
+            for stopped in (True,False):
+                scope=connected()
+                req=Mock(stopped=Mock(return_value=False))
+                problem=op.ReadStopped if stopped else op.core.BuildError
+                with self.subTest(action=action,stopped=stopped), \
+                        patch.object(op,'read_usb_ids',return_value=scope.devices), \
+                        patch.object(scope,'prepare',side_effect=problem('changed')), \
+                        patch.object(op,'return_files',side_effect=problem('changed')):
+                    with self.assertRaises(problem):
+                        scope._execute(action,{'handle':'view-A'},req)
+                    self.assertIsNone(scope.pending)
+                    self.assertEqual(bool(scope.handle),stopped)
+                    self.assertEqual(bool(scope.engine.snapshot),stopped)
+                    self.assertEqual(bool(scope.selection),stopped)
+                    self.assertEqual(bool(scope.verified),stopped)
+                    if not stopped:
+                        with self.assertRaises(op.core.BuildError):
+                            scope._execute('reset',{'handle':'view-A','slots':['kOne']},req)
+
+    def test_device_commands_must_not_implicitly_discard_a_second_selection(self):
+        chosen = dict(choices={'kOne':'test'})
+        slots = dict(slots=['kTwo'])
+        for action,fields,extra in (
+                ('bind',chosen,slots),('reset',slots,chosen),
+                ('restore',slots,dict(ticket='item')),('apply',dict(ticket='item',**slots),chosen),
+                ('updates',{},slots),('rollback',{},chosen)):
+            for ambiguous in (True,False):
+                scope = connected()
+                scope.eligible_slots=frozenset({'kOne','kTwo'})
+                args=dict(handle=scope.handle,**fields)
+                if ambiguous:args.update(extra)
+                with self.subTest(action=action,ambiguous=ambiguous), \
+                        patch.object(op,'read_usb_ids',return_value=('unit-A',)), \
+                        patch.object(scope,'operate',return_value=dict(status='cancelled')) as act, \
+                        patch.object(scope,'prepare',return_value=dict(ticket='ok')) as offer:
+                    if ambiguous:
+                        with self.assertRaises(op.core.BuildError):
+                            scope._execute(action,args,Mock())
+                        self.assertFalse(scope.pending)
+                        if action in op.WRITES:self.assertFalse(scope.handle)
+                        act.assert_not_called()
+                        offer.assert_not_called()
+                    else:
+                        scope._execute(action,args,Mock(stopped=Mock(return_value=False)))
+                        self.assertEqual(act.call_count,int(action in op.WRITES))
+                        self.assertEqual(offer.call_count,int(action not in op.WRITES))
+
     def assert_revoked(self, scope):
         self.assertFalse(scope.handle or scope.verified or scope.pending or scope.selection)
         self.assertFalse(scope.view_stamp or scope.plan_identity or scope.view_key)
@@ -113,7 +266,7 @@ class USBSession(unittest.TestCase):
 
 
 class ReadPermissions(unittest.TestCase):
-    def issue(self, snapshot, public):
+    def issue(self, snapshot, public, *, ready=True):
         ws = connected()
         eng = ws.engine
         eng.view_identity = Mock(return_value=b'test-identity')
@@ -123,13 +276,49 @@ class ReadPermissions(unittest.TestCase):
             eng.rows = []
             return {}
         eng.refresh = read
-        data = dict(ready=True, lines=public, warning='')
+        data = dict(ready=ready, lines=public, warning='')
         req = Mock()
         req.stopped.return_value = False
         with patch.object(op,'read_usb_ids',return_value=('unit-A',)), \
                 patch.object(op,'device_view',return_value=data), patch.object(op,'histories'):
             report = ws.read(req)
         return ws, report
+
+    def test_can_observe_without_a_write_handle(self):
+        for ready in (True,False):
+            for missing in ('kOne','kTwo'):
+                data=view(*(dict(row,bundle_identifier="com.apple.Unknown") if row["slot"]==missing
+                            else row for row in (A,B)))
+                scope,report=self.issue(data,{s:dict(usable=ready) for s in ("kOne","kTwo")},ready=ready)
+                self.assertFalse(report["handle"] or scope.eligible_slots or scope.verified)
+                self.assertTrue(all(x.get("identified") is True for x in report["lines"].values()))
+        scope,report=self.issue(view(A),{"kOne":dict(usable=False),"kTwo":dict(usable=False)})
+        self.assertTrue(report["lines"]["kOne"]["identified"])
+        self.assertFalse(report["lines"]["kTwo"]["identified"])
+        self.assertFalse(scope.verified or report["handle"])
+        for bad in (dict(B,iccid=A["iccid"]),dict(B,conflict=True)):
+            _,report=self.issue(view(A,bad),{s:dict(usable=False)for s in ('kOne','kTwo')})
+            self.assertFalse(any(x["identified"] for x in report["lines"].values()))
+
+    def test_unknown_active_profile_is_browsable_but_has_no_write_handle(self):
+        for slot, blank in [("kOne", dict(bundle_identifier="com.apple.Unknown")),
+                            ("kTwo", dict(bundle_identifier="")),
+                            ("kTwo", dict(bundle_version="0.0"))]:
+            with self.subTest(slot=slot, blank=blank):
+                rows = [dict(row, **blank) if row["slot"] == slot else row for row in (A, B)]
+                ws, report = self.issue(view(*rows), {s: dict(usable=True) for s in ("kOne", "kTwo")})
+                self.assertTrue(report["ready"])
+                self.assertFalse(ws.eligible_slots or ws.verified or report["handle"] or report["context"])
+                for record in report["lines"].values():
+                    self.assertFalse(record["usable"])
+                    self.assertIn("SIM 1" if slot == "kOne" else "SIM 2", record["status"])
+                with patch.object(ws, "operate") as transfer:
+                    with self.assertRaises(op.core.BuildError):
+                        ws._execute("reset", {"handle": report["handle"], "slots": ["kOne"]}, Mock())
+                    transfer.assert_not_called()
+        resumed, clean = self.issue(view(A, B), {s: dict(usable=True) for s in ("kOne", "kTwo")})
+        self.assertTrue(resumed.verified and clean["handle"])
+        self.assertEqual(resumed.eligible_slots, {"kOne", "kTwo"})
 
     def test_incomplete_owner_is_read_only(self):
         for snapshot in (view(A, dict(B, conflict=True)), view(A, dict(B, iccid='')),
@@ -151,7 +340,10 @@ class ReadPermissions(unittest.TestCase):
             with self.subTest(method=method):
                 scope, report = self.issue(view(A, B), {'kOne':dict(usable=True), 'kTwo':dict(usable=False)})
                 self.assertTrue(report['handle'])
-                args = dict(handle=scope.handle, slots=['kTwo'], choices={'kTwo':'test'})
+                args = dict(handle=scope.handle)
+                if method=='bind':args.update(choices={'kTwo':'test'})
+                else:args.update(slots=['kTwo'])
+                if method=='apply':args.update(ticket='item')
                 with patch.object(op,'read_usb_ids',return_value=('unit-A',)), \
                         patch.object(scope,'operate') as operate:
                     with self.assertRaises(op.core.BuildError):
@@ -232,6 +424,39 @@ class SelectionScope(unittest.TestCase):
 
 
 class Consent(unittest.TestCase):
+    def test_generic_profile_is_not_a_confirmable_carrier(self):
+        for method,kind in [('bind','INSTALL'),('bind','FOREIGN'),('reset','RESET'),('restore','RESTORE')]:
+            for name in ('Unknown','unknown','None','null','Carrier'):
+                req,events=self.make_request({'kOne':(name,'74.5.1')},method=method)
+                with self.subTest(name=name,method=method),self.assertRaises(op.core.BuildError):
+                    req.confirmation_targets(kind)
+                self.assertFalse(events)
+                self.assertFalse(req.confirmed)
+        req,_=self.make_request({'kOne':('','')},method='reset')
+        self.assertEqual(req.confirmation_targets('RESET'),{'kOne':('','')})
+
+    def test_incomplete_selection_is_rejected_before_first_profile(self):
+        first,other=dict(slot='kOne'),dict(slot='kTwo')
+        row=dict(identifier='com.apple.MTN_cy',version='74.0')
+        pair=[first,other]
+        selected={'kOne':row,'kTwo':row}
+        cases=[([],{}),([first],{}),([first],selected),([first,first],{'kOne':row}),
+               ([dict(slot='unknown')],{'unknown':row}),(pair,{'kOne':row}),
+               (pair,dict(selected,kTwo=None)),(pair,dict(selected,kTwo={})),
+               (pair,dict(selected,kTwo=[])),(pair,None)]
+        for lines,choices in cases:
+            with self.subTest(lines=lines,choices=choices), \
+                    patch.object(op.core,'already_active',return_value=True) as inspect_one, \
+                    patch.object(op.core,'remember_baseline') as baseline, \
+                    patch('builtins.input',side_effect=AssertionError):
+                with self.assertRaises(op.core.BuildError):
+                    op.core.build_plan([],lines,choices)
+                inspect_one.assert_not_called()
+                baseline.assert_not_called()
+        with patch.object(op.core,'already_active',return_value=True) as inspect_one:
+            self.assertEqual(op.core.build_plan([],pair,selected),[])
+            self.assertEqual(inspect_one.call_count,2)
+
     def test_interrupted_storage_change_expires_old_plan(self):
         scope=connected()
         scope.engine.clear_cache=Mock(return_value=SimpleNamespace(status='changed',message='Проверьте кеш'))
@@ -255,27 +480,57 @@ class Consent(unittest.TestCase):
         eng.delete_cache_set.assert_not_called()
         req=Mock()
         self.assertEqual(scope.execute('delete',dict(all=False,target=target),req)['status'],'cancelled')
-        self.assertEqual(req.local_intent,('DELETE_CACHE',()))
+        self.assertEqual(req.local_intent,('DELETE_CACHE',(),frozenset(target.items())))
         self.assertEqual(scope.execute('delete',dict(all=True,target=None),req)['status'],'cancelled')
-        self.assertEqual(req.local_intent,('CLEAR',()))
+        self.assertEqual(req.local_intent,('CLEAR',(),None))
+
+    def test_scoped_removal_requires_the_exact_storage_identity(self):
+        target=dict(product='iPhone18,1',hardware='V53AP',version='27.3',build='24C69')
+        req,events=self.make_request({},method='delete')
+        req.local_intent=('DELETE_CACHE',())
+        self.assertFalse(req.ask('DELETE_CACHE',''))
+        self.assertFalse(events)
+        for action,keys in (('DELETE_CACHE',()),('DELETE_PROFILES',('f'*32,))):
+            method='delete_profiles' if keys else 'delete'
+            req,events=self.make_request({},method=method)
+            req.local_intent=(action,keys,frozenset(target.items()))
+            def ask(value):
+                return req.ask(action,'',cache_target=value,profile_keys=list(keys))
+            for other in (None,[],{},dict(target,extra=1),dict(target,build='24C68'),
+                          dict(target,hardware='v53ap'),dict(target,product='iPad13,1'),
+                          dict(target,version='27.3.1'),dict(target,build=[])):
+                self.assertFalse(ask(other))
+            self.assertFalse(events)
+            confirmed=target.copy()
+            self.assertTrue(ask(confirmed))
+            confirmed['hardware']='new'
+            self.assertEqual(events[0]['cacheTarget'],target)
+            self.assertFalse(ask(target))
+            self.assertEqual(len(events),1)
+        req,events=self.make_request({},method='delete')
+        req.local_intent=('CLEAR',(),None)
+        self.assertFalse(req.ask('CLEAR','',cache_target=target))
+        self.assertFalse(events)
 
     def test_local_confirmations_are_single_use_and_match_the_exact_keys(self):
         for action,keys in [('CLEAR',()),('DELETE_CACHE',()),('DELETE_PROFILES',('a','b'))]:
             method='delete_profiles' if keys else 'delete'
             req,events=self.make_request({},method=method)
-            req.local_intent=(action,keys)
+            target=None if action=='CLEAR' else dict(product='iPhone18,1',hardware='V53AP',version='27.3',build='24C69')
+            intent=(action,keys,frozenset(target.items()) if target else None)
+            req.local_intent=intent
             wrong='DELETE_CACHE' if action=='CLEAR' else 'CLEAR'
             self.assertFalse(req.ask(wrong,''))
-            if keys:self.assertFalse(req.ask(action,'',profile_keys=['b','a']))
+            if keys:self.assertFalse(req.ask(action,'',profile_keys=['b','a'],cache_target=target))
             self.assertFalse(events)
-            self.assertTrue(req.ask(action,'',profile_keys=list(keys)))
-            self.assertFalse(req.ask(action,'',profile_keys=list(keys)))
+            self.assertTrue(req.ask(action,'',profile_keys=list(keys),cache_target=target))
+            self.assertFalse(req.ask(action,'',profile_keys=list(keys),cache_target=target))
             self.assertEqual(len(events),1)
             self.assertFalse(req.confirmed)
             req,events=self.make_request({},answer=False,method=method)
-            req.local_intent=(action,keys)
-            self.assertFalse(req.ask(action,'',profile_keys=list(keys)))
-            self.assertFalse(req.ask(action,'',profile_keys=list(keys)))
+            req.local_intent=intent
+            self.assertFalse(req.ask(action,'',profile_keys=list(keys),cache_target=target))
+            self.assertFalse(req.ask(action,'',profile_keys=list(keys),cache_target=target))
             self.assertEqual(len(events),1)
 
     def make_request(self, destinations, answer=True, method='bind'):
@@ -292,6 +547,53 @@ class Consent(unittest.TestCase):
         request.selected_slots = frozenset(['kOne'])
         return request,prompts
 
+    def test_stale_answers_never_outlive_display_or_usb_recheck(self):
+        for scenario in ('close-before','close-during','late-answer','late-check','send-error','decline'):
+            with self.subTest(scenario=scenario):
+                req,events=self.make_request({'kOne':('Test','1')},answer=scenario!='decline')
+                clock=[0.]
+                original=req.write
+                def display(event):
+                    if scenario=='send-error':raise BrokenPipeError()
+                    if scenario=='late-answer':clock[0]=301
+                    original(event)
+                def check():
+                    if scenario=='close-during':req.stop.set()
+                    if scenario=='late-check':clock[0]=300
+                    return True
+                req.write=display
+                req.ws.check_connected.side_effect=check
+                if scenario=='close-before':req.stop.set()
+                with patch('cs_service.time.monotonic',side_effect=lambda:clock[0]):
+                    if scenario=='send-error':
+                        with self.assertRaises(BrokenPipeError):req.ask('INSTALL','')
+                    else:self.assertFalse(req.ask('INSTALL',''))
+                self.assertFalse(req.pending or req.confirmed or req.targets)
+                self.assertEqual(len(events),int(scenario not in ('close-before','send-error')))
+                req.ws.engine.confirm_targets={'kOne':('Test','1')}
+                req.write=Mock(side_effect=AssertionError('second prompt'))
+                self.assertFalse(req.ask('INSTALL',''))
+
+    def test_confirmation_code_cannot_be_extracted_from_any_text(self):
+        from gui_backend import Engine
+        engine=Engine(SimpleNamespace(load_catalog=lambda:[],scrub=str,BuildError=op.core.BuildError))
+        for token in ('отмена INSTALL','1INSTALL','INSTALL1','INSTALL\n','INSTALL INSTALL',
+                      'INSTALL RESET','INSTALL.','\u200bINSTALL','install','YES','',False,None):
+            with self.subTest(token=token,scope='request'):
+                req,events=self.make_request({'kOne':('MTN_cy','73.0')})
+                with self.assertRaises(op.core.BuildError):
+                    req.ask(token,'')
+                self.assertFalse(events or req.confirmed or req.targets)
+            with self.subTest(token=token,scope='engine'):
+                ask=Mock(return_value=True)
+                with engine.callbacks(lambda x:None,ask),self.assertRaises(op.core.BuildError):
+                    op.core.confirm_action(token)
+                ask.assert_not_called()
+        ask=Mock(return_value=True)
+        with engine.callbacks(lambda x:None,ask):
+            self.assertTrue(op.core.confirm_action('INSTALL'))
+            ask.assert_called_once_with('INSTALL','')
+
     def test_confirmation_must_match_action_and_visible_selection(self):
         target = ('MTN_cy','73.0')
         for action,targets in (
@@ -305,6 +607,30 @@ class Consent(unittest.TestCase):
                 with self.assertRaises(op.core.BuildError):
                     req.ask(action, '')
                 self.assertFalse(events or req.confirmed or req.targets)
+
+    def test_exact_cardinality_for_reset_and_planned_updates(self):
+        for action in ('INSTALL','RESTORE','UPDATE','ROLLBACK','RESET'):
+            method={'INSTALL':'bind','RESTORE':'restore','RESET':'reset'}.get(action,'apply')
+            for count in (1,2):
+                for tail in ((),('label',),(None,),('label','extra')):
+                    pair=('Tele2_ru','73.0')+tail
+                    targets={'kOne':pair}
+                    if count==2:targets['kTwo']=pair
+                    req,events=self.make_request(targets,method=method)
+                    req.selected_slots=frozenset(('kOne','kTwo'))
+                    if method=='apply':
+                        req.planned_action=action
+                        req.proposed=targets
+                    ok=(count==2 or method in ('bind','restore')) and (
+                        not tail or method!='apply' and tail==('label',))
+                    with self.subTest(action=action,count=count,tail=tail):
+                        if ok:
+                            self.assertTrue(req.ask(action,''))
+                            self.assertEqual(len(req.targets),count)
+                            self.assertTrue(all(v==pair[:2] for v in req.targets.values()))
+                        else:
+                            with self.assertRaises(op.core.BuildError):req.ask(action,'')
+                            self.assertFalse(req.pending or req.targets or req.confirmed or events)
 
     def test_values_are_frozen_before_display_and_extra_prompt_is_rejected(self):
         req,events = self.make_request({'kOne':['MTN_cy','73.0','display']})
@@ -334,6 +660,20 @@ class Consent(unittest.TestCase):
         self.assertEqual(events[1]['targets'], events[2]['targets'])
         self.assertEqual(req.targets, {'kOne':('MTN_cy','73.0')})
 
+    def test_foreign_warning_cannot_be_reused_for_another_plan(self):
+        first=('MTN_cy','73.0')
+        for action,changed in [('FOREIGN',{'kOne':first}),('INSTALL',{'kTwo':first}),
+                               ('INSTALL',{'kOne':('MTN_cy','74.0')}),
+                               ('RESTORE',{'kOne':('Test','73.0')})]:
+            with self.subTest(action=action,changed=changed):
+                req,events=self.make_request({'kOne':first},method='restore' if action=='RESTORE' else 'bind')
+                req.selected_slots=frozenset(('kOne','kTwo'))
+                self.assertTrue(req.ask('FOREIGN',''))
+                req.ws.engine.confirm_targets=changed
+                with self.assertRaises(op.core.BuildError):req.ask(action,'')
+                self.assertFalse(req.confirmed or req.targets)
+                self.assertEqual(len(events),1)
+
     def test_update_and_rollback_are_distinct(self):
         for action in ['UPDATE','ROLLBACK']:
             req,events = self.make_request({},method='apply')
@@ -346,6 +686,40 @@ class Consent(unittest.TestCase):
 
 
 class TransferPhase(unittest.TestCase):
+    def test_interrupted_read_is_not_cancellation_of_a_sent_command(self):
+        for action in ('bind','reset','restore','apply'):
+            for started in (None,False,True):
+                with self.subTest(method=action,started=started):
+                    ws=connected()
+                    ws.engine.callbacks=lambda *_: contextlib.nullcontext()
+                    req=Request(13,action,ws,lambda frame:None)
+                    req.confirmed=True
+                    req.transfer_attempted=started
+                    ws.execute=Mock(side_effect=op.ReadStopped('Private-path-should-not-show'))
+                    with patch.object(op.core,'log'):
+                        reply=req.execute({})
+                    self.assertFalse(reply['success'])
+                    self.assertEqual(reply['code'],'not-sent' if started is False else 'unknown')
+                    self.assertNotIn('Private-path',reply['message'])
+                    self.assertNotIn('кеш',reply['message'])
+                    self.assertIsNone(ws.pending)
+                    self.assertFalse(ws.verified)
+                    self.assertFalse(ws.handle)
+
+    def test_reset_inference_cannot_be_based_on_the_display_name(self):
+        req=Request('test','reset',connected(),Mock())
+        for reason in ('stopped','timeout','identity','unconfirmed'):
+            for last in ('lines','version','locked','absent','retry','other'):
+                req.observer.last=last
+                req.observer.detail='SIM 2 · ожидалась VimpelCom_ru 74.5, прочитана CTM_mo 74.5.1.'
+                text=req.recheck_message(reason)
+                self.assertNotIn('привязка не снялась',text.lower())
+                for phrase in ('журнал','название','не отправляйте','Прочитать по USB'):
+                    self.assertIn(phrase,text)
+                self.assertEqual('CTM_mo' in text,last=='version' and reason=='unconfirmed')
+        req.method='bind'
+        self.assertNotIn('сброс',req.recheck_message('unconfirmed').lower())
+
     def test_preflight_is_distinct_from_unconfirmed_transfer(self):
         for phase in ('before', 'after', 'unobserved'):
             with self.subTest(phase=phase):
@@ -370,8 +744,40 @@ class TransferPhase(unittest.TestCase):
 
 
 class OfferSafety(unittest.TestCase):
+    def test_only_exact_profile_pairs_can_receive_an_offer(self):
+        future=dict(identifier=A['bundle_identifier'],version='74.10')
+        older=dict(identifier='com.apple.TEST_xy',version='74.0')
+        item=dict(slot='kOne',line=A,profile=future)
+        prior=dict(item,profile=older,resume_reset='reset-proof')
+        cases=[dict(item,line=dict(A,bundle_version='0')),dict(item,line=dict(A,bundle_identifier='short')),
+               *(dict(item,profile=dict(future,**changes)) for changes in (
+                   dict(identifier='TEST_xy'),dict(identifier='com.apple.Unknown'),
+                   dict(identifier='com.apple.123456789'),dict(version=75),dict(version=None),
+                   dict(version='74.5.2 '),dict(version='75.0x'),dict(version='0.00')))]
+        for action in ('updates','rollback'):
+            invalid=cases.copy()
+            if action=='updates':
+                invalid += [dict(item,profile=dict(future,version='74.5.1.0')),
+                            dict(item,profile=dict(future,version='74.4')),dict(item,profile=older),
+                            dict(item,resume_reset='unexpected')]
+            else:invalid.append(dict(prior,resume_reset=False))
+            for entry in invalid+[item if action=='updates' else prior]:
+                ws=connected()
+                ws.engine.update_binding_plan=ws.engine.rollback_binding_plan=Mock(return_value=dict(updates=[entry]))
+                with self.subTest(action=action,entry=entry):
+                    if entry in invalid:
+                        with self.assertRaises(op.core.BuildError):
+                            ws.prepare(action)
+                        self.assertIsNone(ws.pending)
+                    else:
+                        view=ws.prepare(action)
+                        self.assertEqual(len(view['ticket']),36)
+                        self.assertEqual(view['choices'][0]['resume'],action=='rollback')
+                        self.assertEqual(view['choices'][0]['proposed'],
+                                         'MTN_cy 74.10' if action=='updates' else 'TEST_xy 74.0')
+
     def test_wrong_and_duplicate_target_slots_never_get_a_ticket(self):
-        target = dict(slot='kOne',line=A,profile={'identifier':'com.apple.TEST','version':'1'})
+        target = dict(slot='kOne',line=A,profile={'identifier':A['bundle_identifier'],'version':'75.0'})
         for wrong in (target, dict(target,slot='kTwo'), dict(target,line=B,slot='kInvalid')):
             with self.subTest(slot=wrong['slot']):
                 ws = connected()

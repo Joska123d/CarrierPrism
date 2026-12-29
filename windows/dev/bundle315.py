@@ -7,6 +7,7 @@ import os, sys, hashlib, zipfile, json, shutil
 import PyInstaller
 from PyInstaller.archive.writers import ZlibArchiveWriter
 from PyInstaller.archive.readers import ZlibArchiveReader
+from module_sources import check_sources
 top=Path(__file__).resolve().parents[1]
 dist=top/'artifacts/portable'
 kit=Path(sys.base_prefix).resolve()
@@ -45,6 +46,24 @@ def public_labels():
         raise ValueError('Check the public package names')
     data=dict(models=labels,packages=sorted({n.removesuffix('.bundle') for n in names}))
     save(dist/'PublicLabels.json',json.dumps(data,ensure_ascii=False,sort_keys=True).encode())
+    operators=constant('profile_info.py','CARRIER_LABELS')
+    if (type(operators) is not tuple or not 1<=len(operators)<=8192 or len(set(operators))!=len(operators)
+            or not all(type(v) is str and 0<len(v)<=24 and v.strip()==v and not re.search(
+                r'[<>\x00-\x1f|@%#?=]|[0-9]{5,}',v) for v in operators)):
+        raise ValueError('Check the operator labels')
+    save(dist/'CarrierNames.json',json.dumps(operators,ensure_ascii=False,separators=(',',':')).encode())
+    public=constant('profile_info.py','MMS_CENTERS')
+    if type(public)is not tuple or not 1<=len(public)<=1296 or len(set(public))!=len(public):
+        raise ValueError('Check the static MMS entries')
+    messages=[]
+    for uri,size,recipients,dimension,rate,proxy in public:
+        if (type(uri)is not str or not 1<=len(uri)<=95 or '..'in uri or re.search('[0-9]{6}',uri)
+                or not re.fullmatch(r'(?:https?://)?[a-zA-Z0-9.-]+(?::\d{1,5})?(?:/[A-Za-z0-9_./-]*)?\??',uri)
+                or not all(type(n)is int and 0<=n<2**31 for n in (size,recipients,dimension,rate))
+                or type(proxy)is not bool):
+            raise ValueError('Unexpected public MMS setting')
+        messages.append(dict(address=uri,size=size,recipients=recipients,dimension=dimension,rate=rate,proxy=proxy))
+    save(dist/'MessageCenters.json',json.dumps(messages,separators=(',',':')).encode())
 
 def standard():
     origin=Path(os.environ['CS_ORIGIN'])
@@ -103,6 +122,7 @@ def timezones(z,data):
         if not key or 'tzdata/zoneinfo/'+key not in names:raise ValueError('Missing zone')
 
 def pack(data):
+    essential=check_sources(source,data)
     rows=[];code={}
     modules=dist/'Modules.pyz'
     for name,file,kind in sorted(data['pure']):
@@ -120,10 +140,6 @@ def pack(data):
     assert set(reader.toc)=={r[0] for r in rows}
     # Check every local library. A new lazily imported provider is easy to
     # omit from the frozen build even if the source tests imported it.
-    essential=set()
-    for path in (source/'lib').rglob('*.py'):
-        parts=path.relative_to(source/'lib').with_suffix('').parts
-        essential.add('.'.join(parts[:-1] if parts[-1]=='__init__' else parts))
     missing=essential-set(reader.toc)
     if missing:raise RuntimeError('Refresh module inventory before packaging: '+', '.join(sorted(missing)))
     for name in essential:
@@ -160,13 +176,26 @@ def notices():
             name=d.metadata['Name']
             if not Path(d.locate_file('')).resolve().is_relative_to(kit):raise RuntimeError('Non-venv distribution')
             versions.append(f'{name} {d.version}')
-            lic=False
+            # Wheel metadata may declare a README as a notice. Conversely,
+            # typeshed's "authorization_server.pyi" is not an authors file.
+            declared={PurePosixPath(h).as_posix() for h in d.metadata.get_all('License-File',[])}
+            included=set()
             for key in sorted(d.files or []):
-                if not any(k in key.name.lower() for k in ('license','licence','author','notice','copying','copyright')):continue
-                if any(k=='..' for k in key.parts) or key.suffix.lower() in {'.py','.pyd','.pyc','.js'}:continue
+                leaf=key.name.casefold()
+                metadata_path=key.as_posix().partition('.dist-info/')[2]
+                declared_path=metadata_path.removeprefix('licenses/')
+                if not metadata_path.startswith('licenses/') and declared_path not in declared and not any(
+                    term in leaf for term in ('license','licence','authors','notice','copying','copyright')
+                ) and leaf.split('.')[0]!='author':continue
+                if key.is_absolute() or '..' in key.parts or key.suffix.lower() in {
+                    '.py','.pyi','.pyd','.pyc','.js','.dll','.exe'
+                }:continue
                 if not key.locate().is_file():continue
-                put(z,name+'/'+str(key),key.locate().read_bytes());lic=True
-            if not lic:
+                put(z,name+'/'+str(key),key.locate().read_bytes())
+                included.add(declared_path or key.as_posix())
+            if declared-included:
+                raise RuntimeError(f'{name}: missing license notices {sorted(declared-included)}')
+            if not included:
                 md=d.read_text('METADATA') or ''
                 put(z,name+'/METADATA.txt',md.encode('utf-8'))
         put(z,'Versions.txt',('\n'.join(versions)+'\n').encode())

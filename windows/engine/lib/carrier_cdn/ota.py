@@ -1,21 +1,22 @@
 """Read-only, exact-build fallback for supported full Apple OTA ZIPs."""
-from functools import lru_cache
-import plistlib
+from contextvars import Context
+from functools import wraps
 from pathlib import Path
+import json
 import re
+import threading
+import time
+from storage_safety import local_tree
 from .tablets import PHONE_BOARDS, TABLETS, supported_product
 from .discovery import valid_ota_url, supported_ota_release
 from .errors import SignatureError
 from .download_retry import check_read
 from .ota_archive import collect, member, MiB
-from .util import board_component, require, safe_child
+from .util import board_component, require, safe_child, plist_mapping
 
 
 def _plist(data):
-    require(0<len(data)<=4*MiB, "Unexpected OTA plist size")
-    result=plistlib.loads(data)
-    require(isinstance(result,dict), "Invalid OTA plist")
-    return result
+    return plist_mapping(data, 4*MiB, "Invalid OTA plist")
 
 
 def confirm_target(archive, device, hardware, build, version):
@@ -36,8 +37,8 @@ def confirm_target(archive, device, hardware, build, version):
             "OTA BuildVersion mismatch")
     require(top.get("OSVersion") in (version,"9.9."+version) and
             item.get("ProductVersion")==manifest.get("ProductVersion")==version, "OTA ProductVersion mismatch")
-    require(not any(meta.get(f) for meta in (top,item,manifest) for f in
-                    ("PrerequisiteBuild","PrerequisiteOSVersion","PrerequisiteProductBuildVersion")),
+    require(all(meta.get(f, "") == "" for meta in (top,item,manifest) for f in
+                ("PrerequisiteBuild","PrerequisiteOSVersion","PrerequisiteProductBuildVersion")),
             "Delta OTA update is unsupported")
     products=top.get("SupportedDevices")
     boards=top.get("SupportedDeviceModels")
@@ -75,9 +76,15 @@ def confirm_target(archive, device, hardware, build, version):
                 "OTA hardware mismatch")
     identities=manifest.get("BuildIdentities")
     require(isinstance(identities,list) and 0<len(identities)<=128,"No OTA update identity")
-    match=[h for identity in identities if isinstance(identity,dict)
-           and isinstance(h:=identity.get("Info"),dict) and h.get("RestoreBehavior")=="Update"
-           and board_component(h.get("DeviceClass"))==board]
+    match=[]
+    for candidate in identities:
+        require(isinstance(candidate,dict) and isinstance(candidate.get("Info"),dict),
+                "Incomplete OTA update identity")
+        info=candidate["Info"]
+        require(isinstance(info.get("RestoreBehavior"),str) and info["RestoreBehavior"],
+                "Missing OTA restore behavior")
+        if info["RestoreBehavior"]=="Update" and board_component(info.get("DeviceClass"))==board:
+            match.append(info)
     require(len(match)==1,"No unique OTA identity")
     identity=match[0]
     require(identity.get("BuildNumber",build)==build,"OTA update identity mismatch")
@@ -92,6 +99,7 @@ def confirm_target(archive, device, hardware, build, version):
 
 
 def _index(directory, files,*,identity=None):
+    check_read(network=True)
     from tools.build_selector_ipcc import verify_apple_signatures, signature_group, BuildError
     aliases={k:v for k,v in directory.items() if isinstance(v,str)}
     groups={k:{} for k,v in directory.items() if v is None and "/" not in k}
@@ -105,7 +113,7 @@ def _index(directory, files,*,identity=None):
     excluded={}
     for i,(name,contents) in enumerate(groups.items()):
         if i%32==0:
-            check_read("Проверяем подписи Apple · "+str(i)+" из "+str(len(groups))+"…")
+            check_read("Проверяем подписи Apple · "+str(i)+" из "+str(len(groups))+"…",network=True)
         require(0<len(contents)<=4096 and sum(map(len,contents.values()))<=16*MiB,
                 "Invalid OTA bundle size")
         require({"Info.plist","carrier.plist","signatures/common.plist"}<=contents.keys(),
@@ -162,20 +170,27 @@ def _index(directory, files,*,identity=None):
 
 class OTAImage:
     remote=None
-    def __init__(self,metadata,tree):
-        self._data=metadata
+    def __init__(self,metadata,tree,policy=None):
+        # A caller may annotate its directory for the cache or the UI.
+        # Retain an immutable listing without copying the large file bodies.
+        self._identity=metadata['device'],metadata['build'],metadata['hardware']
+        self._listing=json.dumps(metadata,ensure_ascii=False,allow_nan=False,
+                                 separators=(',',':')).encode('utf-8')
         self._tree=tree
+        self.system_policy=policy
 
     def index(self):
-        return dict(self._data)
+        return json.loads(self._listing)
 
     def extract_bundle(self,bundle,destination):
-        check_read()
+        check_read(network=True)
         require(bundle in self._tree and re.fullmatch(r"[A-Za-z0-9_.+-]+\.bundle",bundle),"Invalid OTA bundle")
         dest=Path(destination)
+        require(local_tree(dest),"Redirected extraction directory")
         require(not dest.exists() and dest.name==bundle,"Invalid OTA destination")
         dest.mkdir(parents=True,mode=0o700)
         for sub,content in self._tree[bundle].items():
+            check_read(network=True)
             parts=sub.split("/")
             root=dest
             for part in parts[:-1]:
@@ -183,14 +198,84 @@ class OTAImage:
                 root.mkdir(exist_ok=True,mode=0o700)
             with safe_child(root,parts[-1]).open("xb") as handle:
                 handle.write(content)
+        check_read(network=True)
         from .origin import witness
-        witness(self._data['device'],self._data['build'],self._data['hardware'],bundle,self._tree[bundle])
+        witness(*self._identity,bundle,self._tree[bundle])
         return dest
 
 
-# This small in-memory snapshot avoids requesting the same ~50 MB a second
-# time when a user selects packages. It is not the on-disk bundle cache.
-@lru_cache(maxsize=1)
+_OTA_IDLE_SECONDS=300
+
+
+def _one_image(load):
+    """Keep one verified OTA tree during a selection, not for the worker lifetime."""
+    lock=threading.Lock()
+    saved=timer=None
+    deadline=serial=0
+
+    def forget():
+        nonlocal saved,timer,serial
+        serial+=1
+        if timer is not None:
+            timer.cancel()
+        saved=timer=None
+
+    def arm(delay):
+        nonlocal timer
+        try:
+            timer=threading.Timer(delay,expire)
+            timer.name='OtaExpiry'
+            timer.daemon=True
+            # Do not keep a request or its callbacks alive via ContextVars.
+            Context().run(timer.start)
+        except (OSError,RuntimeError):
+            forget()
+
+    def expire():
+        with lock:
+            if timer is not threading.current_thread():
+                return
+            left=deadline-time.monotonic()
+            if left>0:
+                arm(left)
+            else:
+                forget()
+
+    def clear():
+        with lock:
+            forget()
+
+    @wraps(load)
+    def read(url,device,hardware,build,version):
+        nonlocal serial,saved,deadline
+        check_read(network=True)
+        key=url,device,hardware,build,version
+        with lock:
+            now=time.monotonic()
+            if saved is not None and now>=deadline:
+                forget()
+            serial+=1
+            ticket=serial
+            if saved is not None and saved[0]==key:
+                deadline=now+_OTA_IDLE_SECONDS
+                return saved[1]
+        # Never hold a lock over network or signature checks. A late
+        # response must not undo cache_clear or replace a newer image.
+        image=load(*key)
+        check_read(network=True)
+        with lock:
+            if serial==ticket:
+                saved=key,image
+                deadline=time.monotonic()+_OTA_IDLE_SECONDS
+                if timer is None:
+                    arm(_OTA_IDLE_SECONDS)
+        return image
+
+    read.cache_clear=clear
+    return read
+
+
+@_one_image
 def open_ota(url,device,hardware,build,version):
     from .ipsw import RemoteRange, checked_zip
     require(valid_ota_url(url),"Invalid OTA URL")
@@ -199,9 +284,13 @@ def open_ota(url,device,hardware,build,version):
     from .pinned_transport import image_session
     with image_session(),RemoteRange(url) as remote, checked_zip(remote) as archive:
         confirm_target(archive,device,hardware,build,version)
-        rows,files=collect(archive,check_read,tablet=device in TABLETS)
+        from .catalog_facts import OTAContext
+        context=OTAContext(hardware)
+        rows,files=collect(archive,check_read,tablet=device in TABLETS,context=context)
+        policy=context.policy()
+        del context
         tree,listing=_index(rows,files,identity=(device,build,hardware))
-        check_read()
+        check_read(network=True)
         return OTAImage(dict(format=1,device=device,hardware=board_component(hardware),build=build,ios=version,
             source_url=url,source_type="ota",downloaded_bytes=remote.transferred,
-            http_requests=remote.requests,**listing),tree)
+            http_requests=remote.requests,**listing),tree,policy)

@@ -11,13 +11,13 @@ permitted.update("https://4pda.to/forum/index.php?showtopic=1055886&amp;view=fin
 permitted.add('https://4pda.to/forum/index.php?showtopic=1131653&amp;view=findpost&amp;p=146578638')
 project='https://github.com/Joska123d/CarrierPrism'
 permitted.add('https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1')
-permitted.update(project+tail for tail in ('','/tree/v8.10.0/windows','/releases/tag/v8.10.0',
-    '/releases/download/v8.10.0/CarrierPrism-8.10.0-Portable-Windows-x64.zip',
-    '/releases/download/v8.10.0/CarrierPrism-8.10.0-StartCheck-x64.zip',
-    '/releases/download/v8.10.0/CarrierPrism-8.10.0-Guide.html','/blob/v8.10.0/CHANGELOG.md',
-    '/blob/v8.10.0/docs/portable/Compatibility.md','/blob/v8.10.0/docs/portable/Signatures.md'))
+permitted.update(project+tail for tail in ('','/tree/v8.11.0/windows','/releases/tag/v8.11.0',
+    '/releases/download/v8.11.0/CarrierPrism-8.11.0-Portable-Windows-x64.zip',
+    '/releases/download/v8.11.0/CarrierPrism-8.11.0-StartCheck-x64.zip',
+    '/releases/download/v8.11.0/CarrierPrism-8.11.0-Guide.html','/blob/v8.11.0/CHANGELOG.md',
+    '/blob/v8.11.0/docs/portable/Compatibility.md','/blob/v8.11.0/docs/portable/Signatures.md'))
 post=(out/'4PDA-post.txt').read_text('utf-8-sig')
-zipname='CarrierPrism-8.10.0-Portable-Windows-x64.zip'
+zipname='CarrierPrism-8.11.0-Portable-Windows-x64.zip'
 folder='Вложения'
 attach=out/folder
 size=(attach/zipname).stat().st_size/1048576
@@ -69,10 +69,8 @@ def render(body):
     prose(body[pos:])
     return '\n'.join(parts)
 gallery=[]
-specs=[('01-Trio.png','Звонки по Wi-Fi','Штатный профиль МТС и два варианта для сравнения на iPhone 13'),
-       ('02-Network.png','Перед сменой профиля','Мастер предупреждает о различиях в настройках и предлагает оставить текущий профиль'),
-       ('03-Snapshot.png','До и после обновления','Снимок имён и версий профилей для каждой линии'),
-       ('04-iPad.png','iPad с LTE','Подсказка о возможностях модема в версии Wi-Fi + Cellular')]
+specs=[(f'{i:02}-{name}.png',cap,alt) for i,(_,_,name,cap,alt) in enumerate(
+        json.loads(Path(__file__).with_name('gallery.json').read_bytes()),1)]
 jump='<option value="">Перейти к разделу…</option>'
 for n,name in enumerate(re.findall(r'\[spoiler=([^\]]+)\]',post)):
     jump+=f'<option value="{n}">{escape(name)}</option>'
@@ -139,12 +137,14 @@ aside p{color:var(--muted);margin:8px 0 14px}
 .pic span{display:block;margin-top:5px;font-weight:500;font-size:12px}
 .folder{display:inline-block;font-size:14px;font-weight:600;padding:5px 0}
 .foot{border-top:1px solid var(--line);padding-top:14px;margin:12px 0 0;font-size:13px}
-dialog{background:var(--card);color:var(--ink);max-width:96vw;max-height:96vh;padding:14px;border:1px solid var(--line);border-radius:15px;box-shadow:0 14px 80px #102e6930}
+dialog{background:var(--card);color:var(--ink);max-width:calc(100% - 18px);max-height:calc(100dvh - 18px);padding:14px;border:1px solid var(--line);border-radius:15px;box-shadow:0 14px 80px #102e6930}
 dialog::backdrop{background:#0b1528b8}
-dialog figure{margin:0}
-#full{max-width:90vw;max-height:78vh;height:auto;width:auto;display:block;margin:auto;border-radius:6px}
-figcaption{display:flex;gap:14px;justify-content:space-between;align-items:center;padding:0 4px 12px;font-size:15px}
-.close{line-height:1;padding:4px 8px;border-radius:6px;font-size:23px}
+dialog figure{margin:0;min-width:0;max-height:calc(100dvh - 52px);display:flex;flex-direction:column}
+#full{max-width:min(100%,90vw);min-height:0;max-height:78dvh;height:auto;width:auto;display:block;margin:auto;object-fit:contain;border-radius:6px}
+figcaption{display:flex;flex-shrink:0;gap:12px;justify-content:space-between;align-items:center;padding:0 2px 10px;font-size:15px}
+#caption{min-width:0;overflow-wrap:anywhere;line-height:1.32}
+.close{flex:none;min-width:38px;min-height:38px;line-height:1;padding:4px 8px;border-radius:8px;font-size:23px}
+@media(max-width:480px){dialog{padding:9px}figcaption{gap:8px;font-size:14px}}
 @media (max-width:1040px){main{grid-template-columns:minmax(0,1fr) 288px;gap:14px}article{padding:22px}aside{padding:17px}}
 @media (max-width:850px){.wrap{width:min(96%,720px)}main{grid-template-columns:minmax(0,1fr);padding-top:12px}aside{position:static}.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width:560px){body{font-size:15px}.mark{display:none}.brand{font-size:15px;line-height:1.23}.brand small{font-size:12px;margin-top:3px}.action{font-size:13px;gap:6px;padding:8px 10px;min-height:40px}.action svg{width:16px}article{padding:18px 15px 22px}nav{gap:2px;padding:9px}nav button,nav a{font-size:13px;padding:7px 6px}h1{font-size:19px}h1+p{font-size:14px}h2{font-size:17px}summary{font-size:14px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}header{padding:12px 2px}#source{padding:10px}textarea{font-size:13px;padding:10px}.pic span{font-size:13px}}
@@ -240,10 +240,10 @@ page=f"""<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{csp}">
 <meta name="referrer" content="no-referrer">
-<title>CarrierPrism 8.10.0 — пост для 4PDA</title>
+<title>CarrierPrism 8.11.0 — пост для 4PDA</title>
 <style>{css}</style></head>
 <body>
-<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Черновик для 4PDA<small>CarrierPrism 8.10.0 · 24.12.2026</small></div></div>
+<div class="top"><header class="wrap"><div class="brand"><div class="mark">{brand}</div><div>Черновик для 4PDA<small>CarrierPrism 8.11.0</small></div></div>
 <button type="button" class="action" id="copy">{clip}Скопировать BBCode</button></header></div>
 <main class="wrap">
 <section class="card" aria-label="Сообщение для форума">
@@ -254,8 +254,8 @@ page=f"""<!doctype html>
 </section>
 <aside class="card">
 <h2>Вложения к посту</h2>
-<p>Готовый BBCode, проверенный архив и четыре снимка из папки «Вложения».</p>
-<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.10.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МиБ</small></span></a>
+<p>Архив и четыре снимка из папки «Вложения». На снимках показана работа с тестовыми данными.</p>
+<a class="package" href="{quote(folder)}/{zipname}" download aria-label="Открыть архив {zipname}">{archive}<span><strong>CarrierPrism 8.11.0</strong><small>Windows 10 и 11 x64 · ZIP · {str(round(size,1)).replace('.',',')} МиБ</small></span></a>
 <div class="grid">{''.join(gallery)}</div>
 <a class="folder" href="{quote(folder)}/">Открыть папку вложений ↗</a>
 <p class="foot">Перед отправкой соберите снимки под спойлером. Архив доступен по ссылке на выпуск. <a href="https://4pda.to/forum/index.php?showtopic=1073338" rel="noopener noreferrer" target="_blank">Справка 4PDA</a></p>

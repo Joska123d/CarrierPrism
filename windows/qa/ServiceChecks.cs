@@ -7,6 +7,147 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    async Task IdleWatch(Demo fake,Func<int,Task> wait,Func<Func<bool>,int,Task> until)
+    {
+        fake.found=false;
+        await Detect();await wait(250);
+        Lab.Require(!Connected&&lastState=="empty"&&!watch.IsEnabled,"start empty");
+        watch.Start();
+        try
+        {
+            int calls=fake.discoveryCalls;
+            WindowState=WindowState.Minimized;
+            await wait(4410);
+            Lab.Log($"IDLE hidden calls {fake.discoveryCalls-calls} interval {watch.Interval.TotalSeconds}");
+            Lab.Require(fake.discoveryCalls==calls&&watch.IsEnabled&&watch.Interval.TotalSeconds is >=10 and <=15,
+                "quiet empty USB while minimized");
+            fake.found=true;
+            WindowState=WindowState.Normal;
+            await until(()=>Connected&&!busy&&!probing,1600);
+            Lab.Require(watch.Interval.TotalSeconds==2&&fake.discoveryCalls==calls+1,"immediate detection on restore");
+            WindowState=WindowState.Minimized;
+            await wait(140);
+            Lab.Require(watch.Interval.TotalSeconds==2,"attached device stays monitored");
+            fake.found=false;
+            await until(()=>!Connected&&!busy&&!probing,3900);
+            Lab.Require(watch.Interval.TotalSeconds>=10,"slow down only after confirmed disconnection");
+            calls=fake.discoveryCalls;
+            sheet.Explain("Справка","Пример");
+            WindowState=WindowState.Normal;
+            await wait(400);
+            Lab.Require(sheet.Active&&fake.discoveryCalls==calls&&watch.Interval.TotalSeconds==2,
+                "restore does not interrupt an open dialog");
+            sheet.Dismiss();await wait(200);
+        }
+        finally{watch.Stop();}
+        int seen=fake.discoveryCalls;
+        WindowState=WindowState.Minimized;await wait(150);
+        WindowState=WindowState.Normal;await wait(150);
+        Lab.Require(!watch.IsEnabled&&fake.discoveryCalls==seen,"disabled watcher stays off");
+    }
+
+    async Task ProbeRace(Demo fake,Func<int,Task> wait)
+    {
+        int reads=fake.readAttempts;
+        var old=lastProblem;
+        foreach(bool fault in new[]{false,true})
+        {
+            var promise=fake.holdProbe=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var probe=Detect();await wait(42);
+            Lab.Require(probing&&!probe.IsCompleted,"discovery pending before explicit read");
+            await RefreshExplicit();await wait(70);
+            Lab.Require(Connected&&lastState=="one"&&deviceProblem==null,"newer successful read");
+            if(fault)promise.SetException(new TimeoutException("ignored"));
+            else promise.SetResult(new DeviceProbe(0,"empty",""));
+            await probe;await wait(95);
+            Lab.Require(Connected&&lastState=="one"&&deviceProblem==null&&ReferenceEquals(old,lastProblem)&&!probing,
+                "late discovery ignored, failure="+fault);
+        }
+        var delayed=fake.holdProbe=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var during=Detect();await wait(47);sheet.Explain("Справка","Пример");
+        delayed.SetException(new TimeoutException());await during;await wait(65);
+        Lab.Require(Connected&&sheet.Active&&deviceProblem==null&&sheet.Title=="Справка","late error does not displace open dialog");
+        sheet.Dismiss();await wait(154);fake.holdProbe=null;fake.found=false;
+        await Detect();
+        Lab.Require(!Connected&&lastState=="empty"&&fake.readAttempts==reads+2,"next real disconnection acknowledged");
+    }
+
+    async Task RetiredFooter(Demo fake,Func<int,Task> wait,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        ActionButton ByName(string label)=>BookVisual<ActionButton>(sheet).Single(b=>
+            sheet.OwnsCommand(b)&&AutomationProperties.GetName(b)==label);
+        void Late(ActionButton b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));
+        int rejected=0,invocations=0;
+        for(int i=0;i<8;i++)
+        {
+            var old=sheet.Decide("Первое",new TextBlock{Text="A"},"Согласиться",i%2==0,critical:i%3==0);
+            await wait(35);
+            var yes=ByName("Согласиться");var cancel=ByName("Отмена");
+            var live=sheet.Decide("Второе",new TextBlock{Text="Б"},"Дальше",false);
+            await wait(35);
+            Lab.Require(old.IsCompletedSuccessfully&&!old.Result,"retired question answered negatively");
+            Late(i%2==0?yes:cancel);
+            Lab.Require(!live.IsCompleted&&sheet.Active&&sheet.Title=="Второе","previous decision cannot hide the next question");
+            click(ByName(i%2==0?"Дальше":"Отмена"));
+            Lab.Require(live.IsCompletedSuccessfully&&live.Result==(i%2==0),"active command still works");
+            rejected++;
+        }
+        var plain=new ActionButton();
+        plain.Click+=(_,_)=>invocations++;
+        sheet.ShowContent("Пример",new TextBlock{Text="Текст"},[plain]);await wait(65);
+        click(plain);sheet.Dismiss();Late(plain);await wait(220);Late(plain);
+        Lab.Require(rejected==8&&invocations==1&&reads==fake.readAttempts&&plan.Count==0,"dismissed custom actions inert even after removal");
+    }
+
+    async Task ServiceOwner(Demo fake,Func<int,Task> wait,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts,requests=0;
+        var sent=new List<string>();
+        publishToClipboard=sent.Add;
+        ActionButton ByName(string label)=>RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==label);
+        var pending=new TaskCompletionSource<AppleService.State>(TaskCreationOptions.RunContinuationsAsynchronously);
+        readService=()=>{requests++;return pending.Task;};
+        DeviceDetails();await wait(140);
+        var previous=ByName(CopyTitle);var retry=ByName("Проверить службу");
+        sheet.Dismiss();await wait(190);
+        readService=()=>{requests++;return Task.FromResult(AppleService.State.Running);};
+        DeviceDetails();await wait(160);
+        var currentCopy=ByName(CopyTitle);var live=currentCopy.Tag as SupportReport;
+        pending.SetResult(AppleService.State.Missing);await wait(100);
+        Lab.Require(previous.Tag==null&&!previous.IsEnabled&&!retry.IsEnabled&&ReferenceEquals(live,currentCopy.Tag),
+            "late service result discarded even on retired controls");
+        retry.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,retry));
+        Lab.Require(requests==2&&sent.Count==0&&currentCopy.IsEnabled,"detached check inert");
+        click(ByName("Проверить службу"));await wait(65);click(currentCopy);
+        Lab.Require(requests==3&&sent.Count==1&&sent[0]==live!.Text&&reads==fake.readAttempts,"visible service refresh works");
+        sheet.Dismiss();
+    }
+
+    async Task SupportOwnership(Demo fake,Func<int,Task> wait,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var sent=new List<string>();
+        publishToClipboard=sent.Add;
+        void Late(ActionButton b)=>b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));
+        ActionButton ByName(string label)=>RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==label);
+        Navigate(Section.Journal);await wait(125);
+        var one=SupportReport.Issue("probe",null,"empty");
+        ExplainProblem("USB","До повторного чтения",one);await wait(145);
+        var previous=ByName(CopyTitle);
+        sheet.Dismiss();Late(previous);
+        Lab.Require(sent.Count==0,"dismissed summary cannot overwrite clipboard during fade");
+        ExplainProblem("Новый отчёт","После чтения",SupportReport.Session(connected!.Target));await wait(125);
+        Late(previous);Late(journalCopy);
+        Lab.Require(sent.Count==0,"old dialog and underlying journal ignored");
+        click(ByName(CopyTitle));
+        Lab.Require(sent.Count==1&&sent[0]!=one.Text,"active report copies exactly once");
+        sheet.Dismiss();await wait(145);click(journalCopy);
+        Lab.Require(sent.Count==2,"journal live outside the dialog");
+        Navigate(Section.Settings);await wait(120);Late(journalCopy);
+        Lab.Require(sent.Count==2&&reads==fake.readAttempts,"journal inactive off page");
+    }
+
     async Task ServiceChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
                              Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {

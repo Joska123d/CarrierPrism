@@ -10,7 +10,7 @@ internal sealed partial class ShellWindow
         SetReleaseOptions(false,false);Navigate(Section.Releases);await wait(250);
         await CheckReleases();
         var target=feed!.Target!;
-        var full=diff! with{Sigcheck=new SignatureCheck("ready",679,1,1,Total:679,Verified:679)};
+        var full=diff! with{Sigcheck=new SignatureCheck("ready",3,6,0,Total:679,Verified:679,AllGroups:1358)};
         var partial=full with{Sigcheck=full.Sigcheck! with{Verified=678,Unverified=["Tele2_ru"]}};
         preferences.AutoCheck=true;preferences.AutoPackages=true;
         newlyFound.Add((target.Product,target.Build));fake.samplePair=partial;
@@ -32,12 +32,22 @@ internal sealed partial class ShellWindow
     {
         SetReleaseOptions(false,false);Navigate(Section.Releases);await wait(250);
         await CheckReleases();
-        var proof=new SignatureCheck("ready",679,1,1,Total:679,Verified:679);
+        var proof=new SignatureCheck("ready",3,6,0,Total:679,Verified:679,AllGroups:1358);
         var first=diff! with{Sigcheck=proof,AutoKeys=["a"]};
         var archive=first with{Sigcheck=proof with{State="format",Verified=0},AutoKeys=[],ArchiveKeys=["a"]};
         preferences.AutoCheck=true;preferences.AutoPackages=true;
         int leaks=0,stale=0;
-        foreach(var bad in new[]{first with{ManualOnly=true},first with{ArchiveKeys=["b"]},
+        foreach(var bad in new[]{first with{Sigcheck=proof with{Total=1,Verified=1}},
+            first with{Sigcheck=proof with{AllGroups=678}},
+            first with{Sigcheck=proof with{Checked=4,Groups=3}},
+            first with{Sigcheck=proof with{AllGroups=0}},
+            first with{Sigcheck=proof with{State="rotated",Matched=0}},
+            first with{Sigcheck=proof with{State="adapted",Matched=0}},
+            first with{Sigcheck=proof with{Total=1,Verified=1},AutoKeys=[]},
+            first with{Sigcheck=proof with{Unverified=["hidden"]}},
+            first with{Sigcheck=proof with{Verified=678,Unverified=[""]}},
+            first with{Sigcheck=proof with{Verified=800},AutoKeys=[]},
+            first with{ManualOnly=true},first with{ArchiveKeys=["b"]},
             first with{AutoKeys=["x","x"]},first with{AutoKeys=["a",""]},first with{Sigcheck=proof with{Verified=0}},
             first with{AutoKeys=Enumerable.Range(1,13).Select(i=>i.ToString()).ToArray()},
             first with{Sigcheck=proof with{Verified=680}},first with{Sigcheck=proof with{Verified=670,Unverified=["one"]}},
@@ -61,10 +71,43 @@ internal sealed partial class ShellWindow
         SetReleaseOptions(false,false);Navigate(Section.Releases);await wait(250);
         await CheckReleases();
         bool overclaim=releaseIcon.Symbol=="verified";
-        var exact=diff! with{Sigcheck=new SignatureCheck("ready",679,1,1,Total:679,Verified:679)};
+        var exact=diff! with{Sigcheck=new SignatureCheck("ready",3,6,0,Total:679,Verified:679,AllGroups:1358)};
+        foreach(var bad in new[]{exact.Sigcheck! with{AllGroups=678},exact.Sigcheck! with{Groups=2},
+            exact.Sigcheck! with{Checked=0},exact.Sigcheck! with{State="rotated",Matched=0}})
+        {
+            var invalid=exact with{Sigcheck=bad};
+            Lab.Require(!invalid.FullCoverage&&!invalid.ValidCoverage(),"contradictory coverage cannot turn the icon green");
+        }
+        var ota=exact with{Sigcheck=exact.Sigcheck! with{State="ota",Groups=0,Checked=679}};
+        Lab.Require(ota.ValidCoverage()&&ota.FullCoverage,"OTA has a separate catalogue tally");
+        var sample=exact with{Sigcheck=new SignatureCheck("ready",3,6,0)};
+        fake.samplePair=sample;
+        await CheckReleases();
+        Lab.Require(diff==sample&&releaseIcon.Symbol!="verified"&&!checkedReleases.Contains(sample.Target),
+            "samples alone cannot complete a release");
+        var grouped=exact with{PhysicalTotal=680,Sigcheck=exact.Sigcheck! with{Total=680,Verified=680}};
+        Lab.Require(grouped.ValidCoverage()&&grouped.FullCoverage&&exact.FullCoverage&&
+            !(grouped with{PhysicalTotal=678}).ValidCoverage(),"all physical variants, including shared names");
         fake.samplePair=exact;
         await CheckReleases();
         Lab.Require(releaseIcon.Symbol=="verified"&&releaseTrust.Text.Contains("679"),"confirmed badge");
+        var known=new SignatureAnalysis("Формат", "Поля", new string('b',64), "Полная проверка.", "",
+            ["MTN_cy · контрольный пакет"]);
+        foreach(var lost in new[]{known with{Layout=null!},known with{Key=null!},known with{Samples=null!},
+                    known with{Samples=[null!]},known with{Comparison=""},known with{Report=null!},
+                    known with{Key="x"+new string('c',63)}})
+        {
+            diff=exact with{Sigcheck=exact.Sigcheck! with{Analysis=lost}};RenderReleases();
+            Lab.Require(!viewSignatures.IsVisible&&releaseIcon.Symbol=="verified","optional broken diagnostics cannot change coverage");
+            ShowSignatureAnalysis();
+            Lab.Require(!sheet.Active,"unusable details have no action");
+        }
+        diff=exact with{Sigcheck=exact.Sigcheck! with{Analysis=known}};RenderReleases();
+        Lab.Require(viewSignatures.IsVisible,"complete diagnostics are still present");
+        ShowSignatureAnalysis();await wait(180);
+        Lab.Require(sheet.Active&&sheet.Title=="Анализ подписей Apple","open diagnostics");
+        await shot("diagnostics",1);sheet.Dismiss();await wait(135);
+        diff=exact;RenderReleases();
         fake.unavailableCatalog=true;
         await CheckReleases();
         await shot("unavailable",1);
@@ -88,6 +131,10 @@ internal sealed partial class ShellWindow
         var old=phone with{Version="27.3",Build="24C69"};
         var good=new ReleaseDiff(phone,old,681,681,true,[],[],FilesCompared:681);
         var bad=new ReleaseDiff[]{
+            good with{FilesCompared=680},
+            good with{Previous=682},
+            good with{Total=682},
+            good with{FilesCompared=679,Items=[new("Test","73.0","74.0","changed")]},
             good with{Items=[new("Test","72.0","74.0","changed")]},
             good with{Items=[new("Test","","74.0","added")]},
             good with{Items=[new("Test","73.0","","absent")]},
@@ -95,6 +142,9 @@ internal sealed partial class ShellWindow
             good with{Baseline=old with{Hardware="D94AP"}},
             good with{Baseline=old with{Product="iPad13,2"}}
         };
+        var single=new ReleaseDiff(phone,null,1,0,false,[new("One","","74.0","catalog")],[]);
+        Lab.Require(single.Matches(null,phone,false)&&!(single with{Total=2}).Matches(null,phone,false)&&
+            !(single with{Previous=1}).Matches(old,phone,false),"all entries present with no earlier catalog");
         int accepted=bad.Count(x=>x.Matches(x.Baseline,x.Target,true));
         Lab.Log($"Inconsistent file or model counts accepted {accepted}/{bad.Length}");
         Lab.Require(accepted==0,"reject impossible match counts");
@@ -177,6 +227,83 @@ internal sealed partial class ShellWindow
         Lab.Log($"{error} of {steps} prompts inconsistent");
         Lab.Require(error==0&&WatchModel!=null&&!busy&&checkButton.IsEnabled,"release prompts");
     }
+    async Task ReleaseVariants(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot)
+    {
+        SetReleaseOptions(false,false);
+        var catalog=fake.Read<CatalogData>("disk");
+        var t=catalog.Target!;
+        var entry=catalog.Rows.Single(r=>r.Name=="MobiCom_mn");
+        var extra=entry with{Version="74.0",Key="another",Original=false,State="cloud",Features=[]};
+        fake.alternateRelease=catalog with{Rows=[..catalog.Rows,extra],
+            Summary=catalog.Summary! with{Total=catalog.Summary.Total+1,Missing=catalog.Summary.Missing+1}};
+        await ShowRelease(entry.Name,t);await wait(250);
+        Lab.Require(downloads.Model.View.Count==2&&downloads.Selected==null&&strip.FullMessage.Contains("вариант"),
+            "a grouped identifier does not preselect a version");
+        await shot("variants",1);
+        await ShowRelease(entry.Name,t,"74.0");await wait(170);
+        Lab.Require(downloads.Selected?.Key=="another","specific new version on a multi-version name");
+        await ShowRelease(entry.Name,t,"75.0");await wait(170);
+        Lab.Require(downloads.Selected==null&&strip.FullMessage.Contains("измени"),"absent version never selects an earlier copy");
+        await ShowRelease(entry.Name,t,"73.0 / 74.0");await wait(170);
+        Lab.Require(downloads.Selected==null&&!busy&&plan.Count==0&&fake.saveAttempts==0,"version group remains a manual choice");
+        fake.alternateRelease=catalog;
+        await ShowRelease(entry.Name,t,"73.0 / 74.0");await wait(170);
+        Lab.Require(downloads.Model.View.Count==1&&downloads.Selected==null,"a changed group cannot silently select its last member");
+    }
+
+    async Task StaleReleaseActions(Demo fake,Func<int,Task> wait)
+    {
+        SetReleaseOptions(false,false);
+        Navigate(Section.Releases);await wait(200);
+        diff=fake.Read<ReleaseDiff>("../firstnews315/diff");
+        ShowChanges();await wait(80);
+        var link=releaseRows.Children.OfType<ActionButton>().First(b=>b.IsEnabled);
+        ActionButton Paging(string name)=>BookVisual<ActionButton>(releaseRows).Single(b=>
+            System.Windows.Automation.AutomationProperties.GetName(b)==name);
+        void Press(Button b)=>b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,b));
+        var toSecond=Paging("Далее");
+        Press(toSecond);await wait(110);
+        Lab.Require(firstChange==12,"real next page");
+        var toFirst=Paging("Назад");
+        Press(toFirst);await wait(95);
+        Lab.Require(firstChange==0,"real previous page");
+        Press(toFirst);await wait(70);
+        Lab.Require(firstChange==0&&changeMatched.Text.StartsWith("1 "), "no negative page from a delayed second click");
+        Press(toSecond);await wait(70);
+        Lab.Require(firstChange==0,"stale next button inactive");
+        var before=fake.onlineCalls;
+        var pick=SelectedTarget;
+        Press(link);await wait(100);
+        Lab.Require(current==Section.Releases&&fake.onlineCalls==before&&SelectedTarget==pick&&!busy,
+            "old row cannot change device or call the network");
+    }
+
+    async Task ReleaseJumpChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot)
+    {
+        SetReleaseOptions(false,false);
+        var target=fake.Read<CatalogData>("disk").Target!;
+        foreach(var mode in new[]{"text","filter","same"})
+        {
+            Navigate(Section.Releases);await wait(140);
+            fake.holdReleaseCatalog=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            int calls=fake.onlineCalls;
+            var pending=ShowRelease("MobiCom_mn",target);
+            for(int i=0;i<60&&fake.onlineCalls==calls;i++)await wait(35);
+            Lab.Require(busy&&fake.onlineCalls==calls+1&&downloads.QueryBox.Text=="MobiCom_mn","catalog pending "+mode);
+            if(mode=="text")downloads.QueryBox.Text="MegaFon_ru";
+            if(mode=="filter"){downloads.QueryBox.Clear();downloads.Filter(ProfileFilter.Saved);}
+            fake.holdReleaseCatalog.SetResult();await pending;await wait(230);
+            Lab.Require(current==Section.Downloads&&target.Same(downloads.Model.Target)&&!busy&&plan.Count==0,"correct target");
+            if(mode=="text")Lab.Require(downloads.QueryBox.Text=="MegaFon_ru"&&downloads.Model.Search=="MegaFon_ru"&&
+                downloads.Model.View.Cast<ProfileRow>().Any(r=>r.Name=="MegaFon_ru"),"late lookup respects the edited query");
+            if(mode=="filter")Lab.Require(downloads.QueryBox.Text==""&&downloads.Model.Filter==ProfileFilter.Saved&&
+                downloads.Model.View.Cast<ProfileRow>().All(r=>r.Available),"do not reset the new filter");
+            if(mode=="same")Lab.Require(downloads.Selected is {Name:"MobiCom_mn",Data.Source:"apple"}&&
+                downloads.QueryBox.Text=="MobiCom_mn","original link still selects a unique match");
+            await shot("jump-"+mode,1);
+        }
+    }
+
     async Task ReleaseChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
                            Action<string,bool,bool> theme,Action<double,double> resize,bool automatic)
     {
@@ -192,6 +319,7 @@ internal sealed partial class ShellWindow
             Lab.Require(SelectedTarget!.Build=="24B156"&&Connected&&plan.Count==0,"automatic check keeps active selection");
             Navigate(Section.Releases);
             await UntilPicker(()=>!ReleaseRunning,wait);
+            Lab.Require(fake.newsCalls==1,"first page visit reuses an automatic result");
             Navigate(Section.Profiles);
             strip.Idle("Завершена проверка устройства","Good");
             await CheckReleases(ReleaseCheck.Scheduled);
@@ -245,6 +373,24 @@ internal sealed partial class ShellWindow
         await wait(260);
         Lab.Require(releaseRows.Children.Count==1,"operator alias differentiated from host brand");
         await shot("news-dark",1);
+        foreach(var (query,name) in new[]{("мтс беларусь 74.0","MTS_by"),("россия 73.0 мтс","MTS_ru"),
+                ("vtufajy 74.0","MegaFon_ru"),("мобиком монголия 73.0 74.0","MobiCom_mn"),("МТН кипр","MTN_cy")})
+        {
+            releaseQuery.Text=query;await wait(130);
+            var hits=BookVisual<TextBlock>(releaseRows).Select(t=>t.Text).ToList();
+            Lab.Require(releaseRows.Children.Count==1&&hits.Contains(name),"catalog search "+query+" → "+name);
+        }
+        releaseQuery.Text="монголия 73.0 74.0";await wait(120);
+        var matches=BookVisual<TextBlock>(releaseRows).Select(t=>t.Text).ToList();
+        Lab.Require(releaseRows.Children.Count==2&&matches.Contains("MobiCom_mn")&&matches.Contains("Unitel_mn")&&
+            !matches.Contains("ONDO_mn"),"match both versions, not a new local entrant");
+        releaseQuery.Text="мтс 98.0";await wait(120);
+        Lab.Require(!BookVisual<ActionButton>(releaseRows).Any()&&changeMatched.Text=="Нет совпадений",
+            "unknown combination never widens the query");
+        releaseQuery.Text="мтс 7.40";await wait(100);
+        Lab.Require(changeMatched.Text=="Нет совпадений","version punctuation cannot change the major number");
+        releaseQuery.Text="мтс беларусь 74.0";await wait(115);releaseFilter.BringIntoView();await wait(120);
+        await shot("search-builds",1);
         resize(505,650);releaseQuery.Text="mobicom";await wait(270);
         Lab.Require(releaseRows.Children.Count==1,"one match");
         await shot("news-small",1);
@@ -271,13 +417,23 @@ internal sealed partial class ShellWindow
         Lab.Require(connected!.Target!.Build=="24B156"&&plan.Count==0,"no effect on device");
         await shot("newer-profile",1);
         fake.networkDown=true;
+        var beforeOffline=fake.newsCalls;
         Navigate(Section.Releases);await UntilPicker(()=>!ReleaseRunning,wait);
+        Lab.Require(fake.newsCalls==beforeOffline&&checkButton.IsEnabled,"return from catalog keeps the last result offline");
+        await CheckReleases();
         Lab.Require(feed?.Fresh==false&&releaseCaveat.IsVisible&&!releaseDot.IsVisible,"no fresh state on connection error");
+        var offlineAttempts=fake.newsCalls;
+        Navigate(Section.Profiles);Navigate(Section.Releases);await wait(100);
+        Lab.Require(!ReleaseRunning&&fake.newsCalls==offlineAttempts&&releaseCaveat.IsVisible,"return after failure preserves retry without a network loop");
         await shot("news-offline",1);
         fake.networkDown=false;
         var pending=CheckReleases();StopVisibleCheck();await pending;
         Lab.Require(checking==null&&releaseIssue=="Проверка остановлена.","stop");
     }
+    string ReleaseHeadingTest()=>string.Concat(releaseTotals.Inlines.Select(part=>part switch{
+        System.Windows.Documents.Run run=>run.Text,
+        System.Windows.Documents.Hyperlink h=>string.Concat(h.Inlines.OfType<System.Windows.Documents.Run>().Select(r=>r.Text)),
+        _=>""}));
     async Task HistoricalCatalogs(Func<int,Task> wait,Func<string,double,Task> shot,
         Action<string,bool,bool> theme,Action<double,double> resize)
     {
@@ -301,9 +457,12 @@ internal sealed partial class ShellWindow
             sheet.Hide();
         }
         await ComparePair(m,a,b);
-        Lab.Log("Pair "+pairNotice.Text+" "+releaseTotals.Text+" "+releaseNotes.Text);
+        await wait(100);
+        Lab.Log("Inlines "+string.Join(" | ",releaseTotals.Inlines.OfType<System.Windows.Documents.Hyperlink>().Select(l=>l.ToolTip+" "+l.Inlines.Count)));
+        await shot("pair-head",1);
+        Lab.Log("Pair "+pairNotice.Text+" "+ReleaseHeadingTest()+" "+releaseNotes.Text);
         Lab.Require(chosenPair is {Previous:300,Total:303,FilesCompared:278,FilesUnknown:0,Items.Length:27}&&
-            releaseTotals.Text.Contains("iPadOS 18.0 beta 1 (22A5282m)")&&releaseTotals.Text.Contains("beta 2 (22A5297f)"),"archive reproduces two iPadOS builds");
+            ReleaseHeadingTest().Contains("iPadOS 18.0 beta 1 (22A5282m)")&&ReleaseHeadingTest().Contains("beta 2 (22A5297f)"),"archive reproduces two iPadOS builds");
         await wait(100);
         ActionButton Filter()=>BookVisual<ActionButton>(diffCard).Single(x=>System.Windows.Automation.AutomationProperties.GetName(x).StartsWith("Без смены версии"));
         void Press(Button btn)=>btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent,btn));
@@ -319,6 +478,17 @@ internal sealed partial class ShellWindow
         Lab.Require(releaseRows.Children.Count>2&&Filter()==toggle,"second click clears the filter");
         Press(toggle);await ComparePair(m,b,a);
         Lab.Require(chosenPair?.Previous==303&&releaseRows.Children.Count>2&&plan.Count==0&&!Connected,"new direction resets the old filter");
+        var link=releaseTotals.Inlines.OfType<System.Windows.Documents.Hyperlink>().ToArray();
+        Lab.Require(link.Length==2&&link[0].ToolTip!.ToString()!.Contains(b.Build)&&
+            link[1].ToolTip!.ToString()!.Contains(a.Build),"actual directions let the user open either build");
+        releaseTotals.BringIntoView();await wait(150);await shot("catalog-links",1);
+        link[LocalOnly?0:1].RaiseEvent(new RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+        for(int i=0;i<1000&&busy;i++)await wait(30);
+        await wait(185);
+        Lab.Require(current==Section.Downloads&&downloads.Model.Target?.Same(LocalOnly?b:a)==true&&
+            downloads.Model.Dynamic==(LocalOnly?303:300)&&!Connected&&plan.Count==0,
+            "exact direction from local files, no USB, no writes");
+        await shot("catalog-open",1);
     }
 
     async Task HistoryChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,Action<double,double> resize)
@@ -341,12 +511,12 @@ internal sealed partial class ShellWindow
         Lab.Require(Equals(first.SelectedItem,b)&&Equals(second.SelectedItem,a),"explicit reversal");
         sheet.ChooseForLab();
         await UntilPicker(()=>!ReleaseRunning,wait);await wait(210);
-        Lab.Require(chosenPair?.Target.Build==a.Build&&chosenPair.Baseline?.Build==b.Build&&releaseTotals.Text.Contains(a.Build)&&leavePair.IsVisible,"selected review separate");
+        Lab.Require(chosenPair?.Target.Build==a.Build&&chosenPair.Baseline?.Build==b.Build&&ReleaseHeadingTest().Contains(a.Build)&&leavePair.IsVisible,"selected review separate");
         releaseRows.BringIntoView();await wait(180);await shot("history-result",1);
         Lab.Require(fake.historyCalls==1&&fake.readAttempts==reads&&plan.Count==0&&feed==priorFeed&&diff==priorDiff&&priorPick==SelectedTarget,"pair read independent");
         var currentPair=chosenPair!;
         ClearPair();
-        Lab.Require(!leavePair.IsVisible&&chosenPair==null&&releaseTotals.Text=="Изменения в пакетах","return to latest catalog");
+        Lab.Require(!leavePair.IsVisible&&chosenPair==null&&ReleaseHeadingTest()=="Изменения в пакетах","return to latest catalog");
         fake.staleHistory=true;
         await ComparePair(model,currentPair.Baseline!,currentPair.Target);fake.staleHistory=false;
         Lab.Require(chosenPair==null&&pairNotice.IsVisible&&feed==priorFeed,"stale reply ignored");

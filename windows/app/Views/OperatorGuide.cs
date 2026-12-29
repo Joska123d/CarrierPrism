@@ -19,6 +19,9 @@ internal sealed partial class ShellWindow
     readonly Grid guideBody=Cols(-1,-1.15);
     string guideSelection="",guideLine="";
     Firmware? guideTarget;
+    UseArea guideArea;
+    UseArea AccessArea(string id)=>Connected&&SetupSession.Capture(connected,slot) is {} ctx&&
+        !ctx.Firmware.Tablet&&OperatorIdentity.Line(ctx.Line)==id?Conditions(ctx).Area:UseArea.Unspecified;
     Firmware? AccessTarget=>Connected?connected?.Target:null;
     bool AccessMatches(Firmware? loaded)=>loaded==null?AccessTarget==null:loaded.Same(AccessTarget);
     void SuggestOperator()
@@ -28,7 +31,8 @@ internal sealed partial class ShellWindow
         bool follow=guideLine!=id&&searchApn.Text.Trim().Length==0&&operators.Any(x=>x.Id==id);
         guideLine=id;
         if(follow)OpenOperator(id,false);
-        else if(!AccessMatches(guideTarget)&&guideSelection!="")OpenOperator(guideSelection,false);
+        else if(guideSelection!=""&&(!AccessMatches(guideTarget)||guideArea!=AccessArea(guideSelection)))
+            OpenOperator(guideSelection,false);
     }
     TextBox searchApn=null!;
     bool guideVertical,guideReading;
@@ -51,6 +55,13 @@ internal sealed partial class ShellWindow
         if(picked?.Button.IsVisible==true)picked.Button.Focus();
         else searchApn.Focus();
         if(guideVertical)Motion.Fade(countries,false,true,Motion.Release);
+    }
+
+    void FocusNetworkSearch()
+    {
+        if(guideVertical&&guideReading)ReturnToNetworks();
+        searchApn.Focus();
+        searchApn.SelectAll();
     }
 
     void OpenAccessHelp(string id)
@@ -155,7 +166,12 @@ internal sealed partial class ShellWindow
             var mark=OperatorIdentity.Line(line);
             var (name,search)=OperatorText(mark,raw);
             var key=mark==""?raw:mark;
-            var b=Btn(name,()=>OpenOperator(key,true)).NameAs(name+" · "+country).Hint(raw);
+            var b=Btn(name).NameAs(name+" · "+country).Hint(raw);
+            b.Click+=(_,_)=>{
+                if(current!=Section.Guide||closing||sheet.Active||!b.IsVisible||!b.IsEnabled||
+                    !operators.Any(e=>e.Button==b&&e.Id==key))return;
+                OpenOperator(key,true);
+            };
             b.MinHeight=64;
             b.Padding=new Thickness(10,8,7,8);
             b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
@@ -207,6 +223,7 @@ internal sealed partial class ShellWindow
         var entry=operators.Single(x=>x.Id==id);
         bool changing=guideSelection!=id;
         var target=guideTarget=AccessTarget;
+        var area=guideArea=AccessArea(id);
         guideSelection=id;
         foreach(var p in operators)
         {
@@ -220,8 +237,8 @@ internal sealed partial class ShellWindow
         header.Put(Stack(Text(entry.Title,22,"Ink",true,true),Text(entry.Region,13,"Muted").Pad(0,3)));
         var op=Handbook.Manual.ById(id);
         string message="";
-        bool StillHere()=>current==Section.Guide&&ReferenceEquals(guideDetails.Child,card)&&
-            guideDetails.IsVisible&&AccessMatches(target);
+        bool StillHere()=>current==Section.Guide&&!closing&&!sheet.Active&&ReferenceEquals(guideDetails.Child,card)&&
+            guideDetails.IsVisible&&AccessMatches(target)&&area==AccessArea(id);
         var copy=header.Put(Icon("copy","Скопировать настройки",()=>
         {
             if(StillHere()&&message!="")CopyText(message);
@@ -229,10 +246,10 @@ internal sealed partial class ShellWindow
         if(target is {Tablet:true})
             message=TabletAccess(card,entry.Title,entry.Region,op,target,copy);
         else
-            PhoneAccess(card,entry,op,copy,value=>message=value);
+            PhoneAccess(card,entry,op,copy,value=>message=value,target,area,StillHere);
         if(op!=null)
         {
-            var book=card.Put(Btn("Гид по профилям",()=>{if(StillHere())BookForOperator(id);},"book","SecondaryButton").Pad(0,16));
+            var book=card.Put(Btn("Гид по профилям",()=>{if(StillHere())BookFromAccess(id,target);},"book","SecondaryButton").Pad(0,16));
             book.HorizontalAlignment=HorizontalAlignment.Left;
         }
         guideDetails.Child=card;
@@ -260,7 +277,7 @@ internal sealed partial class ShellWindow
     }
     string TabletLabel(Firmware target)
     {
-        var title=Handbook.Exact(target)?.Title;
+        var title=Handbook.Reference(target)?.Title;
         int split=title?.LastIndexOf(" · iPadOS ",StringComparison.Ordinal)??-1;
         return split>0?title![..split]:ModelName(target.Product,models);
     }
@@ -272,6 +289,8 @@ internal sealed partial class ShellWindow
         var pair=t2?null:TabletApnPair.Read(target,op?.Native??"");
         string intro=t2?"Инструкция t2 для iPad · Москва":
             pair==null?"Значения для этой модели и сборки не подтверждены.":$"Из штатного пакета {pair.Name} {pair.Version}";
+        if(pair!=null&&Handbook.Reference(target)?.Match is {} proof)
+            intro+=$" · файлы совпадают с {proof.SourceLabel}";
         string caption=title+" · "+region+" · "+TabletLabel(target)+" · "+system;
         card.Put(Body("iPad Wi-Fi + Cellular · "+system,13.4,"Secondary").Pad(0,10));
         card.Put(Body(intro,14,"Ink").Pad(0,8));
@@ -292,9 +311,13 @@ internal sealed partial class ShellWindow
         return string.Join(Environment.NewLine,caption,intro,"Сотовые данные · APN — "+data,"Режим модема · APN — "+modem,tip);
     }
 
-    void PhoneAccess(StackPanel card,OperatorEntry entry,GuideOperator? op,ActionButton copy,Action<string> publish)
+    void PhoneAccess(StackPanel card,OperatorEntry entry,GuideOperator? op,ActionButton copy,Action<string> publish,
+        Firmware? target,UseArea area,Func<bool> active,bool inSheet=false)
     {
         var advice=Handbook.Manual.Advice(entry.Id);
+        string limitation=op!=null&&advice!=null?advice.Limitation(op,target,new(area,false)):"";
+        bool caution=limitation.Length>0;
+        string extra=caution&&limitation!=advice?.Scope?limitation:"";
         var selector=card.Put(new WrapPanel().Pad(0,12));
         var manual=selector.Put(Btn("По инструкции",style:"FilterButton").Pad(0,0,6,4));
         var reference=selector.Put(Btn("Из справочника",style:"FilterButton").Pad(0,0,0,4));
@@ -309,13 +332,23 @@ internal sealed partial class ShellWindow
             OnOff(manual,useAdvice);OnOff(reference,!useAdvice);
             fields.Children.Clear();
             string source=useAdvice?"по инструкции оператора":"из справочника";
-            publish(useAdvice?advice!.Message(op!):string.Join(Environment.NewLine,
+            bool differs=advice?.Diverges(op)==true;
+            string content=useAdvice?advice!.Message(op!)+(extra==""?"":Environment.NewLine+extra):string.Join(Environment.NewLine,
                 new[]{entry.Title+" · "+entry.Region+" · справочник CarrierSelector",
-                    "Перед вводом уточните параметры у оператора."}.Concat(entry.Lines.Skip(1))));
+                    "Перед вводом уточните параметры у оператора."}.Concat(entry.Lines.Skip(1)));
+            if(differs)
+            {
+                fields.Put(Body(AccessPointAdvice.Difference,13.4,"Secondary").Pad(0,9,0,2));
+                content+=Environment.NewLine+AccessPointAdvice.Difference;
+            }
+            publish(content);
             string action="Скопировать настройки "+entry.Title+" · "+entry.Region+" "+source;
             copy.NameAs(action).Hint(action);
-            fields.Put(Body(useAdvice?advice!.Scope:
-                "Справочник CarrierSelector 7.0.0. Эти значения могут отличаться от инструкции по ручному вводу. Сверьте их с оператором.",13.4,"Secondary").Pad(0,9,0,2));
+            if(useAdvice&&caution)
+                fields.Put(BoxedInfo(limitation,"info","Warning","WarningTint").Pad(0,8,0,3));
+            if(!useAdvice||!caution||extra!="")
+                fields.Put(Body(useAdvice?advice!.Scope:
+                    "Справочник CarrierSelector 7.0.0. Эти значения могут отличаться от инструкции по ручному вводу. Сверьте их с оператором.",13.4,"Secondary").Pad(0,9,0,2));
             if(useAdvice)
                 foreach(var field in advice!.Fields())AccessValue(fields,field.Label,field.Value);
             else foreach(string l in entry.Lines.Skip(1))
@@ -323,10 +356,12 @@ internal sealed partial class ShellWindow
                 int idx=l.IndexOf(": ",StringComparison.Ordinal);
                 AccessValue(fields,idx<0?"MMSC":l[..idx],idx<0?l.Replace("MMSC ",""):l[(idx+2)..]);
             }
-            if(useAdvice)BookAction(fields,"Инструкция оператора",()=>BookReferences(advice!.Refs),"external");
+            if(useAdvice&&!inSheet)BookAction(fields,"Инструкция оператора",()=>{
+                if(active()&&!sheet.Active&&showingAdvice==true)BookReferences(advice!.Refs);
+            },"external");
         }
-        manual.Click+=(_,_)=>Display(true);
-        reference.Click+=(_,_)=>Display(false);
+        manual.Click+=(_,_)=>{if(active()&&(inSheet||!sheet.Active))Display(true);};
+        reference.Click+=(_,_)=>{if(active()&&(inSheet||!sheet.Active))Display(false);};
         Display(advice!=null);
         card.Put(BoxedInfo("Настройки → Сотовая связь → нужная SIM → Сотовая сеть передачи данных. Доступ к редактированию зависит от профиля.","device","Accent","Tint").Pad(0,21,0,13));
     }

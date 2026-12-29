@@ -1,0 +1,130 @@
+[
+  {
+    "state": "ready",
+    "version": "8.10.0",
+    "revision": 1,
+    "size": 90629571,
+    "sha256": "d084ee7786a6911f43b57753ca38d19950c3fdbfd42b5ac5a7cbb6d1887bedb5",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.10.0/CarrierPrism-8.10.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.9.0",
+    "revision": 1,
+    "size": 98971268,
+    "sha256": "9a7df16c486aca352a9cf521fe540318b0b43a47e25fa1ba6a99bc0f78cac1d2",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.8.0",
+    "revision": 1,
+    "size": 97886193,
+    "sha256": "9efe9ac39fc59fff905e2ea21bf79404dab8610504f3e6b12222f527d4f45f1a",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.8.0/CarrierPrism-8.8.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.7.0",
+    "revision": 1,
+    "size": 97856158,
+    "sha256": "3d3af1f14ea163c300b5ef3b132b9d88493fb603d1cde7238554aa677fe50bb3",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.7.0/CarrierPrism-8.7.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.6.5",
+    "revision": 1,
+    "size": 104845200,
+    "sha256": "7e1ce70f1265786bdaed4bbcae8437ffc36b0ea477cf0fdd19b9b4431fce2b77",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.5/CarrierPrism-8.6.5-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.6.4",
+    "revision": 1,
+    "size": 104828569,
+    "sha256": "de9ee0fdf826c06bc71367612518f757656ba8a044b3a2da263ab6c7fc16c05c",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.4/CarrierPrism-8.6.4-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.6.3",
+    "revision": 1,
+    "size": 104814759,
+    "sha256": "96dfce0f34025b592c9461b9b32e34274734b73d6bc9bfb9444245311b2dd389",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.3/CarrierPrism-8.6.3-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.6.2",
+    "revision": 1,
+    "size": 104809480,
+    "sha256": "1b939354118ba06f46b5813961b59af89bb7a09a9df440851079608819d228df",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.6.1",
+    "revision": 2,
+    "size": 104809457,
+    "sha256": "ec6969c3defce0dd81cfe5fa416a4817c9188eaca07e1e41f384dcf0330a67ef",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Portable-Windows-x64-r2.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.6.1",
+    "revision": 1,
+    "size": 104809312,
+    "sha256": "ab089fada16f028da115cffe9d1d2211adae1af0665046629805fad5cb3e595b",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.1/CarrierPrism-8.6.1-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.6.0",
+    "revision": 1,
+    "size": 104782794,
+    "sha256": "cd9a814d6965b15e364687c1eda184e7a6d74ff5876b58371795f5f8df54412f",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.0/CarrierPrism-8.6.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.5.0",
+    "revision": 1,
+    "size": 101412433,
+    "sha256": "77a3b1e38c4015cf07f6efcf7a538b4b7478e994316904a1355de60a43d33286",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.5.0/CarrierPrism-8.5.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.4.2",
+    "revision": 1,
+    "size": 101437759,
+    "sha256": "bc99722d6203ee8463da13c7175b1a0f05a9bb724c6201a8ea1d34e005e3eea5",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.4.2/CarrierSelector-8.4.2-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.4.1",
+    "revision": 1,
+    "size": 101430256,
+    "sha256": "f4159cf625eb1ee0825feab8a4815d6af3210e2d8f75fa318c15f9f66767789c",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.4.1/CarrierSelector-8.4.1-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.4.0",
+    "revision": 1,
+    "size": 101428637,
+    "sha256": "1c01819106b892fe290af94d792f93975b1c14a79f70408d21f3d148fbeb34ab",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.4.0/CarrierSelector-8.4.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
+    "version": "8.3.0",
+    "revision": 1,
+    "size": 101426396,
+    "sha256": "b31414fb162ff122dac3b880f285a1c641fcf7e93d3394a00fd45df7196195fb",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.3.0/CarrierSelector-8.3.0-Portable-Windows-x64.zip"
+  }
+]

@@ -71,6 +71,14 @@ class Directory(unittest.TestCase):
                 self.assertEqual(nw.version_choice(given),row)
                 self.assertIsNotNone(_entry(row))
 
+    def test_multiple_bundles_share_a_title_but_not_coverage(self):
+        def profiles(*names):
+            return dict(profiles={name+'.bundle':dict(identifier="com.apple.One",version="72.0") for name in names})
+        diff=nw.compare(profiles("A"),profiles("A","B"))
+        self.assertEqual((diff['total'],diff['physicalTotal']),(1,2))
+        plain=nw.compare(None,profiles("A"))
+        self.assertEqual((plain['total'],plain['physicalTotal']),(1,1))
+
     def test_equal_versions_do_not_imply_equal_apple_files(self):
         def image(code,hardware="J308AP"):
             return dict(device="iPad13,2",hardware=hardware,build=code,profiles={
@@ -149,6 +157,44 @@ class Directory(unittest.TestCase):
             self.assertEqual(frames,[])
             self.assertEqual(out['latest']['build'],'25B197')
 
+    def test_last_check_belongs_to_the_actual_candidate_and_model(self):
+        from carrier_cdn import discovery
+        d=Discovery(self.meta)
+        old='2026-01-15T12:15:32+00:00'
+        self.put_apple()
+        path=self.meta/'apple-releases.json'
+        payload=json.loads(path.read_bytes())
+        path.write_text(json.dumps(payload|dict(checked=old)),'utf-8')
+        def display():
+            with patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=True)):
+                return nw.bulletin(self.engine,dict(product=A,allModels=True),req())
+        for case,rows in (
+                ('other model',[build(B,'28.1','25B197')]),
+                ('older',[build(A,'27.1','24A178')]),
+                ('missing stamp',[build(A,'27.3','24C69')]),
+                ('matching',[build(A,'27.3','24C69')]),
+                ('only in an incomplete reply',[build(A,'27.1','24A178')])):
+            with self.subTest(case=case):
+                d.index_path.unlink(missing_ok=True)
+                d.state_path.unlink(missing_ok=True)
+                with patch.object(discovery,'request_json',return_value=(rows,{})):
+                    d.load()
+                fresh=d.checked_at().isoformat()
+                if case=='missing stamp':d.state_path.unlink()
+                if case=='only in an incomplete reply':
+                    def partial(db,**kw):
+                        db.partial=[build(A,'27.3','24C69')]
+                        return rows
+                    with (patch.object(Discovery,'load',partial),
+                          patch.object(apple_feed,'_fetch',side_effect=TimeoutError()),
+                          patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=False))):
+                        out=nw.bulletin(self.engine,dict(product=A,allModels=True,force=True),req())
+                else:out=display()
+                expected=old if case in ('other model','older') else fresh if case=='matching' else ''
+                self.assertEqual(out['latest']['build'],'24B156' if expected==old else '24C69')
+                self.assertFalse(out['newer'] or out['fresh'])
+                self.assertEqual(out['checked'],expected)
+
     def test_partial_apple_response_keeps_unseen_model_without_marking_it_live(self):
         from carrier_cdn.errors import NetworkError
         directory=Discovery(self.meta)
@@ -215,6 +261,81 @@ class Directory(unittest.TestCase):
                 apple_feed.lookup(directory,force=True)
         self.assertEqual(before,filename.read_bytes())
         self.assertEqual(list(self.meta.glob('.tmp-*')),[])
+
+    def test_readonly_cache_does_not_hide_the_new_apple_listing_or_authorize_downloads(self):
+        self.put_apple()
+        path=self.meta/'apple-releases.json'
+        before=path.read_bytes()
+        latest=official(A,'27.3','24C69')
+        provider=SimpleNamespace(offline=False)
+        args=dict(product=A,allModels=True,force=True)
+        with (patch.object(apple_feed,'_fetch',return_value={A:latest}),
+              patch.object(nw.integration,'provider',return_value=provider),
+              patch.object(Discovery,'load',return_value=self.rows)):
+            for failure in (PermissionError('private path or username'),OSError(28,'disk full')):
+                with self.subTest(kind=type(failure)),patch.object(apple_feed,'atomic_write_json',side_effect=failure):
+                    reply=self.ws.execute('news',args,req())
+                    self.assertEqual(reply['apple'],'memory')
+                    self.assertEqual(reply['latest']['build'],latest['build'])
+                    self.assertIn('24A178',[r['build'] for r in reply['versionLists'][B]])
+                    self.assertIn('Data',reply['warning'])
+                    self.assertNotIn(str(failure),json.dumps(reply))
+                    self.assertFalse(reply['fresh'] or reply['newer'])
+                    self.assertEqual(before,path.read_bytes())
+                    self.assertEqual(self.hello()[A][0]['build'],'24B156')
+            retry=self.ws.execute('news',args,req())
+            self.assertTrue(retry['fresh'])
+            self.assertEqual(self.hello()[A][0]['build'],'24C69')
+
+    def test_late_failure_stops_or_uses_the_now_available_offline_copy(self):
+        from carrier_cdn import discovery,download_retry as retry
+        from carrier_cdn.errors import NetworkError
+        directory=Discovery(self.meta)
+        path=self.meta/'apple-releases.json'
+        fast=official(A,'27.3','24C69')
+        for kind in ('first','existing','removed','stop'):
+            with self.subTest(kind=kind):
+                path.unlink(missing_ok=True)
+                if kind!='first':self.put_apple()
+                called=[]
+                def missing():
+                    called.append(True)
+                    if kind=='removed':path.unlink()
+                    elif kind!='stop':
+                        with patch.object(apple_feed,'_fetch',return_value={A:fast}):
+                            apple_feed.lookup(Discovery(self.meta),force=True)
+                    raise NetworkError('dropped')
+                with patch.object(apple_feed,'_fetch',missing),retry.firmware_download(
+                        lambda:bool(called) and kind=='stop',lambda _:None):
+                    if kind=='stop':
+                        with self.assertRaises(ReadStopped):apple_feed.lookup(directory,force=True)
+                    else:
+                        rows,at,state=apple_feed.lookup(directory,force=True)
+                        self.assertEqual(state,'offline')
+                        self.assertEqual((rows,at),apple_feed.cached(directory))
+                        if kind!='removed':self.assertEqual(rows[A],fast)
+                self.assertEqual(called,[True])
+        key='iOS;24B801c'
+        card=dict(self.rows[2],key=key,deviceMap=[A],uniqueBuild='24B801c')
+        for source in ('card','history'):
+            for kind in ('dropped','missing'):
+                with self.subTest(source=source,kind=kind),tempfile.TemporaryDirectory(dir=self.path) as name:
+                    d=Discovery(Path(name))
+                    def complete(*a,**kw):
+                        if request.call_count>1:raise AssertionError("Should have used the new local copy")
+                        peer=Discovery(Path(name))
+                        if source=='history':
+                            with patch.object(discovery,'request_json',return_value=([card],{})):
+                                peer.load()
+                        else:
+                            with patch.object(discovery,'request_json',side_effect=[([key],{}),(card,{})]):
+                                peer.find(A,'24B801c','27.2')
+                        if kind=='dropped':raise NetworkError('connection lost')
+                        return [],{}
+                    with patch.object(discovery,'request_json',side_effect=complete) as request:
+                        result=d.find(A,'24B801c','27.2')
+                    self.assertEqual(request.call_count,1)
+                    self.assertEqual(result,d.find(A,'24B801c','27.2',offline=True))
 
     def test_crossed_apple_checks_never_replace_a_newer_result(self):
         self.put_apple()
@@ -350,6 +471,148 @@ class Directory(unittest.TestCase):
                 archive.assert_called_once()
                 fetch.assert_called_once()
 
+    def test_local_exact_card_survives_unrelated_history_without_hiding_conflicts(self):
+        from carrier_cdn import discovery
+        key='iOS;25D5001f'
+        item=dict(build(A,'28.4 beta','25D5001f'),key=key,uniqueBuild='25D5001f',deviceMap=[A])
+        directory=Discovery(self.meta)
+        with patch.object(discovery,'request_json',side_effect=[([key],{}),(item,{})]):
+            known=directory.find(A,'25D5001f','28.4')
+        directory.index_path.write_text(json.dumps(self.rows),'utf-8')
+        original=directory.index_path.read_bytes()
+        with patch.object(discovery,'request_json',side_effect=reject),patch.object(apple_feed,'lookup',side_effect=reject):
+            for offline in (True,False):
+                self.assertEqual(known,directory.find(A,'25D5001f','28.4',offline=offline))
+            self.assertEqual(directory.index_path.read_bytes(),original)
+            self.assertFalse(directory.checked)
+            for product,version in [(B,'28.4'),(A,'28.5')]:
+                with self.assertRaises(ValueError):directory.find(product,'25D5001f',version,offline=True)
+            different=json.loads(json.dumps(item).replace('/test/','/release/'))
+            for versions in [[different],[item,different]]:
+                directory.index_path.write_text(json.dumps(versions),'utf-8')
+                if len(versions)==1:
+                    self.assertIn('/release/',directory.find(A,'25D5001f','28.4',offline=True)['urls'][0])
+                else:
+                    with self.assertRaises(ValueError):directory.find(A,'25D5001f','28.4',offline=True)
+
+    def test_incomplete_legacy_validation_state_never_certifies_an_unrelated_cache(self):
+        from carrier_cdn import discovery
+        from urllib.error import HTTPError
+        directory=Discovery(self.meta)
+        newer=[*self.rows,build(A,'28.4 beta','25D5001f')]
+        def reload(url,*,headers,**kwargs):
+            if headers:raise HTTPError(url,304,'same',{},None)
+            return newer,{"ETag":'"new"'}
+        for mode in ('no stamp','no digest','invalid digest','no both'):
+            with self.subTest(mode),patch.object(discovery,'request_json',return_value=(self.rows,{"ETag":'"one"'})):
+                directory.load()
+                state=json.loads(directory.state_path.read_bytes())
+                if mode in ('no stamp','no both'):del state['index_stamp']
+                if mode in ('no digest','no both'):del state['index_digest']
+                if mode=='invalid digest':state['index_digest']='X'*64
+                directory.state_path.write_text(json.dumps(state),'utf-8')
+                self.assertEqual(directory.load(offline=True),self.rows)
+                self.assertIsNone(directory.checked_at())
+                with patch.object(discovery,'request_json',side_effect=reload) as request:
+                    self.assertEqual(directory.load(),newer)
+                self.assertEqual(request.call_count,1)
+                self.assertFalse(request.call_args.kwargs['headers'])
+                self.assertIsNotNone(directory.checked_at())
+
+    def test_recent_menu_cannot_claim_changed_bytes_as_new_release(self):
+        from carrier_cdn import discovery
+        from carrier_cdn.errors import NetworkError
+        directory=Discovery(self.meta)
+        rows=[build(A,'27.3','24C78')]
+        for failure in (False,True):
+            with patch.object(discovery,'request_json',return_value=(rows,{"ETag":'"new"'})):
+                directory.load()
+            info=directory.index_path.stat()
+            changed=directory.index_path.read_bytes().replace(b'24C78',b'24C90')
+            directory.index_path.write_bytes(changed)
+            os.utime(directory.index_path,ns=(info.st_atime_ns,info.st_mtime_ns))
+            def refresh(headers):
+                if failure:raise NetworkError('offline')
+                return rows,{"ETag":'"actual"'}
+            with (patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=False)),
+                  patch.object(apple_feed,'lookup',return_value=({},None,'offline')),
+                  patch.object(discovery,'_history_request',side_effect=refresh) as history):
+                result=self.ws.execute('news',dict(product=A,allModels=True),req())
+            self.assertEqual(history.call_count,1)
+            self.assertFalse(history.call_args.args[0])
+            self.assertEqual(result['fresh'],not failure)
+            self.assertEqual(result['archive'],'offline' if failure else 'live')
+            if failure:
+                self.assertFalse(result['newer'] or result['checked'])
+            else:
+                self.assertEqual(result['latest']['build'],'24C78')
+                self.assertTrue(result['checked'])
+
+    def test_conflicting_addresses_never_count_as_distinct_available_choices(self):
+        from carrier_cdn import discovery
+        directory=Discovery(self.meta)
+        saved=self.rows+[build(A,'27.1','24A177')]
+        with patch.object(discovery,'request_json',return_value=(saved,{'ETag':'"initial"'})):
+            directory.load()
+        before=[p.read_bytes() for p in (directory.index_path,directory.state_path)]
+        ambiguous=json.loads(json.dumps(saved).replace('/test/','/mirrored/'))
+        extra=build(A,'28.4 beta','25D5001f')
+        broken=[*saved,*ambiguous,extra]
+        with patch.object(discovery,'request_json',return_value=(broken,{})):
+            self.assertEqual(directory.load(),saved)
+            self.assertFalse(directory.checked)
+            self.assertEqual(directory.partial,broken)
+            self.assertEqual([p.read_bytes() for p in (directory.index_path,directory.state_path)],before)
+        self.assertEqual(discovery._coverage(broken),{A:1,B:0})
+        self.assertEqual(discovery._coverage(saved),{A:4,B:1})
+        self.write([saved[0],build(A,'27.2.1','24B123')])
+        self.assertNotIn(A,self.hello())
+        with self.assertRaises(ValueError):directory.find(A,'24B123','27.2',offline=True)
+
+    def test_partial_history_adds_new_builds_without_hiding_local_rows_in_memory(self):
+        from carrier_cdn import discovery
+        saved=[*self.rows,build(A,'27.1','24A177'),build(A,'27.0','24A100')]
+        self.write(saved)
+        duplicate=json.loads(json.dumps(saved[:1]).replace('/test/','/shadow/'))
+        wrong=build(B,'27.1.1','24A178')
+        extra=build(A,'27.5 beta','24E5007n')
+        rows=[*duplicate,extra,wrong]
+        with (patch.object(discovery,'request_json',return_value=(rows,{})),
+              patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=False)),
+              patch.object(apple_feed,'lookup',return_value=({},None,'offline'))):
+            for m in (A,B):
+                reply=self.ws.execute('news',dict(product=m,force=True,betas=True,allModels=True),req())
+                self.assertIn('неполный',reply['warning'])
+                self.assertEqual(reply['versions'],reply['versionLists'][m])
+                self.assertFalse(reply['fresh'] or reply['newer'])
+                self.assertEqual({x['build'] for x in reply['versionLists'][A]},{'24A100','24A177','24B123','24B111','24B801c','24E5007n'})
+                self.assertEqual([(x['version'],x['build']) for x in reply['versionLists'][B]],[('27.1','24A178')])
+            reader=Discovery(self.meta)
+            with self.assertRaises(ValueError):reader.find(B,'24A178','27.1.1')
+            self.assertEqual(reader.find(A,'24E5007n','27.5')['channel'],'beta')
+            self.assertEqual(reader.load(offline=True),saved)
+
+    def test_edited_coverage_counts_do_not_hide_updates_or_erase_history(self):
+        from carrier_cdn import discovery
+        full=self.rows+[build(A,'27.1','24A177')]
+        new=build(A,'27.4','24D125')
+        for index,(counts,rows,expected) in enumerate((
+                ({A:0},[new],full),({B:1},[new],full),({A:99999},full+[new],full+[new]))):
+            d=Discovery(self.meta/str(index))
+            with patch.object(discovery,'request_json',return_value=(full,{'ETag':'"initial"'})):
+                d.load()
+            state=json.loads(d.state_path.read_bytes())
+            state['coverage']=counts
+            d.state_path.write_text(json.dumps(state),'utf-8')
+            with patch.object(discovery,'request_json',return_value=(rows,{'ETag':'"new"'})):
+                self.assertEqual(d.load(),expected)
+            self.assertEqual(d.checked,expected==rows)
+            self.assertEqual(d.load(offline=True),expected)
+        with patch.object(discovery,'request_json',return_value=(full+[new],{})),patch.object(
+                discovery,'_coverage',wraps=discovery._coverage) as measure:
+            self.assertEqual(d.load(),full+[new])
+            self.assertEqual(measure.call_count,1)
+
     def test_exact_card_reuses_tiny_index_without_claiming_all_versions(self):
         from carrier_cdn import discovery
         from urllib.error import HTTPError
@@ -467,6 +730,52 @@ class Directory(unittest.TestCase):
                 self.assertEqual(chosen,peer.find(A,'24B801c','27.2',offline=True))
                 self.assertEqual(saved,{p.name:p.read_bytes() for p in Path(folder).glob('*.json')})
 
+    def test_local_restore_in_single_build_and_apple_publication(self):
+        from carrier_cdn import discovery
+        key='iOS;24B801c'
+        item=dict(self.rows[2],key=key,deviceMap=[A],uniqueBuild='24B801c')
+        peer=json.loads(json.dumps(item).replace('/test/','/published/'))
+        fast=official(A,'27.3','24C69')
+        for kind in ('card','full','apple'):
+            for hook in ('fsync','replace'):
+                with self.subTest(kind=kind,hook=hook),tempfile.TemporaryDirectory(dir=self.path) as folder:
+                    d=Discovery(Path(folder)/'active')
+                    other=Discovery(Path(folder)/'copy')
+                    if kind=='apple':
+                        with patch.object(apple_feed,'_fetch',return_value={A:fast}):
+                            apple_feed.lookup(other,force=True)
+                    elif kind=='full':
+                        with patch.object(discovery,'request_json',return_value=([peer],{})):
+                            other.load()
+                    else:
+                        with patch.object(discovery,'request_json',side_effect=[([key],{}),(peer,{})]):
+                            other.find(A,'24B801c','27.2')
+                    saved={p.name:p.read_bytes() for p in other.index_path.parent.glob('*.json')}
+                    self.assertTrue(saved)
+                    original=getattr(os,hook)
+                    move=os.replace
+                    calls=[]
+                    def restore(*args):
+                        original(*args)
+                        calls.append(True)
+                        if len(calls)==1:
+                            for name in saved:move(other.index_path.with_name(name),d.index_path.with_name(name))
+                    with patch.object(os,hook,restore):
+                        if kind=='apple':
+                            with patch.object(apple_feed,'_fetch',return_value={A:official(A,'27.2','24B123')}):
+                                selected,_,state=apple_feed.lookup(d,force=True)
+                            self.assertEqual((selected[A],state),(fast,'offline'))
+                        else:
+                            with patch.object(discovery,'request_json',side_effect=[([key],{}),(item,{})]) as request:
+                                got=d.find(A,'24B801c','27.2')
+                            self.assertEqual(request.call_count,2)
+                            self.assertIn('/published/',got['urls'][0])
+                            self.assertEqual(got,d.find(A,'24B801c','27.2',offline=True))
+                    self.assertEqual(len(calls),1)
+                    if kind=='full' and hook=='fsync':self.assertFalse(list(d.index_path.parent.glob('release-*.json')))
+                    self.assertEqual({name:d.index_path.with_name(name).read_bytes() for name in saved},saved)
+                    self.assertFalse(list(d.index_path.parent.glob('.tmp-*')))
+
     def test_build_card_age_cancel_and_corrupt_local_source(self):
         from carrier_cdn import discovery,build_card,download_retry as retry
         from datetime import timedelta
@@ -573,6 +882,52 @@ class Directory(unittest.TestCase):
             p.write_text(json.dumps(dict(contents,**{key:value})),'utf-8')
             self.assertEqual(len(self.hello()[A]),3)
 
+    def test_cancel_stops_the_local_walk_and_does_not_publish_a_partial_directory(self):
+        self.write(self.rows)
+        path=self.index/(A+'_24B156_v53.json')
+        data=dict(format=1,device=A,build='24B156',hardware='v53',ios='27.2.1',profiles={'a.bundle':{}})
+        path.write_text(json.dumps(data),'utf-8')
+        for stored in (False,True):
+            with self.subTest(stored=stored),patch.object(nw,'load_index',side_effect=ReadStopped('stop')),self.assertRaises(ReadStopped):
+                nw.cached_versions(MODELS,only_stored=stored)
+        with patch.object(Discovery,'load',side_effect=ReadStopped('stop')),self.assertRaises(ReadStopped):
+            nw.cached_versions(MODELS)
+        request=req()
+        def noisy(*args,**kwargs):
+            yield path
+            stop[0]=True
+            yield self.index/'iPad_invalid.json'
+            reject()
+        stop=[False]
+        request.stopped=lambda:stop[0]
+        with patch.object(Path,'glob',noisy),self.assertRaises(ReadStopped):
+            self.ws.execute('hello',dict(includeVersions=True),request)
+        self.assertIn('24B156',[x['build'] for x in self.hello()[A]])
+
+    def test_possible_local_indexes_are_hints_not_full_download_claims(self):
+        self.write(self.rows)
+        path=self.index/(A+'_24B801c_v53.json')
+        data=dict(format=1,device=A,build='24B801c',hardware='v53',ios='27.2',profiles={'a.bundle':{}})
+        path.write_text(json.dumps(data),'utf-8')
+        (self.index/(A+'_24B123_d93.json')).write_text('{}','utf-8') # wrong board
+        (self.index/(A+'_24B111_v53.json')).mkdir() # not a file
+        with patch.object(nw,'load_index',side_effect=AssertionError('known build should not be parsed twice')):
+            result=self.hello()
+        def marked(table):
+            return [(k,v['build'],v['channel']) for k,lst in table.items() for v in lst if v.get('inspectLocal')]
+        self.assertEqual(marked(result),[(A,'24B801c','beta')])
+        self.assertEqual(len(result[A]),3)
+        self.assertFalse(any(str(self.path) in json.dumps(row) for row in result.values()))
+        menu=lambda:self.ws.execute('hello',dict(includeVersions=True,onlyStored=True),req())['versionLists']
+        self.assertEqual(marked(menu()),marked(result))
+        path.write_bytes(b'{')
+        self.assertEqual(menu(),{})
+        path.unlink()
+        self.assertEqual(marked(self.hello()),[])
+        orphan=self.index/(B+'_24C69_d93.json')
+        orphan.write_text(json.dumps(dict(data,device=B,build='24C69',hardware='d93',ios='27.3')),'utf-8')
+        self.assertEqual(marked(self.hello()),[(B,'24C69','local')])
+
     def test_stored_only_follows_catalog_headers_instead_of_the_version_directory(self):
         self.write(self.rows)
         def menu():
@@ -659,6 +1014,7 @@ class Directory(unittest.TestCase):
         for raw in ('{bad', '[{}]', '[]'):
             with self.subTest(raw=raw):
                 d.index_path.write_text(raw,'utf-8')
+                state.update(index_stamp=d._index_stamp(),index_digest=discovery.sha256_bytes(d.index_path.read_bytes()))
                 d.state_path.write_text(json.dumps(state),'utf-8')
                 calls=[]
                 def load(url,*,headers,**kwargs):
@@ -687,6 +1043,92 @@ class Directory(unittest.TestCase):
         with patch.object(discovery,'request_json',return_value=(self.rows,{})) as fetch:
             self.assertEqual(d.load(),self.rows)
             self.assertEqual(fetch.call_args.kwargs['headers'],{})
+
+    def test_usable_appledb_data_when_index_or_timestamp_cannot_be_saved(self):
+        from carrier_cdn import discovery
+        from urllib.error import HTTPError
+        directory=Discovery(self.meta)
+        newer=self.rows+[build(A,'28.1 beta 2','25B5104e')]
+        server=Mock(return_value=(self.rows,{"ETag":'"initial"'}))
+        with patch.object(discovery,'request_json',server):
+            directory.load()
+        old_index=directory.index_path.read_bytes()
+        old_stamp=directory.state_path.read_bytes()
+        persist=discovery.atomic_write_json
+        for fail in (directory.index_path,directory.state_path):
+            def save(path,*args,**kwargs):
+                if path==fail:raise PermissionError('private path')
+                return persist(path,*args,**kwargs)
+            with (self.subTest(fail=fail.name),patch.object(discovery,'atomic_write_json',side_effect=save),
+                  patch.object(discovery,'request_json',return_value=(newer,{'ETag':'"new"'})),
+                  patch.object(apple_feed,'_fetch',return_value={A:official(A,'27.3','24C69')}),
+                  patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=False))):
+                answer=self.ws.execute('news',dict(product=A,force=True,betas=True,allModels=True),req())
+                self.assertEqual(answer['archive'],'memory')
+                self.assertEqual(answer['apple'],'live')
+                self.assertIn('Data',answer['warning'])
+                self.assertFalse(answer['fresh'] or answer['newer'])
+                self.assertEqual(answer['latest']['build'],'25B5104e')
+                self.assertEqual(directory.state_path.read_bytes(),old_stamp)
+                if fail==directory.index_path:self.assertEqual(directory.index_path.read_bytes(),old_index)
+                else:self.assertIsNone(directory.checked_at())
+        with patch.object(discovery,'request_json',return_value=(newer,{'ETag':'"new"'})) as following:
+            self.assertEqual(directory.load(),newer)
+            self.assertTrue(directory.checked)
+            self.assertFalse(following.call_args.kwargs['headers'])
+        before=directory.state_path.read_bytes()
+        with (patch.object(discovery,'atomic_write_json',side_effect=OSError('full')),
+              patch.object(discovery,'request_json',side_effect=HTTPError('public',304,'same',{},None))):
+            self.assertEqual(directory.load(),newer)
+            self.assertFalse(directory.checked)
+            self.assertTrue(directory.transient)
+            self.assertEqual(directory.state_path.read_bytes(),before)
+        self.assertEqual(directory.load(offline=True),newer)
+        self.assertFalse(directory.transient)
+
+    def test_external_restore_at_final_directory_flush_preserves_both_files(self):
+        self._conflict_during_publication('before')
+
+    def test_external_restore_after_directory_move_never_relabels_peer_data(self):
+        self._conflict_during_publication('after')
+
+    def _conflict_during_publication(self,where):
+        from carrier_cdn import discovery
+        from urllib.error import HTTPError
+        fresh=self.rows+[build(A,'28.1 beta 2','25B5104e')]
+        peer=fresh+[build(B,'28.1','25B123')]
+        hook='fsync' if where=='before' else 'replace'
+        original=getattr(os,hook)
+        replace=os.replace
+        for code,step in ((200,1),(200,2),(304,1)):
+            with self.subTest(code=code,step=step):
+                mock=Mock(return_value=(self.rows,{"ETag":'"initial"'}))
+                d=Discovery(self.meta)
+                other=Discovery(self.path/'before-restore')
+                with patch.object(discovery,'request_json',mock):
+                    d.load()
+                    mock.return_value=(peer,{"ETag":'"other"'})
+                    other.load()
+                before=[p.read_bytes() for p in (other.index_path,other.state_path)]
+                calls=[]
+                def restore(*args):
+                    original(*args)
+                    calls.append(True)
+                    if len(calls)==step:
+                        replace(other.index_path,d.index_path)
+                        replace(other.state_path,d.state_path)
+                def server(*args,**kwargs):
+                    if code==304:raise HTTPError('public',304,'same',{},None)
+                    return fresh,{"ETag":'"ours"'}
+                with patch.object(os,hook,restore),patch.object(discovery,'request_json',server):
+                    actual=d.load()
+                self.assertEqual(len(calls),step)
+                self.assertEqual([p.read_bytes() for p in (d.index_path,d.state_path)],before)
+                self.assertFalse(d.checked or d.transient)
+                self.assertTrue(d.fallback)
+                self.assertEqual(actual,peer)
+                self.assertEqual(d.read_at(d.checked_at()),peer)
+                self.assertFalse(list(self.meta.glob('.tmp-*')))
 
     def test_slow_directory_reply_cannot_relabel_another_processes_copy(self):
         from carrier_cdn import discovery
@@ -749,6 +1191,22 @@ class Directory(unittest.TestCase):
         self.assertEqual(reply['latest']['build'],'24C90')
         self.assertEqual(reply['versionLists'][A][0]['build'],'24C90')
         self.assertFalse(reply['official'])
+
+    def test_cannot_discover_or_lookup_an_edition_that_the_menu_cannot_name(self):
+        from carrier_cdn import build_card
+        directory=Discovery(self.meta)
+        item=build(A,'28.1','25B197')
+        for suffix in ('beta 0','RC 0','Beta 01','RC 00.2','Release Candidate 009'):
+            row=dict(item,version='28.1 '+suffix)
+            with self.subTest(suffix=suffix),patch.object(build_card,'_documents',side_effect=reject):
+                self.assertEqual(Discovery.records([row],A),[])
+                self.assertFalse(Discovery._usable([row]))
+                self.assertIsNone(build_card.lookup(directory,A,row['build'],row['version']))
+        for suffix in ('RC 2','Beta 1.1','beta 10','Release Candidate','BETA 2.0'):
+            row=dict(item,version='28.1 '+suffix)
+            with self.subTest(suffix=suffix):
+                result,=Discovery.records([row],A)
+                self.assertIsNotNone(nw.version_choice(result))
 
     def test_only_public_device_releases_are_treated_as_stable(self):
         sample=build(A,'28.1','25B197')
@@ -860,6 +1318,59 @@ class Directory(unittest.TestCase):
             self.assertEqual(len(result['versionLists'][A]),3)
             self.assertIn('неполный',result['warning'])
             self.assertEqual(Discovery(self.meta).load(offline=True),self.rows)
+
+    def test_reordering_same_day_releases_does_not_change_the_menu(self):
+        import itertools
+        one=build(A,'26.5 beta 2','23F5054d')
+        two=build(A,'26.5 beta 2','23F5054h')
+        rc=build(A,'26.5 RC','23F100')
+        stable=build(A,'26.5','23F100')
+        other=dict(stable,released='2021-08-05')
+        entries=[one,two,rc,stable,other]
+        original=Discovery.records(entries,A)
+        expected=nw._merged(original,None)
+        self.assertEqual(len(expected),3)
+        bad=0
+        for perm in itertools.permutations(entries):
+            rows=Discovery.records(perm,A)
+            if rows!=original or nw._merged(rows[::-1],None)!=expected:
+                bad+=1
+        self.assertEqual(bad,0)
+        self.assertEqual(expected[0]['channel'],'stable')
+        self.assertEqual(expected[0]['released'],stable['released'])
+        self.assertEqual([x['build'] for x in expected[1:]],['23F5054d','23F5054h'])
+        self.assertFalse(nw._is_new(expected[1],expected[2],expected))
+        self.assertFalse(nw._is_new(expected[2],expected[1],expected))
+
+    def test_same_day_is_not_enough_to_choose_a_new_release_automatically(self):
+        def lookup(rows,apple=None,state="offline",**flags):
+            def loaded(obj,offline):
+                obj.checked=True
+                return rows
+            with (patch.object(apple_feed,'lookup',return_value=(apple or {},None,state)),
+                  patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=False)),
+                  patch.object(Discovery,'load',autospec=True,side_effect=loaded)):
+                return self.ws.execute('news',dict(product=A,allModels=True,force=True,**flags),req())
+        one=build(A,'26.5 beta 2','23F5054d')
+        two=build(A,'26.5 beta 2','23F5054h')
+        older=build(A,'26.4','23E101')
+        rows=[one,two,older]
+        for entries in (rows,rows[::-1]):
+            result=lookup(entries,betas=True)
+            self.assertIsNone(result['latest'])
+            self.assertFalse(result['official'] or result['fresh'] or result['newer'])
+            self.assertEqual(len(result['versionLists'][A]),3)
+            self.assertIn('несколько сборок',result['warning'])
+            self.assertEqual(lookup(entries)['latest']['build'],'23E101')
+        stable=[build(A,'27.4','24D100'),build(A,'27.4','24D108')]
+        exact={A:official(A,'27.4','24D108')}
+        for state in ('recent','offline'):
+            self.assertIsNone(lookup(stable,exact,state)['latest'])
+        live=lookup(stable,exact,'live')
+        self.assertTrue(live['official'] and live['fresh'])
+        self.assertEqual(live['latest']['build'],'24D108')
+        changed=lookup([one,dict(two,released='2021-08-04')],betas=True)
+        self.assertEqual(changed['latest']['build'],'23F5054h')
 
     def test_conflicting_archives_need_the_matching_apple_record(self):
         from carrier_cdn.errors import DynamicError

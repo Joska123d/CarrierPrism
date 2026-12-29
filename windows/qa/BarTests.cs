@@ -8,6 +8,41 @@ using static CarrierSelector.Ui;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    void ProgressBurst()
+    {
+        var old=preferences.Animations;
+        preferences.Animations=false;ApplyPalette();
+        var panel=(Panel)strip.Children[1];
+        var label=(TextBlock)panel.Children[1];
+        var counter=(TextBlock)panel.Children[2];
+        string Help(DependencyObject target)=>System.Windows.Automation.AutomationProperties.GetHelpText(target);
+        var report=new Notification{Phase="catalog",Label="Получаем каталог",Bytes=4204,Done=1,Total=3};
+        strip.Begin("Проверка",true);strip.Report(report);
+        var first=label.ToolTip;
+        long start=GC.GetAllocatedBytesForCurrentThread();
+        var revision=strip.Revision;
+        for(int i=0;i<1024;i++)strip.Report(report);
+        long used=GC.GetAllocatedBytesForCurrentThread()-start;
+        Lab.Require(strip.Revision==revision+1024&&Help(label)==report.Label&&Help(counter).Contains(SizeString(4204)),
+            "repeated progress keeps notice ordering and accessible hints, bytes "+used);
+        for(int i=1;i<=128;i++)
+        {
+            string text="Каталог "+i+"\nСверка";
+            strip.Report(new(){Phase="catalog",Label=text,Done=2,Total=3,Bytes=6300+i});
+            if(Help(label)!=text||strip.Message!="Каталог "+i||strip.FullMessage!=text)
+                throw new Exception("caption or help lagged");
+        }
+        bool same=ReferenceEquals(first,label.ToolTip);
+        strip.Report(new(){Phase="retry",Label=strip.FullMessage});
+        Lab.Require(strip.Tone=="Warning","tone updated even when label stays identical");
+        strip.Idle("Готово");strip.Begin("Снова",true);
+        Lab.Require(!string.IsNullOrEmpty(counter.Text)&&string.IsNullOrEmpty(Help(counter)),"no stale count or hint");
+        strip.ObserveRestart(new(){Phase="locked",Label="Разблокируйте устройство",Remaining=9});
+        Lab.Require(counter.Text.Contains(Clock(TimeSpan.FromSeconds(9))),"remaining instead of elapsed");
+        strip.Idle("Готово");preferences.Animations=old;ApplyPalette();
+        Lab.Require(same&&used<131072,"reuse status balloon and unchanged counter "+same+" / "+used);
+    }
+
     async Task RealRanges(string folder,Func<int,Task> wait,Func<string,double,Task> shot,
                           Action<string,bool,bool> theme,Action<double,double> resize)
     {

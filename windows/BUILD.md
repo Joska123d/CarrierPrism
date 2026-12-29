@@ -1,6 +1,18 @@
-# Как собрать CarrierPrism 8.10.0 для Windows
+# Как собрать CarrierPrism 8.11.0 для Windows
 
 Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/latest). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
+
+## Как сверить архив с исходниками на GitHub
+
+На компьютере с Python 3.12 или новее можно проверить исходники без установки зависимостей. Возьмите чистую папку `windows` из тега `v8.11.0` и отдельно скачайте файл `CarrierPrism-8.11.0-source-and-tests.zip` в другую папку. Выполните из чистой копии следующую команду.
+
+```powershell
+python -I -B dev/verify_tree.py --archive "D:\Downloads\CarrierPrism-8.11.0-source-and-tests.zip"
+```
+
+Команда сверяет состав, размер и SHA-256 каждого файла архива с локальной копией, включая `Source.sha256`. Затем она сверяет содержимое папки с самим списком. Архив не распаковывается, код из него не запускается. Одинаковые файлы подтверждают совпадение двух копий. Для проверки происхождения важен и источник, из которого получен тег.
+
+Запускайте проверку до сборки. Готовые `artifacts` и `tmp` считаются посторонними файлами. Без `--archive` проверяется только локальная папка. Автоматический архив всего репозитория GitHub устроен иначе и для этого параметра не подходит.
 
 ## Сборка
 
@@ -26,6 +38,8 @@ pwsh -NoProfile -File .\dev\build82.ps1 -VerifySource -BaseZip "D:\Downloads\Car
 
 ## Что проверяет сборка
 
+[Состав дистрибутива](COMPONENTS.md) формируется по результатам сборки. Шаг проверки после упаковки модуля сравнивает список с фактическим содержимым. Для диагностики повторите `& $py -B dev/component_inventory.py` из этой же папки с сохранённым `tmp`.
+
 В штатный прогон входят проверки подписей и справочных данных, обнаружения выпусков, обновления привязок, фильтров, справочника, iPad, списка прошивок и готового ZIP. Подключать устройство для этих сценариев не нужно.
 
 - `qa/bundle_paths.py` проверяет чтение файлов при полном, относительном и сокращённом пути к временной папке. На томах без имён 8.3 пропускается только тест с настоящим коротким именем. Отдельные тесты проверяют отказ при перенаправлении, очистку временных файлов, остановку очереди при запрете записи и сохранение уже загруженного.
@@ -33,7 +47,13 @@ pwsh -NoProfile -File .\dev\build82.ps1 -VerifySource -BaseZip "D:\Downloads\Car
 - `qa/signatures.py` сверяет контрольные примеры из настоящих каталогов Apple. В `qa/future_releases.py` новые версии iOS и iPadOS, включая 28.0, **смоделированы**. Там проверяются смена ключа, другие варианты подписи, неподдерживаемые форматы, изоляция ZIP, повторная проверка и отказ при изменении файлов.
 - `qa/reference_checks.py` проверяет ограничения сетевого источника и целостность встроенной таблицы. В `engine/AppleCatalogs.zip` хранятся открытые адреса прошивок, названия и отпечатки файлов. Там нет пакетов операторов, ключей издателя или данных пользователей.
 - `qa/update_bindings.py` проверяет в том числе исправление, перенесённое из исходной [CarrierSelector 7.0.1](https://github.com/carrierselector/CarrierSelector/commit/3125d49bda9a59d1161e07de72cd7e62846f8e26). Перед записью должны быть проверены все выбранные линии и подготовлены данные возврата. Повреждённую запись или запись другой SIM нельзя принимать за отсутствие истории.
-- В `app/Assets/ProfileGuide.json` хранятся датированные пояснения и ссылки. В `app/Assets/GuideExamples.json` и `app/Assets/Guides/` собраны параметры 16 каталогов, 14 для iPhone и двух для iPad. Это 10 142 записи, включая повторяющиеся профили в разных выпусках. Справочник не меняет настройки SIM. В `engine/lib/profile_info.py` разбираются параметры, в `app/Domain/GuidedSetup.cs` и `app/Views/SetupWizard.cs` реализован мастер. Автономное сравнение для iPhone можно получить командой `python -B dev/table82.py artifacts/Comparison.html`.
+- В `app/Assets/ProfileGuide.json` хранятся датированные пояснения и ссылки. В `app/Assets/GuideExamples.json` и `app/Assets/Guides/` собраны параметры 19 каталогов, 17 для iPhone и двух для iPad. Это 12 183 записи с учётом повторяющихся имён в разных выпусках и отдельных файлов из комплекта. В `GuideMatches.json` описаны совпадения ещё для 22 каталогов по списку, версиям и отпечаткам. Пакеты из комплекта на них не переносятся. Общие и региональные значения сохраняются для конкретной сборки и модели.
+- В `engine/lib/profile_info.py` разбираются параметры, в `app/Domain/GuidedSetup.cs` и `app/Views/SetupWizard.cs` реализован мастер. Справочник не меняет настройки SIM. Создать автономную таблицу для iPhone и iPad можно командой `python -B dev/table82.py artifacts/Comparison.html`. В 41 каталоге учтено 26 418 позиций. Для iPhone показано 31 основное поле, для iPad — девять полей, относящихся к данным. Дополнительные режимы EVS и сведения об устройстве учитываются отдельно.
+- Исходные признаки в `FieldAtlas.json` и `SystemEvidence.json` разделяют профиль, дополнения для модели и правила ОС. `qa/field_sources.py` проверяет кодирование и отбраковку неоднозначных данных. При изменении правил построения справочника пересоберите диагностическую версию приложения и выполните режим `guidefields`. Передайте полученный `GuideReadings.json` команде `python -B dev/guide_readings.py --import <путь>`. Затем заново соберите HTML и проверьте его командой `python -B qa/table_data.py artifacts/Comparison.html`. Сверяются и соответствие текста исходным данным, и совпадение версии кода. Сводка в `dev/GuideReadings.json` нужна для автономной таблицы. Программа Windows получает эти тексты из правил при отображении.
+- Для сообщения о количестве записей APN требуется полностью разобранный список с числовыми масками. Для списка SMS нужны известные логические значения каждого перечисленного домена. Отсутствие домена, отключённый флаг и отсутствие всего раздела различаются. Ссылка на условия услуги применяется по конкретному профилю и платформе. У международного профиля допустима только явно размеченная ссылка на эту сеть.
+- В `app/Domain/NetworkNotes.cs` проверяются дополнительные поля из `profile_info.py`. При разборе RCS, переноса SIM, правил начала вызова и лимитов Bluetooth отсутствие ключа отличается от явного запрета. Функция `FieldContext.Topics` использует два явно разделённых источника. Значения пакета относятся к этому файлу. Справка оператора относится к SIM именно этой сети и платформы.
+- Выгрузка `guidefields` сохраняет сведения о связанных параметрах, перечень кратких пояснений и их привязки к полным наборам строк. Воспроизвести это можно в WPF в режимах `evidencecards`, `trio` и `guidefields`. При генерации справочника проверяются платформа, состав столбцов, справочные ссылки и совпадение обоих APN с обычными строками таблицы. В `qa/table_data.py` отдельно проверяется подмена поля, платформы, источника и назначения APN. Признаки из этой таблицы не участвуют в проверке подписи и разрешении на запись.
+- В `app/Domain/EvsChoices.cs` полоса и битрейт каждой записи сопоставляются с [таблицей 1 из 3GPP TS 26.441](https://www.etsi.org/deliver/etsi_ts/126400_126499/126441/18.00.00_60/ts_126441v180000p.pdf#page=10). [Регистрация audio/EVS в IANA](https://www.iana.org/assignments/media-types/audio/EVS) описывает параметры согласования вызова. Правила для пропущенных параметров SDP показаны условно, они не подставляются в файл оператора. В режиме `speechview` проверяются отдельные записи, границы диапазонов и неподходящие значения. Режим `evidenceall` проверяет источники каждой подсказки и количество совпадений.
 
 - `qa/reference_flow.py` проверяет повторную сверку после ошибки источника и ограничение частоты запросов. `qa/companion.py` проверяет, не поменялся ли профиль второй линии. В `qa/reconnect.py` отдельно моделируются отказ в доверии, ожидание кода, отключение и повторное подключение.
 - `qa/sample_checks.py` дважды создаёт набор синтетических ответов интерфейсу, сравнивает его побайтно и проверяет полный и сокращённый наборы полей.
@@ -54,7 +74,7 @@ pwsh -NoProfile -File .\dev\startcheck.ps1 -App $app -OutputDirectory .\artifact
 
 ## Независимая сверка с Apple
 
-Контрольные данные версии 8.10.0 включают 627 сочетаний модели, платы и выпуска. В 310 700 записях встречается 84 756 уникальных отпечатков. Полные OTA-архивы Apple проверяются так же, как образы IPSW. Для каждого нужны точные данные модели, платы и сборки.
+Контрольные данные версии 8.11.0 охватывают 751 сочетание модели, платы и выпуска. В 372 920 записях встречается 84 756 уникальных отпечатков. В перечне 708 образов IPSW и 43 полных обновления OTA. Для них используются разные способы чтения. Исключение одного пакета в историческом каталоге iPad описано в [проверке неполного набора](qa/partial_survey.py). Для каждого нужны точные данные модели, платы и сборки.
 
 Следующие проверки запускаются отдельно. Первая команда показывает список встроенных каталогов без интернета. Вторая по сети сверяет два примера для iOS 27.4 beta 1 (24D5036h) и iPadOS 27.4 beta 1 (24D5036h). Она повторно получает файлы из образа Apple, проверяет манифест, состав каталога, отпечатки и каждую группу подписи по встроенным открытым ключам. Данные из пользовательского кеша при этом не используются.
 
@@ -65,6 +85,40 @@ $py = '.\tmp\kit315\python.exe'
 ```
 
 Параметр `--all --save tmp/survey` выполняет полный повторный сбор метаданных в новую папку и в конце сравнивает восстановленную таблицу с исходной побайтно. Это много гигабайт трафика. Если Apple закроет доступ к старой прошивке, такой прогон завершится с ошибкой. Для обычной сборки он не требуется.
+
+### Как проверить источник каждого значения в архиве
+
+«Все модели» в гиде открывает 751 каталог. Основная проекция содержит 9 025 328 полей. Для 115 236 строк iPadOS отдельный просмотр добавляет 2 535 192 технических поля. Их порядок и наличие значений сверяются с маской файла независимо от девяти основных строк iPad. В составе 31 341 явной записи этой секции есть 2 086 дополнений для плат и 746 адресов MMS. Эти записи исключены из оценки услуг и подбора профиля. Таблица HTML и примеры гида охватывают отдельно проверенное подмножество из 41 каталога. Для 26 412 позиций без комплектных файлов сопоставляются значение, версия, признаки платы и источники. Ещё шесть записей из комплекта проверяются отдельно. В архиве три уровня данных.
+
+1. `ArchiveProfiles.json.gz` содержит указатель на 372 920 строк. Для 84 756 сочетаний имени и полного отпечатка достаточно охватывающего набора из 288 источников. Параметры заново вычисляются для каждой модели и платы. Совпадения имени или номера версии недостаточно.
+2. `ArchiveSystems.json` содержит привязку к продукту, плате, коду и версии ОС. Для каждого сочетания проверяются общие правила и 225 региональных файлов. Общие условия, параметры России и Беларуси, а также настройки страны исходного оператора имеют разные подписи. На iPad используются только правила соответствующей версии iPadOS.
+3. `VersionEvidence.json` связывает значения с другими выпусками этой модели в примерах гида. `KitOrigins.json` хранит отдельные свидетельства для комплектных файлов. `ServiceRecords.json` добавляет характеристики проверки услуг без реквизитов доступа. Скрытый адрес не считается отсутствующим сервером.
+
+После сборки выполните автономную сверку в папке `windows` с помощью Python из комплекта сборки.
+
+```powershell
+$py = '.\tmp\kit315\python.exe'
+& $py -B qa/archive_check.py
+```
+
+Команда проверяет состав, отпечатки каталогов, полноту указателей и привязку регионов. Настоящие значения интерфейса сверяет отдельный сценарий `actualarchiveall` в сборке Lab. Он проходит все 9 025 328 применимых ячеек и дополнительные строки, включая случаи, когда адрес скрыт или в одном профиле нет дополняющего режима EVS. Сценарий `actualarchiveviews` проверяет выбор модели и выпуска, поиск по полю и сравнение соседних пакетов. Оба сценария работают без телефона. Подготовка Lab описана ниже.
+
+Для повторного получения оригиналов с серверов Apple нужна сеть. Например, для iPhone 17 Pro с iOS 27.3.1 (24C101) выполните следующие команды в чистых папках.
+
+```powershell
+$target = 'iPhone18,1_v53_24C101'
+& $py -B dev/archive_profiles.py --fetch $target --folder tmp/samples
+& $py -B dev/archive_systems.py --fetch $target --folder tmp/regions
+```
+
+Без аргументов `dev/archive_profiles.py` перечисляет 288 исходных ключей. Для системных файлов нужен отдельный список из 751 ключа в `qa/resurvey.py`. Для полного воспроизведения повторите соответствующий запрос для каждого ключа. Такой сбор расходует много трафика. Остановитесь при ошибке проверки. После успешной загрузки всех исходных данных сравните обе проекции с включёнными в выпуск. Имена файлов назначения должны быть свободны.
+
+```powershell
+& $py -B dev/archive_profiles.py --combine --folder tmp/samples --output tmp/checked.json.gz
+& $py -B dev/archive_systems.py --combine --folder tmp/regions --output tmp/checked-regions.json
+```
+
+Проверяйте код завершения каждой команды. Если нужный образ Apple недоступен, воспроизвести его чтение по сети не получится. Не подставляйте похожую сборку. Справочные файлы не определяют допустимость установки и не могут заменить проверку пакета.
 
 ### Как подготовить дополнительные контрольные суммы
 
@@ -130,12 +184,58 @@ $py = '.\tmp\kit315\python.exe'
 
 Замер включает чтение файлов, проверку подписей, вычисление параметров, построение 681 строки и работу счётчиков. Время сети и отрисовки окна в него не входит. Для сравнения версий используйте один компьютер и одинаковые данные. В отчёт попадают длительность, число операций и контрольная сумма результата.
 
+## Длительная работа и повторяемость
+
+Выполняйте в чистой копии Windows после обычной сборки. Образцы загружаются в отдельный тестовый каталог, **рабочая папка Data для тестов не нужна**. Сценарий `endurance_samples.py` обращается по сети к источникам обновлений и Apple. Если исходная прошивка больше недоступна, он завершится с ошибкой. Публиковать содержимое кеша не нужно.
+
+```powershell
+$py = '.\tmp\kit315\python.exe'
+$app = 'artifacts/rebuilt/CarrierPrism.exe'
+$sha = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
+& $py -B qa/endurance_samples.py benchdata $app $sha
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить образцы' }
+& $py -B qa/endurance.py longtest $app $sha 8.11.0 tmp/benchdata --seconds 5580 --step 4.08
+if ($LASTEXITCODE -ne 0) { throw 'Не завершено испытание EXE' }
+```
+
+В наборе 17 профилей. Для iPhone 17 Pro взяты четыре файла профиля из iOS 27.2.1 (24B156) и двенадцать из iOS 27.3 (24C69). Для iPad Pro 11″ (M5) взят один из iPadOS 27.3 (24C69). Драйвер проверяет принадлежность индексов, имена пакетов, целостность файлов и короткие ответы при неверной сборке. Новая сессия использует `--adapter-files` без подключения USB и доступа к сети. Контрольные точки записываются в `tmp/longtest/samples.jsonl`, результат появится в `tmp/longtest/result.json` только после окончания. Для повторного прогона дайте сессии новое имя и используйте тот же набор `tmp/benchdata`.
+
+Окно WPF проверяется отдельно на тестовой сборке Lab, собранной по разделу ниже. Не распространяйте её. Журнал и снимки находятся в подкаталоге `tmp` с выбранным именем. Укажите новое имя для каждой попытки.
+
+```powershell
+$py = '.\tmp\kit315\python.exe'
+$env:CS_LAB = 'lab86'
+$oldMinutes = $env:CS_QA_SOAK_MINUTES
+$env:CS_QA_SOAK_MINUTES = '93'
+try {
+    & $py -B qa/desktop.py longwindow soak
+    if ($LASTEXITCODE -ne 0) { throw 'Не завершено испытание окна' }
+} finally {
+    $env:CS_QA_SOAK_MINUTES = $oldMinutes
+}
+```
+
+## История архивов программы
+
+Список с прямыми ссылками хранится в [PublishedArchives.json](app/Assets/PublishedArchives.json). Для сверки положите все 16 исходных ZIP в `tmp/archive-real` под опубликованными именами. В набор входят обе редакции 8.6.1 и старые выпуски форка под именем CarrierSelector. Выборочная проверка без первого имени запускается с `--prism`. Для структуры с отдельными каталогами версий и подкаталогом `8.6.1/r2` есть `--tree`.
+
+```powershell
+$py = '.\tmp\kit315\python.exe'
+& $py -B qa/archive_history.py tmp/archive-real
+if ($LASTEXITCODE -ne 0) { throw 'Состав или контрольная сумма не совпали' }
+& $py -B qa/desktop_matrix.py
+```
+
+Последняя команда выводит доступные сценарии WPF по группам. Она **не запускает** их. Для проверки полного протокола используйте `--verify` с JSON, содержащим `build` и `rows`. Требования к полям, режимам процессора и признакам завершения описаны в [desktop_matrix.py](qa/desktop_matrix.py). Тесты с названиями `archivehistory` и `archivestory` выполняют сверку из интерфейса Lab. Для `projectcheck` передайте `CS_QA_ARCHIVES=1`, если подготовлены прежние выпуски. Сравнение с последним доступным архивом на GitHub требует подключения к интернету и копии этого ZIP в `tmp/archive-real`.
+
 ## Обновление предыдущих версий
 
 После штатной сборки укажите путь к одному из официальных для этого проекта ZIP. `qa/upgrade.py` сверит SHA-256 старого архива и EXE. Он использует отдельную папку, тестовые настройки и искусственные данные, проверяет переход на новую версию, запуск предыдущей и повторное обновление.
 
 ```powershell
-$zip = 'artifacts/package/CarrierPrism-8.10.0-Portable-Windows-x64.zip'
+$zip = 'artifacts/package/CarrierPrism-8.11.0-Portable-Windows-x64.zip'
+& $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.10.0-Portable-Windows-x64.zip' $zip
+& $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.9.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.8.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.7.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.6.5-Portable-Windows-x64.zip' $zip
@@ -156,30 +256,55 @@ $zip = 'artifacts/package/CarrierPrism-8.10.0-Portable-Windows-x64.zip'
 Для сценариев с демонстрационным устройством `qa/sample_views.py` сам создаёт тестовые ответы на основе справочника в исходниках. У них условные идентификаторы сеанса и вымышленные линии. Подключать телефон или копировать свою папку Data не нужно. Два старых выпуска для проверки уведомлений воспроизводятся на фиксированных датах. Сценарий `compareprofiles` намеренно имитирует старый формат с 16 полями. Все остальные новые примеры используют полный набор из 31 поля.
 
 ```powershell
+$py = '.\tmp\kit315\python.exe'
 dotnet publish app/CarrierSelector.csproj -c Release -r win-x64 --no-restore -p:Lab=true -p:PublishSingleFile=false -o tmp/lab86
+if ($LASTEXITCODE -ne 0) { throw 'Сборка Lab остановлена' }
 $env:CS_LAB='lab86'
-$env:CS_QA_WINDOWS_BUILD='19045'
-python -B qa/desktop.py windows10 actualdesktop
-python -B qa/desktop.py supported actualcompat
-python -B qa/desktop.py setup wizard
-python -B qa/desktop.py verification releaseproof
-python -B qa/desktop.py zipframe archiveedges
-python -B qa/desktop.py afterboot reconnect
-python -B qa/desktop.py report support
-python -B qa/desktop.py profiles handbook
-python -B qa/desktop.py transfer interruption
-python -B qa/desktop.py resume resume
-python -B qa/desktop.py split splitbatch
-python -B qa/desktop.py review reviewchanges
-python -B qa/desktop.py ziponly profilezip
-python -B qa/desktop.py compare compareprofiles
-python -B qa/desktop.py storage storagechecks
-python -B qa/desktop.py catalog catalogchecks
-python -B qa/desktop.py project projectcheck
-python -B qa/desktop.py software softwarecheck
-foreach ($mode in 'trio','radio','review','modelgoals','filterscope','snapshot','historyfacts','referencenote','serviceui','trustresponse','journalcount','welcomecheck') {
-    python -B qa/desktop.py "win10$mode" $mode
-    if ($LASTEXITCODE -ne 0) { throw $mode }
+$priorBuild=$env:CS_QA_WINDOWS_BUILD
+try {
+    $env:CS_QA_WINDOWS_BUILD='19045'
+    & $py -B qa/desktop.py windows10 actualdesktop
+    if ($LASTEXITCODE -ne 0) { throw 'actualdesktop' }
+    & $py -B qa/desktop.py supported actualcompat
+    if ($LASTEXITCODE -ne 0) { throw 'actualcompat' }
+    & $py -B qa/desktop.py setup wizard
+    if ($LASTEXITCODE -ne 0) { throw 'wizard' }
+    & $py -B qa/desktop.py verification releaseproof
+    if ($LASTEXITCODE -ne 0) { throw 'releaseproof' }
+    & $py -B qa/desktop.py zipframe archiveedges
+    if ($LASTEXITCODE -ne 0) { throw 'archiveedges' }
+    & $py -B qa/desktop.py afterboot reconnect
+    if ($LASTEXITCODE -ne 0) { throw 'reconnect' }
+    & $py -B qa/desktop.py report support
+    if ($LASTEXITCODE -ne 0) { throw 'support' }
+    & $py -B qa/desktop.py profiles handbook
+    if ($LASTEXITCODE -ne 0) { throw 'handbook' }
+    & $py -B qa/desktop.py transfer interruption
+    if ($LASTEXITCODE -ne 0) { throw 'interruption' }
+    & $py -B qa/desktop.py resume resume
+    if ($LASTEXITCODE -ne 0) { throw 'resume' }
+    & $py -B qa/desktop.py split splitbatch
+    if ($LASTEXITCODE -ne 0) { throw 'splitbatch' }
+    & $py -B qa/desktop.py review reviewchanges
+    if ($LASTEXITCODE -ne 0) { throw 'reviewchanges' }
+    & $py -B qa/desktop.py ziponly profilezip
+    if ($LASTEXITCODE -ne 0) { throw 'profilezip' }
+    & $py -B qa/desktop.py compare compareprofiles
+    if ($LASTEXITCODE -ne 0) { throw 'compareprofiles' }
+    & $py -B qa/desktop.py storage storagechecks
+    if ($LASTEXITCODE -ne 0) { throw 'storagechecks' }
+    & $py -B qa/desktop.py catalog catalogchecks
+    if ($LASTEXITCODE -ne 0) { throw 'catalogchecks' }
+    & $py -B qa/desktop.py project projectcheck
+    if ($LASTEXITCODE -ne 0) { throw 'projectcheck' }
+    & $py -B qa/desktop.py software softwarecheck
+    if ($LASTEXITCODE -ne 0) { throw 'softwarecheck' }
+    foreach ($mode in 'trio','radio','review','modelgoals','filterscope','snapshot','historyfacts','referencenote','serviceui','trustresponse','journalcount','welcomecheck') {
+        & $py -B qa/desktop.py "win10$mode" $mode
+        if ($LASTEXITCODE -ne 0) { throw $mode }
+    }
+} finally {
+    $env:CS_QA_WINDOWS_BUILD=$priorBuild
 }
 ```
 

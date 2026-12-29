@@ -5,6 +5,8 @@ namespace CarrierSelector;
 
 internal sealed partial class Demo
 {
+    internal TaskCompletionSource? pauseUserQueue;
+    internal bool queueInFlight;
     internal List<string[]> attempts=[];
     internal Dictionary<string,PackageData> simulatedFiles=[];
     internal DownloadResult SimulateStop(object? args)
@@ -55,6 +57,16 @@ internal sealed partial class ShellWindow
         Lab.Require(!busy&&demo.attempts.Count==0&&plan.Count==0&&row.CanMark,"cancel clean");
         unverifiable.Clear();
         var phone=connected!;
+        Lab.Require(SamePhoneView(phone),"an identical response can reuse presentation");
+        var restricted=phone with{Sigcheck=new SignatureCheck("ready",1,1,1,Unverified:[row.Name])};
+        Lab.Require(!SamePhoneView(restricted)&&!SamePhoneView(phone with{NeedsReference=!phone.NeedsReference})&&
+            !SamePhoneView(phone with{Sigcheck=new SignatureCheck("format",0,0,0)}),
+            "same files with new restrictions must redraw");
+        connected=restricted;
+        Lab.Require(SamePhoneView(restricted with{Sigcheck=restricted.Sigcheck! with{Unverified=[row.Name]}})&&
+            !SamePhoneView(restricted with{Sigcheck=restricted.Sigcheck! with{Unverified=["Other"]}})&&
+            !SamePhoneView(phone),"value equality survives reserialization, changed identity or status does not");
+        connected=phone;
         outlineVisible=true; // No usable download list, keep the phone's own report.
         connected=phone with{Sigcheck=new SignatureCheck("ready",1,1,1,Unverified:[row.Name])};
         Lab.Require(RequiresArchive(profiles,row)&&!RequiresArchive(profiles,m.Rows.First(r=>r.CanMark&&r.Name!=row.Name)),"use the phone report by name");
@@ -149,6 +161,127 @@ internal sealed partial class ShellWindow
         activeCancel=null;busy=false;operation="";transferring=null;
     }
 
+    async Task QueueReviewChecks(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot)
+    {
+        Navigate(Section.Downloads);
+        await wait(180);
+        var m=downloads.Model;
+        m.Query("",ProfileFilter.All);
+        var rows=m.Rows.Where(r=>r.CanMark&&!NeedsZip(r)).Take(18).ToArray();
+        demo.simulatedFiles=rows.ToDictionary(r=>r.Key,r=>r.Data);
+        demo.pauseUserQueue=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active=Fetch(downloads,[rows[0]]);
+        for(int i=0;i<80&&!demo.queueInFlight;i++)await wait(30);
+        Lab.Require(demo.queueInFlight&&CanQueue(downloads),"test owns the active transfer");
+        var group=rows[1..16];
+        foreach(var r in group)r.Marked=true;
+        var first=Fetch(downloads,group);await wait(190);
+        Lab.Require(sheet.Active&&later.Count==0&&m.Marked.Count==15,"large addition is not implicit");
+        await shot("review-queue",1);
+        sheet.Dismiss();await first;await wait(130);
+        Lab.Require(!sheet.Active&&later.Count==0&&m.Marked.Count==15,"decline preserves marks");
+        var changed=Fetch(downloads,group);await wait(180);
+        rows[3].Replace(rows[3].Data with{});
+        sheet.ChooseForLab();await changed;await wait(130);
+        Lab.Require(later.Count==0&&m.Marked.Count==15,"mismatched entries stay unqueued");
+        var request=Fetch(downloads,group.ToList());await wait(180);
+        sheet.ChooseForLab();await request;await wait(120);
+        Lab.Require(later.Count==15&&group.All(r=>r.Queued)&&m.Marked.Count==0,
+            "explicit approval adds exactly the chosen entries");
+        CancelNow();demo.pauseUserQueue.SetResult();await active;
+        await wait(130);
+        Lab.Require(!busy&&later.Count==0&&m.Marked.Count==15&&demo.attempts.Count==1,"stop restores confirmed selection");
+        demo.pauseUserQueue=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        active=Fetch(downloads,[rows[16]]);
+        for(int i=0;i<80&&!demo.queueInFlight;i++)await wait(30);
+        var expired=Fetch(downloads,group);await wait(170);
+        demo.pauseUserQueue.SetResult();await active;
+        Lab.Require(!busy&&sheet.Active,"original group finished before confirmation");
+        sheet.ChooseForLab();await expired;
+        Lab.Require(later.Count==0&&demo.attempts.Count==2&&m.Marked.Count==15,
+            "no delayed approval on a different operation");
+    }
+
+    async Task TransferContextChecks(Demo demo,Func<int,Task> wait)
+    {
+        Navigate(Section.Downloads);
+        await wait(180);
+        var m=downloads.Model;
+        m.Query("",ProfileFilter.All);
+        var set=m.Rows.Where(r=>r.CanMark&&!NeedsZip(r)).Take(6).ToArray();
+        demo.simulatedFiles=set.ToDictionary(r=>r.Key,r=>r.Data);
+        var initial=m.Saved;
+        for(int pass=0;pass<3;pass++)
+        {
+            demo.pauseUserQueue=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var task=Fetch(downloads,set[..3]);
+            for(int i=0;i<80&&!demo.queueInFlight;i++)await wait(30);
+            Lab.Require(demo.queueInFlight,"started controlled read "+pass);
+            if(pass==0)CancelNow();
+            var row=set[pass==0?1:pass==1?0:4];
+            row.Replace(row.Data with{});
+            demo.pauseUserQueue.SetResult();
+            await task;
+            await wait(130);
+            Lab.Require(!busy&&set.All(r=>!r.Busy&&!r.Queued)&&plan.Count==0,"released busy rows "+pass);
+            if(pass!=2)
+                Lab.Require(m.Saved==initial&&m.Marked.Count==0&&strip.FullMessage.Contains("не совпал"),
+                    "reject a late batch even if only an unfinished row was reloaded "+pass);
+            else Lab.Require(m.Saved==initial+3&&set[..3].All(r=>r.Available),
+                "unrelated replacement does not discard the result");
+        }
+    }
+
+    async Task QueueContinue(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot)
+    {
+        Navigate(Section.Downloads);
+        await wait(180);
+        var m=downloads.Model;
+        m.Query("",ProfileFilter.All);
+        var set=m.Rows.Where(r=>r.CanMark&&!NeedsZip(r)).Take(6).ToArray();
+        demo.simulatedFiles=set.ToDictionary(r=>r.Key,r=>r.Data);
+        demo.pauseUserQueue=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var progress=Fetch(downloads,set[..3]);
+        for(int i=0;i<80&&!demo.queueInFlight;i++)await wait(30);
+        Lab.Require(demo.queueInFlight&&CanQueue(downloads),"running selection");
+        ChangeWaiting(downloads,set[3..5]);
+        ChangeWaiting(downloads,[set[4]]);
+        Lab.Require(later.Count==1&&set[3].Queued&&!set[4].Queued,"one explicit addition retained");
+        CancelNow();
+        demo.pauseUserQueue.SetResult();
+        await progress;
+        await wait(130);
+        await shot("stopped",1);
+        var expected=set[1..4].Select(r=>r.Key).ToHashSet();
+        Lab.Require(set[0].Available&&m.Marked.Count==3&&expected.SetEquals(m.Marked.Select(r=>r.Key))&&
+            set.All(r=>!r.Queued&&!r.Busy)&&demo.attempts.Count==1&&later.Count==0&&plan.Count==0,
+            "only unfinished original and queued keys are selected on stop");
+        Lab.Require(System.Windows.Automation.AutomationProperties.GetName(getMarked)=="Продолжить (3)",
+            "one continuation action for both groups");
+        Lab.Require(strip.FullMessage.Contains("Проверено 1 из 4")&&strip.FullMessage.Contains("В очереди было 1")&&
+            !strip.FullMessage.Contains("Ошибок 0"),"the denominator includes the retained queue, not the removed row");
+        demo.pauseUserQueue=null;
+        await Fetch(downloads,m.Marked);
+        Lab.Require(demo.attempts.Count==2&&expected.SetEquals(demo.attempts[1])&&demo.attempts[1].Length==3&&
+            set[..4].All(r=>r.Available)&&set[4..].All(r=>r.CanMark)&&plan.Count==0,
+            "manual continuation sends the exact remaining set once");
+        Lab.Require(!strip.FullMessage.Contains("очереди")&&!strip.FullMessage.Contains("останов"),
+            "previous queue status cleared on a new transfer");
+
+        demo.pauseUserQueue=new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var late=Fetch(downloads,[set[4]]);
+        for(int i=0;i<80&&!demo.queueInFlight;i++)await wait(30);
+        ChangeWaiting(downloads,[set[5]]);
+        CancelNow();
+        demo.pauseUserQueue.SetResult();
+        await late;
+        await wait(100);
+        Lab.Require(set[4].Available&&set[5].Marked&&!set[5].Available&&
+            strip.FullMessage.Contains("Проверено 1 из 2")&&strip.FullMessage.Contains("В очереди было 1")&&
+            strip.Tone!="Good"&&demo.attempts.Count==3,"first group may win the race without completing the queued request");
+        await shot("late-stop",1);
+    }
+
     async Task ResumeChecks(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
                             Action<string,bool,bool> theme,Action<double,double> resize)
     {
@@ -222,6 +355,12 @@ internal sealed partial class ShellWindow
         var second=rows[1].Data with{State="saved"};
         var ok=new DownloadResult("verified","",model.Target!,2,2,0,2,[first,second],[],0,"");
         Lab.Require(MatchesDownload(model.Target!,requested,ok)&&
+            !MatchesDownload(model.Target!,requested,ok with{Items=[first,second with{PreviewFacts=true}]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Items=[first,second with{Features=null!}]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Items=[first,second with{Name=""}]})&&
+            !MatchesDownload(model.Target!,requested,ok with{Items=[first,second with{VoiceModes=[null!]}]})&&
+            MatchesDownload(model.Target!,requested,ok with{Status="failed",Saved=1,Fetched=1,Items=[first],Issues=[bad with{Reason=null!}]})&&
+            (bad with{Title=null!,Reason=null!,Kind=""}).ForDisplay("t2") is {Title:"t2",Reason.Length:>0,Kind:"package"}&&
             !MatchesDownload(model.Target!,requested,ok with{Items=[first,first]})&&
             !MatchesDownload(model.Target!,requested,ok with{Saved=1,Items=[first]})&&
             !MatchesDownload(model.Target!,requested,ok with{Status="failed",Saved=1,Items=[first],Issues=[bad with{Key=first.Key}]})&&

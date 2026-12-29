@@ -36,11 +36,17 @@ def check_details(data,examples):
                 raise ValueError('Unexpected voice data on iPad')
     if len(used)!=len(kinds):
         raise ValueError('Unused handbook data')
-    # Frozen after matching all public cells with the original 16 scans.
-    # Does not participate in device, firmware or package authorization.
-    canonical=json.dumps(data,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
+    # Check the earlier, independently surveyed assignments first so their
+    # diagnostics are not masked by the checksum of the expanded guide.
+    # Neither digest participates in device, firmware or package authorization.
+    legacy=dict(data,sets=[m for m in data['sets'] if m['target']['product'] not in
+                           ('iPhone14,8','iPhone16,2','iPhone18,3')])
+    canonical=json.dumps(legacy,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
     if hashlib.sha256(canonical).hexdigest()!='d7188820f14e78e4f685c3f1c442511f0983f303d9a719a099b5020a0db6b76a':
-        raise ValueError('Reference assignments changed; review guide_rescan output')
+        raise ValueError('Reference assignments changed. Review the guide_rescan output.')
+    full=json.dumps(data,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()
+    if len(legacy['sets'])!=16 or hashlib.sha256(full).hexdigest()!='46d94952f3486d692c0b6cff6f26ff7b52b35df2f5a9c9205e94d709e995ee75':
+        raise ValueError('New assignments changed. Verify the new device evidence against the Apple surveys.')
 
 
 def check_forum_name(manual):
@@ -114,18 +120,18 @@ def main():
  assert len(names)==709
  ss.extend(json.loads(f.read_bytes()) for f in sorted((root/'app/Assets/Guides').glob('*.json')))
  check_details(asset('GuideDetails.json'),ss)
- assert len(ss)==len({(s['target']['product'],s['target']['hardware'],s['target']['build']) for s in ss})==16
+ assert len(ss)==len({(s['target']['product'],s['target']['hardware'],s['target']['build']) for s in ss})==19
  for sample in ss:
   target=sample['target']
   system='iPadOS' if target['product'].startswith('iPad') else 'iOS'
-  channel={'24D5036h':' beta 1','24C5049f':' beta 2'}.get(target['build'],'')
+  channel={'24D5036h':' beta 1','24D5036l':' beta 1','24C5049f':' beta 2'}.get(target['build'],'')
   assert sample['title'].endswith(f"{system} {target['version']}{channel} ({target['build']})"),sample['title']
- assert sum(len(s['files']) for s in ss[4:])==7778
+ assert sum(len(s['files']) for s in ss[4:])==9819
  phone=[r for s in ss if s['target']['product'].startswith('iPhone') for r in s['files']]
  tablet=[r for s in ss if s['target']['product'].startswith('iPad') for r in s['files']]
- assert len(phone)==9519 and len(set(p['name'] for p in phone))==715 and len(tablet)==623
+ assert len(phone)==11560 and len(set(p['name'] for p in phone))==715 and len(tablet)==623
  # Distinct names on one service, independently reproduced on iOS and iPadOS.
- assert sum(p['values'][25]=='internet.tele2.ee / mms.tele2.ee' for p in phone if p['name']=='Tele2_ee')==13
+ assert sum(p['values'][25]=='internet.tele2.ee / mms.tele2.ee' for p in phone if p['name']=='Tele2_ee')==16
  assert sum(p['values'][15]=='Несколько APN · sl2sfr / websfr · фиксирован' for p in tablet if p['name']=='SFR_fr')==2
  assert sum(p['values'][15]=='Несколько APN · internet / tethering · фиксирован' for p in tablet if p['name']=='KTF_kr')==1
  assert {r['name'] for r in ss[2]['files']} >= {'eSIMGO','Cellcom_Golan_il','Claro_br'}
@@ -142,6 +148,28 @@ def main():
  assert len([o for o in entries if o['native']])==9
  assert all(any(k in (f['name'],f['name']+'@'+f['version']) for s in ss for f in s['files']) for k in notes)
  sources=manual['sources']
+ assert sources['wireless']['url']=='https://support.apple.com/ru-ru/108048'
+ assert all(o.get('voicePolicy') and o['refs'] for o in entries if o['id']!='other')
+ for op in entries:
+  if op['country']=='Беларусь':
+   assert {'wireless','wifiSteps'}<=set(op['refs'])
+   assert 'Беларус' in op['voicePolicy'] and 'Технологическая метка' not in op['voicePolicy']
+   assert 'mtsWifi' not in op['refs'] and 't2wifi' not in op['refs']
+  if op['id'] in ('sber','vtb','gpb'):
+   assert 'wifiSteps' in op['refs'] and 'проверьте у t2' not in op['voicePolicy']
+ assert 'билайна в России' in next(o['voicePolicy'] for o in entries if o['id']=='beeline')
+ bee=next(o for o in entries if o['id']=='beeline')
+ assert 'TMN_pt' in bee['report'] and '27.3.1' in bee['report'] and 'авиарежим' in bee['report']
+ assert 'USSD' in bee['report'] and 'internet.beeline.ru' in bee['check']
+ links={'beeMEO':146671474,'beeWalk':146674449,'beePT':146662421,'beeSpeed':146682006,'bhTravel':146685112,'bhReturn':146685275}
+ for key,pid in links.items():
+  assert sources[key]['url']==f'https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p={pid}'
+ assert {'beeMEO','beeWalk','beePT','beeSpeed'}<=set(bee['refs']) & set(notes['TMN_pt']['refs'])
+ assert {'bhTravel','bhReturn'}<=set(notes['Zain_bh']['refs']) and 'bhReturn' not in bee['refs']
+ assert 'обрывы' in notes['TMN_pt']['risk'] and 'bhTravel' in notes['TMN_pt']['refs']
+ assert 'LTE' in notes['Zain_bh']['risk'] and 'обратно' in notes['Zain_bh']['risk']
+ assert 'версию' in notes['TMN_pt']['benefit'] and 'преимуществ' not in notes['TMN_pt']['risk']
+ assert not any({'beeMEO','beeWalk','beePT','beeSpeed','bhReturn'}&set(o['refs'])for o in entries if o!=bee)
  ru=next(v for v in entries if v['id']=='mts')
  assert 'оператора не указал' in ru['report'] and 'Пункте управления' in ru['check']
  assert {'wifiSteps','conferenceApple','rotationTr','calls68'}<=set(ru['refs'])
@@ -151,13 +179,35 @@ def main():
  assert sources['mtsWifi']['url']=='https://moskva.mts.ru/personal/tehnologii/vowifi'
  assert sources['f7872']['url'].endswith('?showtopic=1055886&view=findpost&p=146616028')
  assert 'mtsWifi' not in next(op['refs'] for op in entries if op['id']=='mtsby')
+ roaming={'mtsTravel','wifiToLte','torQatar'}
+ assert roaming<=set(ru['refs']) & set(notes['Vodafone_tr']['refs'])
+ assert not (roaming & set(next(op['refs'] for op in entries if op['id']=='mtsby')))
+ assert sources['mtsTravel']['url'].startswith('https://support.mts.ru/') and sources['wifiToLte']['url'].startswith('https://support.apple.com/')
+ assert sources['torQatar']['url'].endswith('?showtopic=1131658&view=findpost&p=146688922')
+ assert 'Катар' in ru['report'] and 'детализац' in ru['report']
+ assert 'VoLTE' in ru['check'] and 'домашн' in ru['check'] and 'тариф' in ru['check']
+ assert 'стоимость' in notes['Vodafone_tr']['risk'] and 'сотов' in notes['Vodafone_tr']['risk']
  assert 'rotationTr' in notes['Vodafone_tr']['refs'] and 'calls68' in notes['Telia_dk@68.0']['refs']
  assert '68.0' in ru['report'] and 'Norlys' in ru['choices'][1]['risk']
+ assert {'mtsGateway','telia74'} <= set(ru['refs']) & set(notes['Telia_dk']['refs'])
+ assert '69–72' in ru['choices'][1]['risk'] and '74.0 есть только сравнение' in ru['choices'][1]['risk']
+ assert 'TechSettings' in notes['Telia_dk']['risk'] and 'в сети это не подтверждает' in notes['Telia_dk']['risk']
+ assert all(k not in op['refs'] for op in entries if op!=ru for k in ('mtsGateway','telia74'))
+ assert sources['mtsGateway']['url'].endswith('?showtopic=1055886&view=findpost&p=145576876')
+ assert sources['telia74']['url'].endswith('?showtopic=1055886&view=findpost&p=146706978')
  assert sources['wifiSteps']['url']=='https://support.apple.com/ru-ru/108066'
  t2=next(row for row in entries if row['id']=='t2')
  assert 't2wifi' in t2['refs'] and 'не поддерживает VoWiFi на iPhone' in t2['voicePolicy']
  assert sources['t2wifi']['url']=='https://msk.t2.ru/help/article/vowifi-technology'
  assert 'Владимир' in t2['report'] and 'Новосибирск' in t2['report']
+ assert 'Подмосковье' in t2['report'] and 'месяц' in t2['report'] and 'Vodafone_hu' in t2['report']
+ assert {'f7226','f7354','t2Return','t2wifi'}<=set(t2['refs']) & set(notes['Vodafone_hu']['refs'])
+ assert not any('t2Return' in entry['refs'] for entry in entries if entry!=t2)
+ assert sources['t2Return']['url'].endswith('?showtopic=1055886&view=findpost&p=146667532')
+ hu=next(item for item in t2['choices'] if item['key']=='Vodafone_hu')
+ assert 'IMS' in hu['risk'] and 'приоритет' in hu['risk']
+ assert 'вернулась' in notes['Vodafone_hu']['risk'] and 'пропадала' in notes['Vodafone_hu']['risk']
+ assert 'пауз' in t2['check'] and 'другой сети Wi-Fi' in t2['check']
  tm=next(row for row in entries if row['id']=='tm')
  assert 'Т-Мобайл' in tm.get('voicePolicy','') and 'нет подтверждения' in tm['voicePolicy']
  assert {'wifiSteps','f6436','tmWifi13','tmactivate','tm'}<=set(tm['refs'])
@@ -169,11 +219,40 @@ def main():
  assert '2025' in rt['report'] and 'SMS' in rt['report'] and 'iPhone' in rt['report']
  assert [row['key'] for row in rt['choices']]==[''] and rt['apn']=='internet.rtk.ru'
  mega=next(row for row in entries if row['id']=='mega')
+ assert {'epicSms','appleSms','f7315'} <= set(mega['refs']) & set(notes['MTN_cy']['refs'])
+ assert sources['epicSms']['url'].endswith('?showtopic=1055886&view=findpost&p=146685680')
+ assert sources['appleSms']['url']=='https://support.apple.com/ru-ru/118433'
+ assert 'авиарежиме' in mega['report'] and 'не уточнил' in mega['report']
+ assert {'ncellRoam','ncellAndroid'}<=set(mega['refs']) & set(notes['Ncell_np']['refs'])
+ assert 'Ncell_np 74.0' in mega['report'] and 'SMS с номера МТС не пришло' in mega['report']
+ assert 'не подтверждает регистрацию' in ru['check'] and 'не зарегистрировалась' in notes['MTS_am']['risk']
+ assert 'amRegistration' in ru['refs'] and 'amRegistration' in notes['MTS_am']['refs']
+ assert sources['amRegistration']['url'].endswith('?showtopic=1055886&view=findpost&p=146704360')
+ assert 'Viva WifiCalling' in notes['MTS_am']['benefit'] and '24D5036l' in notes['VimpelCom_am']['benefit']
+ assert 'местоположения' in ru['voicePolicy'] and 'Мобильный интернет' in ru['voicePolicy']
+ assert 'iMessage' in mega['check'] and 'RCS' in mega['check']
+ assert 'МегаФоне' in notes['MTN_cy']['risk'] and 'SMS' in notes['MTN_cy']['risk']
+ assert 'epicSms' not in next(op['refs'] for op in entries if op['id']=='t2')
+ # Compare service configuration separately from proof of SMS delivery.
+ beta=notes['MTN_cy@74.5.1']
+ assert '74.5.1' in beta['benefit'] and 'SMS' in beta['risk'] and 'возврата' in beta['risk']
+ assert {'epicSms','epicVersions','appleSms'}<=set(beta['refs'])&set(mega['refs'])
+ assert sources['epicVersions']['url'].endswith('?showtopic=1131658&view=findpost&p=146688461')
+ assert 'возврата' in mega['check'] and 'SIM' in mega['check']
+ cy=[f for f in phone if f['name']=='MTN_cy' and f['version']=='74.5.1' and not f['bundled']]
+ assert len(cy)==5 and all(x['values'][12]=='Нет данных'and x['values'][-1]=='es.epic.com.cy'for x in cy)
+ assert not any('epicVersions'in row['refs']for row in entries if row['id']!='mega')
+ assert 'SMS' in json.loads((root/'dev/Table82.json').read_bytes())['mega'][2]
  assert 'другой сети Wi-Fi' in mega.get('voicePolicy','') and 'МегаФон' in mega['voicePolicy']
  assert {'wifiSteps','f6973','cs90mega','f7315','f7056'}<=set(mega['refs'])
  assert 'Vodafone_hu 73.0' in mega['report'] and '27.2.1' in mega['report'] and 'SMS' in mega['report']
  assert {'cs90mega','f7226','f7332'}<=set(notes['Vodafone_hu']['refs'])
  assert 'две минуты' in mega['check'] and 'iMessage' in mega['check']
+ assert {'vvmWorks','vvmMiss','vvmApple'}<=set(mega['refs']) & set(notes['MTS_ua']['refs'])
+ assert sources['vvmMiss']['url'].endswith('&p=146666210')
+ assert sources['vvmWorks']['url'].endswith('&p=146664550')
+ assert 'новое сообщение' in notes['MTS_ua']['risk']
+ assert 'IMAP' in next(x for x in mega['choices'] if x['key']=='MTS_ua')['risk']
  assert {'rtTwo440','rtWeak440','rtNone440'}<=set(rt['refs'])
  assert 'тот же' in rt['report'] and 'Другой участник' in rt['report'] and 'венгерск' in rt['report']
  assert len({v['url'] for v in sources.values()})==len(sources)
@@ -234,7 +313,7 @@ def main():
  assert all(compare(x,y)==v for (x,y),v in pairs.items())
  hosts=[r['values'][-1] for cat in ss for r in cat['files']]
  assert fields[-1]=='Сервер проверки услуг'
- assert hosts.count('Не указан')==5684 and hosts.count('Адрес скрыт')==2
+ assert hosts.count('Не указан')==6814 and len(set(hosts))==258 and hosts.count('Адрес скрыт')==2
  assert all(h in ('Не указан','Адрес скрыт') or re.fullmatch(r'[a-z0-9.-]+\.[a-z]+',h) for h in hosts)
  assert get('MTN_cy')[-1]=='Не указан'
  assert next(x for x in ss[1]['files']if x['name']=='MTN_cy'and x['version']=='74.0')['values'][-1]=='es.epic.com.cy'
@@ -247,6 +326,9 @@ def main():
  assert get('Tele2_ru')[14].startswith('internet.tele2.ru ')
  assert 'редактируется' in get('MTN_cy')[15] and 'нет флага' in get('MobiCom_mn')[15]
  assert get('MegaFon_ru')[4]=='Wi-Fi' and get('MegaFon_ru')[3]=='IMS'
+ assert get('MegaFon_ru')[28:30]==['Короткий номер','Есть']
+ assert get('MTS_ua')[28:30]==['Номер задан','Нет данных']
+ assert get('Ncell_np')[28:30]==['Короткий номер','Нет данных']
  assert get('MTS_ru')[3]=='Wi-Fi' and get('Vodafone_tr')[3]=='Сотовая сеть'
  assert not describe({}) and not describe(None)
  assert flag(False)=='Выключено' and flag(None)=='Нет данных' and flag(1)=='Нет данных'
@@ -258,5 +340,5 @@ def main():
  assert label_text('  A\r\n B   ')=='A B'
  assert dict(describe({'IMSConfig':None,'TechSettings':[],'apns':[False,{}]}))['EVS']=='Нет данных'
  assert dict(describe({'TechSettings':{'iRatPolicies':{'PreferredTechnology':'wifi','PreferredTechnologyInRoaming':'cellular'}}}))['Приоритет в роуминге']=='Сотовая сеть'
- print('PASS 16 reference catalogs, 9519 iPhone rows, 715 iPhone names, 623 iPad rows, 31 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
+ print('PASS 19 reference catalogs, 11560 iPhone rows, 715 iPhone names, 623 iPad rows, 31 fields, 13 networks + fallback, 9 pairs,',len(notes),'notes,',len(sources),'sources, filters, service number privacy')
 if __name__=='__main__':main()

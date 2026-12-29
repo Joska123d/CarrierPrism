@@ -11,7 +11,7 @@ _DIGITS = re.compile(r'\d{10,}')
 _HEX = re.compile(r'\b[0-9a-f]{8}-?[0-9a-f]{16}\b|\b[0-9a-f]{32}\b|\b[0-9a-f]{40}\b',re.I)
 # Windows and iOS can insert narrow no-break spaces and non-breaking
 # hyphens when displaying numbers. Match within a line only.
-_GAP = r' \t().\u00a0\u00ad\u2000-\u200f\u2010-\u2015\u202a-\u202f\u2060\u2066-\u2069\u2212\ufeff（）－-'
+_GAP = r' \t().\u00a0\u00ad\u2000-\u200f\u2010-\u2015\u202a-\u202f\u2060\u2066-\u2069\u2212\ufeff（）－／_/-'
 _OTHER_NUMERIC = re.compile(r'[^\D0-9]|＋')
 _BETWEEN = r'['+_GAP+r']{0,4}'
 # Also protect nine-digit national mobile numbers in Belarus. These
@@ -21,7 +21,11 @@ _BY_MOBILE = re.compile(
     r'(?:25|29|33|44)(?:'+_BETWEEN+r'[0-9]){7}(?!\w)')
 _SURROGATE = re.compile(r'[\ud800-\udfff]')
 _PHONE = re.compile(r'(?<!\w)(?:\+\d{1,3}|[78])(?:['+_GAP+r']{0,4}\d){10,14}(?!\d)')
-_SIM_NUMBER = re.compile(r'(?<!\w)89(?:['+_GAP+r']{0,4}\d){16,20}(?!\w)')
+# Some SIM tools print a padding nibble after the card number.
+# Mask before telephone numbers to avoid leaving trailing groups visible.
+_EQUIPMENT = re.compile(
+    r'(?<!\w)(?:89(?:'+_BETWEEN+r'\d){16,20}(?:'+_BETWEEN+r'[Ff])|'
+    r'\d(?:'+_BETWEEN+r'\d){13,39})(?!\w)')
 _LOCAL_MOBILE = re.compile(r'(?<!\w)9(?:['+_GAP+r']{0,4}\d){9}(?!\w)')
 _MAC = re.compile(r'(?i)(?<!\w)[a-f0-9]{2}([:-])(?:[a-f0-9]{2}\1){4}[a-f0-9]{2}(?!\w)')
 _EMAIL = re.compile(r'(?i)(?<![\w.+%-])[\w.+%-]{1,128}@[\w.-]{1,253}\.[a-z]{2,63}\b')
@@ -38,7 +42,14 @@ _KEY_NAME = (_SIM_FIELDS+r'|(?:device|mlb|baseband)?serial(?:[ _-]?(?:number|no)
              r'api[ _-]?key|client[ _-]?secret|secret|mac[ _-]?address|(?:wi[ _-]?fi|bluetooth)[ _-]?address|'
              r'(?:device|host|account|user)[ _-]?name|(?:unique[ _-]?)?chip[ _-]?id|'
              r'(?:apple|device)[ _-]?id|e[ _-]?mail|(?:wi[ _-]?fi[ _-]?)?ssid|'
-             r'pair(?:ing)?[ _-]?(?:record|key|data)|hostid|systembuid|unique[ _-]?device[ _-]?id')
+             r'pair(?:ing)?[ _-]?(?:record|key|data)|hostid|systembuid|unique[ _-]?device[ _-]?id|'
+             r'(?:e[ _-]?sim[ _-]?)?(?:activation|confirmation)[ _-]?code|'
+             r'sm[ _-]?dp\+?[ _-]?(?:address|server)|matching[ _-]?id|'
+             r'(?:session|auth|id|device)[ _-]?token|session[ _-]?id|'
+             r'secret[ _-]?key|_auth|credentials?|(?:set[ _-]?)?cookie|nonce|'
+             r'x[ _-]?api[ _-]?key|sim[ _-]?identifier|subscriber[ _-]?number|'
+             r'(?:udid|еid)[ _-]?[12]?|udid[ ]устройства|номер[ ]sim[ -]?карты|'
+             r'пароль|код[ ]активации')
 # A field like "ICCID: 89 0123 ..." must be consumed before the
 # one-token fallback and any telephone matching. Never span a new line.
 _GROUPS = re.compile(
@@ -46,19 +57,100 @@ _GROUPS = re.compile(
     r'["\x27]?(?:[ \t]*[:=][ \t]*|[ \t]+))'
     r'\+?[0-9a-f](?:['+_GAP+r']{0,4}[0-9a-f]){5,39}(?!\w)')
 _PRIVATE_NAME = re.compile(r'^(?:'+_KEY_NAME+r')$',re.I)
-_FIELD = re.compile(r'''(?i)(?<!\w)((?:'''+_KEY_NAME+r''')["']?[ \t]*[:=][ \t]*)(?:["'][^"'\r\n]*["']|(?:bearer[ \t]+|basic[ \t]+)?[^\s,;{}\[\]"']+)''')
-_SERIAL = re.compile(r'(?i)(\b(?:серийный номер|serial[ _-]?(?:number|no)|serial(?![ _-]?(?:number|no)\b)|s/?n|udid|imsi|iccid|imei2?|eid|meid)[ \t]+)[a-z0-9-]{6,}')
+_ASSIGN = re.compile(r'[:=：＝][\s\u200b-\u200f\u2060\ufeff]*')
+_KEY_START = re.compile(r'(?<!\w)(?=\w)')
+_KEY_PARTS = re.compile(r'[\s._\u00ad\u200b-\u200f\u2060\ufeff-]')
+_SLOT = re.compile(r'(?:\[(?:sim)?([12])\]|\((?:sim)?([12])\))\Z')
+# A field inside a diagnostic is not necessarily a single whitespace-delimited
+# token. Keep known context after it, never a fragment of a display name.
+_STATUS = (
+    r'·[ \t]*(?=(?:USB|SIM|LTE|iOS|iPadOS|VoLTE|VoWiFi|5G|4G|3G|'
+    r'ошибка|проверено|загрузка|готово|\d+ из \d+)\b)')
+_CONTEXT = re.compile(_STATUS+r'|[,;][ \t]*(?=["\x27]?(?:'+_KEY_NAME+r')["\x27]?[ \t]*[:=])',re.I)
+_DIRECT_LABEL = re.compile(r'(?<!\w)(?:'+_KEY_NAME+r')\Z',re.I)
+
+
+def _private_left(value,previous,at):
+    # Bound both the window and total work over many unrelated separators.
+    left=value[max(previous,at-112):at].rstrip(' \t"\'\\\u00a0\u200b\u202f')
+    if not left or (not left[-1].isalnum() and left[-1] not in ')]）］'):return False
+    if _DIRECT_LABEL.search(left):return True
+    if left.isascii() and left.isalnum():return False
+    return any(_sensitive(left[m.start():]) for m in _KEY_START.finditer(left))
+
+
+def _value_end(text,start):
+    # A balanced object can contain commas or a string such as " · SIM ".
+    # Do not deserialize arbitrary driver payloads. Bound nested scanning.
+    if text.startswith(('"',"'","{","["),start):
+        stack=[]
+        string=''
+        escaped=False
+        for i in range(start,min(start+8192,len(text))):
+            c=text[i]
+            if string:
+                if escaped:escaped=False
+                elif c=='\\':escaped=True
+                elif c==string:string=''
+            elif c in "\"'":string=c
+            elif c in '[{':
+                if len(stack)>=64:return len(text)
+                stack.append(']' if c=='[' else'}')
+            elif c in ']}':
+                if not stack or c!=stack.pop():break
+            if not stack and not string:
+                # A stray apostrophe is not evidence that the whole value has
+                # ended. Continue masking until a recognized field or context.
+                start=i+1
+                break
+        else:
+            if len(text)-start>8192:return len(text)
+        # A truncated field still needs redaction. Resume only at known context.
+    end=_CONTEXT.search(text,start)
+    if not end:return len(text)
+    pos=end.start()
+    while pos>start and text[pos-1] in ' \t':pos-=1
+    return pos
+
+
+def _hide_fields(text):
+    chunks=[]
+    previous=last=0
+    for hit in _ASSIGN.finditer(text):
+        if hit.start()<last:continue
+        matched=_private_left(text,previous,hit.start())
+        previous=hit.end()
+        if matched and previous<len(text):
+            chunks.extend((text[last:previous],HIDDEN))
+            last=previous=_value_end(text,previous)
+    if not chunks:return text
+    chunks.append(text[last:])
+    return ''.join(chunks)
+
+_SERIAL = re.compile(r'(?i)(\b(?:серийный номер|serial[ _-]?(?:number|no)|serial(?![ _-]?(?:number|no)\b)|s/?n|udid|imsi|iccid|imei2?|eid|meid)[ \t]+)[a-z0-9](?:['+_GAP+r']{0,4}[a-z0-9]){5,39}(?!\w)')
 # Remove the entire location, even when it includes spaces, escaped
 # backslashes or an apostrophe in a user name. Never match Data\Originals.
+_SEP = r'(?:[\\/]|%5c|%2f)'
+_HOME = r'(?:userprofile|appdata|localappdata|temp|tmp|homepath|onedrive(?:commercial|consumer)?)'
 _PATH = re.compile(
-    r'(?i)(?<!\w)(?:[a-z]:[\\/]|\\\\|//|file://|/(?:users|home)/|'
-    r'%(?:userprofile|appdata|localappdata|temp|tmp)%[\\/])[^"\r\n»·]*')
+    r'(?<!\w)(?:[a-z](?::|%3a)'+_SEP+'|'+_SEP+r'{2}|file:/+|'
+    r'/(?:users|home|(?:private/)?var/(?:mobile|containers|folders))/|'
+    r'(?:~|\$HOME|\$env:'+_HOME+r'|(?:%homedrive%)?%(?:25)?'+_HOME+r'%(?:25)?)'+_SEP+r')'
+    r'[^"\r\n»·]*(?:(?!'+_STATUS+r')·[^"\r\n»·]*)*',re.I)
 _WEB = re.compile(r'(?i)\bhttps?://[^\s"\r\n»·]+')
 _PEM = re.compile(r'-----BEGIN [^-]*(?:PRIVATE KEY|CERTIFICATE)-----.*?(?:-----END [^-]*(?:PRIVATE KEY|CERTIFICATE)-----|\Z)', re.S)
 _URL_AUTH = re.compile(r'(?i)(https?://)[^\s/:@]+:[^\s/@]+@')
 _MOBILE = re.compile(r'(?i)(?<!\w)((?:телефон|номер[ ]телефона|mobile|phone(?:[ _-]?number)?|тел\.)[ \t]*[:=][ \t]*)(\+?\d[0-9'+_GAP+r']{6,}\d)')
 _UUID = re.compile(r'(?i)\b[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b')
 _PAIR = re.compile(r'(?i)(\bpair(?:ing)?[ _-]?(?:record|data)\b["\x27]?[ \t]*[:=][ \t]*)[\[{].*')
+# Errors can contain a value without its field name, including the text of
+# an activation QR. Never include the identifier, activation server or code.
+_BARE_SECRET = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"(?:gh[pousr]_|github_pat_|sk-(?:proj-)?|xox[baprs]-)[a-z0-9_-]{12,}"
+    r"|(?:Bearer|Basic)[ \t]+[a-z0-9+/_~.-]{8,}=*"
+    r"|eyJ[a-z0-9_-]{4,}\.eyJ[a-z0-9_-]{4,}\.[a-z0-9_-]{6,}=*"
+    r"|LPA:[0-9]+\$[^\s'\x22,;\]})·»]+)", re.I)
 
 
 def scrub(text: object) -> str:
@@ -66,18 +158,19 @@ def scrub(text: object) -> str:
     if not value.isascii():
         value=_OTHER_NUMERIC.sub(lambda m:'+' if m[0]=='＋' else str(unicodedata.decimal(m[0])),value)
     if '-----BEGIN ' in value:value=_PEM.sub(HIDDEN,value)
+    if any(sign in value for sign in ':=：＝'):value=_hide_fields(value)
+    if len(value)>=10:value=_BARE_SECRET.sub(HIDDEN,value)
     if '://' in value:value=_URL_AUTH.sub(r'\1'+HIDDEN+'@',value)
     if 'pair' in value.lower():value=_PAIR.sub(r'\1'+HIDDEN,value)
+    value=_SERIAL.sub(r'\1'+HIDDEN,value)
     value=_GROUPS.sub(r'\1'+HIDDEN,value)
     value=_MOBILE.sub(r'\1'+HIDDEN,value)
-    value=_SIM_NUMBER.sub(HIDDEN,value)
+    value=_EQUIPMENT.sub(HIDDEN,value)
     value=_PHONE.sub(HIDDEN,value)
     value=_BY_MOBILE.sub(HIDDEN,value)
     value=_LOCAL_MOBILE.sub(HIDDEN,value)
     if '@' in value:value=_EMAIL.sub(HIDDEN,value)
     value=_MAC.sub(HIDDEN,value)
-    value=_FIELD.sub(r'\1'+HIDDEN,value)
-    value=_SERIAL.sub(r'\1'+HIDDEN,value)
     value=_HEX.sub(HIDDEN,value)
     value=_UUID.sub(HIDDEN,value)
     return _DIGITS.sub(HIDDEN,value)
@@ -86,7 +179,7 @@ def scrub(text: object) -> str:
 def export_text(text: object) -> str:
     value=str(text)
     if '://' in value:value=_WEB.sub(HIDDEN,value)
-    if '/' in value or '\\' in value:
+    if '/' in value or '\\' in value or '%' in value:
         value=_PATH.sub(lambda m:HIDDEN+(' ' if m[0][-1].isspace() else ''),value)
     return scrub(value)
 
@@ -96,7 +189,8 @@ def _sensitive(key):
     if _PRIVATE_NAME.fullmatch(key):return True
     # Normalize only the field selector, never the displayed text, package
     # identifiers, or the source record used to verify a device.
-    collapsed=re.sub(r'[\s._\u200b-\u200f\u2060\ufeff-]','',unicodedata.normalize("NFKC",key).casefold())
+    collapsed=_KEY_PARTS.sub('',unicodedata.normalize('NFKC',key).casefold())
+    collapsed=_SLOT.sub(lambda m:m[1] or m[2],collapsed)
     return bool(_PRIVATE_NAME.fullmatch(collapsed) or
                 re.fullmatch(r'(?:imei|imsi|iccid|serial(?:number|no)?|msisdn|phonenumber|simid)\d*',collapsed))
 
@@ -139,6 +233,16 @@ def _log_entry(line):
     return json.loads(line,object_pairs_hook=_log_fields,parse_float=_log_number,parse_constant=_log_number)
 
 
+# Log-only bound. Never trim a secret in half or truncate the preview used
+# for a live operation. Keep every other diagnostic and its severity.
+_ARCHIVE_LIMIT = 16384
+_OVERSIZE = 'Текст события слишком длинный. Подробности скрыты.'
+
+
+def _log_text(value):
+    return _OVERSIZE if isinstance(value,str) and len(value)>_ARCHIVE_LIMIT else export_text(value)
+
+
 def saved_tail(path,limit=512000):
     """Sanitized representation of older log formats."""
     lines=_tail_lines(path,limit)
@@ -160,7 +264,7 @@ def saved_tail(path,limit=512000):
                     # Redact values BEFORE encoding to preserve valid JSON.
                     cleaned.append(json.dumps(clean_record(entry),ensure_ascii=False))
                     continue
-        cleaned.append(export_text(line))
+        cleaned.append(_log_text(line))
     return '\n'.join(cleaned) if cleaned else 'В журнале нет полных записей.\n'
 
 
@@ -183,7 +287,7 @@ def journal_rows(path):
                 r'(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})?',stamp):
             stamp=''
         failed=bool(error) or isinstance(event,str) and 'error' in event.lower()
-        result.append(dict(time=stamp,text=export_text(msg)[:1800],kind='error' if failed else 'info'))
+        result.append(dict(time=stamp,text=_log_text(msg)[:1800],kind='error' if failed else 'info'))
         if len(result)==900:break
     result.reverse()
     return result
@@ -193,12 +297,17 @@ def clean_record(obj,depth=0):
     """Sanitize values before encoding instead of rewriting serialized JSON."""
     if depth>16:return HIDDEN
     if isinstance(obj,dict):
-        return {export_text(k): HIDDEN if _sensitive(k) else clean_record(v,depth+1)
-                for k,v in obj.items()}
+        result={}
+        for k,v in obj.items():
+            if isinstance(k,str) and len(k)>_ARCHIVE_LIMIT:
+                result[HIDDEN]=HIDDEN
+                continue
+            result[_log_text(k)]=HIDDEN if _sensitive(k) else clean_record(v,depth+1)
+        return result
     if isinstance(obj,(list,tuple)):
         return [clean_record(item,depth+1) for item in obj]
     if obj is None or isinstance(obj,bool):return obj
     if isinstance(obj,int) and abs(obj)<10**9:return obj
     if isinstance(obj,float):return obj if math.isfinite(obj) and abs(obj)<10**9 else HIDDEN
     if isinstance(obj,(bytes,bytearray,memoryview)):return HIDDEN
-    return export_text(obj)
+    return _log_text(obj)

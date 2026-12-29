@@ -24,11 +24,7 @@ def unpack(source,folder):
     return file
 
 def launch_env(home):
-    opts=isolate(home)
-    opts.update(TEMP=str(home),TMP=str(home),DOTNET_BUNDLE_EXTRACT_BASE_DIR=str(home/'bundles'))
-    for key in ('DOTNET_ROOT','DOTNET_ROOT_X64','DOTNET_HOST_PATH','DOTNET_ADDITIONAL_DEPS','DOTNET_SHARED_STORE'):
-        opts.pop(key,None)
-    return opts
+    return isolate(home,runtime=home)
 
 def windows(pid):
     result=[]
@@ -112,8 +108,8 @@ def selftest(path,home,cwd,good=True,expected="integrity"):
         return
     assert check.returncode==0
     data=json.loads(check.stdout)
-    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.10.0'
-    assert data['python']=='3.15.3' and data['transport']=='11.80.0' and data['cryptography']=='51.0.1'
+    assert data['models']==65 and data['filesOnly'] and not data['oldUi'] and data['release']=='8.11.0'
+    assert data['python']=='3.15.3' and data['transport']=='11.84.0' and data['cryptography']=='51.0.1'
     return data
 
 def child(path):

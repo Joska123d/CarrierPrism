@@ -25,13 +25,17 @@ internal sealed partial class Demo(string dir) : IAdapter
     internal bool preview,latest,networkDown,partialIndex,diskUnavailable;
     internal CatalogData? overrideDisk,overridePhone;
     internal int reads,readAttempts;
+    internal TaskCompletionSource<DeviceProbe>? holdProbe;
     internal int newsCalls;
     internal bool staleHistory;
     internal ReleaseDiff? samplePair;
     internal bool unavailableCatalog;
-    internal int saveAttempts;
+    internal int saveAttempts,discoveryCalls;
     internal TaskCompletionSource? holdInventory;
     internal bool unavailableInventory;
+    internal DiskSet[]? testInventory;
+    internal DeviceResult? storageReply;
+    internal int storageWrites;
     internal List<bool> suggestionsRequested=[];
     internal int historyCalls;
     internal ReleaseDiff Pair(JsonElement input)
@@ -41,7 +45,8 @@ internal sealed partial class Demo(string dir) : IAdapter
         if(networkDown)throw new AdapterException("network","Сервер не ответил.");
         var source=input.GetProperty("baseline").Deserialize<Firmware>(JsonFormat.Options)!;
         var dest=input.GetProperty("target").Deserialize<Firmware>(JsonFormat.Options)!;
-        return new(staleHistory?source:dest,source,680,679,true,[new("TMobile_de","72.1","73.0","newer")],[],FilesCompared:677);
+        return new(staleHistory?source:dest,source,680,679,true,
+            [new("TMobile_de","72.1","73.0","newer"),new("New","", "73.0","added")],[],FilesCompared:678);
     }
     bool FinalRelease=>Environment.GetEnvironmentVariable("TEST_MODE")=="stable273";
     internal ReleaseFeed Bulletin(object? args)
@@ -62,6 +67,11 @@ internal sealed partial class Demo(string dir) : IAdapter
     }
     internal AppRelease appRelease=new("ready",SupportReport.AppVersion);
     internal int appChecks;
+    internal int saveSettingsAttempts;
+    internal Exception? settingsProblem;
+    internal TaskCompletionSource? holdReleaseCatalog;
+    internal CatalogData? alternateRelease;
+    internal TaskCompletionSource<bool>? holdProgramLookup;
     AppRelease ApplicationRelease(){appChecks++;return appRelease;}
     internal string lastMethod="",answer="";
     public Task Answer(long id,string nonce,bool approved){answer=approved?"yes":"no";return Task.CompletedTask;}
@@ -73,16 +83,44 @@ internal sealed partial class Demo(string dir) : IAdapter
             var input=JsonSerializer.SerializeToElement(args,JsonFormat.Options);
             askedEarly=input.TryGetProperty("earlyList",out var opt)&&opt.GetBoolean();
         }
+        if(method=="probe")discoveryCalls++;
+        if(method=="settings")
+        {
+            saveSettingsAttempts++;
+            if(settingsProblem!=null)throw settingsProblem;
+        }
         if(method=="read")readAttempts++;
+        if(method=="delete")storageWrites++;
+        if(method=="probe"&&holdProbe is {} pendingProbe)return (T)(object)await pendingProbe.Task.WaitAsync(cancel);
         if(method is "download" or "originals")saveAttempts++;
         if(method=="changes"&&JsonSerializer.SerializeToElement(args,JsonFormat.Options).TryGetProperty("autoPackages",out var planned))
             suggestionsRequested.Add(planned.GetBoolean());
         lastMethod=method;
+        if(method is "disk" or "catalog")
+        {
+            if(method=="disk")diskCalls++;else onlineCalls++;
+            if(method=="catalog"&&holdReleaseCatalog is {} wait)await wait.Task.WaitAsync(cancel);
+            if(method=="disk"&&holdColdDisk!=null)
+            {
+                await holdColdDisk.Task;
+                if(lateLocal is {} late){lateLocal=null;return (T)(object)late;}
+            }
+        }
         await Task.Delay(12,cancel);
+        if(method=="app_release"&&holdProgramLookup!=null)
+            await holdProgramLookup.Task.WaitAsync(cancel);
+        if(method is "updates" or "rollback" or "return_files"&&previewGate!=null)
+            await previewGate.Task;
         if(method=="inventory")
         {
             if(holdInventory!=null)await holdInventory.Task.WaitAsync(cancel);
             if(unavailableInventory)throw new AdapterException("access","Не удалось прочитать список файлов.");
+        }
+        if(method=="download"&&pauseUserQueue is {} pending)
+        {
+            queueInFlight=true;
+            await pending.Task;
+            queueInFlight=false;
         }
         if(method is "download" or "originals"&&ProtocolLab&&transferPause is {} hold)
             await hold.Task.WaitAsync(cancel);
@@ -100,12 +138,15 @@ internal sealed partial class Demo(string dir) : IAdapter
             "changes" when JsonSerializer.SerializeToElement(args,JsonFormat.Options) is {} u&&u.TryGetProperty("history",out _)=>Pair(u),
             "changes" when ProtocolLab=>FutureCompare(args),
             "originals" when ProtocolLab=>SimulateArchive(args),
-            "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "resume" or "splitbatch" or "reviewchanges"=>SimulateStop(args),
+            "download" when Environment.GetEnvironmentVariable("TEST_MODE") is "resume" or "queuecontinue" or
+                "splitbatch" or "reviewchanges" or "staleresult" or "queuereview"=>SimulateStop(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="referencenote"=>SimulateReference(args),
             "download" when ProtocolLab=>SimulateRetry(args),
             "download" when Environment.GetEnvironmentVariable("TEST_MODE")=="interruption"=>SimulateInterruption(args),
             "archive_import" when testImport!=null=>testImport,
             "archive_import" when ProtocolLab=>SimulateImport(args),
+            "inventory" when testInventory!=null=>testInventory,
+            "delete" when storageReply!=null=>storageReply,
             "inventory" when ProtocolLab=>ReferenceInventory(),
             "inventory" when FlowTest=>Array.Empty<DiskSet>(),
             "inventory"=>Read<DiskSet[]>("sets"),
@@ -115,7 +156,9 @@ internal sealed partial class Demo(string dir) : IAdapter
             "read" when locked=>throw new AdapterException("locked","iPhone заблокирован. Разблокируйте его, не отключая кабель."),
             "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="perfasync"=>await Task.Run(PhoneRead,cancel),
             "bind" when Environment.GetEnvironmentVariable("TEST_MODE")=="reconnect"=>await FakeReconnect(stream,cancel),
-            "read" when Environment.GetEnvironmentVariable("TEST_MODE")=="reconnect"=>FollowUpRead(),
+            "bind" when Environment.GetEnvironmentVariable("TEST_MODE")=="cancelplan"=>new DeviceResult("cancelled","Отменено до записи."),
+            "reset" or "restore" when Environment.GetEnvironmentVariable("TEST_MODE")=="resetadvice"=>await FakeReconnect(stream,cancel),
+            "read" when Environment.GetEnvironmentVariable("TEST_MODE") is "reconnect" or "resetadvice"=>FollowUpRead(),
             "read"=>overridePhone??PhoneRead(),
             "news" when pendingVersionReply!=null=>await VersionReply(args,cancel),
             "news" when FlowTest=>await FlowNews(args),
@@ -125,13 +168,16 @@ internal sealed partial class Demo(string dir) : IAdapter
             "changes" when samplePair!=null=>samplePair,
             "changes" when FinalRelease=>Read<ReleaseDiff>("../livepubnews/diff"),
             "changes" when preview=>Read<ReleaseDiff>("../firstnews315/diff"),
-            "changes"=>new ReleaseDiff(Read<CatalogData>("disk").Target!,Read<CatalogData>("disk").Target!,679,679,true,[],[]),
+            "changes"=>new ReleaseDiff(Read<CatalogData>("disk").Target!,Read<CatalogData>("disk").Target!,679,679,true,[],[],FilesUnknown:679),
             "disk" when diskUnavailable=>throw new AdapterException("cancelled","Проверка прервана."),
+            "catalog" when alternateRelease!=null=>alternateRelease,
             "disk" when overrideDisk!=null=>overrideDisk,
+            "disk" when localReply!=null=>localReply,
             "catalog" or "disk" when latest&&FinalRelease=>Read<CatalogData>("../livepubnews/latest-catalog"),
             "catalog" or "disk" when latest=>Read<CatalogData>("../firstnews315/latest-catalog"),
             "catalog" or "disk"=>Read<CatalogData>("disk"),
             "journal"=>sampleHistory??throw new AdapterException("access","Архив не прочитан."),
+            "return_files"=>returnSample??throw new AdapterException("access","Проверка не удалась."),
             _=>throw new InvalidOperationException("Unexpected lab call "+method)
         };
         return (T)obj;
@@ -296,15 +342,33 @@ internal sealed partial class ShellWindow
         void Click(ButtonBase b){if(!b.IsEnabled)throw new InvalidOperationException("button disabled "+b.Content);b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));}
         await Wait(()=>ready&&!busy&&!probing,60000);
         watch.Stop();await Pause();
+        if(mode is "cpucontrol" or "cpulegacy" or "cpuscalar"){await CpuPaths(mode,Pause,Shot);return;}
         if(mode is "actualprojectweb" or "actualprojectoffline"){await ProjectApi(mode,Pause,Shot);return;}
         if(mode is "actualprefbad" or "actualprefnew"){await TestLoadProblem(mode,Pause,Shot,Theme,Resize);return;}
         if(mode=="actualprefretry"){await TestPreferenceRetry(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="actualprefs"){await TestPreferenceExchange();return;}
+        if(mode=="settingsexternal"){await SettingsExternal(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="snapshot"){await SnapshotChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="recordview"){await ReturnRecordChecks(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="returnwire"){ReturnWire(folder);return;}
+        if(mode=="returnparser"){ReturnWire(folder,replay:false);return;}
+        if(mode=="readscope"){CheckReadScope();return;}
+        if(mode=="backtodisk"){await BackToDisk(fake,Wait,Pause,Shot);return;}
+        if(mode=="localmarkers"){LocalMarkers();return;}
+        if(mode=="actualcachebank"){await CacheBank(Wait,Pause,Shot);return;}
+        if(mode=="cachesession"){await CacheSession(fake,Wait,Pause);return;}
+        if(mode=="cachenotice"){await CacheNotice(fake,Wait,Pause,Shot);return;}
+        if(mode=="cancelledreply"){await CancelledReply(fake,Wait,Pause);return;}
+        if(mode=="cachedpick"){await CachedPick(fake,Wait,Pause,Shot);return;}
+        if(mode=="returnfiles"){await ReturnFileChecks(fake,Wait,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="returnshift"){await ReturnShifts(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="historyfacts"){await HistoryChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="referencenote"){await ReferenceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="issuepages"){await TransferPages(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="issuehistory"){await TransferHistory(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="profilenote"){await ProfileNote(Pause,Shot,Theme,Resize);return;}
+        if(mode=="incomingrisk"){await IncomingRisk(Pause,Shot,Theme,Resize);return;}
+        if(mode=="filealerts"){FileAlerts();return;}
         if(mode=="fileanswers"){await CheckOriginalAnswers(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="filereadback"){await CheckFileReadback(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="archivereplies"){await CheckArchiveReplies(fake,Pause,Shot,Theme,Resize);return;}
@@ -312,40 +376,91 @@ internal sealed partial class ShellWindow
         if(mode=="plancache"){await CheckPlanCache(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="planreview"){await CheckStalePlan(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="modelgoals"){await WizardDeviceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="airsecond"){await AirSecond(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="cancelplan"){await CancelPlan(fake,Pause,Shot);return;}
+        if(mode=="recheckplan"){await CancelPlan(fake,Pause,Shot,recheck:true);return;}
+        if(mode=="retireddetails"){await RetiredDetails(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="comparecontext"){await ComparisonContext(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="guidelines"){await GuideLines(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="retiredrows"){await RetiredRows(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="filterscope"){await FilterChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="filtertoggle"){await FilterToggleChecks(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="proberace"){await ProbeRace(fake,Pause);return;}
+        if(mode=="idlewatch"){await IdleWatch(fake,Pause,Wait);return;}
+        if(mode=="retiredfooter"){await RetiredFooter(fake,Pause,Click);return;}
+        if(mode=="serviceowner"){await ServiceOwner(fake,Pause,Click);return;}
+        if(mode=="supportowner"){await SupportOwnership(fake,Pause,Click);return;}
+        if(mode=="unicodecopy"){await UnicodeCopy(Pause,Click);return;}
         if(mode=="serviceui"){await ServiceChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="comparegaps"){await ComparisonGaps(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="triogaps"){await TrioGaps(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="trio"){await TrioChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="triomodes"){TrioModes();return;}
         if(mode=="originnote"){OriginNote();return;}
+        if(mode=="journalspace"){await JournalSpace(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="journaldata"){await ArchiveConsistency(fake,Pause,Click);return;}
         if(mode=="journalcount"){await JournalChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="trustresponse"){await PairingChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="regionlabels"){await RegionLabels(Pause,Shot,Theme,Resize);return;}
+        if(mode=="navreveal"){await NavReveal(Pause,Shot,Theme,Resize);return;}
+        if(mode=="captionline"){await TitleLine(Pause,Shot,Theme,Resize);return;}
+        if(mode=="navfit"){await NavigationFit(Pause,Shot,Theme,Resize);return;}
+        if(mode=="themetiles"){await ThemeTiles(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="contrast"){await ContrastChecks(Pause,Shot,Theme,Resize);return;}
         if(mode=="contrastfilter"){await FilterContrast(Pause,Shot,Resize,Click);return;}
         if(mode=="downloadbar"){await DownloadBarChecks(Pause,Shot,Theme,Resize);return;}
         if(mode=="bands"){await WidthBandChecks(Pause,Shot,Theme,Resize);return;}
         if(mode=="confirmwire"){CheckPromptFrames(folder);return;}
+        if(mode=="promptparser"){CheckPromptFrames(folder,false);return;}
         if(mode=="intentui"){await CheckIntent(fake,Wait,Pause,Shot);return;}
         if(mode=="servicepairs"){await PairNotices(fake,Wait,Pause,Shot,Theme,Resize);return;}
         if(mode=="plancases"){await CheckProposals(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="rollbackui"){await CheckRollbackNotice(fake,Wait,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="typedwire"){TypedWire(fake,folder);return;}
+        if(mode=="transferwire"){await TransferFrames(folder);return;}
         if(mode=="framecost"){FrameCost(fake,folder);return;}
+        if(mode=="frameburst"){FrameBurst();return;}
         if(mode=="catalogcost"){CatalogCost(fake,folder);return;}
+        if(mode=="validationcost"){CatalogValidationCost(fake);return;}
+        if(mode=="totalscost"){CatalogTotals(fake);return;}
+        if(mode=="versionshare"){CatalogVersionSharing(fake);return;}
+        if(mode=="projection"){CatalogProjection(fake);return;}
+        if(mode=="normalization"){CatalogNormalization(fake);return;}
+        if(mode=="orderreplay")
+        {
+            CatalogOrderReplay(fake);
+            var phone=fake.PhoneRead();
+            var rotated=phone with{Rows=[..phone.Rows.Skip(1),phone.Rows[0]]};
+            fake.overridePhone=rotated;
+            await RefreshExplicit();await Pause();
+            Lab.Require(SamePhoneView(rotated),"the reordered device and downloads agree");
+            var prior=simButtons["kOne"].Content;
+            await RefreshExplicit();await Pause();
+            Lab.Require(ReferenceEquals(prior,simButtons["kOne"].Content),"settled read kept SIM button");
+            fake.overridePhone=null;
+            await RefreshExplicit();await Pause();
+            Lab.Require(SamePhoneView(phone),"original order works again");
+            return;
+        }
         if(mode=="shellcost"){await ShellCost(Pause,Theme,Resize);return;}
         if(mode=="commands"){await ShortcutChecks(Pause,Theme,Resize);return;}
         if(mode=="resultfocus"){await ResultFocus(Pause,Theme,Resize);return;}
+        if(mode=="aboutpaths"){await AboutPaths(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="aboutkeys"){await AboutKeys(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="shortcuts"){await ShortcutReference(Pause,Shot,Theme,Resize);return;}
         if(mode=="cataloglife"){await CatalogLifetimes(fake,Pause,Theme);return;}
+        if(mode=="idleviews"){await IdleViews(fake,Pause,Theme);return;}
+        if(mode=="idleloops"){await IdleLoops(Pause,Theme);return;}
         if(mode=="soak"){await DesktopLifetime(fake,Pause,Wait,Theme,Resize,Click,Shot);return;}
         if(mode=="wheellife"){await WheelLifetimes(Pause,Theme);return;}
         if(mode=="spinnerlife"){await IndicatorLifetimes(Pause,Theme);return;}
+        if(mode=="minimized"){await MinimizedWork(Pause,Theme);return;}
         if(mode=="sheetlifetimes"){await SheetLifetimes(Pause,Theme);return;}
         if(mode=="sheetpaging"){await SheetPaging(Pause,Shot,Theme,Resize);return;}
         if(mode=="rowactions"){await RowActionChecks(Pause,Resize,Click);return;}
         if(mode=="rowcontrast"){await RowContrast(Pause,Shot,Theme,Resize);return;}
         if(mode=="wheelburst"){await WheelBurst(Pause,Theme,Resize);return;}
+        if(mode=="framegap"){await MissedFrames(Pause,Theme,Resize);return;}
         if(mode=="detailwheel"){await DetailWheel(Pause,Shot,Theme,Resize);return;}
         if(mode is "scalecompact" or "scalewide" or "scaletiny" or "scalemedium")
         {await ScaleChecks(folder,mode,Pause,Theme,Resize);return;}
@@ -393,13 +508,34 @@ internal sealed partial class ShellWindow
         if(mode=="nrinput"){CheckRadioInput();return;}
         if(mode=="review"){await ReviewChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="archiveedges"){await ArchiveLayoutTests(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizardfresh"){await FreshWizard(fake,Pause,Click);return;}
+        if(mode=="wizardowner"){await WizardOwnership(fake,Pause,Click);return;}
         if(mode=="wizard"){await WizardTests(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizardkeys"){await WizardKeys(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode is "wizardwelcome" or "actualwizardwelcome"){await WizardWelcome(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizardcolumns"){await WizardColumns(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizarddiff"){await WizardDiff(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="reviewfacts"){CheckReviewFacts();return;}
+        if(mode=="wizardsources"){WizardSources();return;}
+        if(mode=="regionplan"){await RegionPlan(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="regionrank"){await RegionRanking(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="regionpanel"){await RegionPanel(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="regionlogic"){CheckRegions();return;}
+        if(mode=="bothgoals"){await BothGoals(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="catalogwishes"){await CatalogWishes(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizardresize"){await WizardResize(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizardsteps"){await WizardSteps(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wishlayout"){await WishLayout(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wishes"){await WishTests(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wishdecision"){await WishDecision(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizardexcluded"){await WizardExcluded(fake,Pause,Shot,Theme,Resize,Click);return;}
         Navigate(Section.Profiles);await Pause();
         if(mode=="eventfile"){CheckEventFile(folder);return;}
         if(mode=="eventdigest"){await DigestCheck(Pause);return;}
         if(mode=="reportboundaries"){CheckReportBoundaries();return;}
         if(mode=="support"){await SupportTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="reconnect"){await ReconnectTests(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="resetadvice"){await ResetAdvice(demo:fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="interruption"){await InterruptedDownload(fake,Pause,Shot,Theme,Resize);return;}
         Lab.Log("Ready "+strip.Message+" · "+deviceTitle.Text+" · "+SelectedTarget+" · "+string.Join(",",totals.Select(t=>t.Text))+" · DPI "+VisualTreeHelper.GetDpi(stage).DpiScaleX);
         if(mode is "perf" or "perfasync" or "perfgpu" or "perfparts" or "perfsmall"
@@ -433,11 +569,32 @@ internal sealed partial class ShellWindow
         if(mode is "motiongpu" or "motionsoft"){await TestTransitions(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="handbook"){await HandbookTests(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="builtdetails"){BuiltInFacts();return;}
+        if(mode=="evidenceall"){CheckFieldEvidence();return;}
+        if(mode=="actualarchiverows"||mode=="actualarchiveall"){ArchiveEvidence(mode=="actualarchiveall",folder);return;}
+        if(mode=="actualarchiveviews"){await ArchiveScreen(Pause,Shot,Theme,Resize);return;}
+        if(mode=="guidefields"){ExportOfflineReadings(folder);return;}
+        if(mode=="netbook"){await TestMarket(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="evidencecards"){await SourcesOnScreen(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="testtabs"){await TestTabs(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="wizardmessages"){await WizardMessages(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="smspanel"){await SmsPanel(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="scopepanel"){await ScopePanels(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="scopedetails"){await ScopeDetails(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="scopesearch"){await ScopeSearch(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="scopelinks"){await ScopeLinks(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="scopetab"){await ScopeTab(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="scopetyping"){ScopeTyping();return;}
+        if(mode=="scopeunread"){await ScopeUnread(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="advicescope"){CheckAdviceScope();return;}
+        if(mode=="smsfit"){await SmsFit(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="smsshare"){CheckSmsSummary();return;}
+        if(mode=="smslogic"){CheckSmsConditions();return;}
         if(mode=="calllogic"){CallLogic();return;}
         if(mode=="callevidence"){CheckVoiceEvidence();return;}
         if(mode=="ltepanel"){await LtePanel(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="ltecontext"){await VoiceConsistency(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="callroute"){await CallRoute(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="callwalk"){await CallWalk(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="callpanel"){await CallPanel(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="callfit"){await CallViewports(Pause,Shot,Theme,Resize);return;}
         if(mode=="callshare"){await CallShare(fake,Pause,Shot,Resize,Click);return;}
@@ -445,9 +602,26 @@ internal sealed partial class ShellWindow
         if(mode=="linepolicy"){await LinePolicy(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="guidetyping"){await GuideTyping(Pause);return;}
         if(mode=="guideevidence"){await GuideEvidence(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="guidesources"){GuideSources();return;}
+        if(mode=="snapshotaction"){await SnapshotAction(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="detachedcatalog"){await DetachedCatalog(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="neighborrefresh"){await NeighborRefresh(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="guidematched"){await GuideMatched(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="voiceexamples"){VoiceExamplesCheck();return;}
+        if(mode=="voicerules"){await VoiceRules(Pause,Shot,Theme,Resize);return;}
+        if(mode=="dualsource"){await DualSource(fake,Pause);return;}
         if(mode=="operatorscope"){await OperatorScope(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="postlabels"){await PostLabels(Pause,Shot,Resize);return;}
+        if(mode=="searchreturn"){await SearchReturn(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="visiblenetworks"){await VisibleNetworks(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="accesstoguide"){await AccessToGuide(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="apnphonebook"){await DetachedPhoneHelp(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="apnsources"){await ApnSources(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="apncopyarea"){await ApnCopies(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="apnarea"){await ApnConditions(fake,Pause,Shot);return;}
         if(mode=="apnfacts"){AccessChecks();return;}
+        if(mode=="planaccess"){await PlanAccessView(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="incomingplan"){await IncomingPlan(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="apntablet"){TabletPairs();return;}
         if(mode=="tabletaccess"){await TabletHelp(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="tabletbook"){await BookAccessChecks(fake,Pause,Shot,Resize,Click);return;}
@@ -458,6 +632,9 @@ internal sealed partial class ShellWindow
         if(mode=="apngoal"){await AccessGoals(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="apnscope"){await AccessScope(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="releaseflow"){await ReleaseFlowTests(fake,Pause,Shot,Click);return;}
+        if(mode=="feedcontext"){await FeedContext(fake,Pause);return;}
+        if(mode=="unsavedfeed"){await UnsavedFeed(fake,Pause,Shot);return;}
+        if(mode=="basisshift"){await BasisShift(fake,Pause);return;}
         if(mode=="releasehint"){await ReleaseHint(Pause,Shot,Resize);return;}
         if(mode=="matchcatalog"){await MatchCatalog(Pause,Shot,Theme,Resize);return;}
         if(mode=="pairintegrity"){await PairIntegrity(fake,Pause);return;}
@@ -489,6 +666,16 @@ internal sealed partial class ShellWindow
             var original=SelectedTarget;
             var savedWatch=WatchModel;
             var savedBuilds=pickedBuilds.ToArray();
+            var counts=models.Select(m=>ModelReview.For(m)).OfType<ModelReview>().ToArray();
+            Lab.Require(counts.Length==31&&counts.Count(m=>m.InList)==9&&counts.Count(m=>m.Build=="24B91034")==1,
+                "31 inspected iPhones, nine in the common device list, one alternative software build");
+            Lab.Require(ModelReview.For(new PhoneModel("iPhone20,1","V53AP","iPhone 17 Pro"))==null&&
+                ModelReview.For(new PhoneModel("iPhone19,3","V64SAP","iPhone 18 Pro Max"))==null,
+                "do not infer hardware from a display name, model prefix or another regional variant");
+            var added=CompatibilityRange("iPhone18,1",[new IosChoice("next","29.1","T","stable"),
+                new IosChoice("preview","30.1","X","beta"),new IosChoice("alt","29.1","V","release")]);
+            Lab.Require(added.First?.Builds=="23A341, 23A345"&&added.Last?.Builds=="T, V",
+                "keep both built-in launch builds after an incomplete live refresh");
             Compatibility();await Pause(210);
             var choice=Descendant<ComboBox>(sheet)!;
             Lab.Require(choice!=null&&choice.Items.Count==65&&choice.IsEnabled,"picker populated");
@@ -523,6 +710,20 @@ internal sealed partial class ShellWindow
                 }
                 CheckEdge(first!,releasesForModel.Min(x=>x.Version)!,"FIRST");
                 CheckEdge(last!,releasesForModel.Max(x=>x.Version)!,"LAST");
+                Lab.Require(CompatibilityRange(m.Product,[])==(first,last)&&
+                    CompatibilityRange(m.Product,[new IosChoice("beta","30.7","A","beta")])==(first,last),
+                    "offline fallback keeps the known stable range "+m.Product);
+                var study=ModelReview.For(m);
+                Lab.Require((study==null)==m.Tablet&&ModelReview.For(m with{Hardware="not-a-board"})==null&&
+                    RenderedItems<ActionButton>(sheet).Count(b=>System.Windows.Automation.AutomationProperties.GetName(b)
+                        =="Четыре оператора России")== (m.Tablet?0:1),"show the correct board "+m.Product);
+                if(study!=null)
+                {
+                    bool listed=m.Product.StartsWith("iPhone13,",StringComparison.Ordinal)||
+                        m.Product is "iPhone14,2" or "iPhone14,3" or "iPhone14,4" or "iPhone14,5" or "iPhone14,6";
+                    Lab.Require(study.InList==listed&&study.Files.Contains(listed?"7 файлов":"4 файла")&&
+                        study.Build==(m.Product=="iPhone19,4"?"24B91034":"24B156"),"exact hardware group "+m.Product);
+                }
                 if(m.Product is "iPad17,2" or "iPad17,4")
                     Lab.Require(first!.Version=="26.0.1"&&first.Builds.Contains("23A8464")&&first.Builds.Contains("23A8466"),"both iPad builds");
                 if(m.Product=="iPhone18,1")
@@ -531,7 +732,38 @@ internal sealed partial class ShellWindow
                     await Shot("support-phone");
                 }
             }
-            choice!.SelectedItem=models.First(m=>m.Product=="iPad7,12");
+            choice!.SelectedItem=models.First(m=>m.Product=="iPhone18,1");
+            UpdateLayout();
+            ActionButton VoiceEvidenceButton(string label)=>RenderedItems<ActionButton>(sheet).Single(b=>
+                System.Windows.Automation.AutomationProperties.GetName(b)==label);
+            void ExpectReview(PhoneModel? m)
+            {
+                UpdateLayout();
+                var words=RenderedItems<TextBlock>(sheet).Select(x=>x.Text).ToArray();
+                var sample=m==null?null:ModelReview.For(m);
+                Lab.Require(words.Contains(ModelReview.Common)==(sample!=null)&&
+                    (sample==null||new[]{m!.Label+" · "+sample.Title,sample.Files,sample.List,ModelReview.Scope}.All(w=>words.Contains(w))),
+                    "exact physical-device scope on switch "+m?.Product);
+            }
+            ExpectReview(null);
+            Click(VoiceEvidenceButton("Четыре оператора России"));await Shot("support-comparison");
+            ExpectReview(choice.SelectedItem as PhoneModel);
+            foreach(string product in new[]{"iPhone14,2","iPhone19,4","iPhone19,3","iPhone19,7","iPhone14,6"})
+            {
+                choice.SelectedItem=models.Single(m=>m.Product==product);
+                ExpectReview((PhoneModel)choice.SelectedItem);
+            }
+            Theme("dark");Resize(765,564);await Pause(180);
+            Click(VoiceEvidenceButton("Свернуть сравнение"));ExpectReview(null);
+            Click(VoiceEvidenceButton("Четыре оператора России"));await Pause(330);
+            await Shot("support-comparison-small");
+            ExpectReview((PhoneModel)choice.SelectedItem);
+            var warning=RenderedItems<TextBlock>(sheet).Single(x=>x.Text==ModelReview.Scope);
+            var area=Ui.Parent<ScrollViewer>(warning)!;
+            var lower=warning.TranslatePoint(new Point(0,warning.ActualHeight),area).Y;
+            Lab.Require(lower>0&&lower<=area.ViewportHeight+1,"show complete scope after narrow reveal "+lower+"/"+area.ViewportHeight);
+            choice.SelectedItem=models.First(m=>m.Product=="iPad7,12");
+            ExpectReview(null);
             Theme("dark");Resize(970,700);
             await Shot("support-ipad");
             Resize(765,564);await Shot("support-small");
@@ -733,10 +965,34 @@ internal sealed partial class ShellWindow
         if(mode=="sheetfocus"){await SheetFocus(Pause,Shot,Theme,Resize);return;}
         if(mode=="keys"){await KeyboardChecks(Pause,Shot);return;}
         if(mode=="softwarecheck"){await GraphicChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="projectnames"){await ProjectNames(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="noticetitles"){await NoticeTitles(Pause,Shot,Theme,Resize);return;}
+        if(mode=="licensesearch"){await LicenseSearch(Pause,Shot,Theme,Resize);return;}
+        if(mode=="releaseviewport"){await ReleaseViewport(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="zipviewport"){await ZipViewport(fake,folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="projectcheck"){await AppReleaseChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="archivehistory"){await CheckStoredArchives();return;}
+        if(mode=="archivestory"){await LocalArchiveStory(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="releaseprefs"){await ReleasePreferences(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="devicetarget"){await DeviceTarget(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="settingrows"){await SettingRows(Pause,Shot,Theme,Resize);return;}
+        if(mode=="recoverytoggle"){await RecoveryToggle(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="recoveryshape"){await RecoveryShape(Pause,Shot,Theme,Resize);return;}
+        if(mode=="storageintent"){await StorageIntent(Pause);return;}
+        if(mode=="storageaccess"){await StorageAccess(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="storagefind"){await StorageFind(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="storagefirst"){await StorageFirst(Pause,Shot,Theme,Resize);return;}
         if(mode=="storagechecks"){await StorageChecks(Pause,Shot,Theme,Resize);return;}
+        if(mode=="storageinvalid"){await StorageInvalid(fake,Pause,Wait,Shot);return;}
+        if(mode=="storagereadback"){await StorageReadback(fake,Pause,Wait,Shot);return;}
         if(mode=="storagestatus"){await StorageMessages(fake,Pause,Wait,Shot,Theme);return;}
         if(mode=="compareprofiles"){await ComparisonChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="marksummary"){await MarkSummary(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="filterlabel"){await FilterLabel(Pause,Shot,Theme,Resize);return;}
+        if(mode=="downloadstats"){await DownloadStats(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="downloadstable"){await DownloadStable(Pause,Shot,Theme,Resize);return;}
+        if(mode=="downloadmixed"){await DownloadMixed(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="downloadscope"){await DownloadScope(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="queryrace"){await QuickQueryActions(fake,Pause,Click);return;}
         if(mode=="beforesearch"){await SearchBeforeCatalog(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="catalogchecks"){CatalogChecks(fake);return;}
@@ -749,9 +1005,16 @@ internal sealed partial class ShellWindow
         if(mode=="profilezip"){await ProfileArchiveChecks(fake,Pause);return;}
         if(mode=="reviewchanges"){await ReviewChangeChecks(fake,Pause);return;}
         if(mode=="splitbatch"){await SplitBatchChecks(fake,Pause,Shot,Theme,Resize);return;}
+        if(mode=="queuecontinue"){await QueueContinue(fake,Pause,Shot);return;}
+        if(mode=="releasejump"){await ReleaseJumpChecks(fake,Pause,Shot);return;}
+        if(mode=="stalelink"){await StaleReleaseActions(fake,Pause);return;}
+        if(mode=="releasevariants"){await ReleaseVariants(fake,Pause,Shot);return;}
+        if(mode=="staleresult"){await TransferContextChecks(fake,Pause);return;}
+        if(mode=="queuereview"){await QueueReviewChecks(fake,Pause,Shot);return;}
         if(mode=="resume"){await ResumeChecks(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="rangeui"){await RealRanges(folder,Pause,Shot,Theme,Resize);return;}
         if(mode=="strip"){await ProgressChecks(Pause);return;}
+        if(mode=="progressburst"){ProgressBurst();return;}
         if(mode=="snap")
         {
             await Pause();
@@ -983,6 +1246,20 @@ internal sealed partial class ShellWindow
         if(mode is "usbbench" or "usbguard")
         {
             Resize(1400,864);await Pause(180);
+            var generic=downloads.Model.Rows.Single(x=>ConfirmationCheck.General(x.Name));
+            Lab.Require(!generic.Data.Eligible&&profiles.Model.Rows.All(p=>p.Key!=generic.Key)&&profiles.Model.Total==680,
+                "Unknown is for download only, no install choice");
+            Lab.Require(connected!.DownloadOnly.Length==1&&connected.ForDownloads().Rows.Length==681,
+                "device and downloads reuse one scan");
+            Lab.Require(strip.Message.Contains("Для выбора 680 из 681"),"two scopes explained");
+            foreach(var bad in new[]{generic.Data with{Key=connected.Rows[0].Key},
+                generic.Data with{Name="Tele2_ru",Eligible=true},generic.Data with{Source="app"},
+                generic.Data with{Recommended=["kOne"]}})
+                Lab.Require((connected with{DownloadOnly=[bad]}).ForDownloads().Rows.Length==680,
+                    "mixed or actionable supplemental row rejected");
+            CurrentPhone();
+            Lab.Require(HasIndex&&downloads.Model.Total==681&&connected.Rows.Length==680,
+                "reselection never shrinks the catalog or changes choices");
             double dpi=VisualTreeHelper.GetDpi(stage).DpiScaleX;
             Lab.Require(connected is {Ready:true}&&connected.Lines.Count==2&&CanChange,
                 "virtual pair ready · "+strip.Message);
@@ -1026,10 +1303,17 @@ internal sealed partial class ShellWindow
             Select(profiles,"MobiCom_mn");await Pause();
             Click(primaryAction);ChooseSim("kTwo");Click(primaryAction);
             Lab.Require(plan.Count==2,"two lines in plan");
+            var beforeDecline=connected!;
             Click(planButton);await Pause();
             Lab.Require(sheet.Active&&!sheet.Critical,"preflight");
             sheet.ChooseForLab();
             await Decision("confirmation",false);
+            foreach(var key in Slots)
+            {
+                var prior=beforeDecline.Lines[key];var current=connected!.Lines[key];
+                var comparable=prior with{Original=current.Original,BaselineState=current.BaselineState};
+                Lab.Log($"After denial {Ui.Slot(key)} {prior.BaselineState} to {current.BaselineState}, snapshot agrees {current.Original==prior.Now}, other fields agree {current==comparable}, same device {SameDeviceContext(beforeDecline,connected)}");
+            }
             Lab.Log($"After cancel {connected?.Lines["kOne"].Profile} plan={plan.Count}, valid view identity={connected?.Context.Length>0}");
             Lab.Require(connected!.Lines["kOne"].Profile=="Tele2_ru"&&plan.Count==2,"real denial preserved selections with unchanged session");
             Theme("dark");
@@ -1040,9 +1324,28 @@ internal sealed partial class ShellWindow
             Lab.Require(connected!.Lines.Values.All(x=>x.Profile=="MobiCom_mn"),"bound on virtual pair");
             Navigate(Section.Recovery);await Shot("recovery");
             chosenLines["kOne"].IsChecked=true;chosenLines["kTwo"].IsChecked=true;
+            async Task Inventory(string mark)
+            {
+                var previous=connected;
+                var selection=chosenLines.Values.Select(x=>x.IsChecked).ToArray();
+                Click(checkReturns);
+                await Wait(()=>!busy&&(sheet.Active||!CanChange));
+                await Pause(130);
+                Lab.Log("inventory "+strip.Message);
+                Lab.Require(sheet.Active&&!sheet.Critical&&sheet.Title=="Файлы для возврата","real worker inspection");
+                var labels=BookVisual<TextBlock>(sheet).Select(x=>x.Text).ToArray();
+                await Shot(mark,dpi);
+                Lab.Require(new[]{"Tele2_ru","MegaFon_ru"}.All(p=>labels.Count(x=>x.StartsWith(p)&&x.Contains("подпись"))==1),
+                    "both signed rollback copies checked");
+                Lab.Require(ReferenceEquals(connected,previous)&&selection.SequenceEqual(chosenLines.Values.Select(x=>x.IsChecked)),
+                    "inventory preserves live session and exact selection");
+                sheet.Dismiss();await Pause(180);
+            }
+            await Inventory("prepared");
             Click(repairs["restore"]);await Decision("restore",true);
             Lab.Require(connected!.Lines["kOne"].Profile=="Tele2_ru"&&connected!.Lines["kTwo"].Profile=="MegaFon_ru","restored virtual pair");
             await Shot("restored");
+            await Inventory("after-return");
             Click(repairs["updates"]);
             await Wait(()=>sheet.Active);await Shot("updates");sheet.Dismiss();
             return;

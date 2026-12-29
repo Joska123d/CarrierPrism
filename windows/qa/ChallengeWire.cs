@@ -9,10 +9,13 @@ namespace CarrierSelector;
 internal sealed partial class Demo
 {
     internal UpdatePlan? planSample;
+    internal TaskCompletionSource<bool>? previewGate;
     internal Notification? testPrompt;
+    internal DeviceResult? earlyReceipt;
     internal async Task<DeviceResult> PromptDemo(IProgress<Notification> progress)
     {
         answer="";
+        if(earlyReceipt!=null)return earlyReceipt;
         progress.Report(testPrompt!);
         for(int i=0;i<320 && answer=="";i++)await Task.Delay(25);
         if(answer!="no")throw new Exception("Test never grants a write");
@@ -30,7 +33,8 @@ internal sealed partial class ShellWindow
         if(!required)return;
         var notice=notices.Single();
         Lab.Require(decision?notice.Text.Contains("кабель"):
-            notice.Text.Contains("не читают новые точки отката")&&notice.Text.Contains("не заменяйте Data"),
+            notice.Text.Contains("8.10.0")&&notice.Text.Contains("8.9.0")&&
+            notice.Text.Contains("повреждёнными")&&notice.Text.Contains("не заменяйте Data"),
             "preserve rollback data and cable state "+action);
         if(decision)return;
         var viewport=AtStage(RenderedItems<ScrollViewer>(sheet).First());
@@ -71,6 +75,22 @@ internal sealed partial class ShellWindow
             Lab.Require(CanChange && connected?.Lines["kOne"].Now=="MobiCom_mn 73.0" &&
                 connected.Lines["kTwo"].Now=="MobiCom_mn "+(suffix=="apply"?"74.0":"73.0"),"read both lines "+suffix);
             if(approve)Lab.Require(connected!.Observation is {Matched:true},"independent observation "+suffix);
+            await pause(125);
+            var before=connected;
+            await InspectReturns();
+            await pause(100);
+            Lab.Require(sheet.Active&&!sheet.Critical&&sheet.Title=="Файлы для возврата"&&ReferenceEquals(connected,before),
+                "read-only check after "+suffix+" "+strip.Message);
+            string[] contents=RenderedItems<TextBlock>(sheet).Select(x=>x.Text).ToArray();
+            var points=contents.Where(x=>x.Contains("файлы совпадают с записью")).ToArray();
+            Lab.Log("points "+suffix+" · "+string.Join(" / ",points));
+            await shot(suffix+"-copies",1);
+            Lab.Require(suffix=="decline"?points.Length==0:points.Length==1&&points.Single().StartsWith("MobiCom_mn 73.0"),
+                "committed point follows only updated line "+suffix);
+            Lab.Require(contents.Count(x=>x.StartsWith("Цели различаются."))==(suffix=="apply"?1:0)&&
+                contents.Count(x=>x.StartsWith("Название и версия точки"))==(suffix=="undo"?1:0),
+                "observed names and file identity explained separately "+suffix);
+            sheet.Dismiss();await pause(140);
         }
     }
 
@@ -93,14 +113,66 @@ internal sealed partial class ShellWindow
             pair with{Choices=[first with{Proposed="Tele2_ru 73"}]},pair with{Choices=[first with{Proposed=first.Current}]},
             pair with{Choices=[first with{Proposed="bad\nname 74.0"}]},pair with{Choices=null!}};
         theme("dark",false,false);resize(554,624);Navigate(Section.Recovery);
+        foreach(var name in new[]{"updates","rollback"})
+        {
+            fake.planSample=pair with{Action=name};
+            var gate=fake.previewGate=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var checking=Prepare(name);
+            await wait(90);
+            var button=RenderedItems<ActionButton>(strip).SingleOrDefault(b=>b.IsVisible&&b.IsEnabled&&
+                System.Windows.Automation.AutomationProperties.GetName(b)=="Отменить");
+            Lab.Require(busy&&!writing&&activeCancel is not null&&button!=null,"stop available while preparing "+name);
+            if(name=="updates")await shot("preview-cancel",1);
+            button!.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,button));
+            Lab.Require(activeCancel is {IsCancellationRequested:true}&&!button.IsEnabled,"acknowledge stop "+name);
+            gate.SetResult(true); // the worker reply may already be in the pipe
+            await checking.WaitAsync(TimeSpan.FromSeconds(4));await wait(80);
+            fake.previewGate=null;
+            Lab.Require(!sheet.Active&&CanChange&&fake.answer==""&&strip.Message.Contains("отмен",StringComparison.OrdinalIgnoreCase),
+                "late "+name+" discarded without changing device or showing actions");
+        }
+        // A desktop user can read another section while an inventory request
+        // is in flight, then return before the worker replies.
+        foreach(var (name,back) in new[]{("updates",false),("rollback",true),("return_files",true)})
+        {
+            fake.planSample=pair with{Action=name};
+            fake.returnSample=new(new(){["kOne"]=new(new("missing"),new("unchecked"),new("absent")),
+                ["kTwo"]=new(new("missing"),new("unchecked"),new("absent"))});
+            var gate=fake.previewGate=new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var checking=name=="return_files"?InspectReturns():Prepare(name);
+            await wait(60);
+            Lab.Require(busy&&!writing&&activeCancel!=null,"preview started "+name);
+            Navigate(Section.Settings);await wait(45);
+            if(back)Navigate(Section.Recovery);
+            gate.SetResult(true);await checking.WaitAsync(TimeSpan.FromSeconds(4));await wait(75);
+            fake.previewGate=null;
+            Lab.Require(!sheet.Active&&CanChange&&fake.answer==""&&ReferenceEquals(view,connected)&&
+                strip.Message.Contains("отмен",StringComparison.OrdinalIgnoreCase),
+                "leaving recovery dismisses its late preview without losing USB session "+name);
+            if(!back)Navigate(Section.Recovery);
+        }
         foreach(var bad in malformed)
         {
+            connected=view;PaintConnection();RenderRecovery();UpdateAccess();
             fake.planSample=bad;
             await Prepare("updates");await wait(55);
             Lab.Require(sheet.Active && !RenderedItems<CheckBox>(sheet).Any() &&
                 lastError.Contains("План не совпал") && fake.answer=="","invalid offer refused before selection");
+            Lab.Require(!CanChange&&!Connected&&CurrentSnapshot()==null&&plan.Count==0&&
+                repairs.Values.All(b=>!b.IsEnabled)&&!checkReturns.IsEnabled&&
+                deviceStatus.Text!="Подключён"&&chosenLines.Count==0,
+                "broken offer must retire the old device and all actions until USB reread");
             sheet.Dismiss();await wait(55);
         }
+        connected=view;PaintConnection();RenderRecovery();UpdateAccess();
+        fake.planSample=pair with{Action="rollback",Choices=[first with{Current="Test 70.0"}]};
+        plan["kOne"]="discard-this-selection";
+        await Prepare("rollback");await wait(55);
+        Lab.Require(!CanChange&&!Connected&&CurrentSnapshot()==null&&plan.Count==0&&
+            fake.answer==""&&sheet.Active,"unconfirmed rollback offer clears staged choices");
+        sheet.Dismiss();await wait(70);
+        connected=view;PaintConnection();AcceptProfiles(view);RenderRecovery();UpdateAccess();
+        Lab.Require(CanChange&&checkReturns.IsEnabled&&plan.Count==0,"fresh read starts without a phantom plan");
         foreach(var valid in new[]{pair,noUpdates,pair with{Choices=[first with{Proposed="Tele2_ru 73.0.1"}]},
             pair with{Action="rollback",Choices=[second with{Proposed="MobiCom_mn 72.0",Resume=true}]}})
         {
@@ -120,7 +192,20 @@ internal sealed partial class ShellWindow
             }
             await shot("options-"+valid.Action+"-"+choices.Length,1);
             CheckUpdateStorage(valid.Action=="updates"&&choices.Length>0,valid.Action+" "+choices.Length);
+            ActionButton? detached=null;
+            if(choices.Length>0)
+            {
+                choices[0].IsChecked=true;
+                detached=RenderedItems<ActionButton>(sheet).Single(b=>
+                    System.Windows.Automation.AutomationProperties.GetName(b)=="Проверить выбор");
+                Lab.Require(detached.IsEnabled,"choice active on current preview");
+            }
             sheet.Dismiss();await wait(55);
+            if(detached!=null)
+            {
+                detached.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,detached));
+                Lab.Require(!busy&&!sheet.Active&&fake.answer==""&&ReferenceEquals(view,connected),"old preview cannot start an operation");
+            }
         }
     }
 
@@ -206,6 +291,22 @@ internal sealed partial class ShellWindow
                   Targets=new(){[slot]=[name,version]}};
         var device=connected!;
         DeviceIntent Bind()=>new(device,"INSTALL",new(){["kOne"]="MobiCom_mn 73.0"});
+        var receipt=new DeviceResult("reported","Сверка",new string('b',36));
+        var claim=Bind();
+        var mismatch=new DeviceResult("unconfirmed","Профиль отличается",ProfileMismatch:true);
+        Lab.Require(!claim.Accepts(mismatch),"no profile mismatch on unconfirmed prompt");
+        var request=Prompt("INSTALL");
+        Lab.Require(!claim.Accepts(receipt)&&claim.Begin("bind",device,request)&&!claim.Accepts(receipt)&&
+            claim.Resolve("bind",device,request,true)&&claim.Accepts(receipt),"only explicit consent permits verification");
+        Lab.Require(!claim.Accepts(mismatch)&&!claim.Accepts(receipt with{ProfileMismatch=true})&&
+            !claim.Accepts(receipt with{TrustDenied=true})&&!claim.Accepts(receipt with{LocalIssue=true})&&
+            !claim.Accepts(receipt with{Status="verified"})&&!claim.Accepts(receipt with{Token="invalid"})&&
+            !claim.Accepts(receipt with{Message=null!})&&!claim.Accepts(receipt with{ReturnIssue=true}),
+            "receipt flags cannot contradict the transfer status");
+        request=Prompt("RETRY");
+        Lab.Require(claim.Begin("bind",device,request)&&!claim.Accepts(receipt)&&
+            !claim.Resolve("bind",device,request,false)&&!claim.Accepts(receipt)&&
+            claim.Accepts(new("cancelled","Отмена")),"refusal of retry does not admit a receipt");
         bool Wrong(Notification msg)=>!Bind().Begin("bind",device,msg);
         Lab.Require(Wrong(Prompt("RESET")) && Wrong(Prompt("RETRY")) && Wrong(Prompt("RESTORE")) &&
              Wrong(Prompt("FOREIGN")) && Wrong(Prompt("UPDATE")) && Wrong(Prompt("INSTALL","kTwo")) &&
@@ -263,20 +364,70 @@ internal sealed partial class ShellWindow
         await pause(250);
         Lab.Require(lastError.Contains("не совпал")&&!sheet.Critical,"clear message for mismatch");
         await shot("refused-plan",1);
+        if(sheet.Active)sheet.Dismiss();
+        await pause(150);
+        fake.earlyReceipt=new("reported","Сверка",new string('a',36));
+        var noConsent=new DeviceIntent(connected!,"INSTALL",new(){["kOne"]="MobiCom_mn 73.0"});
+        var early=await Run<DeviceResult>("bind","Проверка результата",new{},intent:noConsent);
+        Lab.Require(early==null&&adapterUncertain&&fake.answer==""&&lastError.Contains("подтвержден"),
+            "receipt before consent cannot trigger a follow-up read");
     }
-    static void CheckPromptFrames(string folder)
+    static int ReplayFrames(string folder,string name,string family,Action<string> receive)
+    {
+        string prefix="CS_QA_"+family+"_";
+        using var input=new FileStream(Path.Combine(folder,name),FileMode.Open,FileAccess.Read,FileShare.Read);
+        var digest=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(input));
+        Lab.Require(digest==Environment.GetEnvironmentVariable(prefix+"HASH"),"exact "+family+" fixture");
+        input.Position=0;
+        using var reader=new StreamReader(input,new UTF8Encoding(false,true),detectEncodingFromByteOrderMarks:false);
+        int accepted=0;
+        while(reader.ReadLine() is {} sample)
+        {
+            if(accepted==0&&sample.StartsWith('\uFEFF'))sample=sample[1..];
+            receive(sample);
+            ++accepted;
+        }
+        Lab.Require(accepted>0&&accepted.ToString(System.Globalization.CultureInfo.InvariantCulture)==
+            Environment.GetEnvironmentVariable(prefix+"COUNT"),"matched "+family+" count "+accepted);
+        return accepted;
+    }
+
+    static void CheckPromptFrames(string folder,bool replay=true)
     {
         int accepted=0,blocked=0;
-        var fixture=Path.Combine(Directory.GetParent(folder)!.FullName,"prompts.ndjson");
-        if(File.Exists(fixture))
+        if(replay)
         {
-            foreach(var sample in File.ReadLines(fixture))
+            Notification? warning=null;
+            int regionalPairs=0;
+            accepted=ReplayFrames(folder,"prompts.ndjson","PROMPT",sample=>
             {
                 var msg=WorkerFrames.Parse<int>(Encoding.UTF8.GetBytes(sample),1);
                 if(msg.Type!="confirm")throw new InvalidDataException();
-                ++accepted;
-            }
-            Lab.Require(accepted>0,"live worker prompts replayed · "+accepted);
+                if(warning!=null)
+                {
+                    // This fixture includes complete two-step transactions from
+                    // foreign_returns.py. Test both outcomes on the desktop side.
+                    Lab.Require(msg.KindName is "INSTALL" or "RESTORE","regional prompt sequence");
+                    var method=msg.KindName=="INSTALL"?"bind":"restore";
+                    var lines=warning.Targets.ToDictionary(p=>p.Key,p=>new SimLine{
+                        Mcc=p.Value[0] is "MobiCom_mn" or "CTM_mo"?"901":"250",Usable=true});
+                    var device=new CatalogData{Ready=true,Lines=lines};
+                    DeviceIntent Fresh()=>new(device,msg.KindName,warning.Targets.ToDictionary(p=>p.Key,
+                        p=>method=="bind"?string.Join(' ',p.Value):null));
+                    var intent=Fresh();
+                    var done=new DeviceResult("reported","Перечитать",new string('f',36));
+                    Lab.Require(intent.Begin(method,device,warning)&&intent.Resolve(method,device,warning,true)&&
+                        !intent.Accepts(done)&&intent.Begin(method,device,msg)&&intent.Resolve(method,device,msg,true)&&
+                        intent.Accepts(done),"live regional prompts require two decisions");
+                    var direct=Fresh();
+                    Lab.Require(!direct.Begin(method,device,msg)&&!direct.Accepts(done),"no missing regional decision");
+                    ++regionalPairs;
+                    warning=null;
+                }
+                else if(msg.KindName=="FOREIGN")warning=msg;
+            });
+            Lab.Require(warning==null,"complete regional decisions · "+regionalPairs);
+            Lab.Log("live worker prompts replayed · "+accepted);
         }
         string token=new string('a',36), key=new string('b',32);
         static object One(params string?[] values)=>new{kOne=values};
@@ -320,15 +471,54 @@ internal sealed partial class ShellWindow
         Check("RESET",One("",""),true);
         Check("RESET",One("X","0"),true);
         Check("CLEAR",new{},true);
-        Check("DELETE_CACHE",new{},true);
-        Check("DELETE_PROFILES",new{},true,("profileKeys",new[]{key}));
-        Check("DELETE_PROFILES",new{},false,("profileKeys",new[]{key,key}));
-        Check("DELETE_PROFILES",new{},false,("profileKeys",null));
-        Check("DELETE_PROFILES",new{},false);
+        var target=new Firmware("iPhone18,1","V53AP","27.3","24C69");
+        Check("DELETE_CACHE",new{},false);
+        Check("DELETE_CACHE",new{},true,("cacheTarget",target));
+        Check("DELETE_PROFILES",new{},true,("profileKeys",new[]{key}),("cacheTarget",target));
+        Check("DELETE_PROFILES",new{},false,("profileKeys",new[]{key,key}),("cacheTarget",target));
+        Check("DELETE_PROFILES",new{},false,("profileKeys",null),("cacheTarget",target));
+        Check("DELETE_PROFILES",new{},false,("cacheTarget",target));
+        Check("DELETE_PROFILES",new{},false,("profileKeys",new[]{key}));
+        Check("CLEAR",new{},false,("cacheTarget",target));
+        Check("INSTALL",good,false,("cacheTarget",target));
+        foreach(var malformed in new[]{target with{Build=""},target with{Product=null!},
+            target with{Version="27\n"},target with{Hardware=new string('x',64)}})
+        {
+            Check("DELETE_CACHE",new{},false,("cacheTarget",malformed));
+            Check("DELETE_PROFILES",new{},false,("cacheTarget",malformed),("profileKeys",new[]{key}));
+        }
         Check("DELETE_CACHE",good,false);
         Check("YES",good,false);
         Check("INSTALL",good,false,("kindName",null));
         Lab.Require(blocked>=120,"prompt frame validation · accepted "+accepted+" · refused "+blocked);
+        object item=new{key,state="saved"};
+        object[] invalid=[
+            new{type="items",id=7,items=(object?)null},
+            new{type="items",id=7,items=new object?[]{item,null}},
+            new{type="items",id=7,items=new[]{item,item}},
+            new{type="items",id=7,items=new[]{new{key="bad",state="saved"}}},
+            new{type="items",id=7,items=new[]{new{key,state="unchecked"}}},
+            new{type="progress",id=7,bytes=-1},new{type="progress",id=7,total=1,done=2},
+            new{type="progress",id=7,failures=-2},new{type="progress",id=7,label=(string?)null},
+            new{type="progress",id=7,data=2},new{type="progress",id=7,renew=true},
+            new{type="reconnect",id=7,remaining=-1},new{type="reconnect",id=7,phase=(string?)null},
+            new{type="log",id=7,text=(string?)null},new{type="log",id=7,success=true,text="ok"},
+            new{type="final",id=7,success=true,data=3,code="unknown"},
+            new{type="final",id=7,success=false,code="error",data=3},
+            new{type="final",id=7,success=false,message=(string?)null}
+        ];
+        int refused=0;
+        foreach(var value in invalid)
+            try{WorkerFrames.Parse<int>(JsonSerializer.SerializeToUtf8Bytes(value),7);}
+            catch(Exception e)when(e is JsonException or InvalidDataException){++refused;}
+        Lab.Require(refused==invalid.Length,"invalid worker events blocked "+refused+"/"+invalid.Length);
+        foreach(var value in new object[]{
+            new{type="items",id=7,items=new[]{item}},
+            new{type="log",id=7,text="OK"},new{type="progress",id=7,bytes=2048,total=0},
+            new{type="reconnect",id=7,phase="end",remaining=0},
+            new{type="final",id=7,success=false,code="error",message="test",renew=true},
+            new{type="final",id=7,success=true,data=7,renew=true}})
+            WorkerFrames.Parse<int>(JsonSerializer.SerializeToUtf8Bytes(value),7);
     }
 }
 #endif

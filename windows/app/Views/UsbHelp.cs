@@ -19,7 +19,7 @@ internal sealed partial class ShellWindow
     static Task<AppleService.State> readService()=>AppleService.Check();
 #endif
 
-    void AddServiceCheck(StackPanel host,ActionButton copy,SupportReport report)
+    Func<Task> AddServiceCheck(StackPanel host,ActionButton copy,SupportReport report)
     {
         var body=Stack();
         host.Put(Card(body,15,"Subtle",12,null).Pad(0,14,0,6));
@@ -31,8 +31,9 @@ internal sealed partial class ShellWindow
         const string amds="https://support.apple.com/ru-ru/102347";
         var check=BookAction(links,"Проверить службу",null,"refresh");
         check.Hint("Обновить состояние в Windows без обращения к iPhone или iPad");
-        BookAction(links,"Помощь с USB",()=>OpenProject(usb),"external").Hint(usb);
-        BookAction(links,"Служба iTunes",()=>OpenProject(amds),"external").Hint(amds);
+        bool Active()=>!closed&&!closing&&sheet.Owns(host)&&sheet.OwnsCommand(copy);
+        BookAction(links,"Помощь с USB",()=>{if(Active())OpenProject(usb);},"external").Hint(usb);
+        BookAction(links,"Служба iTunes",()=>{if(Active())OpenProject(amds);},"external").Hint(amds);
         body.Put(Body("Проверка не меняет службы и драйверы. Сводка для 4PDA содержит статус службы и обезличенные сведения о подключении.",12.6).Pad(0,8));
         // All controls and the baseline report belong to this dialog only.
         // A late answer cannot affect another connection, the journal, or
@@ -40,7 +41,7 @@ internal sealed partial class ShellWindow
         bool pending=false;
         async Task RefreshService()
         {
-            if(pending||closed||closing)return;
+            if(pending||!Active())return;
             pending=true;
             check.IsEnabled=copy.IsEnabled=false;
             copy.Tag=null;
@@ -52,7 +53,7 @@ internal sealed partial class ShellWindow
             AppleService.State status;
             try{status=await readService();}
             catch(Exception){status=AppleService.State.Unknown;}
-            if(closed||closing)return;
+            if(!Active())return;
             (state.Text,hint.Text)=AppleService.Explain(status);
             state.Ink(status==AppleService.State.Running?"Good":status==AppleService.State.Unknown?"Secondary":"Warning");
             var updated=report.WithService(status);
@@ -62,6 +63,6 @@ internal sealed partial class ShellWindow
             pending=false;
         }
         check.Click+=async(_,_)=>await RefreshService();
-        _=RefreshService();
+        return RefreshService;
     }
 }

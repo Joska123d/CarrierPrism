@@ -57,6 +57,10 @@ internal sealed partial class ShellWindow
         markSummary.Hint(markSummary.Text);
         string title=n>0?$"Удалить ({n})":"Удалить с ПК";
         SetButton(eraseDownloaded,title,"remove");
+        // A stored package can simply be the first item of a fresh catalog.
+        // Only emphasize deletion in the dedicated selection mode.
+        eraseDownloaded.Paint(Control.BackgroundProperty,cached?"DangerTint":"Surface");
+        eraseDownloaded.Paint(ActionButton.HotBrushProperty,cached?"Hover":"DangerTint");
         eraseDownloaded.IsEnabled=can&&(n>0||focus!=null);
         eraseDownloaded.Hint(n>0?$"Удалить отмеченные копии с ПК · {n}":
             focus!=null?"Удалить с ПК только "+focus.Caption+" · Del":"Выберите скачанный профиль");
@@ -92,37 +96,62 @@ internal sealed partial class ShellWindow
         }
         finally{removal=null;}
         if(closing||result==null)return;
-        if(result.Status=="cancelled"){Say(result.Message,"Muted");return;}
-        if(!MatchesRemoval(target,request.Items,result))
+        var panes=ForFirmware(target).ToArray();
+        bool valid=request.Current&&MatchesRemoval(target,request.Items,result);
+        if(valid)
         {
+            // A partial removal is still an atomic update of both presentations.
+            // Never change the first view before the second has accepted the rows.
+            try{foreach(var view in panes)view.Model.ValidatePatch(result.Items);}
+            catch(System.IO.InvalidDataException){valid=false;}
+        }
+        if(!valid)
+        {
+            InvalidateCacheNotice(target);
+            RememberProblem(SupportReport.Issue("delete_profiles",target,"mismatch"));
             Say("Не удалось сверить результат удаления. Нажмите «Проверить кеш».","Warning");
             return;
         }
+        if(result.Status=="cancelled"){Say(result.Message,"Muted");return;}
         if(result.Items.Length>0)InvalidateCacheNotice(target);
-        foreach(var view in ForFirmware(target))
+        foreach(var view in panes)
             view.Sync(()=>view.Model.Apply(result.Items));
         MarkerUpdate();SetDownloadAccess();BookRefresh(target);
-        if(current==Section.Storage)await LoadStorage(true);
-        Say(result.Message,result.Status=="verified"?"Good":"Warning");
+        await FinishRemoval(result.Status,result.Message,current==Section.Storage);
     }
 
     internal static bool MatchesRemoval(Firmware target,PackageData[] selected,ProfileRemovalResult result)
     {
-        if(!target.Same(result.Target)||result.Status is not ("verified" or "changed")||
-           selected.Length==0||result.Items==null)return false;
+        if(!target.Same(result.Target)||result.Status is not ("verified" or "changed" or "cancelled")||
+           string.IsNullOrWhiteSpace(result.Message)||selected.Length==0||result.Items==null||
+           result.Items.Length>selected.Length)return false;
         var expected=new Dictionary<string,PackageData>(StringComparer.Ordinal);
         foreach(var item in selected)
-            if(item is not {State:"saved",Source:"apple"}||!expected.TryAdd(item.Key,item))return false;
+            if(item is not {State:"saved",Source:"apple"}||!item.ValidEntry()||!expected.TryAdd(item.Key,item))return false;
+        if(result.Status=="cancelled")return result.Items.Length==0;
         foreach(var item in result.Items)
-            if(item is not {Source:"apple",State:"cloud" or "error",Original:false}||
+            if(item is not {Source:"apple",State:"cloud" or "error",Original:false}||!item.ValidEntry()||
                !expected.Remove(item.Key,out var prior)||prior.Name!=item.Name||prior.Version!=item.Version||
                result.Status=="verified"&&item.State!="cloud")return false;
         return result.Status!="verified"||expected.Count==0;
     }
 
-    void RemovalReview(StackPanel content,Notification msg,Removal request)
+    void ShowLocalScope(StackPanel content,Notification msg)
     {
-        content.Put(Body(msg.Summary,14,"Secondary").Pad(0,0,0,12));
+        string title=msg.CacheTarget is {} target?TargetName(target,models):"Все модели и версии ОС";
+        var details=Stack();
+        details.Put(Text(title,15,"Ink",true,true));
+        string summary=msg.Summary.Trim();
+        if(summary.StartsWith(title+"\n",StringComparison.Ordinal))summary=summary[(title.Length+1)..];
+        foreach(string line in summary.Split('\n',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries))
+            details.Put(Body(line,13.4,"Secondary").Pad(0,4));
+        content.Put(Card(details,14,"Field",11,null).Pad(0,0,0,12));
+        if(msg.Details.Trim()!=msg.Summary.Trim()&&msg.Details.Trim().Length!=0)
+            content.Put(Body(msg.Details,13,"Muted").Pad(0,0,0,9));
+    }
+
+    void RemovalReview(StackPanel content,Removal request)
+    {
         var list=Stack();
         foreach(var item in request.Items)
             list.Put(Fact(item.Name,item.Version));

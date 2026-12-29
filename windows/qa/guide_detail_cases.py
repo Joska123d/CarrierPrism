@@ -20,6 +20,24 @@ class PublicIndex(TestCase):
         with self.assertRaisesRegex(ValueError,'assignments'):
             check_details(data,self.all)
 
+    def test_catalogue_bindings_independently(self):
+        new = {'iPhone14,8', 'iPhone16,2', 'iPhone18,3'}
+        self.assertEqual(len(self.info['sets']),19)
+        self.assertEqual({row['target']['product'] for row in self.info['sets']} & new,new)
+        for i,record in enumerate(self.info['sets']):
+            with self.subTest(target=record['target']):
+                data=deepcopy(self.info)
+                values=data['sets'][i]['indices']
+                # Reassign only two different rows. The list length, histogram,
+                # version, board and every other catalogue remain untouched.
+                other=next(j for j,val in enumerate(values) if val!=values[0])
+                values[0],values[other]=values[other],values[0]
+                self.assertNotEqual(values,record['indices'])
+                self.assertCountEqual(values,record['indices'])
+                message='New assignments' if record['target']['product'] in new else 'Reference assignments'
+                with self.assertRaisesRegex(ValueError,message):
+                    check_details(data,self.all)
+
     def test_invalid_index(self):
         for case in (-1,9999,True,0.0,'0',None):
             data=deepcopy(self.info)

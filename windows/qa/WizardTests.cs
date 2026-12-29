@@ -29,6 +29,49 @@ internal sealed partial class Demo
 
 internal sealed partial class ShellWindow
 {
+    static void WizardSources()
+    {
+        var source=Handbook.Examples.Snapshots.First(s=>s.Target.Product=="iPhone18,1"&&s.Target.Build=="24C69");
+        var match=Handbook.Matches.Single(s=>s.Target.Product=="iPhone18,1"&&s.Target.Build=="24C101");
+        var found=match.Find("MegaFon_ru")!;
+        var line=new SimLine{Profile=found.Name,Version=found.Version,Usable=true};
+        var p=new PackageData{Name=found.Name,Version=found.Version,Key="x",State="cloud",Source="apple"};
+        GuideFile? E(PackageData r)=>GuidedSetup.Evidence(new ProfileRow(r),source.Target,p.Name,p.Version);
+        Lab.Require(E(p with{State="checking"})==null&&E(p with{Name="Other"})==null&&
+            E(p with{Version="0"})==null&&E(p with{Source="app",State="included"})==null,"no wrong source");
+        var kit=source.Files.First(f=>f.Bundled);
+        Lab.Require(GuidedSetup.Evidence(null,source.Target,kit.Name,kit.Version)==null,"no kit by assumption");
+        int n=0;
+        foreach(var set in Handbook.Matches)
+        {
+            foreach(var item in set.Files)
+            {
+                if(!ReferenceEquals(item,GuidedSetup.Evidence(null,set.Target,item.Name,item.Version)))
+                    throw new Exception("inexact reference "+item.Id);
+                n++;
+            }
+        }
+        Lab.Require(n==14235&&GuidedSetup.Evidence(null,match.Target with{Hardware="V"} ,p.Name,p.Version)==null,"verified references only");
+        var hint=GuidedSetup.VoicePreference(null,match.Target,line);
+        Lab.Require(hint.Contains(match.Match!.SourceLabel)&&hint.Contains("совпали"),"source attribution");
+        var preview=p with{PreviewFacts=true,Features=new(){{"Приоритет звонков","Wi-Fi"}}};
+        var current=GuidedSetup.VoicePreference(new ProfileRow(preview),match.Target,line);
+        Lab.Require(!current.Contains(match.Match.SourceLabel)&&current.Contains("из прошивки Apple"),"real evidence first");
+        var known=new SetupSession("s","c","h",source.Target,"kOne",new SimLine{Usable=true,Operator="МТС",
+            Mcc="250",Mnc="01",Profile="MTS_ru",Version="74.0"});
+        var ro=p with{Name="Vodafone_ro",Version="74.0",Eligible=true};
+        var dual=ro with{Key="b",State="saved"};
+        var older=ro with{Key="z",Version="73.0"};
+        var kit68=ro with{Name="Telia_dk",Version="68.0",Source="app",State="included"};
+        var fresh=kit68 with{Key="d",Source="apple",State="cloud"};
+        string Keys(params PackageData[] entries)=>string.Join(",",GuidedSetup.Options(known,SetupGoal.Wifi,
+            entries.Select(r=>new ProfileRow(r))).Select(r=>r.Row.Key));
+        Lab.Require(Keys(ro,dual)==""&&Keys(dual,ro,older)==""&&Keys(older,dual,ro)=="",
+            "two physical variants cannot nominate a winner or downgrade the user");
+        Lab.Require(Keys(older,ro)=="x"&&Keys(dual,older)=="b"&&Keys(kit68)=="x"&&Keys(fresh)=="d"&&
+            Keys(kit68,fresh)==""&&Keys(fresh,kit68)==""&&Keys(kit68 with{Version="74.0"})=="",
+            "keep exact version, require a unique source and do not depend on order");
+    }
     async Task WizardTests(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
         Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -48,14 +91,14 @@ internal sealed partial class ShellWindow
         Test(current==Section.Wizard&&CanChange&&setupStep==0,"wizard is discoverable on launch");
         theme("light",true,false);resize(1220,843);await wait(155);
         var real=connected!;
-        int readings=0;
+        int readings=0,unconfirmedTravel=0,blockedTravel=0,missingCaution=0;
         foreach(var snapshot in Handbook.Examples.Snapshots)
         {
             foreach(var file in snapshot.Files)
             {
                 var testLine=new SimLine{Profile=file.Name,Version=file.Version,Usable=true};
                 var view=GuidedSetup.VoicePreference(null,snapshot.Target,testLine);
-                bool ok=snapshot.Target.Tablet?view=="":
+                bool ok=snapshot.Target.Tablet?view=="":file.Bundled?view.Contains("нет точных данных"):
                     file.Field("Приоритет звонков") switch
                     {
                         "Wi-Fi"=>view.Contains("предпочтителен Wi-Fi"),
@@ -66,10 +109,26 @@ internal sealed partial class ShellWindow
                     };
                 if(!ok||(!snapshot.Target.Tablet&&!view.Contains("пример")&&!view.Contains("нет точных данных")))
                     throw new InvalidOperationException("Wrong priority "+file.Id);
+                if(!snapshot.Target.Tablet&&!file.Bundled&&file.Field("Приоритет в роуминге") is "Wi-Fi" or "Сотовая сеть")
+                {
+                    if(file.Field("VoWiFi в роуминге")=="Нет данных")
+                    {
+                        unconfirmedTravel++;
+                        if(!view.Contains("разрешение на звонки по Wi-Fi в роуминге не указано")||
+                           view.Contains("В роуминге предпочтител"))missingCaution++;
+                    }
+                    if(file.Field("VoWiFi в роуминге")=="Выключено")
+                    {
+                        blockedTravel++;
+                        if(!view.Contains("отключены звонки")||view.Contains("В роуминге предпочтител"))missingCaution++;
+                    }
+                }
                 readings++;
             }
         }
         Lab.Log($"Priority examples {readings}");
+        Lab.Log($"Roaming not specified {unconfirmedTravel}, off {blockedTravel}, wrong {missingCaution}");
+        Test(unconfirmedTravel>0&&blockedTravel>0&&missingCaution==0,"a roaming preference is not permission");
         var currentLine=new SimLine{Profile="MegaFon_ru",Version="73.0",Usable=true};
         var stored=new PackageData{Key=42.ToString("x32"),Name="MegaFon_ru",Version="73.0",Source="apple",State="saved",
             Features=new(){["Приоритет звонков"]="Сотовая сеть",["VoWiFi в роуминге"]="Выключено",
@@ -79,6 +138,19 @@ internal sealed partial class ShellWindow
         Test(Voice(stored).Contains("на ПК")&&Voice(stored).Contains("сотовая сеть")&&
             Voice(stored).Contains("отключены звонки")&&!Voice(stored).Contains("предпочтителен Wi-Fi"),
             "actual file before example and disabled roaming before preference");
+        foreach(var field in new[]{"Wi-Fi","Сотовая сеть"})
+        {
+            var sparse=stored with{Features=new(){["Приоритет в роуминге"]=field}};
+            Test(Voice(sparse).Contains("нет точных данных")&&Voice(sparse).Contains("разрешение на звонки"),
+                "partial traveling disclosure "+field);
+            foreach(var flag in new[]{"Включено","Выключено"})
+            {
+                var verdict=Voice(sparse with{Features=new(sparse.Features){["VoWiFi в роуминге"]=flag}});
+                Test(verdict.Contains("нет точных данных")&&
+                    verdict.Contains(flag=="Включено"?"В роуминге предпочтител":"отключены звонки"),
+                    "independent roaming and home fields "+field+" "+flag);
+            }
+        }
         Test(Voice(stored with{State="cloud",PreviewFacts=true}).Contains("из прошивки Apple")&&
             Voice(stored with{State="cloud",PreviewFacts=false}).Contains("пример")&&
             Voice(null).Contains("В роуминге предпочтителен Wi-Fi"),"preview, example and roaming");
@@ -89,12 +161,48 @@ internal sealed partial class ShellWindow
             Voice(null,real.Target! with{Build="24C69"}).Contains("нет точных данных"),
             "no cross-firmware fallback");
         await shot("01-start",1);
+        var existing=real.Rows.First(x=>x.Name==real.Lines["kOne"].Profile&&x.Version==real.Lines["kOne"].Version);
+        var conflicting=existing with{Key=new string('d',31)+"8",State="saved",Features=new(){{"Приоритет звонков","Wi-Fi"}}};
+        bool Includes(string label)=>BookVisual<System.Windows.Controls.TextBlock>(setupPage).Any(x=>x.Text.Contains(label));
+        foreach(bool prepend in new[]{true,false})
+        {
+            Set(real with{Rows=prepend?[conflicting,..real.Rows]:[..real.Rows,conflicting]});
+            Do("Wifi");await wait(110);
+            Test(Includes("несколько файлов текущей версии")&&!Includes("предпочтителен Wi-Fi")&&plan.Count==0,
+                "ambiguous current source stays unknown regardless of catalog order");
+            Test(!setupActions.ContainsKey("trio"),"no three-way comparison with an ambiguous SIM file");
+            Do(profiles.Model.Rows.First(s=>s.Name=="MTN_cy"&&!s.Bundled).Key);await wait(105);
+            Test(setupStep==2&&Includes("Сравнение неполное")&&!Includes("Нет файла")&&plan.Count==0&&
+                BookVisual<System.Windows.Controls.TextBlock>(setupPage).Count(x=>x.Text=="Несколько совпадений")==6&&
+                Includes("Различия 0")&&Includes("Совпадения 0"),
+                "no handbook substitution for two baseline files");
+            if(prepend)await shot("ambiguous-current",1);
+            Do("back");Do("back");
+        }
+        Set(real);await wait(80);
         Do("Wifi");await wait(135);
         Test(setupStep==1&&setupIdentity?.Slot=="kOne","line and purpose captured");
         var mtn=profiles.Model.Rows.First(s=>s.Name=="MTN_cy"&&!s.Bundled);
         var mobile=profiles.Model.Rows.First(s=>s.Name=="MobiCom_mn");
         Test(setupActions.ContainsKey(mtn.Key)&&!setupActions.ContainsKey(profiles.Model.Rows.First(s=>s.Name=="MTN_cy"&&s.Bundled).Key),"no older bundle substituted");
         await shot("02-selection",1);
+        Test(setupActions.ContainsKey("trio"),"compare current SIM and two available options directly");
+        var oldTrio=setupActions["trio"];
+        ShowSetup();oldTrio.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,oldTrio));await wait(65);
+        Test(!sheet.Active,"detached comparison cannot open a sheet");
+        string comparison="";
+        publishToClipboard=text=>comparison=text;
+        Do("trio");await wait(185);
+        bool InTrio(string text)=>BookVisual<System.Windows.Controls.TextBlock>(sheet).Any(t=>t.Text.Contains(text));
+        Test(sheet.Active&&InTrio("SIM 1")&&InTrio("По данным SIM")&&InTrio("Tele2_ru 73.0")&&
+            !InTrio("Штатный профиль")&&InTrio("MobiCom_mn")&&InTrio("MTN_cy 73.0")&&
+            !InTrio("MTN_cy 72.0"),"two saved alternatives and exact baseline, no legacy substitution");
+        await shot("trio-sim",1);
+        click(BookVisual<ActionButton>(sheet).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Скопировать"));
+        Test(comparison.Contains("Tele2_ru")&&comparison.Contains("SIM 1")&&comparison.Contains("24B156")&&
+            !comparison.Contains("штатный профиль")&&!comparison.Contains("MegaFon_ru")&&
+            setupStep==1&&plan.Count==0&&demo.setupDownloads==0,"copy is scoped to one SIM and exact build, no install");
+        sheet.Dismiss();await wait(120);
         Do(mtn.Key);await wait(110);
         Test(setupStep==2&&plan.Count==0&&demo.setupDownloads==0,"comparison never installs or downloads a saved profile");
         await shot("03-review",1);
@@ -113,7 +221,9 @@ internal sealed partial class ShellWindow
         Test(!setupActions.ContainsKey("Wifi"),"missing index stops selection");
         Set(real with{Lines=new(){{"kOne",new(){Operator="Example",Usable=true,Profile="MTS_ru",Version="73.0"}}}});
         Do("Both");
-        Test(setupStep==1&&setupActions.Count<=2,"a foreign bundle cannot identify a SIM");
+        Test(setupStep==1&&GuidedSetup.Network(connected!.Lines["kOne"])?.Id is null or "other"&&
+            setupActions.Keys.ToHashSet().SetEquals(["back","keep","area"]),
+            "a foreign bundle cannot identify a SIM or suggest a package");
         Do("keep");
         var sample=Handbook.Examples.Snapshots.Single(s=>s.Target.Product=="iPhone19,3"&&s.Target.Build=="24C69");
         CatalogData Make(GuideSet guide,SimLine line)
@@ -127,6 +237,7 @@ internal sealed partial class ShellWindow
         Set(usa);
         theme("dark",true,false);await wait(180);
         Do("Both");await wait(100);
+        Test(!setupActions.ContainsKey("trio"),"offline examples alone never masquerade as read files");
         var currentOptions=GuidedSetup.Options(setupIdentity!,SetupGoal.Both,profiles.Model.Rows);
         Test(currentOptions is [{Row.Name:"Vodafone_ro",Reference:true}],"MTS USA distinct Wi-Fi and 5G evidence");
         Test(!currentOptions.Any(x=>x.Row.Name=="MTS_ru"),"native is never an upgrade recommendation");

@@ -3,6 +3,34 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    async Task SettingsExternal(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<System.Windows.Controls.Primitives.ButtonBase> click)
+    {
+        Navigate(Section.Settings);resize(680,655);await wait(140);
+        await FlushSettings();
+        int before=fake.saveSettingsAttempts;
+        string previous=savedPreferences.Theme;
+        fake.settingsProblem=new AdapterException("SettingsConflict","Файл настроек изменился во время сохранения.");
+        QuickTheme();await FlushSettings();await wait(90);
+        Lab.Require(fake.saveSettingsAttempts==before+1&&lastSettingsError.Length>0&&previous==savedPreferences.Theme,
+            "conflict does not acknowledge the save");
+        fake.settingsProblem=null;
+        preferences.Compact=!preferences.Compact;
+        QueueSettings();await FlushSettings();await wait(260);
+        closing=true;
+        try {await FlushSettings();}finally{closing=false;}
+        Lab.Require(fake.saveSettingsAttempts==before+1&&saveAgain?.IsVisible==true&&
+            settingsExplanation?.Text.Contains("Сохранить снова")==true&&savedPreferences.Theme==previous,
+            "neither close nor another edit silently resolves an external revision");
+        await shot("changed-during-save",1);
+        click(saveAgain!);await FlushSettings();await wait(70);
+        Lab.Require(fake.saveSettingsAttempts==before+2&&lastSettingsError==""&&
+            savedPreferences.Compact==preferences.Compact&&savedPreferences.Theme==preferences.Theme&&
+            saveAgain?.IsVisible==false,"explicit retry accepts current changes");
+        QueueSettings();await FlushSettings();
+        Lab.Require(fake.saveSettingsAttempts==before+3,"normal autosave restored");
+    }
+
     async Task TestLoadProblem(string mode,Func<int,Task> wait,Func<string,double,Task> shot,
                                Action<string,bool,bool> theme,Action<double,double> resize)
     {
@@ -181,6 +209,24 @@ internal sealed partial class ShellWindow
         await verify.Call<Preferences>("settings",current);
         Lab.Require((await verify.Call<Initialization>("hello")).Settings.Favorites.SequenceEqual(current.Favorites),
             "following smaller command accepted");
+        var intervening=current.Snapshot();
+        intervening.Theme="system";
+        intervening.Favorites.Add("New_external");
+        await verify.Call<Preferences>("settings",intervening);
+        preferences.Theme="dark";QueueSettings();await FlushSettings();
+        current=(await verify.Call<Initialization>("hello")).Settings;
+        Lab.Require(settingsConflict&&current.Theme=="system"&&savedPreferences.Theme=="light",
+            "conflicting second window must not overwrite an intervening theme");
+        closing=true;
+        try{await FlushSettings();}
+        finally{closing=false;}
+        Lab.Require((await verify.Call<Initialization>("hello")).Settings.Theme=="system",
+            "closing keeps the other preference");
+        RetryPreferences();
+        await FlushSettings();
+        current=(await verify.Call<Initialization>("hello")).Settings;
+        Lab.Require(!settingsConflict&&current.Theme=="dark"&&current.Favorites.Contains("New_external")&&
+            current.Conserve&&!current.AutoCheck,"retry merges the selected preference and preserves external stars");
     }
 }
 #endif

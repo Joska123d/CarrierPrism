@@ -23,11 +23,16 @@ internal sealed partial class ShellWindow
     string lastError="",lastAttempt="",operation="",decision="";
     Task? pendingSave;
     Preferences savedPreferences=new();
-    DateTime retryAfter=DateTime.MinValue;
+    // Deadlines here measure elapsed time. The server and presentation
+    // dates elsewhere remain UTC, independent of automatic clock changes.
+    static TimeSpan Uptime=>TimeSpan.FromMilliseconds(Environment.TickCount64);
+    TimeSpan retryAfter;
     int retries;
     bool Connected=>connected?.Target!=null&&!filesOnly;
     bool ConnectedTablet=>Connected&&connected?.Target?.Tablet==true;
-    bool CanChange=>ready && !busy && !closing && Connected && connected!.Ready && connected.Summary!=null && connected.Handle!="" && !adapterUncertain && (!ConnectedTablet||connected.Lines is {Count:1}&&connected.Lines.Values.Single().Usable);
+    bool CanChange=>ready && !busy && !closing && Connected && connected!.Ready && connected.Summary!=null &&
+        !string.IsNullOrWhiteSpace(connected.Handle) && !adapterUncertain &&
+        (!ConnectedTablet||connected.Lines is {Count:1}&&connected.Lines.Values.Single().Usable);
     static string ExplainError(Exception e)=>e switch
     {
         AdapterException x=>x.Message,
@@ -130,17 +135,22 @@ internal sealed partial class ShellWindow
         if(WatchModel==null)TryRefreshVersions(true);
 #endif
     }
+    long usbReadGeneration;
     async Task Detect(bool initial=false)
     {
-        if(filesOnly||!ready||closing||busy||probing||sheet.Active||closed)return;
+        if(filesOnly||!ready||closing||waitingForClose||busy||probing||sheet.Active||closed)return;
         probing=true;
+        long start=usbReadGeneration;
+        bool applied=false;
+        bool Obsolete()=>closing||waitingForClose||closed||busy||filesOnly||sheet.Active||start!=usbReadGeneration;
         try
         {
             var p=await bridge.Call<DeviceProbe>("probe");
-            if(closing||busy||sheet.Active)return;
+            if(Obsolete())return;
+            applied=true;
             bool changed=lastState!=p.State||lastUsb!=p.Session||(trustPaused&&p.State=="empty");
             lastUsb=p.Session;lastState=p.State;
-            if(changed){retries=0;retryAfter=DateTime.MinValue;}
+            if(changed){retries=0;retryAfter=TimeSpan.Zero;}
             if(p.State=="one")
             {
                 if(trustPaused)
@@ -149,7 +159,7 @@ internal sealed partial class ShellWindow
                     return;
                 }
                 if(changed && Connected)Disconnect("Проверка…","Подключение изменилось.");
-                if(changed||initial||canRetry&&DateTime.UtcNow>=retryAfter)
+                if(changed||initial||canRetry&&Uptime>=retryAfter)
                 {
                     if(!changed&&!initial)retries++;
                     await ReadPhone(true);
@@ -173,7 +183,7 @@ internal sealed partial class ShellWindow
         }
         catch(Exception e)
         {
-            if(lastState!="error"&&!closing&&!busy)
+            if(lastState!="error"&&!closing&&!closed&&!busy&&!sheet.Active&&(applied||!Obsolete()))
             {
                 lastState="error";lastUsb="";
                 deviceProblem=RememberProblem(SupportReport.Failure("probe",null,e),true);
@@ -181,15 +191,17 @@ internal sealed partial class ShellWindow
                 Say(deviceInfo,"Danger");
             }
         }
-        finally {probing=false;}
+        finally {probing=false;RefreshWatchInterval();}
     }
     void Disconnect(string label,string help)
     {
-        ResetSetup();connected=null;slot="kOne";plan.Clear();canRetry=false;
+        setupWishes.Clear();ResetSetup();connected=null;slot="kOne";plan.Clear();canRetry=false;
         fallbackDevice=label;deviceInfo=help;
         profiles.OnlyMessage(false);
         profiles.Empty("Каталог ещё не загружен","Подключите устройство или выберите модель в разделе «Загрузки».","Выбрать прошивку");
+        var departed=profiles.Model.Target;
         profiles.Sync(profiles.Model.Clear,true);
+        if(departed!=null)BookRefresh(departed);
         if(downloads.Model.Total>0)
             downloads.Sync(()=>downloads.Model.SetLine("",null,null));
         PaintConnection();RefreshSim();RenderRecovery();UpdateAccess();
@@ -211,17 +223,54 @@ internal sealed partial class ShellWindow
            adapterUncertain||previous.Session!=next.Session||previous.Handle!=next.Handle||
            previous.Context!=next.Context||next.Handle==""||previous.Summary!=next.Summary||
            previous.Warning!=next.Warning||previous.Restriction!=next.Restriction||previous.Observation!=null||next.Observation!=null||
-           !previous.Excluded.AsSpan().SequenceEqual(next.Excluded)||previous.Lines.Count!=next.Lines.Count)
+            previous.NeedsReference!=next.NeedsReference||previous.Sigcheck?.State!=next.Sigcheck?.State||
+            !SameRestrictions(previous.Sigcheck?.Unverified,next.Sigcheck?.Unverified)||
+            !previous.Excluded.AsSpan().SequenceEqual(next.Excluded)||previous.Lines.Count!=next.Lines.Count)
             return false;
-        foreach(var (id,line) in next.Lines)
-            if(!previous.Lines.TryGetValue(id,out var old)||old!=line)return false;
+        if(!SameLineSet(previous,next))return false;
         if(!profiles.Model.HasSameRows(next))return false;
-        if(next.Target?.Same(SelectedTarget)==true)return downloads.Model.HasSameRows(next);
+        if(next.Target?.Same(SelectedTarget)==true)return downloads.Model.HasSameRows(next.ForDownloads());
         return manualFirmware;
     }
+    // An index can contain the very same rows after a new local verification,
+    // but actions and notices depend on the result, too. Compare by value:
+    // ordinary USB polls deserialize a different array each time.
+    static bool SameRestrictions(string[]? a,string[]? b)=>
+        a.AsSpan().SequenceEqual(b);
+    static bool SameLineSet(CatalogData previous,CatalogData next)
+    {
+        if(previous.Lines.Count!=next.Lines.Count)return false;
+        foreach(var (id,line) in next.Lines)
+            if(!previous.Lines.TryGetValue(id,out var old)||old!=line)return false;
+        return true;
+    }
+
+    static bool SameDeviceContext(CatalogData? previous,CatalogData next)=>
+        previous!=null&&previous.Session==next.Session&&next.Target?.Same(previous.Target)==true&&
+        !string.IsNullOrEmpty(next.Context)&&previous.Context==next.Context;
+
+    static string FirstLine(CatalogData view)=>
+        Slots.FirstOrDefault(id=>view.Lines.GetValueOrDefault(id)?.Usable==true)??
+        Slots.FirstOrDefault(view.Lines.ContainsKey)??Slots[0];
+
+    bool SameChoices(CatalogData next)
+    {
+        // Compare only the selected entries. An unrelated download or a
+        // reorder should not invalidate the user's choices on a USB refresh.
+        foreach(var (line,key) in plan)
+        {
+            if(next.Lines.GetValueOrDefault(line)?.Usable!=true||
+               profiles.Model.Row(key) is not {Available:true,Data.Eligible:true} prior||
+               next.Rows.FirstOrDefault(x=>x.Key==key) is not {} incoming||
+               !prior.Data.SameEntry(incoming))return false;
+        }
+        return true;
+    }
+
     async Task ReadPhone(bool automatic,bool afterOperation=false)
     {
-        if(filesOnly||!ready||busy||closing||trustPaused)return;
+        if(filesOnly||!ready||busy||closing||waitingForClose||trustPaused)return;
+        usbReadGeneration++;
         deviceProblem=null;
         var view=await Run<CatalogData>("read","Читаем устройство и SIM",quiet:automatic);
         if(closing)return;
@@ -237,7 +286,7 @@ internal sealed partial class ShellWindow
             };
             Disconnect(label,trustPaused?TrustPauseHint:cause);
             canRetry=!trustPaused&&retries<5&&prompt is UsbPrompt.Unlock or UsbPrompt.Pending;
-            retryAfter=DateTime.UtcNow.AddSeconds(Math.Min(25,3+retries*4));
+            retryAfter=Uptime+TimeSpan.FromSeconds(Math.Min(25,3+retries*4));
             RefreshWelcome();
             return;
         }
@@ -251,12 +300,19 @@ internal sealed partial class ShellWindow
             ReportPhone(view);
             return;
         }
-        if(!view.Ready||view.Summary==null||view.Handle!=connected?.Handle)
+        // Never carry a choice across a changed line set, even if a transport
+        // repeats its handle. Select a usable line for browsing only.
+        bool sameDevice=SameDeviceContext(connected,view);
+        bool sameLines=sameDevice&&SameLineSet(connected!,view);
+        if(!view.Ready||view.Summary==null||view.Handle!=connected?.Handle||!sameLines||!SameChoices(view))
         {
+            if(plan.Count>0&&!afterOperation)
+                Record(!sameLines?
+                    "Данные устройства или SIM изменились. План очищен. Проверьте линии и выберите профили заново.":
+                    "Не удалось подтвердить прежний выбор профилей после чтения по USB. План очищен. Проверьте пакеты и выберите их заново.","warn");
             plan.Clear();
-            if(connected?.Context!=view.Context||view.Context==""||!view.Lines.ContainsKey(slot))
-                slot=view.Lines.FirstOrDefault(t=>t.Value.Usable).Key??"kOne";
         }
+        if(!sameDevice||view.Lines.GetValueOrDefault(slot)?.Usable!=true)slot=FirstLine(view);
         connected=view;
         SuggestReleasePhone();
         adapterUncertain=false;
@@ -281,6 +337,8 @@ internal sealed partial class ShellWindow
         if(view.Restriction=="tablet-compatibility")Say("iPad · Доступен просмотр каталога","Warning");
         else if(view.Restriction=="tablet-return")Say("iPad · Установка недоступна","Warning");
         else if(view.Warning!="")Say(view.Warning,"Warning");
+        else if(view.ForDownloads().Rows.Length is var all&&all>view.Rows.Length)
+            Say($"{deviceTitle.Text} · {view.Lines.Count(s=>s.Value.Usable)} SIM · Для выбора {view.Rows.Length} из {all}");
         else Say($"{deviceTitle.Text} · {view.Lines.Count(s=>s.Value.Usable)} SIM · {view.Rows.Length} {Files(view.Rows.Length)} в каталоге");
     }
     void PaintConnection()
@@ -298,7 +356,11 @@ internal sealed partial class ShellWindow
         if(phonePlaceholder.Child is Vector deviceSymbol)deviceSymbol.Symbol=ConnectedTablet?"tablet":"device";
         phonePicture.Show(phonePicture.Source!=null);phonePlaceholder.Show(phonePicture.Source==null);
         deviceBox.Hint(LocalOnly?"Без сети и USB · об автономном режиме":ok?deviceTitle.Text+" · "+SystemTitle(target!)+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
+        deviceBox.NameAs(LocalOnly?"Автономный режим":filesOnly?"Работа с файлами":ok?"Сведения об устройстве":"Диагностика USB");
+        System.Windows.Automation.AutomationProperties.SetHelpText(deviceBox,ok?
+            deviceTitle.Text+" · "+SystemTitle(target!)+" · "+deviceStatus.Text:deviceOs.Text+" · "+deviceStatus.Text);
         RefreshWelcome();
+        RefreshBookMarkers();
         if(current==Section.Guide)SuggestOperator();
         if(current==Section.Journal)UpdateSupport();
     }
@@ -315,9 +377,10 @@ internal sealed partial class ShellWindow
             foreach(var (id,sim) in connected.Lines)
             {
                 b.Put(Divider(12));b.Put(Text(Slot(id)+"   ·   "+sim.DisplayName,15,"Ink",true,true));
-                b.Put(Fact("По данным USB",sim.Now));
-                b.Put(Fact("Состояние",sim.Status));
-                b.Put(Fact("Сеть",(sim.Mcc+" "+sim.Mnc).Trim()));
+                b.Put(Fact("По данным USB",sim.Now!=""?sim.Now:"Имя профиля не получено"));
+                b.Put(Fact("Состояние",sim.Status!=""?sim.Status:"Устройство не передало статус линии"));
+                b.Put(Fact("Сеть",sim.Mcc!=""&&sim.Mnc!=""?sim.Mcc+" "+sim.Mnc:
+                    sim.Mcc!=""?"MCC "+sim.Mcc:sim.Mnc!=""?"MNC "+sim.Mnc:"Устройство не передало код сети"));
                 if(sim.Native!="")b.Put(Fact("По каталогу "+target.SystemName,sim.Native));
                 if(sim.Original!="")b.Put(Fact("Сохранено в Data",sim.Original));
                 if(sim.History!="")b.Put(Body("История · "+sim.History,13.2,"Secondary").Pad(0,7));
@@ -330,28 +393,31 @@ internal sealed partial class ShellWindow
         if(deviceInfo!=""&&(Connected||lastState!="empty"))
             b.Put(Body(deviceInfo,14,"Warning").Pad(0,Connected?12:0));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
+        Func<Task>? refreshService=null;
         if(!filesOnly)
         {
             var report=deviceProblem??(Connected?SupportReport.Session(connected?.Target):
                 lastState=="empty"?SupportReport.Issue("probe",null,"empty"):SupportReport.Session(null));
             var copy=CopyReportButton(report);
             buttons.Add(copy);
-            AddServiceCheck(b,copy,report);
+            refreshService=AddServiceCheck(b,copy,report);
         }
         if(!busy&&!filesOnly)buttons.Add(Btn("Прочитать по USB",()=>{sheet.Hide();_=RefreshExplicit();},"device","Primary").Hint("Обновить сведения об устройстве и SIM. Данные на устройстве не изменятся."));
         sheet.ShowContent(!filesOnly&&!Connected?"Диагностика USB":"Сведения об устройстве",b,buttons,"device",626);
+        if(refreshService!=null)_=refreshService();
     }
 
     async Task<T?> Run<T>(string op,string title,object? args=null,bool quiet=false,Firmware? reportTarget=null,
         string? reportOperation=null,DeviceIntent? intent=null) where T:class
     {
-        if(closing||!ready||busy)return null;
-        bool cancellable=op is "read" or "catalog" or "disk" or "download" or "originals" or "archive_check" or "archive_import" or "compare_original";
+        if(closing||waitingForClose||!ready||busy)return null;
+        bool preview=op is "updates" or "rollback" or "return_files";
+        bool cancellable=preview||op is "read" or "catalog" or "disk" or "download" or "originals" or "archive_check" or "archive_import" or "compare_original";
         bool deviceChange=op is "bind" or "reset" or "restore" or "apply";
         bool change=deviceChange||op is "delete" or "delete_profiles";
         operation=op;
         if(deviceChange){lastReconnectPhase="";stoppedObservation=false;}
-        if(op is "restore" or "reset" or "bind" or "apply" or "updates" or "rollback")reportTarget??=connected?.Target;
+        if(preview||deviceChange)reportTarget??=connected?.Target;
         busy=true;writing=change;lastAttempt=title;lastError="";
         long rev=++turn;
         using var cts=new CancellationTokenSource();
@@ -359,6 +425,7 @@ internal sealed partial class ShellWindow
         var replies=new Progress<Notification>(msg=>
         {
             if(rev!=turn||closed||!busy)return;
+            if(op=="disk"&&cts.IsCancellationRequested)return;
             switch(msg.Type)
             {
                 case "log":Record(msg.Text);break;
@@ -388,8 +455,22 @@ internal sealed partial class ShellWindow
         try
         {
             var result=await bridge.Call<T>(op,args,replies,cts.Token);
+            // A file reader can finish after a picker change. The target may
+            // match again, but the result belongs to a cancelled inspection.
+            if(op=="disk"&&cts.IsCancellationRequested)
+                throw new AdapterException("cancelled","Проверка файлов отменена.");
+            // A completed preview may have overtaken the stop signal. Never
+            // open a selection sheet once the user has left this operation.
+            if(preview&&cts.IsCancellationRequested)
+                throw new AdapterException("cancelled","Проверка отменена. На устройство ничего не отправлено.");
+            if(op=="inventory"&&(result is not DiskSet[] entries||!StorageValid(entries)))
+                throw new InvalidDataException("Состав хранилища не подтверждён.");
+            if(op=="return_files"&&(result is not ReturnInventory files||!files.Matches(connected)))
+                throw new AdapterException("mismatch","Сведения о SIM изменились. Прочитайте устройство по USB и повторите проверку.");
             if(intent?.Mismatch==true)
                 throw new AdapterException("unknown","Запрос не совпал с выбранным действием, SIM или профилем. Обновите данные по USB и проверьте состояние линий.");
+            if(deviceChange&&(intent==null||result is not DeviceResult receipt||!intent.Accepts(receipt)))
+                throw new AdapterException("unknown","Результат не соответствует подтверждению операции. Не повторяйте отправку. Прочитайте устройство по USB и проверьте каждую SIM.");
             if(result is UpdatePlan plan && !ConfirmationCheck.ValidOffer(op,connected,plan))
                 throw new AdapterException("mismatch","План не совпал с данными SIM или содержит неполные сведения. Обновите устройство по USB и повторите проверку.");
             if(result is CatalogData feed)
@@ -417,6 +498,16 @@ internal sealed partial class ShellWindow
                 lastUsb="";
             }
             if(e is AdapterException{Code:"unknown"})adapterUncertain=true;
+            if(preview&&!stopped&&!closing&&connected!=null)
+            {
+                // A failed preview can revoke the engine session even when
+                // the USB address has not changed. Do not retain an actionable
+                // plan, a snapshot source or a stale "connected" badge.
+                const string retry="Не удалось подтвердить данные SIM. Нажмите «Обновить» и повторите чтение по USB.";
+                Disconnect("Нужна сверка",retry);
+                recoverHeading.Text="Проверьте устройство";
+                recoverSub.Text=retry;
+            }
             if(!closing)
             {
                 bool declined=e is AdapterException {Code:"UserDeniedPairingError"};
@@ -426,7 +517,7 @@ internal sealed partial class ShellWindow
                     var report=RememberProblem(SupportReport.Failure(reportOperation??op,reportTarget,e),quiet&&!change);
                     if(op=="read")deviceProblem=report;
                     if(report.Prompt==UsbPrompt.Denied&&e is AdapterException&&
-                        op is "read" or "bind" or "restore" or "reset" or "apply" or "updates" or "rollback")
+                        (op=="read"||deviceChange||preview))
                     {
                         trustPaused=true;
                         if(op!="read")
@@ -448,14 +539,28 @@ internal sealed partial class ShellWindow
             busy=false;writing=false;
             if(!closing)
             {
-                UpdateAccess();
-                if(pendingSettings)settingsSave.Start();
-                if(waitingForClose){waitingForClose=false;_=Dispatcher.BeginInvoke(Close);}
-                else RefreshWhenIdle();
+                if(waitingForClose)FinishCloseWhenIdle();
+                else
+                {
+                    UpdateAccess();
+                    if(pendingSettings)settingsSave.Start();
+                    RefreshWhenIdle();
+                }
             }
         }
     }
-    bool storageDeferred,archiveDeferred,stopTransferRequested,hadWaiting;
+    // Higher-priority continuations may run before the queued Close. Keep
+    // follow-up reads, prompts, and queued transfers paused until that call.
+    void FinishCloseWhenIdle()
+    {
+        _=Dispatcher.BeginInvoke(()=>{
+            if(!waitingForClose||closing||closed||busy)return;
+            waitingForClose=false;
+            Close();
+        });
+    }
+    bool storageDeferred,archiveDeferred,stopTransferRequested;
+    int waitingAtStop;
     void RefreshWhenIdle()
     {
         TryPendingRelease();
@@ -475,7 +580,7 @@ internal sealed partial class ShellWindow
         if(autoTransfer){StopVisibleCheck();return;}
         if(observingRestart)stoppedObservation=true;
         activeCancel.Cancel();
-        if(transferring!=null){stopTransferRequested=true;hadWaiting=later.Count>0;ClearWaiting(transferring,true);}
+        if(transferring!=null){stopTransferRequested=true;waitingAtStop=later.Count;ClearWaiting(transferring,true);}
         SetDownloadAccess();SetProfileAccess();
     }
     void UpdateAccess()
@@ -487,6 +592,7 @@ internal sealed partial class ShellWindow
         if(refresh.Content is Vector icon)Motion.Spin(icon,busy&&operation=="read");
         ProgramCheckAccess();
         quickTheme.IsEnabled=ready&&!writing&&!Palette.Contrast;
+        deviceBox.IsEnabled=!writing&&!closing;
         SetProfileAccess();
         SetDownloadAccess();
         SetStorageAccess();
@@ -535,6 +641,7 @@ internal sealed partial class ShellWindow
     }
     void QueueSettings()
     {
+        if(settingsConflict)return;
         pendingSettings=true;
         settingsSave.Stop();
         if(!busy&&!closing)settingsSave.Start();
@@ -545,10 +652,11 @@ internal sealed partial class ShellWindow
         preferences.Theme=Palette.Dark?"light":"dark";
         ApplyPalette(quickTheme);QueueSettings();
     }
-    async Task FlushSettings()
+    async Task FlushSettings(bool retry=false)
     {
         settingsSave.Stop();
         if(saving&&pendingSave!=null)await pendingSave;
+        if(settingsConflict)return;
         // An earlier sharing violation can have cleared by the time the
         // window closes. Retry once, never restart the save timer on failure.
         if(closing&&lastSettingsError.Length>0)pendingSettings=true;
@@ -564,7 +672,7 @@ internal sealed partial class ShellWindow
             var writer=closing&&busy?CreateFilesWorker():bridge;
             try
             {
-                await writer.Call<Preferences>("settings",copy.ChangesFrom(savedPreferences));
+                await writer.Call<Preferences>("settings",copy.ChangesFrom(savedPreferences,retry));
                 // Baseline of the values shown in THIS window, not those
                 // merged on disk. A restarted adapter receives the same intent.
                 savedPreferences=copy;
@@ -576,6 +684,14 @@ internal sealed partial class ShellWindow
             {
                 RememberProblem(SupportReport.Failure("settings",null,e),true);
                 lastSettingsError=ExplainError(e);
+                if(e is AdapterException {Code:"SettingsConflict"})
+                {
+                    settingsConflict=true;
+                    pendingSettings=false;
+                    settingsSave.Stop();
+                    lastSettingsError+=" Чтобы применить свои изменения к текущему файлу, нажмите «Сохранить снова». "+
+                        "Чтобы оставить файл как есть, закройте и заново откройте CarrierPrism.";
+                }
                 var msg=(current==Section.Settings?"Изменения действуют только в этом окне.":
                     "Не удалось сохранить. Откройте «Настройки».")+"\n"+lastSettingsError;
                 if(!busy&&!closing)Say(msg,"Warning");else Record(msg,"warn");

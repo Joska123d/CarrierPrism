@@ -30,6 +30,12 @@ summary{display:list-item;color:var(--accent);margin-bottom:0}
 details p{font-size:.93rem}
 #found{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
 #product{color:var(--muted);margin-bottom:0}
+#identify{border-bottom:1px solid var(--line);margin:0 0 16px;padding-bottom:14px}
+#identify summary{margin:0}#identify[open] summary{margin-bottom:10px}
+#interpretation{font-size:.92rem;color:var(--muted)}
+#choices{display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+#choices button{color:var(--accent);background:var(--soft);text-align:left;overflow-wrap:anywhere}
+#datasheet{display:inline-block;margin-top:12px;font-size:.92rem}
 #reset{border-color:var(--line);margin-top:12px}
 #copies{background:var(--soft);border-radius:11px;padding:12px 14px;font-size:.88rem;margin-bottom:0}#date{margin:5px 0 14px;color:var(--muted);font-size:.91rem}
 #coverage{min-height:3em}

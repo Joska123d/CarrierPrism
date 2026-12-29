@@ -77,6 +77,31 @@ class Disk(unittest.TestCase):
         self.assertEqual(op.save_options(patch), stored|patch)
         self.assertEqual(op.options(op.preferences()[0]),stored|patch)
         self.assertEqual(op.save_options(patch|{'watchProduct':''})['watchProduct'],'')
+    def test_external_edit_before_settings_replace_is_not_lost(self):
+        opts=dict(theme='light',favorites=['MTN_cy'],autoCheck=True)
+        old=b'{"theme":"dark","ios_auto":false,"extra":"A"}'
+        other=old.replace(b'"A"',b'"B"')
+        sync=os.fsync
+        pairs=[(old,other),(old,None),(old,b'{"settings_schema":9}'),(None,other),(old,old+b' ')]
+        for i,(before,after) in enumerate(pairs):
+            with self.subTest(case=i):
+                if before is None:self.f.unlink(missing_ok=True)
+                else:self.f.write_bytes(before)
+                def edit(fd):
+                    sync(fd)
+                    if after is None:self.f.unlink()
+                    else:self.f.write_bytes(after)
+                with patch.object(os,'fsync',side_effect=edit),self.assertRaises(op.SettingsConflict) as fail:
+                    op.save_options(opts)
+                self.assertNotIn(str(self.f),str(fail.exception))
+                self.assertIn('изменил',str(fail.exception))
+                self.assertFalse(any(self.d.glob('.tmp-*')))
+                if after is None:self.assertFalse(self.f.exists())
+                else:self.assertEqual(self.f.read_bytes(),after)
+        self.f.write_bytes(other)
+        self.assertEqual(op.save_options(opts)['theme'],'light')
+        self.assertEqual(read_settings(self.f)['extra'],'B')
+
     def test_two_windows_merge_changes_only(self):
         baseline=op.save_options(dict(theme='dark',favorites=['x','y'],autoCheck=True))
         first=baseline|dict(theme='light',autoCheck=False,watchProduct=MODEL,favorites=['x','z'])
@@ -88,6 +113,26 @@ class Disk(unittest.TestCase):
             self.assertEqual(saved,first|dict(conserve=True,betas=True,favorites=['n','z']))
             self.assertEqual(saved,op.options(op.preferences()[0]))
             self.assertNotIn('original',read_settings(self.f))
+    def test_conflicting_model_and_theme_require_an_explicit_retry(self):
+        for field,base,first,second in (('watchProduct','',MODEL,'iPad13,2'),
+                                        ('theme','system','light','dark')):
+            with self.subTest(field=field):
+                initial=op.save_options(dict(theme='system',favorites=[],watchProduct='')|{field:base})
+                other=initial|{field:first,'original':initial,'favorites':['MTN_cy']}
+                later=initial|{field:second,'original':initial,'favorites':['MobiCom_mn']}
+                op.save_options(other)
+                stable=self.f.read_bytes()
+                with self.assertRaises(op.SettingsConflict):
+                    op.save_options(later)
+                self.assertEqual(self.f.read_bytes(),stable)
+                with self.assertRaises((ValueError,op.core.BuildError)):
+                    op.save_options(later|dict(retryPreferenceSave='true'))
+                self.assertEqual(self.f.read_bytes(),stable)
+                actual=op.save_options(later|dict(retryPreferenceSave=True))
+                self.assertEqual(actual[field],second)
+                self.assertCountEqual(actual['favorites'],['MTN_cy','MobiCom_mn'])
+                self.assertNotIn('retryPreferenceSave',read_settings(self.f))
+                self.assertEqual(op.save_options(later),actual)
     def test_preference_delta_does_not_trim_unseen_favorites(self):
         names=[f'Carrier{n}' for n in range(2092)]
         for raw in (names,names[:2]+[False,{},None,'x\ny'],{'future':'choice'},['b','B','a']):
@@ -97,6 +142,23 @@ class Disk(unittest.TestCase):
                 self.assertEqual(op.save_options(patch)['theme'],'light')
                 self.assertEqual(read_settings(self.f)['starred_profiles'],raw)
                 self.assertEqual(read_settings(self.f)['extra'],[42])
+
+    def test_repeated_favorites_do_not_hide_or_replace_unrelated_older_entries(self):
+        unknown={'later':42}
+        stars=['MobiCom_mn','MOBICOM_MN']*1090+[unknown,'MTN_cy','Straße','Strasse']
+        write_settings(self.f,{'starred_profiles':stars})
+        original=self.f.read_bytes()
+        shown=op.options(op.preferences()[0])
+        self.assertEqual(shown['favorites'],['MobiCom_mn','MTN_cy','Straße','Strasse'])
+        self.assertEqual(self.f.read_bytes(),original)
+        patch={'theme':'system','favorites':['Ncell_np'],'original':{'theme':'system','favorites':['mtn_CY']}}
+        op.save_options(patch)
+        saved=read_settings(self.f)['starred_profiles']
+        self.assertCountEqual(saved,[x for x in stars if x!='MTN_cy']+['Ncell_np'])
+        patch['favorites']=[]
+        patch['original']['favorites']=['mobicom_mn']
+        op.save_options(patch)
+        self.assertCountEqual(read_settings(self.f)['starred_profiles'],[unknown,'Ncell_np','Straße','Strasse'])
 
     def test_delta_removal_with_a_longer_record_keeps_the_rest(self):
         names=[f'Carrier{n:04}' for n in range(2092)]
@@ -134,6 +196,20 @@ class Disk(unittest.TestCase):
             self.assertEqual(state,'ok')
             self.assertEqual(acquire(self.d),b'busy')
             self.assertEqual(acquire(self.d/'independent'),b'ok')
+        # Windows realpath deliberately preserves the extended-length
+        # prefix. Both spellings refer to the same folder and mutex.
+        extended=Path('\\\\?\\'+str(self.d.resolve()))
+        self.assertTrue(extended.samefile(self.d))
+        with st.data_lock(self.d,'settings',0) as state:
+            self.assertEqual(state,'ok')
+            self.assertEqual(acquire(extended),b'busy')
+            self.assertEqual(acquire(extended/'independent'),b'ok')
+        with st.data_lock(extended,'settings',0) as state:
+            self.assertEqual(state,'ok')
+            self.assertEqual(acquire(self.d),b'busy')
+            with st.data_lock(self.d,'ReleaseDirectory',0) as other:
+                self.assertEqual(other,'ok')
+        self.assertEqual(acquire(extended),b'ok')
         self.assertEqual(acquire(self.d),b'ok')
         self.assertFalse(list(self.d.iterdir()))
     def test_invalid_values_do_not_opt_in_or_clear_model(self):
@@ -161,6 +237,33 @@ class Disk(unittest.TestCase):
             intro=op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro()
             self.assertFalse(intro['settings']['autoCheck'] or intro['settings']['autoPackages'])
             if version==3:self.assertIn('более новой',intro['warning'])
+    def test_stored_invalid_switch_never_enables_network_or_loses_other_options(self):
+        start=op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro
+        for field,key in (('ios_auto','autoCheck'),('ios_packages','autoPackages')):
+            for value in (0,1,'false','true',None,[],{'v':0}):
+                with self.subTest(field=field,value=value):
+                    write_settings(self.f,{field:value,'theme':'dark','starred_profiles':['Keep'],
+                                           'other_field':'unchanged'})
+                    before=self.f.read_bytes()
+                    loaded=start()['settings']
+                    self.assertIs(loaded[key],False)
+                    self.assertEqual((loaded['theme'],loaded['favorites']),('dark',['Keep']))
+                    self.assertEqual(self.f.read_bytes(),before)
+                    op.save_options(loaded|dict(theme='light',original=loaded))
+                    saved=read_settings(self.f)
+                    self.assertIs(type(saved[field]),type(value))
+                    self.assertEqual(saved[field],value)
+                    self.assertEqual(saved['other_field'],'unchanged')
+                    self.assertFalse(start()['settings'][key])
+                    op.save_options(loaded|{key:True,'original':loaded})
+                    self.assertIs(read_settings(self.f)[field],True)
+            for value in (True,False):
+                write_settings(self.f,{field:value})
+                self.assertIs(start()['settings'][key],value)
+        write_settings(self.f,{'theme':'light'})
+        loaded=start()['settings']
+        self.assertTrue(loaded['autoCheck'] and loaded['autoPackages'])
+
     def test_inaccessible_does_not_count_as_first_use(self):
         intro=op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro
         fresh=intro()
@@ -430,6 +533,28 @@ class Downloads(unittest.TestCase):
                     self.assertEqual('source-'+kind,result['issues'][0]['kind'])
 
 
+class TargetAgreement(unittest.TestCase):
+    def test_requests_and_local_catalog_agree_for_each_supported_model(self):
+        from gui_backend import Engine
+        engine=Engine.__new__(Engine)
+        engine.core=op.core
+        models=engine.device_models()
+        self.assertTrue(any(x.startswith('iPad') for x,_ in models))
+        for product,board in models:
+            for build,version in [('24D5036l','27.4'),('24D5036h','27.4'),('22A10','18.0.1')]:
+                target=dict(product=product,hardware=board.lower(),build=build,version=version)
+                self.assertEqual(packs.target(engine,dict(target=target),local=True),target)
+            for key,invalid in [('build','٢٤C69'),('build','24C６9'),('build','12345A1'),
+                                ('build','24A123456789'),('build','24C69\n'),('version','0'),
+                                ('version','027.1'),('version','２７.３'),('version','27.12345'),
+                                ('version','1000.5'),('version','27.4.0.0.0'),('hardware',board+'X')]:
+                with self.subTest(product=product,field=key,value=invalid):
+                    with self.assertRaises(op.core.BuildError):
+                        packs.target(engine,dict(target={**target,key:invalid}),local=True)
+        for invalid in (None,[],{'product':[]},{'product':MODEL,'hardware':'V53AP','build':'24B156','version':27.3}):
+            with self.assertRaises(op.core.BuildError):engine.validate_target(invalid)
+
+
 class CatalogInventory(unittest.TestCase):
     def setUp(self):
         from carrier_cdn.provider import DynamicProvider
@@ -466,6 +591,87 @@ class CatalogInventory(unittest.TestCase):
                 self.assertEqual(len(probes),len(self.rows))
                 self.assertTrue(all(thread is threading.current_thread() for _,thread in probes))
                 self.assertEqual([k for k,_ in probes],[r['path'] for r in self.rows])
+
+    def test_lazy_catalog_reads_each_sparse_row_once_and_misses_stay_live(self):
+        import threading
+        p=self.provider
+        for size in (0,5,14,15,16,140):
+            with self.subTest(size=size):
+                reads=[]
+                present={row['path'] for row in self.rows[:size]}
+                def read(k, *, strict=False, display=None):
+                    reads.append((k,threading.current_thread().name))
+                    return Path(k) if k in present else None
+                p._cached_bundle=read
+                with p.display_snapshot(self.rows,single_pass=True,local_listing=True) as stream:
+                    for i,row in enumerate(stream):
+                        key=row['path']
+                        self.assertIs(row,self.rows[i])
+                        self.assertEqual(p.cached_bundle(key,strict=True),Path(key) if i<size else None)
+                        if size<15 and i==42:
+                            present.add(key)
+                            self.assertEqual(p.cached_bundle(key,strict=True),Path(key))
+                if size<16:
+                    self.assertEqual(len(reads),len(self.rows)+int(size<15))
+                    self.assertFalse(any(t.startswith('CatalogRead') for k,t in reads))
+                else:
+                    self.assertTrue(any(t.startswith('CatalogRead') for k,t in reads))
+                if size==len(self.rows):
+                    self.assertEqual(len(reads),len(self.rows))
+
+    def test_listing_can_leave_and_reenter_parallel_mode_without_dropping_rows(self):
+        import threading
+        p=self.provider
+        rows=[dict(path=f'cdn/test/{i}',cdn={'build':'24B156'})for i in range(680)]
+        p._rows={r['path']:r for r in rows}
+        for density in (range(0,480,10),range(48),[*range(24),*range(260,284)],range(680)):
+            with self.subTest(sample=tuple(density)[-1]):
+                local=set(density)
+                calls=[]
+                def read(k,*,strict=False,display=None):
+                    i=int(k.rsplit('/',1)[1])
+                    calls.append((i,threading.current_thread().name.startswith('CatalogRead')))
+                    return Path(k) if i in local else None
+                p._cached_bundle=read
+                with patch('time.monotonic',new=lambda:1.0), p.display_snapshot(
+                        rows,single_pass=True,local_listing=True) as ready:
+                    for i,row in enumerate(ready):
+                        self.assertIs(rows[i],row)
+                        key=row['path']
+                        self.assertEqual(p.cached_bundle(key,strict=True),Path(key) if i in local else None)
+                    self.assertEqual(i,len(rows)-1)
+                self.assertEqual(sorted(i for i,_ in calls if i in local),sorted(local))
+                pool={i for i,worker in calls if worker}
+                if 1 not in local:
+                    self.assertFalse(pool)
+                    self.assertEqual(len(calls),len(rows))
+                elif len(local)==len(rows):
+                    self.assertGreater(len(pool),600)
+                    self.assertEqual(len(calls),len(rows))
+                else:
+                    self.assertTrue(pool.intersection(range(16,24)))
+                    if 260 in local:self.assertTrue(pool.intersection(range(276,284)))
+                    self.assertLessEqual(len(calls)-len(rows),72)
+                    self.assertFalse(pool.intersection(range(400,680)))
+
+    def test_lazy_listing_measures_storage_wait_only(self):
+        import threading
+        p=self.provider
+        for delay in (0,0.008):
+            with self.subTest(delay=delay):
+                tracks=[]
+                clock=0.0
+                def read(k,*,strict=False,display=None):
+                    nonlocal clock
+                    tracks.append(threading.current_thread().name)
+                    clock+=delay
+                p._cached_bundle=read
+                with patch('time.monotonic',new=lambda:clock), p.display_snapshot(
+                        self.rows,single_pass=True,local_listing=True) as rows:
+                    for row in rows:
+                        clock+=7.0
+                        self.assertIsNone(p.cached_bundle(row['path'],strict=True))
+                self.assertEqual(any(t.startswith('CatalogRead') for t in tracks),bool(delay))
 
     def test_parallel_reads_are_reserved_for_dense_or_slow_storage(self):
         import threading
@@ -626,6 +832,43 @@ class CatalogInventory(unittest.TestCase):
             list(checked)
             with self.assertRaises(IntegrityError):p.cached_bundle(key,strict=True)
 
+class RestoreTargets(unittest.TestCase):
+    def selected(self,product=MODEL,hardware='v53AP',products=None,changes=None,extra=(),path='main.dmg.aea'):
+        from carrier_cdn import ipsw
+        entry={'Info':dict(DeviceClass=hardware,BuildNumber='24B156',Variant='Customer Upgrade Install (IPSW)',
+                           RestoreBehavior='Update')|(changes or {}),
+               'Manifest':{'OS':{'Info':{'Path':path}}}}
+        manifest=dict(ProductBuildVersion='24B156',ProductVersion='27.2.1',
+                      SupportedProductTypes=[product] if products is None else products,
+                      BuildIdentities=[entry,*extra])
+        return ipsw.select_image(manifest, product,hardware,'24B156')
+
+    def test_exact_restore_device_and_manifest_lists(self):
+        from carrier_cdn.errors import DynamicError
+        self.assertEqual(self.selected()['os_path'],'main.dmg.aea')
+        for models in (MODEL,MODEL+'9',[MODEL,MODEL],[MODEL,True],{'bad':1, MODEL:2}):
+            with self.subTest(models=models),self.assertRaises(DynamicError):
+                self.selected(products=models)
+        for settings in (dict(hardware='V54AP'),dict(changes={'BuildNumber':'24B157'}),
+                         dict(changes={'Variant':['Customer Install']}),
+                         dict(changes={'DeviceClass':'v53apap'}),
+                         dict(changes={'RestoreBehavior':None}),
+                         dict(extra=[{'Info':{},'Manifest':None}]),dict(extra=[b'x']),
+                         dict(extra=[{'Info':{'DeviceClass':'v53ap'},'Manifest':{'OS':[]}}])):
+            with self.subTest(criteria=settings),self.assertRaises(DynamicError):
+                self.selected(**settings)
+        for path in ('Main//File.dmg','./File.dmg','x/\n.dmg',' main.dmg'):
+            with self.subTest(path=path),self.assertRaises(DynamicError):
+                self.selected(path=path)
+
+    def test_known_phone_tablets_and_future_phone(self):
+        from carrier_cdn.tablets import PHONE_BOARDS,TABLETS
+        for model,hardware in (*PHONE_BOARDS.items(),*((k,v[0]) for k,v in TABLETS.items()),
+                               ('iPhone42,1','X99AP')):
+            with self.subTest(product=model):
+                self.assertEqual(self.selected(model,hardware)['product'],model)
+
+
 class ImageOwnership(unittest.TestCase):
     def setUp(self):
         from carrier_cdn import ipsw
@@ -641,6 +884,34 @@ class ImageOwnership(unittest.TestCase):
                 with self.api.open_image(*self.params):
                     self.fail('unexpected image')
         self.stream.close.assert_called_once()
+
+    def test_only_one_complete_copy_of_selected_ipsw_members(self):
+        import io, warnings, zipfile
+        from carrier_cdn.errors import DynamicError
+        data=dict(ProductBuildVersion='24B156',ProductVersion='27.2.1',SupportedProductTypes=[MODEL],
+                  BuildIdentities=[{'Info':dict(DeviceClass='V53AP',Variant='Customer Upgrade Install',
+                                                RestoreBehavior='Update'),
+                                    'Manifest':{'OS':{'Info':{'Path':'main.dmg.aea'}}}}])
+        parts={'BuildManifest.plist':plistlib.dumps(data),'main.dmg.aea':b'data'}
+        for defect in ('','no manifest','no image','manifest twice','image twice','shadow','empty'):
+            with self.subTest(defect=defect),io.BytesIO() as raw:
+                with warnings.catch_warnings(),zipfile.ZipFile(raw,'w') as archive:
+                    warnings.simplefilter('ignore',UserWarning)
+                    for name,buf in parts.items():
+                        kind='manifest' if name.endswith('.plist') else 'image'
+                        if defect=='no '+kind:continue
+                        archive.writestr(name,b'' if defect=='empty' and kind=='image' else buf)
+                        if defect==kind+' twice':archive.writestr(name,buf)
+                        if defect=='shadow':archive.writestr(name.upper(),buf)
+                with patch.object(self.api,'RemoteRange',return_value=raw):
+                    if not defect:
+                        resp,meta,info=self.api._remote_and_manifest(*self.params)
+                        self.assertEqual((meta['hardware'],info.filename),('v53','main.dmg.aea'))
+                        self.assertIs(resp,raw)
+                    else:
+                        with self.assertRaises(DynamicError):
+                            self.api._remote_and_manifest(*self.params)
+                        self.assertTrue(raw.closed)
 
     def test_failed_constructor_releases_remote(self):
         with patch.object(self.api,'_remote_and_manifest',return_value=(self.stream,{},None)), \

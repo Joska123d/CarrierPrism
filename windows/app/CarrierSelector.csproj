@@ -24,11 +24,11 @@
   <Nullable>enable</Nullable>
   <ImplicitUsings>enable</ImplicitUsings>
   <UseAppHost>true</UseAppHost>
-  <Version>8.10.0</Version>
+  <Version>8.11.0</Version>
   <ApplicationManifest>app.manifest</ApplicationManifest>
   <ApplicationIcon>Assets\Brand.ico</ApplicationIcon>
-  <AssemblyVersion>8.10.0.0</AssemblyVersion>
-  <FileVersion>8.10.0.0</FileVersion>
+  <AssemblyVersion>8.11.0.0</AssemblyVersion>
+  <FileVersion>8.11.0.0</FileVersion>
   <RootNamespace>CarrierSelector</RootNamespace>
   <AssemblyName>CarrierPrism</AssemblyName>
   <AssemblyTitle>CarrierPrism</AssemblyTitle>
@@ -70,9 +70,24 @@
   <EmbeddedResource Include="Assets/CountryDefaults.json" LogicalName="CarrierSelector.CountryDefaults.json" />
   <EmbeddedResource Include="Assets/GuideExamples.json" LogicalName="CarrierSelector.GuideExamples.json" />
   <EmbeddedResource Include="Assets/GuideDetails.json" LogicalName="CarrierSelector.GuideDetails.json" />
+  <EmbeddedResource Include="Assets/FieldAtlas.json" LogicalName="CarrierSelector.FieldAtlas.json" />
+  <EmbeddedResource Include="Assets/VersionEvidence.json" LogicalName="CarrierSelector.VersionEvidence.json" />
+  <EmbeddedResource Include="Assets/KitOrigins.json" LogicalName="CarrierSelector.KitOrigins.json" />
+  <EmbeddedResource Include="Assets/ServiceRecords.json" LogicalName="CarrierSelector.ServiceRecords.json" />
+  <EmbeddedResource Include="Assets/ArchiveProfiles.json.gz" LogicalName="CarrierSelector.ArchiveProfiles.json.gz" />
+  <EmbeddedResource Include="Assets/ArchiveSystems.json" LogicalName="CarrierSelector.ArchiveSystems.json" />
+  <EmbeddedResource Include="Assets/SystemEvidence.json" LogicalName="CarrierSelector.SystemEvidence.json" />
+  <EmbeddedResource Include="Assets/MarketEvidence.json" LogicalName="CarrierSelector.MarketEvidence.json" />
+  <EmbeddedResource Include="Assets/CarrierNetworks.json" LogicalName="CarrierSelector.CarrierNetworks.json" />
+  <EmbeddedResource Include="Assets/TabletNetworks.json" LogicalName="CarrierSelector.TabletNetworks.json" />
+  <EmbeddedResource Include="Assets/GuideMatches.json" LogicalName="CarrierSelector.GuideMatches.json" />
+  <EmbeddedResource Include="Assets/VoiceExamples.json" LogicalName="CarrierSelector.VoiceExamples.json" />
   <EmbeddedResource Include="Assets/Guides/*.json" LogicalName="CarrierSelector.Example.%(Filename).json" />
   <EmbeddedResource Include="../artifacts/portable/PublicLabels.json" LogicalName="CarrierSelector.PublicLabels.json" />
+  <EmbeddedResource Include="../artifacts/portable/CarrierNames.json" LogicalName="CarrierSelector.CarrierNames.json" />
+  <EmbeddedResource Include="../artifacts/portable/MessageCenters.json" LogicalName="CarrierSelector.MessageCenters.json" />
   <EmbeddedResource Include="Assets/Builds.json" LogicalName="CarrierSelector.Builds.json" />
+  <EmbeddedResource Include="Assets/PublishedArchives.json" LogicalName="CarrierSelector.PublishedArchives.json" />
   <EmbeddedResource Include="Assets/Flags/*.png" LogicalName="CarrierSelector.flag.%(Filename).png" />
   <EmbeddedResource Include="Assets/Flag-icons-LICENSE.txt" LogicalName="CarrierSelector.FlagsLicense" />
   <EmbeddedResource Include="Assets/Notices/*.txt" LogicalName="CarrierSelector.%(Filename)" />

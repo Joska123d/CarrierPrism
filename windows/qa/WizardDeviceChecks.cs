@@ -5,6 +5,75 @@ using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task AirSecond(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+                         Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        resize(1240,880);Navigate(Section.Wizard);
+        var old=connected!;
+        // The device and SIM identities are synthetic. Only the edition and
+        // firmware keys follow the reported case, no user Data or USB.
+        var sim=old.Lines["kTwo"] with{Kind="eSIM",Usable=true,Identified=true,
+            Profile="CTM_mo",Version="74.5.1",Original="MegaFon_ru 74.5",Native="MegaFon_ru 74.5"};
+        var other=old.Lines["kOne"] with{Usable=true,Identified=true,Profile="Tele2_ru",Version="74.5"};
+        var blocked=other with{Usable=false,Identified=false,Profile="",Version="",Status="Недоступна"};
+        // Six-row fixture with the editions checked on this exact board.
+        string[] names=["MTN_cy","MobiCom_mn","CTM_mo","MegaFon_ru","Tele2_ru","Vodafone_hu"];
+        var rows=names.Select((name,i)=>new PackageData{
+            Key=(i+1).ToString("x32"),Name=name,Version=name.EndsWith("_ru")?"74.5":"74.5.1",
+            State="saved",Eligible=true,Original=true,Recommended=i==0?["kTwo"]:[],
+        }).ToArray();
+        var second=old with{Target=new("iPhone18,4","D23AP","27.4","24D5036l"),Lines=new(){{"kTwo",sim}},
+            Rows=rows,DownloadOnly=[],Summary=new(rows.Length,rows.Length,0,0),
+            Handle=new string('d',36),Context=new string('e',36),Session=new string('a',36)};
+        async Task Read(CatalogData view)
+        {
+            fake.overridePhone=view;
+            await ReadPhone(false);await wait(125);
+            Lab.Require(connected!=null&&connected.Target==view.Target&&CanChange&&connected.Lines.Count==view.Lines.Count,"fresh Air state");
+        }
+        bool Selected(string key)=>System.Windows.Automation.AutomationProperties.GetName(simButtons[key]).EndsWith("Выбрана");
+        await Read(second);
+        Lab.Require(slot=="kTwo"&&Selected("kTwo")&&!Selected("kOne")&&!simButtons["kOne"].IsEnabled&&
+            setupActions.ContainsKey("Wifi")&&!setupActions.ContainsKey("kOne"),"one eSIM keeps slot two");
+        click(setupActions["Wifi"]);await wait(135);
+        Lab.Require(setupIdentity is {Slot:"kTwo",Line.Profile:"CTM_mo"}&&
+            BookVisual<System.Windows.Controls.TextBlock>(setupPage).Any(t=>t.Text.Contains("CTM_mo 74.5.1")),"SIM 2 profile and correct wizard");
+        await shot("air-setup",1);click(setupActions["keep"]);Navigate(Section.Recovery);await wait(110);
+        Lab.Require(chosenLines.Keys.SequenceEqual(["kTwo"])&&chosenLines["kTwo"].IsChecked!=true&&
+            !repairs["restore"].IsEnabled&&!repairs["reset"].IsEnabled,"return starts without a pre-selected line");
+        chosenLines["kTwo"].IsChecked=true;await wait(100);
+        Lab.Require(repairHints["reset"].Text.Contains("SIM 2")&&!repairHints["reset"].Text.Contains("SIM 1")&&
+            repairs["reset"].IsEnabled,"only chosen eSIM in the reset description");
+        await shot("air-return",1);
+        var both=second with{Lines=new(){{"kOne",other},{"kTwo",sim}},Handle=new string('c',36)};
+        await Read(both);
+        Lab.Require(slot=="kTwo"&&!repairs["reset"].IsEnabled,"second line survives refresh, permission does not");
+        Navigate(Section.Wizard);await wait(100);
+        ChooseSim("kOne");var stale=setupActions["Wifi"];var staleSelection=setupActions["kOne"];
+        var package=profiles.Model.Rows.First(x=>PlanPermitted(x));Place(package);
+        Lab.Require(plan.Count==1&&plan.ContainsKey("kOne"),"temporary plan for first line");
+        var partial=second with{Lines=new(){{"kOne",blocked},{"kTwo",sim}},Handle=new string('b',36)};
+        await Read(partial);
+        Lab.Log($"After SIM 1 unavailable · slot {slot}, selected two {Selected("kTwo")}, wizard {setupActions.ContainsKey("Wifi")}, plans {plan.Count}");
+        Lab.Require(slot=="kTwo"&&Selected("kTwo")&&!Selected("kOne")&&setupActions.ContainsKey("Wifi")&&
+            plan.Count==0&&chosenLines.Keys.SequenceEqual(["kTwo"]),"available eSIM on same phone without retaining plan");
+        click(stale);click(staleSelection);
+        Lab.Require(setupStep==0&&slot=="kTwo"&&!sheet.Active&&plan.Count==0,"old actions cannot move to another SIM");
+        theme("dark",true,false);resize(579,687);await wait(150);
+        Navigate(Section.Profiles);await wait(155);await shot("air-partial",1);
+        await Read(both);
+        ChooseSim("kOne");Place(profiles.Model.Rows.First(x=>PlanPermitted(x)));
+        await Read(second with{Handle=both.Handle});
+        Lab.Require(slot=="kTwo"&&!plan.Any()&&Selected("kTwo"),"disappeared SIM is not selected even with a repeated handle");
+        await Read(both);Place(profiles.Model.Rows.First(x=>PlanPermitted(x)));
+        await Read(both with{Lines=new(){{"kTwo",sim},{"kOne",blocked}}});
+        Lab.Require(slot=="kTwo"&&plan.Count==0,"change on the other SIM invalidates carry-over");
+        var swapped=both with{Lines=new(){{"kTwo",sim},{"kOne",other}},Context=new string('f',36)};
+        await Read(swapped);
+        Lab.Require(slot=="kOne"&&Selected("kOne")&&!Selected("kTwo"),"new context follows slot order not key insertion order");
+        Lab.Require(fake.answer==""&&fake.setupDownloads==0&&plan.Count==0&&!sheet.Active,"no device commands or transfers");
+    }
+
     async Task WizardDeviceChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
                              Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -81,10 +150,16 @@ internal sealed partial class ShellWindow
         await shot("mts-13",1);
         sheet.Dismiss();await wait(100);
         var key=profiles.Model.Rows.Single(x=>x.Name=="Vodafone_ro").Key;
+        bool Priority(string id)=>setupActions[id].Style==Ui.Style("Primary");
+        Lab.Log($"iPhone 13 · 5G only · keep {Priority("keep")}, change {Priority(key)}, loss visible {Visible(setupPage,"В текущем профиле они разрешены")}");
+        Require(Visible(setupPage,"В текущем профиле они разрешены")&&Priority("keep")&&!Priority(key)&&
+            setupActions[key].IsEnabled,"warn about losing roaming permission before a 5G-only choice");
+        setupActions[key].BringIntoView();await wait(140);await shot("roaming-decision",1);
         Do(key);await wait(100);
         Require(setupStep==2&&Visible(setupPage,"Приоритет звонков")&&Visible(setupPage,"VoWiFi в роуминге")&&
             Visible(setupPage,"роуминге отключены")&&Visible(setupPage,"Что учесть")&&
             setupActions["continue"].IsEnabled&&plan.Count==0,"5G preview calls out roaming impact before any plan");
+        Require(Priority("keep")&&!Priority("continue"),"consistent default through 5G-only review");
         resize(1240,928);await wait(150);
         await shot("5g-review",1);
         theme("dark",true,false);resize(515,630);await wait(200);
@@ -113,6 +188,19 @@ internal sealed partial class ShellWindow
         Do("Both");Do("network");await wait(130);
         Require(!Visible(sheet,"MTS_ru 74.0")&&Visible(sheet,"не прочитаны"),"never substitute a different installed version");
         sheet.Dismiss();await wait(130);
+        Require(!Visible(setupPage,"В текущем профиле они разрешены"),"no invented loss if the old edition is unavailable");
+        var candidate=phone.Rows.Single(x=>x.Name=="Vodafone_ro");
+        foreach(var value in new[]{"Включено","Нет данных","Выключено"})
+        {
+            var change=candidate with{Features=new Dictionary<string,string>(candidate.Features){["VoWiFi в роуминге"]=value}};
+            var sample=phone with{Rows=phone.Rows.Select(x=>x.Name=="Vodafone_ro"?change:x).ToArray()};
+            ResetSetup();Present(sample);await wait(130);
+            Do("Both");await wait(130);
+            Require(Visible(setupPage,"В текущем профиле они разрешены")==(value=="Выключено"),"use the actual selected edition "+value);
+            if(value=="Выключено")Require(Priority("keep")&&!Priority(key)&&
+                BookVisual<TextBlock>(setupPage).Count(t=>t.Text.Contains("в роуминге отключены")||
+                    t.Text.Contains("выключены звонки по Wi-Fi в роуминге"))==1,"both goals keep one warning");
+        }
         Require(fake.reads==reads&&fake.setupDownloads==0&&plan.Count==0&&fake.answer=="","no device or transfer side effects");
     }
 }

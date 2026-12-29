@@ -44,6 +44,7 @@
     <ui:Vector x:Name="earth" Symbol="globe" Width="18" Height="18" HorizontalAlignment="Left" VerticalAlignment="Center"
          Visibility="Collapsed" Foreground="{DynamicResource International}"/>
     <TextBlock x:Name="region" Grid.Column="1" Text="{Binding Country}" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+      MaxHeight="36" LineHeight="18" TextWrapping="WrapWithOverflow" LineStackingStrategy="BlockLineHeight"
       ToolTip="{Binding Country}" Foreground="{DynamicResource Secondary}"/>
    </Grid>
    <TextBlock Grid.Column="3" Margin="4,0,0,0" Visibility="{DynamicResource VersionVisibility}" VerticalAlignment="Center" Text="{Binding Version}" FontSize="13.5"
@@ -53,11 +54,12 @@
     <ui:Vector x:Name="fav" Symbol="heart" Width="17" Height="17" Foreground="{DynamicResource Tertiary}"/>
    </ui:ActionButton>
    <ui:ActionButton x:Name="get" Grid.Column="5" Tag="get" Style="{DynamicResource QuietButton}" Padding="4,3" MinHeight="30"
-     Margin="3,0,3,0" VerticalAlignment="Center" HorizontalContentAlignment="Center" Background="Transparent" Foreground="{DynamicResource AccentInk}"
+     Margin="3,0,3,0" VerticalAlignment="Center" HorizontalContentAlignment="Center" Radius="10" MaxWidth="110"
+     Background="{DynamicResource Hint}" HotBrush="{DynamicResource Tint}" Foreground="{DynamicResource AccentInk}"
      AutomationProperties.Name="{Binding ToolTipText}" ToolTip="{Binding ToolTipText}">
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-     <ui:Vector x:Name="statusIcon" Symbol="cloud" Width="19" Height="19" Visibility="{DynamicResource StatusSymbol}" VerticalAlignment="Center"/>
-     <TextBlock Text="{Binding Badge}" FontSize="12.5" FontWeight="SemiBold" Visibility="{DynamicResource StatusText}"
+     <ui:Vector x:Name="statusIcon" Symbol="cloud" Width="16" Height="16" VerticalAlignment="Center"/>
+     <TextBlock Text="{Binding Badge}" Margin="6,0,0,0" FontSize="12.5" FontWeight="SemiBold" Visibility="{DynamicResource StatusText}"
         VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
     </StackPanel>
    </ui:ActionButton>
@@ -74,6 +76,7 @@
     <Setter TargetName="earth" Property="Foreground" Value="{DynamicResource Tertiary}"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding Region.International}" Value="True">
+     <Setter TargetName="region" Property="Text" Value="{DynamicResource InternationalCaption}"/>
     <Setter TargetName="earth" Property="Foreground" Value="{DynamicResource International}"/>
     <Setter TargetName="region" Property="Foreground" Value="{DynamicResource International}"/>
    </DataTrigger>
@@ -102,25 +105,38 @@
     <Setter TargetName="star" Property="ui:Motion.Level" Value="1"/>
     <Setter TargetName="fav" Property="Foreground" Value="{DynamicResource Accent}"/><Setter TargetName="fav" Property="Filled" Value="True"/>
    </DataTrigger>
+   <DataTrigger Binding="{Binding CanFetch}" Value="True">
+     <Setter TargetName="statusIcon" Property="Symbol" Value="download"/>
+   </DataTrigger>
    <DataTrigger Binding="{Binding State}" Value="checking">
     <Setter TargetName="get" Property="IsEnabled" Value="False"/>
-    <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Muted}"/>
+    <Setter TargetName="get" Property="Background" Value="{DynamicResource Field}"/>
+     <Setter TargetName="get" Property="HotBrush" Value="{DynamicResource Hover}"/>
+     <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Muted}"/>
     <Setter TargetName="statusIcon" Property="Symbol" Value="refresh"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding State}" Value="saved">
-    <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Good}"/>
+    <Setter TargetName="get" Property="Background" Value="{DynamicResource GoodTint}"/>
+     <Setter TargetName="get" Property="HotBrush" Value="{DynamicResource Hover}"/>
+     <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Good}"/>
     <Setter TargetName="statusIcon" Property="Symbol" Value="verified"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding State}" Value="included">
-    <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Purple}"/>
+    <Setter TargetName="get" Property="Background" Value="{DynamicResource PurpleTint}"/>
+     <Setter TargetName="get" Property="HotBrush" Value="{DynamicResource Hover}"/>
+     <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Purple}"/>
     <Setter TargetName="statusIcon" Property="Symbol" Value="package"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding State}" Value="error">
-    <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Danger}"/>
+    <Setter TargetName="get" Property="Background" Value="{DynamicResource DangerTint}"/>
+     <Setter TargetName="get" Property="HotBrush" Value="{DynamicResource Hover}"/>
+     <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Danger}"/>
     <Setter TargetName="statusIcon" Property="Symbol" Value="refresh"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding Queued}" Value="True">
-    <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Purple}"/>
+    <Setter TargetName="get" Property="Background" Value="{DynamicResource PurpleTint}"/>
+     <Setter TargetName="get" Property="HotBrush" Value="{DynamicResource Hover}"/>
+     <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Purple}"/>
     <Setter TargetName="statusIcon" Property="Symbol" Value="queue"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding CanFetch}" Value="True">
@@ -130,7 +146,9 @@
     <Setter TargetName="get" Property="IsEnabled" Value="False"/><Setter TargetName="statusIcon" Property="Symbol" Value="refresh"/>
    </DataTrigger>
    <DataTrigger Binding="{Binding ReadBack}" Value="True">
-    <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Good}"/>
+    <Setter TargetName="get" Property="Background" Value="{DynamicResource GoodTint}"/>
+     <Setter TargetName="get" Property="HotBrush" Value="{DynamicResource Hover}"/>
+     <Setter TargetName="get" Property="Foreground" Value="{DynamicResource Good}"/>
     <Setter TargetName="statusIcon" Property="Symbol" Value="verified"/>
    </DataTrigger>
   </DataTemplate.Triggers>

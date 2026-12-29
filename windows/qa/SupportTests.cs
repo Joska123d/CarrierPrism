@@ -10,6 +10,78 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    // Render CF_UNICODETEXT into a private OLE medium, never into WinSta0.
+    static class TestMedium
+    {
+        [DllImport("kernel32.dll")]static extern UIntPtr GlobalSize(IntPtr hMem);
+        [DllImport("kernel32.dll")]static extern IntPtr GlobalLock(IntPtr hMem);
+        [DllImport("kernel32.dll")]static extern bool GlobalUnlock(IntPtr hMem);
+        [DllImport("ole32.dll")]static extern void ReleaseStgMedium(ref System.Runtime.InteropServices.ComTypes.STGMEDIUM medium);
+        internal static void Verify(System.Windows.DataObject data,string expected,bool paragraphFixture=false)
+        {
+            Lab.Require(data.GetFormats(false).SequenceEqual(new[]{DataFormats.UnicodeText})&&
+                data.GetText(TextDataFormat.UnicodeText)==expected,"one explicit Unicode format with exactly the preview text");
+            var format=new System.Runtime.InteropServices.ComTypes.FORMATETC
+            {
+                cfFormat=13,dwAspect=System.Runtime.InteropServices.ComTypes.DVASPECT.DVASPECT_CONTENT,
+                lindex=-1,tymed=System.Runtime.InteropServices.ComTypes.TYMED.TYMED_HGLOBAL
+            };
+            ((System.Runtime.InteropServices.ComTypes.IDataObject)data).GetData(ref format,out var medium);
+            try
+            {
+                int bytes=checked((expected.Length+1)*2);
+                Lab.Require(medium.tymed==format.tymed&&medium.unionmember!=IntPtr.Zero&&
+                    GlobalSize(medium.unionmember).ToUInt64()>=(ulong)bytes,"Unicode medium and trailing NUL");
+                var address=GlobalLock(medium.unionmember);
+                Lab.Require(address!=IntPtr.Zero,"locked test medium");
+                try
+                {
+                    var raw=new byte[bytes];
+                    Marshal.Copy(address,raw,0,bytes);
+                    Lab.Require(raw.SequenceEqual(System.Text.Encoding.Unicode.GetBytes(expected+"\0"))&&
+                        Marshal.PtrToStringUni(address)==expected,"bytes and receiver agree exactly including supplementary pairs");
+                }
+                finally{GlobalUnlock(medium.unionmember);}
+            }
+            finally{ReleaseStgMedium(ref medium);}
+            UnicodePaste.Verify(data,expected,paragraphFixture);
+        }
+    }
+
+    async Task UnicodeCopy(Func<int,Task> wait,Action<ButtonBase> click)
+    {
+        const string privateMarker="QA_OWNER_729456";
+        const string injected=privateMarker+@" C:\Users\Private\device "+ "001010000000037 +7 (000) 555-00-11";
+        var delivered=new List<System.Windows.DataObject>();
+        submitClipboard=delivered.Add;
+        Navigate(Section.Journal);await wait(250);
+        Record(injected,"error");
+        foreach(var model in new[]{"iPhone18,1","iPad13,2"})
+        {
+            var target=new Firmware(model,injected,"27.4","24D5036h");
+            foreach(var code in new[]{"locked","space","file-busy","timeout","unknown",injected})
+            {
+                var report=RememberProblem(SupportReport.Failure("read",target,new AdapterException(code,injected)));
+                await wait(20);
+                var preview=AutomationProperties.GetHelpText(journalCopy);
+                Lab.Require(report.Text==preview&&new[]{privateMarker,"Private","001010000000037","555-00-11"}.All(x=>!preview.Contains(x)),
+                    "only public reason text appears");
+                int prior=delivered.Count;
+                click(journalCopy);
+                Lab.Require(delivered.Count==prior+1&&AutomationProperties.GetName(journalCopy)=="Скопировано","one click, one Unicode delivery");
+                TestMedium.Verify(delivered[^1],preview);
+            }
+        }
+        var unusual=string.Concat(Enumerable.Repeat("Пример — передача 📶 · e\u0308\r\n",2000));
+        Lab.Require(TryCopy(unusual),"copy long synthetic report");
+        TestMedium.Verify(delivered[^1],unusual,paragraphFixture:true);
+        var ending=unusual+"Конец · 📶";
+        Lab.Require(TryCopy(ending),"copy final non-BMP character after long paragraphs");
+        TestMedium.Verify(delivered[^1],ending);
+        Lab.Require(!TryCopy("публичная часть\0"+privateMarker)&&!TryCopy("")&&delivered.Count==14,
+            "never report a successful partial transfer");
+    }
+
     async Task SupportTests(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
         Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -36,7 +108,7 @@ internal sealed partial class ShellWindow
         var unknown=AdapterClient.Failure(false,secret,-7);
         Lab.Require(unknown.Code=="runtime"&&Safe(unknown.Message)&&AdapterClient.TestCode(secret)=="runtime","no arbitrary worker text or unknown code");
         Lab.Require(AdapterClient.Failure(true,"access",-2146233082).Code=="unknown","no optimistic error during a write");
-        foreach(var (value,expectedCause,detail) in new[]{(112,"space","места"),(39,"space","места"),
+        foreach(var (value,expectedCause,detail) in new[]{(5,"access","доступа"),(112,"space","места"),(39,"space","места"),
                                                 (32,"file-busy","занят"),(33,"file-busy","занят")})
         {
             var e=new System.IO.IOException(secret,unchecked((int)0x80070000)+value);
@@ -48,6 +120,39 @@ internal sealed partial class ShellWindow
                 AdapterClient.Failure(true,code,2).Code=="unknown","private I/O category "+value);
         }
         Lab.Require(Startup.ComponentCode(new System.IO.IOException(secret,112))=="runtime","no low-word collision");
+        var tempError=new PortablePath.TemporaryPathError();
+        foreach(var root in new[]{@"C:\x;y",@"C:\;a\b",@"C:\a;\b",@"D:\root\;\local",@"D:\root;;name\local",@"D:\a;;b;\;next"})
+        {
+            var sample=root+@"\CarrierPrism\sub";
+            Lab.Require(AdapterFiles.ExtractionDirectory(sample+@"\;")==sample&&
+                        AdapterFiles.ExtractionDirectory(sample)==sample,"the complete, literal .NET extraction folder");
+        }
+        foreach(var bad in new[]{@"C:\first\;D:\other\;",@"C:\first;\\server\share\;",@"C:\first\;//server/path;",
+            @"C:\first\;\\?\D:\other\;",@"C:\first;\/server\other\;",@"data\local;else\;",";dir;",@"C:\a;more:stream;"})
+        {
+            try { AdapterFiles.ExtractionDirectory(bad);Lab.Require(false,"refuse native search lists with multiple roots"); }
+            catch(AdapterFiles.RedirectedPath){}
+        }
+        var tempCode=Startup.ComponentCode(tempError);
+        var tempReply=AdapterClient.Failure(false,tempCode,2);
+        var tempSummary=SupportReport.Failure("hello",null,tempReply).Text;
+        Lab.Require(tempCode=="temp-path"&&tempReply.Code==tempCode&&AdapterClient.TestCode(tempCode)==tempCode&&
+            tempReply.Message.Contains("TMP")&&tempReply.Message.Contains("TEMP")&&
+            tempReply.Message.Contains("DOTNET_BUNDLE_EXTRACT_BASE_DIR")&&tempReply.Message.Contains("Data")&&
+            Startup.StartupMessage(tempError,false).Contains(tempReply.Message)&&
+            Safe(tempSummary)&&Safe(tempReply.Message)&&tempSummary.Contains("временн")&&
+            AdapterClient.Failure(true,tempCode,2).Code=="unknown"&&AdapterClient.TestCode(tempCode+secret)=="runtime",
+            "same private temporary-directory failure from the window and from a failed first call");
+        foreach(var problem in new Exception[]{new AdapterFiles.RedirectedPath(),new UnauthorizedAccessException(secret)})
+        {
+            var code=Startup.ComponentCode(problem);
+            var safe=AdapterClient.Failure(false,code,2);
+            var hint=Startup.StartupMessage(problem,false);
+            Lab.Require(Safe(hint)&&Safe(safe.Message)&&hint.Contains(safe.Message)&&
+                        safe.Message.Contains("временн")&&safe.Message.Contains("Data")&&
+                        (code=="redirect"?safe.Message.Contains("ссыл"):safe.Message.Contains("запис")),
+                        "same useful action for process and worker "+code);
+        }
         Lab.Require(SupportReport.Unconfirmed("bind",target,"version",false).Text.Contains("Версия или имя профиля отличается"),"safe summary for version mismatch");
         var ios=SupportReport.Session(target).Text;
         var ipad=SupportReport.Session(pad).Text;

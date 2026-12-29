@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 from .tablets import TABLETS, tablet_archive
 from .errors import DynamicError, IntegrityError, NetworkError
 from .http import request_json
+from .os_labels import device_title
 from .download_retry import read_firmware, ReadStopped
 from .paths import cdn_data_root, ensure_private_dir
 from .util import atomic_write_json, read_json, require, sha256_bytes
@@ -48,28 +49,50 @@ def _version_tuple(value: object) -> tuple[int, ...]:
     return tuple(int(part) for part in match.group(1).split("."))
 
 
-_DEVICE_RELEASE = re.compile(
-    r"[1-9][0-9]{0,2}(?:\.[0-9]{1,3}){1,3}"
-    r"(?: (beta|rc|release candidate)(?: [0-9]{1,3}(?:\.[0-9]{1,3})?)?)?",
-    re.IGNORECASE | re.ASCII,
-)
-
-
 def _channel(item: dict) -> str | None:
     # The directory also lists SDKs, simulators and supplemental updates.
     # An unrecognised suffix must not imply a public device release.
     version = item.get("version")
-    if not isinstance(version, str) or not (match := _DEVICE_RELEASE.fullmatch(version)):
+    if not (match := device_title(version)):
         return None
     rc, beta = item.get("rc", False), item.get("beta", False)
     if type(rc) is not bool or type(beta) is not bool:
         return None
-    name = (match[1] or "").lower()
+    name = (match["name"] or "").lower()
     rc = rc or name in ("rc", "release candidate")
     beta = beta or name == "beta"
     if rc and beta:
         return None
     return "rc" if rc else "beta" if beta else "stable"
+
+
+def previous_stable(records: list[dict], build: str, version: str) -> dict | None:
+    """Choose one predecessor from Discovery.records for this product.
+
+    An older OS branch can receive a new patch *after* a beta was released.
+    Never pick that future patch just because its version number is lower.
+    """
+    if not isinstance(version, str) or not re.fullmatch(r"[1-9][0-9]{0,2}(?:\.[0-9]{1,3}){1,3}", version):
+        raise DynamicError("Не удалось определить версию системы для поиска предыдущего выпуска.")
+    target = _version_tuple(version)
+    current = [r for r in records if r["build"] == build]
+    if any(_version_tuple(r["version"]) != target for r in current):
+        raise DynamicError("Версия системы на устройстве расходится с каталогом выпусков.")
+    cutoff = min((r["released"] for r in current), default=None)
+    candidates = [r for r in records if r["channel"] == "stable" and r["build"] != build
+                  and _version_tuple(r["version"]) < target
+                  and (cutoff is None or r["released"] <= cutoff)]
+    if not candidates:
+        return None
+
+    def rank(row):
+        return _version_tuple(row["version"]), row["released"]
+
+    latest = max(map(rank, candidates))
+    result = [r for r in candidates if rank(r) == latest]
+    if len({r["build"] for r in result}) != 1:
+        raise DynamicError("В каталоге несколько предыдущих выпусков с одной версией и датой.")
+    return result[0]
 
 
 def valid_ipsw_url(url: str, device: str, build: str, expected_version: str | None = None) -> bool:
@@ -152,6 +175,36 @@ def _by_product(index,products):
     return groups
 
 
+def _unambiguous(records):
+    # One device/build is a single menu and diagnostics key. If records
+    # disagree on the OS number or URL set, only an exact Apple entry wins.
+    by_build={}
+    conflicts=set()
+    for r in records:
+        key=r["build"]
+        sources=(r["version"].partition(" ")[0],frozenset(r.get("urls",())))
+        if by_build.setdefault(key,sources)!=sources:
+            conflicts.add(key)
+    if conflicts:
+        return [r for r in records if r["build"] not in conflicts]
+    return records
+
+
+def with_partial(history,additions):
+    """Offer extra builds from an incomplete feed without replacing known keys."""
+    if not additions:return history
+    seen={row["build"] for row in history}
+    return [*history,*(row for row in additions if row["build"] not in seen)]
+
+
+def _coverage_tag(counts,digest):
+    # Detect accidental edits or counts from an older coverage rule.
+    # This local cache hint grants no trust to a build or a profile.
+    import json
+    raw=json.dumps(["selectable-v1",digest,counts],sort_keys=True,separators=(",",":"))
+    return sha256_bytes(raw.encode("ascii"))
+
+
 def _coverage(data):
     """Count distinct supported builds, not raw rows, URLs, or SDK records."""
     from .tablets import TABLETS, PHONE_BOARDS
@@ -160,7 +213,7 @@ def _coverage(data):
     for product,rows in _by_product(data,(*PHONE_BOARDS,*TABLETS)).items():
         if rows:
             check_read()
-            result[product]=len({r["build"] for r in Discovery.records(rows,product)})
+            result[product]=len({r["build"] for r in _unambiguous(Discovery.records(rows,product))})
     return result
 
 
@@ -173,6 +226,8 @@ class Discovery:
         self.index_path = base / "ios-index.json"
         self.state_path = base / "http-state.json"
         self.checked = False
+        self._invalid_history=None
+        self.transient = False
         self.fallback = None
         self.partial = []
 
@@ -186,9 +241,14 @@ class Discovery:
             return None
 
     def _same_copy(self,state):
+        if self._invalid_history is not None and self._invalid_history==self._generation():
+            return False
         stamp=self._index_stamp()
-        # Older portable installations do not yet have a file stamp.
-        return stamp is not None and ("index_stamp" not in state or state["index_stamp"]==stamp)
+        # Old histories remain available offline. Without a file stamp and
+        # digest we cannot bind the server's HTTP validators to this copy.
+        digest=state.get("index_digest")
+        return (stamp is not None and state.get("index_stamp")==stamp
+                and isinstance(digest,str) and re.fullmatch(r"[a-f0-9]{64}",digest) is not None)
 
     @staticmethod
     def _revision(path):
@@ -210,17 +270,51 @@ class Discovery:
             if self._generation()!=observed:
                 self.fallback=IntegrityError("Release directory changed")
                 return self._cached()
+            def unavailable(expected):
+                check_read()
+                if self._generation()!=expected:
+                    self.fallback=IntegrityError("Release directory changed")
+                    return self._cached()
+                self.transient=True
+                return data
+            def stable(expected):
+                check_read()
+                # External backup and sync tools don't take our mutex.
+                # Route a late change to the same reread as a conflict
+                # observed before writing. Never label it as a live check.
+                if self._generation()!=expected:
+                    raise OSError("Release directory changed during update")
+            def publish(path,value,expected,position):
+                prepared=None
+                def inspect(temp):
+                    nonlocal prepared
+                    prepared=self._revision(temp)
+                    if prepared is None:raise OSError("Working file missing")
+                    if position==0:
+                        # The validator describes the response just saved,
+                        # not a file placed at its destination by a peer.
+                        state["index_digest"]=sha256_bytes(private_bytes(temp,MAX_INDEX))
+                atomic_write_json(path,value,before_replace=lambda:stable(expected),inspect_staged=inspect)
+                current=self._generation()
+                # ctime can legitimately change when renaming on another
+                # filesystem. Check device, file id, size and mtime.
+                moved=current[position]
+                if (not prepared or not moved or prepared[:4]!=moved[:4]
+                        or current[1-position]!=expected[1-position]):
+                    raise OSError("Release directory replaced after move")
+                return current
+            selected=observed
             if not unchanged:
-                atomic_write_json(self.index_path,data,before_replace=check_read)
-            selected=self._generation()
+                try:selected=publish(self.index_path,data,observed,0)
+                except OSError:return unavailable(observed)
             state["index_stamp"]=self._index_stamp()
             state["checked_at"]=datetime.now(timezone.utc).isoformat()
-            if not unchanged or "index_digest" not in state:
+            if "index_digest" not in state:
                 state["index_digest"]=sha256_bytes(private_bytes(self.index_path,MAX_INDEX))
-            def stable():
-                check_read()
-                require(self._generation()==selected,"Release directory changed during update")
-            atomic_write_json(self.state_path,state,before_replace=stable)
+            if not unchanged:
+                state["coverage_tag"]=_coverage_tag(state["coverage"],state["index_digest"])
+            try:publish(self.state_path,state,selected,1)
+            except OSError:return unavailable(selected)
             self.checked=True
             return data
 
@@ -234,13 +328,31 @@ class Discovery:
             pass
         return None
 
-    def _cached(self, *, recover_rows=True):
-        data = read_json(self.index_path, max_bytes=MAX_INDEX,recover_rows=recover_rows)
+    def read_at(self,when):
+        # The file behind an unchanged size/time pair can have been replaced.
+        # Check the bytes being parsed, not an earlier, independent read.
+        observed=self._generation()
+        try:
+            state=read_json(self.state_path,max_bytes=1<<20)
+            require(isinstance(state,dict) and state.get("url")==APPLE_DB_URL and self._same_copy(state)
+                    and datetime.fromisoformat(state["checked_at"])==when,"Release directory changed")
+            data=self._cached(recover_rows=False,digest=state["index_digest"])
+            require(self._generation()==observed,"Release directory changed")
+            return data
+        except ReadStopped:
+            raise
+        except (OSError,ValueError,TypeError,KeyError,RecursionError) as exc:
+            self._invalid_history=observed
+            raise IntegrityError("Release directory changed") from exc
+
+    def _cached(self, *, recover_rows=True,digest=None):
+        data = read_json(self.index_path, max_bytes=MAX_INDEX,recover_rows=recover_rows,expected_digest=digest)
         require(isinstance(data, list) and data, "Invalid AppleDB cache")
         return data
 
     def load(self, *, offline: bool = False):
         self.checked=False
+        self.transient=False
         self.fallback=None
         self.partial=[]
         if offline:
@@ -270,10 +382,7 @@ class Discovery:
                     self.fallback=IntegrityError("Release directory changed")
                     return self._cached()
                 try:
-                    if "index_digest" in state:
-                        require(state["index_digest"]==sha256_bytes(private_bytes(self.index_path,MAX_INDEX)),
-                                "Cached release list changed")
-                    result=self._cached(recover_rows=False)
+                    result=self._cached(recover_rows=False,digest=state["index_digest"])
                     require(self._same_copy(state) and self._usable(result),"Invalid cached release list")
                 except (OSError,ValueError,TypeError,RecursionError):
                     # 304 describes the remote file. The local one may have
@@ -304,7 +413,8 @@ class Discovery:
                 cached_state=state if headers else {}
                 previous=cached_state.get("coverage") if self._same_copy(cached_state) else None
                 if (not isinstance(previous,dict) or not previous or
-                        not all(type(n) is int and 0<=n<=100000 for n in previous.values())):
+                        not all(type(n) is int and 0<=n<=100000 for n in previous.values())
+                        or cached_state.get("coverage_tag")!=_coverage_tag(previous,cached_state.get("index_digest"))):
                     cached=self._cached()
                     previous=_coverage(cached)
                 if any(count>=3 and coverage.get(product,0)*2<count for product,count in previous.items()):
@@ -409,14 +519,21 @@ class Discovery:
         restores={(r["build"],_version_tuple(r["version"])) for r in records
                   if any(u.endswith(".ipsw") for u in r["urls"])}
         unique={}
+        def publication(row):
+            # One archive may move from preview to public with no byte
+            # changes. Retain the first publication in its final channel.
+            return ({"stable":0,"rc":1,"beta":2}[row["channel"]],row["released"],
+                    " " not in row["version"],row["version"])
         for rec in records:
             if ((rec["build"],_version_tuple(rec["version"])) in restores
                     and all(valid_ota_url(u) for u in rec["urls"])):
                 continue
             key=(rec["build"],_version_tuple(rec["version"]),tuple(rec["urls"]))
-            if key not in unique or rec["channel"]=="stable":
+            if key not in unique or publication(rec)<publication(unique[key]):
                 unique[key]=rec
-        return sorted(unique.values(), key=lambda row: (
+        # A stable visual order for equal dates, not release precedence.
+        ordered=sorted(unique.values(),key=lambda row:(row["build"],row["urls"]))
+        return sorted(ordered, key=lambda row: (
             _version_tuple(row["version"]),
             {"beta": 0, "rc": 1, "stable": 2}[row["channel"]],
             row["released"],
@@ -439,19 +556,26 @@ class Discovery:
             return candidate
         # A known release does not need another directory request for every
         # bundle. Its Apple manifest and the package are still checked afresh.
-        if self.index_path.is_file():
+        use_card=not self.index_path.is_file()
+        if not use_card:
             try:
-                local=[row for row in self.records(self._cached(),device) if exact(row)]
+                rows=self.records(self._cached(),device)
+                local=[row for row in _unambiguous(rows) if exact(row)]
                 if len(local)==1:return local[0]
+                # An exact card can predate an unrelated global history.
+                # Never use it to settle conflicting releases for this build.
+                use_card=not any(row["build"]==build for row in rows)
+            except ReadStopped:raise
             except (OSError,ValueError,TypeError):
                 if offline:raise
         # A first visit to a current stable build needs only Apple's small
         # current-release list. A stale copy, beta or OTA still has the full
         # directory route. A listing is never used as signature evidence.
         from . import build_card
-        if not self.index_path.is_file():
+        if use_card:
             known=build_card.lookup(self,device,build,version,local=True,offline=offline)
             if known:return known
+        if not self.index_path.is_file():
             # This route is specifically requested by the download queue.
             # Do not promote historical URLs to current release records.
             if package_hardware and not offline and version:
@@ -469,9 +593,9 @@ class Discovery:
             if one:return one
         error=None
         try:
-            matches=[row for row in self.records(self.load(offline=offline),device) if exact(row)]
-            if not matches and self.partial:
-                matches=[row for row in self.records(self.partial,device) if exact(row)]
+            rows=self.records(self.load(offline=offline),device)
+            if self.partial:rows=with_partial(rows,self.records(self.partial,device))
+            matches=[row for row in _unambiguous(rows) if exact(row)]
         except ReadStopped:
             raise
         except (OSError,NetworkError) as exc:

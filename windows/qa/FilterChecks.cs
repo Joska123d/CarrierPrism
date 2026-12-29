@@ -6,6 +6,155 @@ using System.Windows.Automation;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task RetiredDetails(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var sent=new List<string>();publishToClipboard=sent.Add;
+        resize(1240,812);Navigate(Section.Library);await wait(150);
+        bookSource.SelectedIndex=0;
+        ActionButton ByName(string label)=>BookVisual<ActionButton>(bookCanvas).Single(b=>AutomationProperties.GetName(b)==label);
+        int failures=0;
+        void Check(string test,bool ok)
+        {
+            Lab.Log($"Retired card {test} {ok}, copies {sent.Count}, operator {bookId}, target {bookKey}, dialog {sheet.Active}");
+            if(!ok)failures++;
+        }
+        BookForOperator("mega","MobiCom_mn");await wait(110);
+        var oldChoice=ByName("Ncell_np");
+        var oldPackage=ByName("MobiCom_mn 73.0");
+        var oldSource=ByName("Источники");
+        BookForOperator("t2","MTN_cy");await wait(110);
+        click(oldChoice);Check("suggestion",bookChoices["mega"]=="MobiCom_mn");
+        click(oldSource);Check("reference",!sheet.Active);
+        if(sheet.Active)sheet.Dismiss();await wait(120);
+        click(oldPackage);Check("package",!bookPackages&&bookId=="t2");
+        BookForOperator("mega","MobiCom_mn");BookFile("MobiCom_mn");await wait(120);
+        var copy=ByName("Скопировать название и версию");
+        var full=ByName("Скопировать");
+        var back=BookVisual<ActionButton>(bookCanvas).Single(b=>AutomationProperties.GetName(b).StartsWith("К оператору"));
+        var compare=ByName("Сравнить");
+        BookDraw();await wait(125);
+        click(copy);click(full);Check("same title, replaced content",sent.Count==0);
+        click(compare);Check("same key, retired compare",!sheet.Active);
+        if(sheet.Active)sheet.Dismiss();await wait(150);
+        BookForOperator("t2","MTN_cy");BookFile("MTN_cy");await wait(100);
+        click(back);await wait(135);Check("previous back link",bookPackages&&bookKey=="MTN_cy@73.0");
+        if(!bookPackages){BookForOperator("t2","MTN_cy");BookFile("MTN_cy");await wait(120);}
+        sent.Clear();var active=ByName("Скопировать название и версию");
+        click(active);Check("active",sent.SequenceEqual(new[]{"MTN_cy 73.0"}));
+        Navigate(Section.Journal);click(active);Check("off page",sent.Count==1);
+        await shot("journal",1);
+        Lab.Require(failures==0&&fake.readAttempts==reads&&plan.Count==0,"a command belongs to one guide card");
+    }
+
+    async Task ComparisonContext(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        resize(1240,812);Navigate(Section.Library);await wait(150);
+        bookSource.SelectedIndex=0;
+        int failures=0;
+        foreach(var (id,option,native) in new[]{("mega","MobiCom_mn","MegaFon_ru"),("mtsby","Vodafone_hu","MTS_by"),
+            ("t2","MTN_cy","Tele2_ru"),("mts","Telia_dk@68.0","MTS_ru")})
+        {
+            var origin=BookSet.Find(native)!;var variant=BookSet.Find(option)!;
+            Lab.Require(origin!=null&&variant!=null,"comparable pair "+id);
+            foreach(bool reversed in new[]{false,true})
+            {
+                var file=reversed?origin!:variant!;
+                var other=reversed?variant!:origin!;
+                BookForOperator(id,option);await wait(80);
+                BookFile(file.Id);await wait(100);
+                var compare=BookVisual<ActionButton>(bookCanvas).Single(b=>AutomationProperties.GetName(b)=="Сравнить");
+                click(compare);await wait(165);
+                var pair=BookVisual<ComboBox>(sheet).Select(c=>c.SelectedItem).OfType<BookRevision>().Select(r=>r.File.Id).ToArray();
+                bool ok=pair.SequenceEqual(new[]{other.Id,file.Id});
+                Lab.Log($"Pair {id} ({reversed}) {string.Join(" + ",pair)}, expected {other.Id} + {file.Id}, exact {ok}");
+                if(!ok)failures++;
+                if(!reversed&&id is "mega" or "mts")await shot("pair-"+id,1);
+                sheet.Dismiss();await wait(90);
+            }
+        }
+        Lab.Require(failures==0&&reads==fake.readAttempts&&slot=="kOne"&&plan.Count==0,
+            "operator and explicit edition retained independently of active SIM");
+    }
+
+    async Task GuideLines(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var saved=connected!;
+        resize(1240,798);Navigate(Section.Library);await wait(150);
+        bookSource.SelectedItem=bookSource.Items.OfType<BookSource>().First(x=>x.Pane==profiles);
+        BookTab(false);await wait(130);
+        ActionButton ById(string id)=>bookRows.Single(x=>x.Id==id).Button;
+        string Name(string id)=>AutomationProperties.GetName(ById(id));
+        bool Heading(string text)=>BookVisual<TextBlock>(bookCanvas).Any(t=>t.Text==text&&t.IsVisible);
+        int failed=0;
+        void Check(bool success,string item)
+        {
+            Lab.Log($"Labels {item}, t2 {Name("t2")}, mega {Name("mega")}, ok {success}");
+            if(!success)failed++;
+        }
+        click(ById("mega"));await wait(120);
+        Check(Name("t2").Contains("SIM 1")&&Name("mega").Contains("SIM 2")&&Heading("SIM 2"),"different operators");
+        await shot("two",1);
+        connected=saved with{Lines=new(){["kOne"]=saved.Lines["kTwo"],["kTwo"]=saved.Lines["kTwo"]}};
+        PaintConnection();await wait(160);
+        Check(!Name("t2").Contains("SIM")&&Name("mega").Contains("SIM 1 и SIM 2")&&Heading("SIM 1 и 2"),"same operator");
+        theme("dark",false,false);resize(982,731);await wait(155);await shot("same",1);
+        connected=saved with{Lines=new(){["kTwo"]=saved.Lines["kTwo"] with{Usable=false,Identified=false}}};
+        PaintConnection();await wait(90);
+        Check(!Name("mega").Contains("SIM")&&!Heading("SIM 1 и 2")&&!Heading("SIM 2"),"incomplete read");
+        connected=saved;PaintConnection();
+        bookSource.SelectedItem=bookSource.Items.OfType<BookSource>().First(x=>x.Pane==null&&!x.Set.Target.Same(saved.Target));
+        await wait(140);
+        Check(!Name("t2").Contains("SIM")&&!Name("mega").Contains("SIM"),"other firmware");
+        bookSource.SelectedItem=bookSource.Items.OfType<BookSource>().First(x=>x.Pane==profiles);
+        await wait(110);Check(Name("mega").Contains("SIM 2"),"reopened phone");
+        connected=null;PaintConnection();await wait(135);
+        Check(!Name("t2").Contains("SIM")&&!Name("mega").Contains("SIM"),"unplugged");
+        Lab.Require(failed==0&&fake.readAttempts==reads&&plan.Count==0,"accurate, passive labels for all matching lines");
+    }
+
+    async Task RetiredRows(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        resize(1240,812);Navigate(Section.Library);await wait(180);
+        ActionButton Find(string name)=>bookIndex.Children.OfType<ActionButton>().Single(b=>AutomationProperties.GetName(b)==name);
+        bookSource.SelectedIndex=0;
+        BookTab(true);bookQuery.Clear();await wait(110);
+        var oldMore=Find("Показать ещё");click(oldMore);
+        var firstPageCount=bookRows.Count;
+        click(oldMore);int duplicates=bookRows.Count-firstPageCount;
+        Lab.Log($"Initial page plus one {firstPageCount}, leaked by second activation {duplicates}");
+        bookQuery.Text="zz-no-such-operator-9700";await wait(85);
+        var reset=Find("Сбросить поиск");
+        bookQuery.Text="MobiCom_mn";await wait(85);
+        click(reset);bool lost=bookQuery.Text!="MobiCom_mn";
+        Lab.Log("Lost later search "+lost);
+        BookTab(false);bookQuery.Clear();await wait(110);
+        var old=bookRows.Single(x=>x.Id=="mtsby").Button;
+        BookTab(true);bookQuery.Text="MobiCom_mn";await wait(115);
+        string id=bookKey;
+        click(old);
+        bool changed=bookKey!=id;Lab.Log($"New selection {id}, after detached operator {bookKey}");
+        bookQuery.Clear();await wait(100);
+        var more=Find("Показать ещё");var retired=bookRows[1].Button;
+        bookQuery.Text="MobiCom_mn";await wait(130);
+        var expected=bookRows.ToArray();var selected=bookKey;
+        click(more);click(retired);await wait(140);
+        await shot("stale",1);
+        Lab.Log($"Search results {expected.Length} became {bookRows.Count}, limit {bookLimit}, target {bookKey}");
+        Lab.Require(firstPageCount>=64&&duplicates==0&&!lost&&!changed&&bookKey==selected&&
+            expected.SequenceEqual(bookRows)&&bookLimit==1&&fake.readAttempts==reads,"retired actions cannot replace or extend current results");
+        bookQuery.Clear();await wait(115);
+        click(Find("Показать ещё"));await wait(100);
+        Lab.Require(bookLimit==64&&bookRows.Select(r=>r.Id).Distinct().Count()==bookRows.Count,"current paging works");
+    }
+
     async Task FilterChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
                              Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -25,6 +174,8 @@ internal sealed partial class ShellWindow
         BookFilterDialog();await wait(120);
         Require(Has("С учётом поиска   1 из 1"),"count includes text and layout spelling");
         const string reset="Применить фильтры ко всему каталогу",home="Приоритет Wi-Fi дома";
+        Require(IsRowToggle(BookVisual<TextBlock>(Box(home)).Single(t=>t.Text==home),Box(home)),
+                "one accessible filter target including its label");
         Box(home).IsChecked=true;
         Require(Has("С учётом поиска   0 из 1"),"incompatible criterion result count");
         await shot("count-query",1);

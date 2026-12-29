@@ -20,6 +20,7 @@ internal sealed class ProgressStrip:Grid
     readonly ActionButton cancel,show;
     readonly ScaleTransform scale=new(0,1);
     readonly TranslateTransform move=new();
+    AnimationClock? sweepClock;
     readonly DispatcherTimer timer=new(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(225)};
     readonly Stopwatch clock=new();
     bool enabled,stopping,packages;
@@ -28,6 +29,12 @@ internal sealed class ProgressStrip:Grid
     double target;
     string phase="",caption="";
     bool indeterminate;
+    (bool Compact,int Queued,int Total,int Done,long Bytes,bool Restart,long Seconds)? lastCount;
+#if QA
+    internal bool VisualTimer=>timer.IsEnabled;
+    internal bool Sweeping=>move.HasAnimatedProperties;
+    internal double Fraction=>scale.ScaleX;
+#endif
     public string Message=>status.Text;
     internal string FullMessage {get;private set;}="";
     internal long Revision {get;private set;}
@@ -55,34 +62,46 @@ internal sealed class ProgressStrip:Grid
         counter.SetValue(System.Windows.Documents.Typography.NumeralAlignmentProperty,FontNumeralAlignment.Tabular);
         SizeChanged+=(_,_)=>{if(enabled)Tick();};
         rail.SizeChanged+=(_,_)=>{if(indeterminate)Sweep();};
-        IsVisibleChanged+=(_,_)=>{if(indeterminate)Sweep();};
+        IsVisibleChanged+=(_,_)=>MotionChanged();
         timer.Tick+=(_,_)=>Tick();
         Unloaded+=(_,_)=>{timer.Stop();};
         Idle("Ожидаем подключения устройства");
     }
     void Label(string message,string tone)
     {
+        // A new operation can own the same message. Preserve notice ordering
+        // even when nothing on screen needs to change.
         Revision++;
-        FullMessage=message;
-        Tone=tone;
-        string first=message.Split('\n')[0].Trim();
-        if(status.Text!=first)
+        if(FullMessage!=message)
         {
-            status.Text=first;
-            System.Windows.Automation.AutomationProperties.SetName(this,first);
+            FullMessage=message;
+            int newline=message.IndexOf('\n');
+            string first=(newline<0?message:message[..newline]).Trim();
+            if(status.Text!=first)
+            {
+                status.Text=first;
+                System.Windows.Automation.AutomationProperties.SetName(this,first);
+            }
+            if(message.Length!=0&&status.ToolTip is TextBlock old)
+            {
+                old.Text=message;
+                System.Windows.Automation.AutomationProperties.SetHelpText(status,message);
+            }
+            else status.Hint(message);
         }
-        if(!Equals(status.ToolTip,message))status.Hint(message);
+        if(Revision>1&&Tone==tone)return;
+        Tone=tone;
         dot.Paint(Shape.FillProperty,tone);
         status.Ink(tone=="Muted"?"Secondary":tone);
     }
     public void Idle(string message,string tone="Muted")
     {
-        timer.Stop();clock.Stop();enabled=false;remaining=0;
+        timer.Stop();clock.Stop();enabled=false;remaining=0;lastCount=null;
         Label(message,tone);
         rail.Show(false);cancel.Show(false);counter.Text="";
         if(counter.ToolTip!=null)counter.Hint("");
         Motion.To(scale,ScaleTransform.ScaleXProperty,0,0);
-        move.BeginAnimation(TranslateTransform.XProperty,null);
+        StopSweep();
         indeterminate=false;target=0;scale.ScaleX=0;move.X=0;
         show.Show(true);
     }
@@ -92,7 +111,7 @@ internal sealed class ProgressStrip:Grid
         total=done=queued=0;bytes=0;clock.Restart();cancel.Show(allowCancel);cancel.IsEnabled=true;
         packages=savingPackages;
         UpdateStopAction();show.Show(false);
-        rail.Show(true);indeterminate=true;Sweep();Tick();timer.Start();
+        rail.Show(true);indeterminate=true;MotionChanged();
         Motion.Fade(rail,false,true,Motion.Hover);
     }
     internal void KeepOpen()
@@ -145,13 +164,18 @@ internal sealed class ProgressStrip:Grid
     }
     void Tick()
     {
-        if(!enabled)return;
-        var parts=new List<string>();
+        if(!enabled||Palette.Suspended)return;
         bool compact=ActualWidth<585;
+        bool restart=phase=="reconnect";
+        var time=restart?TimeSpan.FromSeconds(remaining):clock.Elapsed;
+        var current=(compact,queued,total,done,bytes,restart,time.Ticks/TimeSpan.TicksPerSecond);
+        if(lastCount is {} prior&&prior==current)return;
+        lastCount=current;
+        var parts=new List<string>(4);
         if(queued>0)parts.Add(compact?$"+{queued}":$"В очереди {queued}");
         if(total>0)parts.Add(compact?$"{done}/{total}":$"{done} из {total}");
         if(bytes>0 && !compact)parts.Add(SizeString(bytes));
-        parts.Add(phase=="reconnect"?(compact?"":"Осталось ")+Clock(TimeSpan.FromSeconds(remaining)):Clock(clock.Elapsed));
+        parts.Add(restart&&!compact?"Осталось "+Clock(time):Clock(time));
         counter.Text=string.Join(compact?"  ·  ":"   ·   ",parts);
         // Bytes count completed ranges only. The changing fragment in the
         // main caption must never be added here before the reader accepts it.
@@ -175,16 +199,20 @@ internal sealed class ProgressStrip:Grid
     {
         if(indeterminate)Sweep();
         else if(enabled)Motion.To(scale,ScaleTransform.ScaleXProperty,target,0);
+        if(!enabled||Palette.Suspended||!IsVisible)timer.Stop();
+        else{Tick();timer.Start();}
     }
+    void StopSweep()=>Motion.Repeat(move,TranslateTransform.XProperty,ref sweepClock);
     void Sweep()
     {
         if(!indeterminate)return;
-        move.BeginAnimation(TranslateTransform.XProperty,null);
+        StopSweep();
         scale.ScaleX=Palette.Animate?.32:.25;
         if(!Palette.Animate || !IsVisible || rail.ActualWidth<1){move.X=0;return;}
         var w=rail.ActualWidth;
-        move.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(-.32*w,w,TimeSpan.FromMilliseconds(1380)){
-            EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut},RepeatBehavior=RepeatBehavior.Forever});
+        Motion.Repeat(move,TranslateTransform.XProperty,ref sweepClock,
+            new DoubleAnimation(-.32*w,w,TimeSpan.FromMilliseconds(1380)){
+                EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseInOut}});
     }
     public void Report(Notification n)
     {
@@ -223,7 +251,7 @@ internal sealed class ProgressStrip:Grid
         double old=indeterminate?0:scale.ScaleX;
         if(indeterminate)
         {
-            indeterminate=false;move.BeginAnimation(TranslateTransform.XProperty,null);move.X=0;
+            indeterminate=false;StopSweep();move.X=0;
         }
         target=Math.Max(v,target);
         Motion.To(scale,ScaleTransform.ScaleXProperty,target,155,Math.Min(old,target));

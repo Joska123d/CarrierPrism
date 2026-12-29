@@ -52,9 +52,7 @@ internal static class Program
             // launches. A WinExe user normally cannot see stderr.
             if(!Startup.LaunchOptions(args,out _,out bool software))
             {
-                if(args is ["--self-test"]&&ex is PortablePath.TemporaryPathError)
-                    Console.Error.WriteLine("CarrierPrism/temp-path");
-                else if(args is ["--self-test"]&&ex is PathTooLongException or AdapterFiles.RedirectedPath)
+                if(args is ["--self-test"]&&ex is PortablePath.TemporaryPathError or PathTooLongException or AdapterFiles.RedirectedPath)
                     Console.Error.WriteLine("CarrierPrism/"+Startup.ComponentCode(ex));
                 else if(args is ["--self-test"]&&ex is AdapterException failure)
                     Console.Error.WriteLine("CarrierPrism/"+AdapterClient.TestCode(failure.Code));

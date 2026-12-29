@@ -6,6 +6,49 @@ using System.Windows.Automation;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task TrioGaps(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        var sample=Handbook.Examples.Snapshots.First(s=>!s.Target.Tablet);
+        var a=WishDatum("Wi-Fi","Выключено","Нет данных",null,"Internet") with{Name="Base"};
+        var b=WishDatum("IMS","Включено","Нет данных",false,"Data") with{Name="Option1"};
+        var c=WishDatum("Сотовая сеть","Включено","Включено",true,"Data") with{Name="Option2"};
+        var trio=new ProfileTrio(a,[b,c],0,1){Manual=true};
+        var selected=trio.Rows(0,1).Where(f=>f.Label is "Приоритет звонков" or "VoWiFi в роуминге").ToArray();
+        Lab.Require(selected.Length==2,"mixed explicit and incomplete data");
+        var none=new ProfileTrio.Field("Проверка услуг оператором",Handbook.Server,Handbook.Absent,Handbook.Absent,Handbook.Absent);
+        var partial=none with{A="service.example"};
+        var masked=none with{B=Handbook.Hidden};
+        Lab.Require(none.HasGap&&none.Unspecified&&!none.Different&&
+            partial.HasGap&&!partial.Unspecified&&partial.Different&&!partial.ExplicitDifference(partial.A)&&
+            masked.HasGap&&!masked.Unspecified&&
+            trio.Export("Пример",0,1,[none],false).Contains(ProfileTrio.UnknownNote)&&
+            trio.Export("Пример",0,1,[partial],false).Contains(ProfileTrio.IncompleteNote),
+            "trio differentiates missing, redacted and declared service addresses");
+        var payload="";
+        publishToClipboard=text=>payload=text;
+        resize(1240,880);
+        ShowTrio(trio,null,new BookSource(sample,profiles,"Пример"));await wait(150);
+        ActionButton ByName(string label)=>BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==label);
+        bool Includes(string label)=>BookVisual<TextBlock>(sheet).Any(t=>t.Text==label);
+        await shot("initial",1);
+        Lab.Require(trio.Export("Пример",0,1,selected,false).Contains("неполные данные"),"warning survives a mixed export");
+        var missing=ByName("Фильтр · Неполные данные");
+        click(ByName("Фильтр · VoWiFi"));click(missing);await wait(80);
+        Lab.Require(Includes("Приоритет звонков")&&!Includes("VoWiFi в роуминге"),"preset and gaps combine");
+        click(ByName("Скопировать"));
+        Lab.Require(payload.Contains("Приоритет звонков")&&!payload.Contains("VoWiFi в роуминге"),"only filtered trio exported");
+        resize(480,725);theme("dark",false,false);await wait(180);
+        click(ByName("Поменять варианты местами"));await wait(90);
+        Lab.Require(Includes("Приоритет звонков")&&!Includes("VoWiFi в роуминге"),"swap and resize retain both filters");
+        await shot("compact",1);
+        click(missing);await wait(80);
+        Lab.Require(Includes("VoWiFi в роуминге")&&!Includes("Режим модема"),"second press restores search only");
+        click(missing);BookVisual<CheckBox>(sheet).Single().IsChecked=true;await wait(100);
+        Lab.Require(Includes("VoWiFi в роуминге")&&plan.Count==0,"differences never trapped by the other filter");
+        sheet.Dismiss();
+    }
+
     void OriginNote()
     {
         var sample=Handbook.Examples.Snapshots.First(s=>!s.Target.Tablet);
@@ -34,6 +77,26 @@ internal sealed partial class ShellWindow
         }
         Lab.Log($"Provenance selections 8, issues {issues}");
         Lab.Require(issues==0,"preview origin per file");
+        var kit=a with{Bundled=true};
+        var mobile=sample.Find("MobiCom_mn")!;
+        var other=sample.Find("MTN_cy")!;
+        var duplicate=mobile with{Name=mobile.Name.ToLowerInvariant(),Values=[]};
+        var selection=sample with{Files=[a,kit,mobile,duplicate,other]};
+        bookActive=new BookSource(selection,null,selection.Title);
+        Lab.Require(ProfileTrio.Select(selection,mobile,other)==null&&
+            ProfileTrio.Select(selection,a with{},other)==null&&
+            ProfileTrio.Select(selection,a,mobile) is {Options.Length:2} valid&&
+            valid.Options.All(f=>f!=mobile&&f!=duplicate),"three columns reject collisions and detached input");
+        BookCompare(a,mobile);
+        Lab.Require(!sheet.Active,"unread twin cannot resolve a two-file choice");
+        BookCompare(a with{},other);
+        Lab.Require(!sheet.Active,"detached row cannot open under the current header");
+        var pair=new[]{new BookRevision(a),new BookRevision(kit)};
+        Lab.Require(pair[0].Header!=pair[1].Header&&pair[0].Title!=pair[1].Title&&
+            pair[1].Title.Contains("В комплекте")&&pair[1].Header.Contains("В комплекте"),
+            "same caption identifies shipped source in display and export");
+        BookCompare(a,kit);
+        Lab.Require(sheet.Active,"two explicit origins remain comparable");
     }
     void TrioModes()
     {
@@ -99,7 +162,7 @@ internal sealed partial class ShellWindow
                 }
             }
         Lab.Log($"Scope {all} entries, {opened} valid series, {pairs} ordered pairs in {ops.Count} networks");
-        Require(all==224&&opened>45&&pairs>370,"all models and operator cards checked, iPad has no voice suggestions");
+        Require(all==574&&opened>100&&pairs>800,"all models and operator cards checked, iPad has no voice suggestions");
         var sample=sources.Single(x=>x.Set.Target.Product=="iPhone14,5"&&x.Set.Target.Build=="24C5049f");
         var mts=Handbook.Manual.ById("mts")!;
         var chosen=ProfileTrio.Create(sample.Set,mts,sample.Set.Find("Vodafone_tr"))!;
@@ -178,7 +241,9 @@ internal sealed partial class ShellWindow
         click(ByName("Фильтр · VoWiFi"));await wait(100);
         Require(Visible("Tele2_ru 74.0")&&Visible("MTN_cy 74.0")&&Visible("MobiCom_mn 74.0")&&Visible("Показано 6 из 34"),
             "t2 includes MTN and MobiCom with the native carrier");
-        Require(Visible("По ним нельзя определить")&&Visible("Нет явных значений"),"unknown Wi-Fi flags explain uncertainty");
+        Require(Visible("По ним нельзя определить")&&Visible("Нет явных значений")&&
+            !Visible("Сервер проверки услуг")&&Visible("В ОС · IMS")&&Visible("Правило РФ · Выключено"),
+            "unknown Wi-Fi flags explain uncertainty and presets exclude incidental notes");
         await shot("t2-wifi",1);
         click(ByName("Скопировать"));
         Require(copied.Contains("Tele2_ru")&&copied.Contains("MobiCom_mn")&&copied.Contains("MTN_cy")&&
@@ -188,11 +253,58 @@ internal sealed partial class ShellWindow
         differences.IsChecked=true;await wait(100);
         Require(Visible("Снимите фильтр отличий")&&!ByName("Скопировать").IsEnabled,"zero visible unknown rows do not imply identical service");
         differences.IsChecked=false;await wait(120);
+        var fieldSearch=BookVisual<TextBox>(sheet).Single(x=>x.Name=="SearchBox");
+        click(ByName("Фильтр · VoWiFi"));await wait(110);
+        Require(fieldSearch.Text==""&&Visible("Показано 34 из 34"),"second press dismisses preset");
+        fieldSearch.Text="ChildSAs";await wait(105);
+        Require(Visible("Показано 1 из 34")&&Visible("В пояснениях")&&Visible("Защищённое соединение по Wi-Fi"),
+            "triple comparison reveals the paragraph matching a nested key");
+        await shot("trio-notes",1);
+        fieldSearch.Text="VoWiFi";await wait(110);
+        Require(Visible("Сервер проверки услуг")&&Visible("Показано 7 из 34"),"free input includes supporting facts");
+        Require(Visible("РФ · VoWiFi без проверки")&&Visible("eSIM · варианты подключения"),"search hit and new network advice displayed together");
+        await shot("trio-wifi-related",1);
+        click(ByName("Фильтр · VoWiFi"));await wait(110);
+        Require(!Visible("Сервер проверки услуг")&&Visible("Показано 6 из 34"),"same query can switch from text to preset");
         publishToClipboard=_=>throw new System.Runtime.InteropServices.COMException();
         click(ByName("Скопировать"));await wait(60);Require(Visible("Буфер обмена занят"),"busy clipboard can retry");
         click(ByName("Фильтр · EVS"));await wait(155);
         Require(Visible("Показано 2 из 34")&&!Visible("Буфер обмена занят"),"new selection clears stale share feedback");
         sheet.Dismiss();
+        publishToClipboard=text=>copied=text;
+        foreach(var manual in new[]{standard,sources.First(s=>s.Set.Target.Tablet)})
+        {
+            bool tablet=manual.Set.Target.Tablet;
+            string stem=tablet?"manual-pad":"manual-phone";
+            theme(tablet?"light":"dark",true,false);resize(1230,895);
+            bookSource.SelectedItem=manual;
+            var baseFile=tablet?manual.Set.Files[9]:manual.Set.Find("MobiCom_mn")!;
+            BookFile(baseFile.Id,false);await wait(145);
+            await shot(stem+"-start",1);
+            var launch=BookVisual<ActionButton>(bookCanvas).SingleOrDefault(b=>AutomationProperties.GetName(b)=="Три профиля рядом");
+            Require(launch!=null,"choose two arbitrary alternatives for "+baseFile.Id);
+            click(launch!);await wait(165);
+            var combos=BookVisual<ComboBox>(sheet).ToArray();
+            Require(Visible("Основа сравнения")&&Visible(baseFile.Caption)&&combos.Length==2&&
+                combos.All(c=>c.Items.Count==manual.Set.Files.Length-1&&!c.Items.Contains(baseFile))&&
+                !Visible("Штатный профиль"),"manual origin, exact catalog "+stem);
+            combos[0].SelectedIndex=combos[0].Items.Count-2;combos[1].SelectedIndex=combos[1].Items.Count-1;
+            await wait(135);click(ByName("Скопировать"));
+            Require(copied.Contains(manual.Set.Title)&&copied.Contains(baseFile.LongTitle)&&
+                !copied.Contains("штатный профиль")&&copied.Contains("Режим модема")&&copied.Contains("Приоритет звонков")!=tablet&&
+                combos.All(c=>copied.Contains(((GuideFile)c.SelectedItem).LongTitle)),"full copy "+stem);
+            await shot(stem,1);
+            if(tablet)
+            {
+                Require(!BookVisual<ActionButton>(sheet).Any(b=>AutomationProperties.GetName(b)=="Фильтр · VoWiFi"),"no phone presets");
+                click(ByName("Фильтр · APN"));await wait(100);
+                click(ByName("В таблицу"));
+                Require(copied.Contains("APN интернета")&&!copied.Contains("MMS")&&!copied.Contains("VoWiFi")&&
+                    copied.Split(Environment.NewLine).All(x=>x.Split('\t').Length==6),"data-only scoped copy");
+                await shot(stem+"-apn",1);
+            }
+            sheet.Dismiss();await wait(100);
+        }
         Require(Connected&&plan.SequenceEqual(old)&&reads==fake.readAttempts,"no changes to SIM, plan or USB");
     }
 }

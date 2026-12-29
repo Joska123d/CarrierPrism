@@ -105,6 +105,35 @@ def _board_sources(files,hardware):
     return available,matching
 
 
+def _literal_ipad_entry(raw: bytes, hardware: str) -> str | None:
+    """Read-only observation, never used to decide eligibility.
+
+    Some exact iPad lists include a bare number with a suffix instead of
+    a board. Preserve every complete spelling. Do not repair the short
+    item, treat it as a wildcard, or relax parse_device_rules().
+    """
+    if not isinstance(raw,bytes) or len(raw)>1<<20:
+        return None
+    board=str(hardware or "").upper().removesuffix("AP")
+    if not re.fullmatch(r"J[0-9]{2,4}[A-Z]?",board):
+        return None
+    try:
+        table=plistlib.loads(raw)
+    except Exception:
+        return None
+    if type(table) is not dict or set(table)!={"SupportedDevicesExactMatch"}:
+        return None
+    values=table["SupportedDevicesExactMatch"]
+    if (type(values) is not list or not 2<=len(values)<=4096 or
+            not all(type(v) is str and 3<=len(v)<=6 for v in values)):
+        return None
+    whole={v.upper() for v in values if re.fullmatch(r"[Jj][0-9]{2,4}[a-zA-Z]?",v)}
+    short=sum(bool(re.fullmatch(r"[0-9]{3}[a-zA-Z]",v)) for v in values)
+    if short!=1 or len(whole)+1!=len(values):
+        return None
+    return "literal-in" if board in whole else "literal-out"
+
+
 def device_evidence(files: dict[str,bytes],hardware: str,product: str="") -> dict:
     """UI metadata only, never a compatibility score or permission to write."""
     available,matching=_board_sources(files,hardware)
@@ -115,6 +144,9 @@ def device_evidence(files: dict[str,bytes],hardware: str,product: str="") -> dic
     try:
         values,exact,conditional=parse_device_rules(files["supported_devices.plist"])
     except ValueError:
+        partial=_literal_ipad_entry(files["supported_devices.plist"],hardware)
+        if partial and (not product or str(product).startswith("iPad")):
+            return dict(result,list=partial,exact=True)
         result["list"]="unknown"
         return result
     board=str(hardware or "").casefold().removesuffix("ap")
@@ -130,7 +162,7 @@ def device_evidence(files: dict[str,bytes],hardware: str,product: str="") -> dic
     return dict(result,list=key,exact=exact,conditions=conditional)
 
 
-def board_parameters(files: dict[str,bytes], hardware: str) -> dict:
+def board_parameters(files: dict[str,bytes], hardware: str, *, applied=None) -> dict:
     """One deterministic view, shared by preview, package reader and comparison."""
     def read(name):
         try:
@@ -142,7 +174,10 @@ def board_parameters(files: dict[str,bytes], hardware: str) -> dict:
         return obj
     base=read("carrier.plist")
     for name in _board_sources(files,hardware)[1]:
-        base=_merge(base,read(name))
+        update=read(name)
+        base=_merge(base,update)
+        if applied is not None:
+            applied.append(update)
     return base
 
 
@@ -158,7 +193,7 @@ def read_parameters(bundle: Path) -> dict[str,bytes]:
     with os.scandir(bundle) as entries:
         for entry in entries:
             name=entry.name
-            if name not in ("carrier.plist","supported_devices.plist") and not (
+            if name not in ("carrier.plist","supported_devices.plist","carrier.ims") and not (
                     name.startswith("overrides_") and name.endswith(".plist")):
                 continue
             if len(result)>=PROFILE_COUNT:
@@ -274,34 +309,44 @@ def compare_bundles(current: Path, candidate: Path, hardware: str) -> dict[str, 
 def bundle_digest(bundle: Path) -> str:
     """Keep the original path order and byte format of saved recovery digests."""
     import hashlib
+    import os
+    import stat
     from storage_safety import profile_files
     bundle=Path(bundle)
+    changed="Состав резервной копии изменился во время проверки."
+
+    def identity(info):
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            raise OSError(changed)
+        # Never persist platform-specific identity in the recovery receipt.
+        return (info.st_size,info.st_mtime_ns,info.st_dev,info.st_ino)
 
     def snapshot():
         files={}
         for path,info in profile_files(bundle):
             if path in files:
                 raise OSError("Неверный список файлов резервной копии.")
-            files[path]=(info.st_size,info.st_mtime_ns)
+            files[path]=identity(info)
         if not files:
             raise OSError("Папка пакета пуста.")
         return files
 
     files=snapshot()
     digest=hashlib.sha256()
-    changed="Состав резервной копии изменился во время проверки."
     for path in sorted(files):
         digest.update(path.relative_to(bundle).as_posix().encode())
         digest.update(b"\0")
         remaining=files[path][0]
         with path.open('rb') as stream:
+            if identity(os.fstat(stream.fileno()))!=files[path]:
+                raise OSError(changed)
             while remaining:
                 data=stream.read(min(128<<10,remaining))
                 if not data:
                     raise OSError(changed)
                 digest.update(data)
                 remaining-=len(data)
-            if stream.read(1):
+            if stream.read(1) or identity(os.fstat(stream.fileno()))!=files[path]:
                 raise OSError(changed)
     if snapshot()!=files:
         raise OSError(changed)

@@ -337,6 +337,32 @@ class Ranges(unittest.TestCase):
             retry.check_read() # Local receipt / rollback bookkeeping may finish.
             with self.assertRaises(retry.ReadStopped):retry.read_firmware(self.fail)
 
+    def test_stalled_reads_can_resume_only_a_validated_suffix(self):
+        for tag,length,expected in ((TAG,True,29),(TAG,False,24),(None,True,24),('W/"weak"',True,24)):
+            with self.subTest(tag=tag,length=length),retry.firmware_download(lambda:False,lambda _:None):
+                clock=[0]
+                def slow():clock[0]+=9
+                self.requests.clear()
+                self.checked.clear()
+                body=bytes(range(160))
+                initial=Stream(body,start=24,size=len(body),tag=tag,split=1,on_read=slow,
+                               skip=() if length else ('Content-Length',))
+                tail=body[expected-24:]
+                end=Reply(tail,start=expected,size=len(tail),tag=tag)
+                stream=self.reader(initial,end,tag=tag)
+                with patch.object(ipsw.time,'monotonic',lambda:clock[0]):
+                    self.assertEqual(stream.read(len(body)),body)
+                self.assertEqual([len(body)],self.checked)
+                self.assertEqual([q['Range'] for q in self.requests[1:]],['bytes=24-183',f'bytes={expected}-183'])
+                self.assertTrue(initial.closed and end.closed)
+        self.checked.clear()
+        slow_parts=[Stream(b'x'*160,start=24,size=160,tag=None,split=1,on_read=slow) for _ in range(3)]
+        stream=self.reader(*slow_parts,tag=None)
+        with patch.object(ipsw.time,'monotonic',lambda:clock[0]),self.assertRaises(retry.FirmwareUnavailable):
+            stream.read(160)
+        self.assertTrue(all(x.closed for x in slow_parts))
+        self.assertEqual((24,0,[]),(stream.tell(),stream.transferred,self.checked))
+
     def test_slow_download_can_be_stopped_from_progress(self):
         events=[]
         clock=[0]
@@ -449,6 +475,100 @@ class Ranges(unittest.TestCase):
 
 PUBLIC=(("Cache-Control","max-age=604800, public"),)
 TARGET=("iPad17,2","J818AP","24C69","27.3")
+
+
+class PartitionReader(unittest.TestCase):
+    """A failed APFS request must not advance the next read or cross the partition."""
+    class Index:
+        def __init__(self,value):self.value=value
+        def __index__(self):return self.value
+
+    def setUp(self):
+        self.calls=[]
+        self.image=object.__new__(ipsw.AEAImage)
+        self.image._partitions=(4,8)
+        def fetch(start,count):
+            self.calls.append((start,count))
+            self.assertTrue(4<=start<start+count<=12)
+            return b"----abcdefgh++++"[start:start+count]
+        self.image.read_plain=fetch
+        self.reader=self.image.apfs_reader()
+        self.addCleanup(self.reader.close)
+
+    def test_rejected_seek_keeps_position_and_next_read(self):
+        f=self.reader
+        for value,origin in ((-1,0),(-4,1),(-9,2)):
+            with self.subTest(origin=origin):
+                f.seek(3)
+                with self.assertRaises(DynamicError):f.seek(value,origin)
+                self.assertEqual(3,f.tell())
+                self.assertEqual(b"de",f.read(2))
+        self.assertEqual([(7,2)]*3,self.calls)
+
+    def test_invalid_origin_and_fractional_requests_are_atomic(self):
+        f=self.reader
+        f.seek(4)
+        for origin in (-4,-3,-2,-1,3,4,10**25):
+            with self.subTest(origin=origin):
+                with self.assertRaises(ValueError):f.seek(1,origin)
+                self.assertEqual(4,f.tell())
+        for call in (lambda:f.seek(1.5),lambda:f.seek(1,0.0),lambda:f.read(1.5)):
+            with self.assertRaises(TypeError):call()
+            self.assertEqual(4,f.tell())
+        self.assertEqual([],self.calls)
+
+    def test_index_values_and_none_respect_both_partition_edges(self):
+        f=self.reader
+        self.assertEqual(1,f.seek(self.Index(1),self.Index(io.SEEK_SET)))
+        self.assertEqual(b"bc",f.read(self.Index(2)))
+        self.assertEqual(2,f.seek(-1,io.SEEK_CUR))
+        self.assertEqual(b"cdefgh",f.read(None))
+        self.assertEqual(b"",f.read(1))
+        self.assertEqual(6,f.seek(-2,io.SEEK_END))
+        self.assertEqual(b"gh",f.read(100))
+        self.assertEqual([(5,2),(6,6),(10,2)],self.calls)
+
+    def test_terminal_reads_and_recovery_from_beyond_end(self):
+        f=self.reader
+        self.assertTrue(f.readable() and f.seekable())
+        self.assertEqual(8,f.get_size())
+        self.assertEqual(b"",f.read(0))
+        self.assertEqual(13,f.seek(5,io.SEEK_END))
+        self.assertEqual(b"",f.read())
+        self.assertEqual(13,f.tell())
+        self.assertFalse(self.calls)
+        self.assertEqual(0,f.seek(-13,io.SEEK_CUR))
+        self.assertEqual(b"abcdefgh",f.read(-2))
+
+    def test_closed_stream_cannot_be_reused(self):
+        f=self.reader
+        f.close()
+        for op in (f.tell,f.readable,f.seekable,f.get_size,lambda:f.seek(0),f.read,lambda:f.read(0)):
+            with self.subTest(op=op):
+                with self.assertRaises(ValueError):op()
+        self.assertFalse(self.calls)
+
+    def test_read_cap_is_applied_before_fetch(self):
+        self.image._partitions=(4,(16<<20)+4)
+        with self.image.apfs_reader() as f:
+            f.seek(1)
+            with self.assertRaises(DynamicError):f.read()
+            self.assertEqual(1,f.tell())
+            self.assertFalse(self.calls)
+            self.assertEqual(b"b",f.read(1))
+
+    def test_failed_fetch_keeps_position_and_short_data_is_not_accepted(self):
+        f=self.reader
+        f.seek(3)
+        with patch.object(self.image,"read_plain",side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):f.read(2)
+        self.assertEqual(3,f.tell())
+        for reply in (b"",b"d",b"def"):
+            with patch.object(self.image,"read_plain",return_value=reply):
+                with self.assertRaises(DynamicError):f.read(2)
+            self.assertEqual(3,f.tell())
+        self.assertEqual(b"de",f.read(2))
+        self.assertEqual([(7,2)],self.calls)
 
 
 class NativeTransport(unittest.TestCase):

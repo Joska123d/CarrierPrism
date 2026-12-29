@@ -2,7 +2,7 @@
 import argparse,hashlib,zipfile,sys,json,shutil,os
 from pathlib import Path,PurePosixPath
 ROOT=Path(__file__).resolve().parents[1]
-NAME='CarrierPrism-8.10.0-Portable-Windows-x64.zip'
+NAME='CarrierPrism-8.11.0-Portable-Windows-x64.zip'
 STAMP=(2026,12,24,0,0,0)
 BINARY='CarrierPrism.exe'
 ORIGIN='7fbae4b4428484866701b15244394f0056943c43825158255731bafe60efb880'
@@ -22,6 +22,26 @@ def put(out,key,raw):
     # Standard Deflate also saves space on the single-file app. Keep the
     # identical archive on the forum and in GitHub releases.
     out.writestr(info,raw,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
+def profile_counts(files, catalog_bytes):
+    """Count complete carrier variants, not individual .plist or signature files."""
+    catalog=json.loads(catalog_bytes)
+    declared={row['path'] for family in catalog['families'] for row in family['donors']}
+    declared.add(catalog['revert']['path'])
+    if len(set(s.casefold() for s in files))!=len(files) or 'catalog.json' not in files:
+        raise ValueError('Duplicate name or missing factory catalog')
+    variants={}
+    for path in files:
+        if path=='catalog.json':
+            continue
+        parts=PurePosixPath(member(path)).parts
+        if not (len(parts)==3 or (len(parts)==4 and parts[2]=='signatures')) or not parts[1].endswith('.bundle'):
+            raise ValueError('Unexpected factory path')
+        variants.setdefault('/'.join(parts[:2]),set()).add('/'.join(parts[2:]))
+    if set(variants)!=declared or any(not {'Info.plist','carrier.plist'}<=s for s in variants.values()):
+        raise ValueError('Incomplete or unreferenced factory bundle')
+    return dict(profileFiles=len(files), profiles=len(variants),
+                profileNames=len({PurePosixPath(p).name for p in variants}))
+
 def prepare(exe,destination):
     exe=exe.resolve(strict=True)
     if exe.name!=BINARY or not exe.is_relative_to(ROOT/'artifacts') or any(p!=exe for p in exe.parent.iterdir()):
@@ -43,6 +63,7 @@ def prepare(exe,destination):
         prefix='CarrierSelector/_internal/embedded_catalog/'
         source={x.removeprefix(prefix)for x in old.namelist() if x.startswith(prefix) and not x.endswith('/')}
         if len(data.namelist())!=161 or source!=set(data.namelist()):raise ValueError('Factory file set mismatch')
+        counts=profile_counts(data.namelist(),data.read('catalog.json'))
         for file in sorted(source):
             name=member(file)
             if name!='catalog.json' and '.bundle/' not in name:raise ValueError(name)
@@ -62,7 +83,7 @@ def prepare(exe,destination):
     if sums[BINARY]!=digest(exe):raise ValueError('Mismatched exe')
     record=dict(package=path.name,packageSha256=digest(path),packageBytes=path.stat().st_size,
                 exeSha256=sums[BINARY],exeBytes=exe.stat().st_size,readmeSha256=sums['README.txt'],
-                entries=len(sums),profiles=len(sums)-2,upstreamSha256=ORIGIN)
+                entries=len(sums),upstreamSha256=ORIGIN,**counts)
     (destination/'package.json').write_text(json.dumps(record,indent=2)+'\n','utf-8')
     (destination/'contents.sha256').write_text(''.join(f'{v}  {k}\n' for k,v in sums.items()),'utf-8')
     print(json.dumps(record,indent=2))

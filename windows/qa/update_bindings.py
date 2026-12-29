@@ -107,16 +107,16 @@ class BindingUpdates(unittest.TestCase):
 
     def test_missing_recovery_is_explained_per_line_without_blocking_a_valid_one(self):
         c=self.c
-        c.recovery_bundle_state=Mock(return_value=('missing',None,''))
+        c.recovery_bundle_state=Mock(return_value=('absent',None,''))
         empty=self.engine.rollback_binding_plan()
         self.assertEqual(len(empty['no_rollback']),2)
         self.assertIn('нет точки восстановления',empty['no_rollback'][0])
         self.assertFalse(empty['updates'] or empty['blockers'])
         recovery=dict(identifier='com.apple.Test2_xy',version='72.0',path='test',
                       device=self.device)
-        c.recovery_owner=Mock(return_value=('current',self.device,''))
-        c.recovery_bundle_state.side_effect=lambda line: (('missing',None,'') if line['slot']=='kOne'
-                                                           else ('active',recovery,''))
+        c.recovery_owner=Mock(return_value=('valid',self.device,''))
+        c.recovery_bundle_state.side_effect=lambda line: (('absent',None,'') if line['slot']=='kOne'
+                                                           else ('valid',recovery,''))
         c.load_baseline=Mock(return_value={'version':'71.0'})
         c.bundle_path=Mock(return_value='exact')
         c.BINDING_BOUND=core.BINDING_BOUND
@@ -128,6 +128,55 @@ class BindingUpdates(unittest.TestCase):
         self.assertFalse(mixed['blockers'])
         self.assertTrue(all('0010100' not in s for s in mixed['no_rollback']))
         c.build_plan.assert_not_called()
+
+    def test_ambiguous_generation_never_means_missing_or_fallback(self):
+        c=self.c
+        older=dict(identifier='com.apple.Test1_xy',version='71.0',path='old',device=self.device)
+        c.load_baseline=Mock(return_value={'version':'70.0'})
+        c.bundle_path=Mock(return_value='exact')
+        c.BINDING_BOUND=core.BINDING_BOUND
+        c.BINDING_UNBOUND=core.BINDING_UNBOUND
+        c.device_proof=core.device_proof
+        for state in (('valid',None,''), ('valid',{},''), ('absent',older,''),
+                      ('absent',None,'read failed'), ('future',None,''), ('future',older,'')):
+            for pending in (True,False):
+                with self.subTest(state=state[0],none=state[1] is None,pending=pending):
+                    c.pending_recovery_bundle_state.return_value=state if pending else ('absent',None,'')
+                    c.recovery_bundle_state.return_value=('valid',older,'') if pending else state
+                    plan=self.engine.rollback_binding_plan()
+                    self.assertFalse(plan['updates'] or plan['no_rollback'])
+                    self.assertEqual(len(plan['blockers']),2)
+                    for message in plan['blockers']:
+                        self.assertIn('проверьте',message.lower())
+        c.build_plan.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_top_version_cannot_depend_on_catalog_order(self):
+        first,second=self.rows
+        for alias in ('74','74.0.0','074.0','74.00','74.0a',74):
+            extra=dict(first,version=alias,path='cdn/variant')
+            for order in ((extra,first,second),(first,second,extra)):
+                with self.subTest(alias=alias,first=order[0]['version']):
+                    self.provider.materialize.reset_mock()
+                    self.provider.profiles.return_value=list(order)
+                    plan=self.plan(1)
+                    self.assertEqual([x['slot'] for x in plan['updates']],['kTwo'])
+                    self.assertEqual(len(plan['blockers']),1)
+                    self.provider.materialize.assert_called_once_with(second)
+        # A tie between old records is irrelevant when the newest is unique.
+        extra=dict(first,version='74',path='cdn/variant')
+        next_row=dict(first,version='74.1',path='cdn/current')
+        for order in ((extra,first,next_row,second),(second,next_row,first,extra)):
+            self.provider.profiles.return_value=list(order)
+            self.assertEqual(self.plan()['updates'][0]['version'],'74.1')
+        # Identical textual versions must still be verified file by file.
+        extra=dict(first,path='cdn/variant')
+        self.provider.profiles.return_value=[first,extra,second]
+        self.provider.materialize.side_effect=lambda row: row['path']
+        self.assertIn('неоднозначен',self.plan(1)['blockers'][0])
+        self.provider.materialize.side_effect=lambda row:row['identifier']
+        self.plan(2)
+        self.c.remember_baseline.assert_not_called()
 
     def test_preview_offers_newer_profiles_without_writing(self):
         p = self.plan()
@@ -141,12 +190,12 @@ class BindingUpdates(unittest.TestCase):
         p['updates'] = p['updates'][1:]
         self.stop(p, 'Не удалось подготовить')
         rec = dict(self.lines[1], **self.device)
-        self.c.remember_baseline.assert_called_once_with(rec, allow_current=True, allow_legacy_prompt=False)
+        self.c.remember_baseline.assert_called_once_with(rec, allow_current=True)
         self.assertIsNone(core.load_baseline(self.lines[0]))
         self.assertEqual(core.load_baseline(rec), core._identity(rec))
         self.c.build_plan.assert_called_once()
         self.assertEqual(self.c.build_plan.call_args.kwargs,
-                         dict(allow_legacy_prompt=False, preserve_baseline=True, exact_active=True))
+                         dict(preserve_baseline=True, exact_active=True))
 
     def test_original_and_its_recovery_fields_stay_unchanged(self):
         first = self.lines[0]
@@ -235,6 +284,7 @@ class BindingUpdates(unittest.TestCase):
     def test_existing_copy_rechecked_for_both_lines_before_updating(self):
         plan=self.plan()
         for damaged,message in [(('damaged',None,'ошибка чтения'),'повреждена'),
+                                (('valid',dict(format=1,version='72.0'),''),'не указано устройство'),
                                 (('valid',dict(device=dict(self.device,udid='foreign')),''),'другом'),
                                 (('unexpected',None,''),'прочитать')]:
             with self.subTest(reason=message):
@@ -335,6 +385,135 @@ class BindingUpdates(unittest.TestCase):
         with self.assertRaises(core.BuildError):
             self.engine.update_binding_plan()
 
+    def test_cancel_from_pipe_drops_preview_and_stops_before_second_line(self):
+        from cs_service import Request
+        from carrier_cdn.download_retry import inventory_stop_signal
+        for action in ('updates','rollback'):
+            for when in ('before','first','after'):
+                with self.subTest(action=action,when=when),contextlib.ExitStack() as stack:
+                    ws=op.Workspace(engine=self.engine)
+                    ws.handle='old-view'
+                    ws.pending=('old','updates',{})
+                    ws.verified=True
+                    ws.check_connected=Mock(return_value=True)
+                    stack.enter_context(patch.object(core,'log'))
+                    stack.enter_context(patch.object(op,'device_session',return_value=contextlib.nullcontext()))
+                    req=Request(7,action,ws,lambda frame:None)
+                    calls=[]
+                    def touch(row):
+                        calls.append(row.get('slot',row.get('key')))
+                        if when=='first':req.cancel()
+                        return 'next-'+row['identifier'] if action=='updates' else (None,False)
+                    if action=='updates':
+                        stack.enter_context(patch.object(self.provider,'materialize',side_effect=touch))
+                    else:
+                        stack.enter_context(patch.object(self.engine,'_rollback_point',side_effect=touch))
+                    original=ws.prepare
+                    def finish(method):
+                        result=original(method)
+                        if when=='after':req.cancel()
+                        return result
+                    ws.prepare=finish
+                    if when=='before':req.cancel()
+                    result=req.execute({'handle':'old-view'})
+                    self.assertEqual(result.get('code'),'cancelled',result)
+                    self.assertIsNone(ws.pending)
+                    self.assertIn('устройство',result['message'].lower())
+                    self.assertEqual(calls,{'before':[],'first':['kOne'],'after':['kOne','kTwo']}[when])
+                    self.assertIsNone(inventory_stop_signal())
+                    self.c.remember_baseline.assert_not_called()
+                    self.c.execute_plan.assert_not_called()
+
+    def test_read_cancel_stops_update_preview_before_partial_ticket(self):
+        ws=op.Workspace.__new__(op.Workspace)
+        ws.engine=self.engine
+        import carrier_semantics
+        for owner,field in ((self.provider,'profiles'), (self.provider,'materialize'),
+                            (self.provider,'find_update_source_bundle'), (self.c,'refuse_unresolved_attempt'),
+                            (carrier_semantics,'compare_bundles')):
+            with self.subTest(field=field),patch.object(owner,field,side_effect=op.ReadStopped('cancel')) as called:
+                ws.pending=('stale','updates',{})
+                with self.assertRaises(op.ReadStopped):
+                    ws.prepare('updates')
+                self.assertIsNone(ws.pending)
+                self.assertEqual(called.call_count,1)
+        self.c.remember_baseline.assert_not_called()
+        self.assertFalse(list(self.root.rglob('*.json')))
+
+    def test_exact_compatibility_is_not_an_open_ended_threshold(self):
+        from carrier_cdn.provider import DynamicProvider
+        from carrier_cdn.discovery import Discovery, DynamicError
+        store=DynamicProvider(index_root=self.root/'indexes',cache_root=self.root/'cache',offline=True)
+        old=dict(build='24B156',version='27.2.1',channel='stable',released='2026-12-01')
+        row=self.rows[0]
+        for value in (401, 400.5, 400.0, '400', True, None, [], {}, 300, 150, 50, 400):
+            exact=type(value) is int and value==400
+            row['compatibility_score']=value
+            with self.subTest(path='update',score=value):
+                result=self.plan(count=1+int(exact))
+                self.assertEqual(len(result['blockers']),0 if exact else 1)
+            with self.subTest(path='recommendation',score=value), \
+                    patch.object(core,'operator_name',return_value='Test'), \
+                    patch.object(core,'RECOMMENDED',{'Test':[('Test1_xy',None,'note')]}), \
+                    patch.object(core,'has_modem_file',return_value=True):
+                self.assertEqual(bool(core.recommended_rows(self.rows, self.lines[0])),exact)
+            with self.subTest(path='recovery',score=value), \
+                    patch.object(Discovery,'load',return_value=[]), \
+                    patch.object(Discovery,'records',return_value=[old]), \
+                    patch.object(store,'ensure_index',return_value={}), \
+                    patch('carrier_cdn.index.profile_rows',return_value=[row]), \
+                    patch.object(store,'materialize',return_value='checked') as read:
+                try:
+                    path=store.find_previous_release_bundle(row['identifier'],row['version'],self.device)
+                except DynamicError:
+                    self.assertFalse(exact)
+                else:
+                    self.assertTrue(exact)
+                    self.assertEqual(path,'checked')
+                self.assertEqual(read.call_count,int(exact))
+        self.c.build_plan.assert_not_called()
+
+    def test_previous_release_precedes_the_selected_build_not_today(self):
+        from carrier_cdn.provider import DynamicProvider
+        from carrier_cdn.discovery import Discovery, DynamicError
+        store=DynamicProvider(index_root=self.root/'indexes',cache_root=self.root/'cache',offline=True)
+        history=[
+            dict(build='24D5036l', version='27.4 beta 1', channel='beta', released='2026-12-22'),
+            dict(build='24D5036h', version='27.4 beta 1', channel='beta', released='2026-12-15'),
+            dict(build='24C101', version='27.3.1', channel='stable', released='2026-12-21'),
+            dict(build='24C69', version='27.3', channel='stable', released='2026-12-14'),
+        ]
+        for build,ver,source,rows in (
+                ('24D5036h','27.4','24C69',history),
+                ('24D5036l','27.4','24C101',history[::-1]),
+                ('24D5036h','?','',history),
+                ('24D5036h','28.0','',history),
+                ('24D5036h','27.4','',history+[dict(history[-1],build='24C70')]),
+                ('24D5036h','27.4','',history+[dict(history[1],version='27.5')]),
+                ('24E5011a','27.5','24C101',history)):
+            with self.subTest(build=build,source=source,ver=ver), \
+                    patch.object(Discovery,'load',return_value=[]), \
+                    patch.object(Discovery,'records',return_value=rows), \
+                    patch.object(store,'ensure_index',return_value=None) as request:
+                with self.assertRaises(DynamicError):
+                    store.find_previous_release_bundle('com.apple.Test1_xy','73.0',
+                        dict(self.device,build=build,version=ver))
+                self.assertEqual([x.args[1] for x in request.call_args_list],[source] if source else [])
+
+    def test_previous_release_does_not_retry_after_user_cancellation(self):
+        from carrier_cdn.provider import DynamicProvider
+        from carrier_cdn.discovery import Discovery
+        store=DynamicProvider(index_root=self.root/'indexes',cache_root=self.root/'cache',offline=True)
+        old=dict(build='24B156',version='27.2.1',channel='stable',released='2026-12-01')
+        target=dict(ident='com.apple.Test1_xy',version='73.0')
+        with patch.object(Discovery,'load',return_value=[]),patch.object(Discovery,'records',return_value=[old]), \
+             patch.object(store,'ensure_index',return_value={}), \
+             patch('carrier_cdn.index.profile_rows',return_value=[self.rows[0]|{'version':target['version']}]*2), \
+             patch.object(store,'materialize',side_effect=op.ReadStopped('cancel')) as read:
+            with self.assertRaises(op.ReadStopped):
+                store.find_previous_release_bundle(target['ident'],target['version'],self.device)
+            self.assertEqual(read.call_count,1)
+
     def test_cancel_does_not_record_either_line(self):
         ws = op.Workspace.__new__(op.Workspace)
         ws.engine = self.engine
@@ -389,6 +568,36 @@ class ExactRecovery(unittest.TestCase):
     def test_explicit_native_mapping_still_overrides_recovery(self):
         self.item['expected'] = dict(bundle_identifier='com.apple.Different_xy', bundle_version='71.0')
         self.assertFalse(self.check_identity())
+
+
+class PreviousEntryTest(unittest.TestCase):
+    def test_select_one_matching_donor_and_never_merge(self):
+        from reconnect_virtual import previous_entry
+        phone=SimpleNamespace(product='iPhone18,1',hardware='V53AP',build='24C69')
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            donor,cache=root/'previous',root/'isolated'
+            def sample(build,board='v53'):
+                data=donor/f'iPhone18,1/{build}/{board}/73.0/MobiCom_mn.bundle.entry/MobiCom_mn.bundle'
+                data.mkdir(parents=True)
+                (data/'example').write_bytes(b'test')
+            sample('24B156','v54')
+            sample('24C69')
+            with self.assertRaisesRegex(ValueError,'exactly one'):
+                previous_entry(donor,cache,phone)
+            sample('24B156')
+            selected=previous_entry(donor,cache,phone)
+            self.assertEqual(selected.parents[2].name,'24B156')
+            self.assertEqual(previous_entry(donor,cache,phone),selected)
+            dest=selected/'MobiCom_mn.bundle/example'
+            dest.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'Conflicting'):
+                previous_entry(donor,cache,phone)
+            self.assertEqual(dest.read_bytes(),b'changed')
+            self.assertEqual((donor/dest.relative_to(cache)).read_bytes(),b'test')
+            sample('24A999')
+            with self.assertRaisesRegex(ValueError,'exactly one'):
+                previous_entry(donor,cache,phone)
 
 
 if __name__ == '__main__':

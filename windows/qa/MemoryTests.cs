@@ -12,6 +12,40 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    async Task MinimizedWork(Func<int,Task> wait,Action<string,bool,bool> theme)
+    {
+        SetReleaseOptions(false,false);
+        theme("light",true,false);Navigate(Section.About);await wait(320);
+        var icon=Glyph("refresh",22);
+        sheet.ShowContent("Проверка работы в фоне",icon,[Btn("Закрыть",sheet.Dismiss)]);
+        Motion.Spin(icon,true);
+        bool Running()=>icon.RenderTransform is RotateTransform{HasAnimatedProperties:true};
+        strip.Begin("Проверяем пакеты",true);
+        await wait(270);
+        bool moving=Palette.Animate;
+        Lab.Require(strip.VisualTimer&&strip.Sweeping==moving&&Running()==moving,"visible work started");
+        WindowState=WindowState.Minimized;await wait(320);
+        Lab.Require(!strip.VisualTimer&&!strip.Sweeping&&!Running()&&Motion.Count==0,"minimized visual work stopped");
+        WindowState=WindowState.Normal;await wait(200);
+        Lab.Require(strip.VisualTimer&&strip.Sweeping==moving&&Running()==moving,"resume current activity");
+        WindowState=WindowState.Minimized;await wait(90);
+        strip.SetProgress(.64);Motion.Spin(icon,false);
+        theme("dark",true,false);await wait(140);
+        Lab.Require(!strip.VisualTimer&&!strip.Sweeping&&!Running()&&Motion.Count==0,"background progress and palette changes");
+        WindowState=WindowState.Normal;await wait(210);
+        Lab.Require(strip.VisualTimer&&!strip.Sweeping&&Math.Abs(strip.Fraction-.64)<.001&&!Running(),
+            "restore progress at most recent value");
+        Lab.Require(Palette.Animate==moving&&Application.Current.TryFindResource("PopupEffect")
+            is PopupAnimation effect&&effect==(moving?PopupAnimation.Fade:PopupAnimation.None),
+            "restored menu motion follows preference even after background palette change");
+        WindowState=WindowState.Minimized;await wait(120);
+        strip.Idle("Готово");theme("light",false,false);
+        WindowState=WindowState.Normal;await wait(200);
+        Lab.Require(!strip.VisualTimer&&!strip.Sweeping&&!Running()&&!Palette.Animate&&strip.Message=="Готово",
+            "completed in background, no restarted timer or motion");
+        sheet.Dismiss();
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int Retained(IEnumerable<WeakReference> tracked)=>tracked.Count(r=>r.IsAlive);
 
@@ -31,6 +65,8 @@ internal sealed partial class ShellWindow
         using var proc=System.Diagnostics.Process.GetCurrentProcess();
         var order=Enum.GetValues<Section>();
         var observed=new List<WeakReference>();
+        var bodies=new List<WeakReference>();
+        var actions=new List<WeakReference>();
         int round=0,visited=0,menus=0,windows=0;
         bool Idle()=>!busy&&!probing;
         void Sample(string mark)
@@ -48,7 +84,7 @@ internal sealed partial class ShellWindow
             click(pane.LabFilter);
             await wait(97);
             Lab.Require(pane.FilterMenuOpen&&pane.LabMenu!.Child.IsVisible,"visible filter menu");
-            if(observed.Count<128)observed.Add(new WeakReference(pane.LabMenu!));
+            observed.Add(new WeakReference(pane.LabMenu!));
             click(pane.LabFilter);
             await wait(48);
             Lab.Require(!pane.FilterMenuOpen&&pane.Model.Filter==before,"same filter after second press");
@@ -79,6 +115,7 @@ internal sealed partial class ShellWindow
             if(round%2==0)ViewProfile(profiles,row);else Compare(profiles,row);
             await wait(210);
             Lab.Require(sheet.Active,"open details or comparison");
+            sheet.TrackLabContent(bodies,actions);
             sheet.Dismiss();
             await wait(225);
             Lab.Require(!sheet.Active&&profiles.Selected==row,"retain profile selection");
@@ -117,7 +154,11 @@ internal sealed partial class ShellWindow
         Sample("end");
         int kept=Retained(observed);
         Lab.Log($"SOAK MENUS tracked={observed.Count} retained={kept}");
-        Lab.Require(kept==0,"dismissed popup references collectible");
+        int keptBodies=Retained(bodies),keptActions=Retained(actions);
+        Lab.Log($"LIFETIME bodies={bodies.Count} actions={actions.Count} heldBodies={keptBodies} heldActions={keptActions}");
+        Lab.Require(kept==0&&observed.Count==menus,"all dismissed popups collectible, including the last pass");
+        Lab.Require(keptBodies==0&&bodies.Count==round&&keptActions==0&&actions.Count>=round,
+            "every dismissed preview, comparison and footer can be collected");
         Lab.Require(visited==order.Length*round&&menus==2*round&&windows==round/4,"all controls exercised");
         Lab.Require(demo.saveAttempts==0&&plan.Count==0&&Connected,"no downloads, changes or pending actions");
     }
@@ -131,6 +172,84 @@ internal sealed partial class ShellWindow
             GC.Collect();GC.WaitForPendingFinalizers();GC.Collect();
             await wait(70);
         }
+    }
+
+    async Task IdleLoops(Func<int,Task> wait,Action<string,bool,bool> theme)
+    {
+        theme("light",true,false);
+        var icon=Glyph("refresh",22);
+        sheet.ShowContent("Проверка простоя",icon,[Btn("Закрыть",sheet.Dismiss)]);
+        await CollectUnused(wait);
+        async Task<int> Sample(string phase)
+        {
+            int count=0,render=0;
+            void Finished(object? _,DispatcherHookEventArgs e)
+            {
+                count++;
+                if(e.Operation.Priority==DispatcherPriority.Render)render++;
+            }
+            int gc=GC.CollectionCount(0);
+            Dispatcher.Hooks.OperationCompleted+=Finished;
+            try{await Task.Delay(840);}
+            finally{Dispatcher.Hooks.OperationCompleted-=Finished;}
+            Lab.Log($"LOOP {phase} events {count} render {render} gc {GC.CollectionCount(0)-gc}");
+            return render;
+        }
+        int baseline=await Sample("idle");
+        Motion.Spin(icon,true);await wait(220);
+        int spin=await Sample("spinning");
+        Motion.Spin(icon,false);await wait(480);
+        int after=await Sample("stopped");
+        await CollectUnused(wait);
+        int clean=await Sample("collected");
+        sheet.Dismiss();await wait(420);
+        strip.Begin("Проверка",true);await wait(420);
+        int bar=await Sample("rail");
+        strip.Idle("Готово");await wait(480);
+        int done=await Sample("finished");
+        await CollectUnused(wait);
+        int end=await Sample("released");
+        Lab.Require(after<=Math.Max(12,baseline+10)&&done<=Math.Max(12,clean+10)&&end<=baseline+10,
+            "stopped repeat indicators do not need a GC to stop rendering");
+    }
+
+    // Measure settled sections without subscribing to CompositionTarget.Rendering.
+    // Listening for frames would itself wake up a dormant WPF composition loop.
+    async Task IdleViews(Demo demo,Func<int,Task> wait,Action<string,bool,bool> theme)
+    {
+        SetReleaseOptions(false,false);
+        using var self=System.Diagnostics.Process.GetCurrentProcess();
+        int menuReads=demo.readAttempts;
+        var thread=Dispatcher;
+        foreach(bool animations in new[]{true,false})
+        {
+            theme(animations?"light":"dark",animations,!animations);
+            foreach(var section in Enum.GetValues<Section>())
+            {
+                Navigate(section);
+                await wait(920);
+                Lab.Require(current==section&&!busy&&!probing&&!sheet.Active,"settled "+section);
+                int updates=0,render=0;
+                void Observe(object? _,DispatcherHookEventArgs e)
+                {
+                    updates++;
+                    if(e.Operation.Priority==DispatcherPriority.Render)render++;
+                }
+                long bytes=GC.GetAllocatedBytesForCurrentThread();
+                var elapsed=System.Diagnostics.Stopwatch.StartNew();
+                var cpu=self.TotalProcessorTime;
+                thread.Hooks.OperationCompleted+=Observe;
+                try{await Task.Delay(1640);}
+                finally{thread.Hooks.OperationCompleted-=Observe;}
+                long delta=GC.GetAllocatedBytesForCurrentThread()-bytes;
+                var ms=(self.TotalProcessorTime-cpu).TotalMilliseconds;
+                Lab.Log(FormattableString.Invariant(
+                    $"QUIET {section} {animations} {elapsed.ElapsedMilliseconds} {ms:F2} {updates} {render} {delta} {Motion.Count} {strip.VisualTimer}"));
+                Lab.Require(Motion.Count==0&&!strip.VisualTimer&&!strip.Sweeping,"no visual jobs "+section);
+            }
+        }
+        Lab.Require(menuReads==demo.readAttempts&&demo.saveAttempts==0&&plan.Count==0,
+            "idle pages never initiate transfers or read the phone");
     }
 
     async Task CatalogLifetimes(Demo demo,Func<int,Task> wait,Action<string,bool,bool> theme)

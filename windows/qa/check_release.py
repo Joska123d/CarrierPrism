@@ -8,14 +8,14 @@ from pathlib import Path
 from client import ROOT, Client, save, sha
 
 
-def run(args):
+def run(args, *, runtime=None):
     exe = args.exe.resolve()
     assert exe.is_relative_to(ROOT/'artifacts') or exe.is_relative_to(ROOT/'tmp')
     assert re.fullmatch(r'i(?:Phone|Pad)[0-9]+,[0-9]+', args.product)
     assert re.fullmatch('[a-z0-9_]+', args.tag)
     folder = ROOT/'tmp'/args.tag
     assert not folder.exists(), 'Choose a new test folder'
-    with Client(folder, True, exe) as app:
+    with Client(folder, True, exe, runtime=runtime) as app:
         details = app.command('health')
         assert details['filesOnly']
         hello = app.command('hello', includeVersions=True)
@@ -56,7 +56,7 @@ def run(args):
         original_reply(original,target,selected[0])
         assert original['same'] and original['signed'] and not original['changed'] and original['count']>=3
         assert not list(folder.rglob('*.ipsw'))
-    with Client(folder, False, exe) as offline:
+    with Client(folder, False, exe, runtime=runtime) as offline:
         assert offline.command('health')['filesOnly']
         restored = offline.command('hello',includeVersions=True)
         assert any(q['build']==choice['build'] for q in restored['versionLists'][args.product])
@@ -99,14 +99,19 @@ if __name__ == '__main__':
     if not options.short_temp:
         run(options)
     else:
-        import os
         import tempfile
-        from unittest.mock import patch
         from temp_alias import short_name
+        (ROOT/'tmp').mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT/'tmp', prefix='Временные файлы Windows ') as base:
             alias=short_name(Path(base))
             assert alias is not None, 'The volume has no short NTFS alias'
-            with patch.dict(os.environ, {k:str(alias) for k in ('TEMP','TMP','TMPDIR')}):
-                run(options)
+            # Client.isolate supplies a process-local environment. Setting
+            # only the parent's TEMP silently tests the normal path instead.
+            from client import isolate
+            for online in (True,False):
+                env=isolate(ROOT/'tmp',online,runtime=alias)
+                assert env['TEMP']==env['TMP']==str(alias)
+                assert env['DOTNET_BUNDLE_EXTRACT_BASE_DIR']==str(alias/'bundles')
+            run(options,runtime=alias)
             assert not list(Path(base).glob('cs-cdn-*')), 'Leftover extraction directory'
             print('PASS NTFS alias, no leftover download directories', flush=True)

@@ -119,17 +119,86 @@ internal sealed partial class ShellWindow
             await wait(340);
             Lab.Log($"Burst {animate} distance {sc.VerticalOffset-top:F2} expected {step*3.75:F2}");
             Lab.Require(Math.Abs(sc.VerticalOffset-top-3.75*step)<1.1&&!SmoothScroll.Running(sc),"same turn wheel distance");
-            if(!animate)
+            // Precision touchpads can send opposite deltas before WPF has
+            // committed the first offset. Preserve the net gesture in both modes.
+            top=sc.VerticalOffset;
+            Wheel(120);Wheel(-120);await wait(320);
+            Lab.Require(Math.Abs(sc.VerticalOffset-top)<1.1&&!SmoothScroll.Running(sc),
+                "equal unpainted impulses cancel, animation "+animate);
+            foreach(var sign in new[]{1,-1})
             {
                 top=sc.VerticalOffset;
-                Wheel(120);Wheel(-120);await wait(170);
-                Lab.Require(Math.Abs(sc.VerticalOffset-top)<1.1,"opposite impulses cancel");
+                Wheel(-120*sign);Wheel(30*sign);Wheel(30*sign);await wait(310);
+                Lab.Require(Math.Abs(sc.VerticalOffset-top-.5*step*sign)<1.1&&!SmoothScroll.Running(sc),
+                    $"partial reverse preserves remainder {animate} / {sign}");
+                top=sc.VerticalOffset;
+                Wheel(-60*sign);Wheel(120*sign);await wait(310);
+                Lab.Require(Math.Abs(sc.VerticalOffset-top+.5*step*sign)<1.1&&!SmoothScroll.Running(sc),
+                    $"reverse beyond zero {animate} / {sign}");
+            }
+            if(!animate)
+            {
                 Wheel(-120);SmoothScroll.Cancel(sc);sc.ScrollToVerticalOffset(1711);await wait(160);
                 Wheel(120);await wait(190);
                 Lab.Require(Math.Abs(sc.VerticalOffset-1711+step)<1.1,"direct scroll clears prior target");
             }
             sc.ScrollToTop();await wait(160);Wheel(120);Wheel(-60);await wait(270);
             Lab.Require(Math.Abs(sc.VerticalOffset-.5*step)<1.1,"reverse at upper bound");
+        }
+    }
+
+    async Task MissedFrames(Func<int,Task> wait,Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        SetReleaseOptions(false,false);resize(1130,735);Navigate(Section.Downloads);
+        theme("light",true,false);await wait(340);
+        var view=downloads.Viewport!;
+        double step=Math.Min(view.ViewportHeight,SystemParameters.WheelScrollLines<0?view.ViewportHeight:SystemParameters.WheelScrollLines*31.0);
+        Lab.Require(Palette.Animate&&step>0,"animated test environment");
+        void Set(double y){SmoothScroll.Cancel(view);view.ScrollToVerticalOffset(y);UpdateLayout();}
+        double lastSample=0,velocity=0,peak=0,acceleration=0;
+        foreach(int sample in Enumerable.Range(1,1000))
+        {
+            double progress=SmoothScroll.Fraction(sample/1000d);
+            double speed=(progress-lastSample)*1000;
+            peak=Math.Max(peak,speed);
+            acceleration=Math.Max(acceleration,Math.Abs(speed-velocity));
+            if(progress<lastSample||progress>1.00001)throw new InvalidOperationException("wheel direction");
+            velocity=speed;lastSample=progress;
+        }
+        Lab.Require(SmoothScroll.Fraction(-1)==0&&lastSample==1&&SmoothScroll.Fraction(2)==1&&
+            peak is >1 and <1.4 && velocity<.001 && acceleration<.016,
+            "smooth start and stop with bounded peak velocity");
+        Lab.Log($"CURVE peak={peak:F4}, max change per thousandth={acceleration:F5}");
+        foreach(int delta in new[]{-120,120,-60,60})
+        foreach(int delay in new[]{0,24,44,59,114,207,235,1500})
+        {
+            Set(2400);
+            double start=view.VerticalOffset;
+            view.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,delta)
+                {RoutedEvent=Mouse.PreviewMouseWheelEvent,Source=view});
+            long first=SmoothScroll.GestureStamp(view);
+            double PointAt(int ms)
+            {
+                SmoothScroll.SampleAt(view,first+ms*System.Diagnostics.Stopwatch.Frequency/1000);
+                UpdateLayout();
+                return (view.VerticalOffset-start)/(-step*delta/120d);
+            }
+            double a=PointAt(18);
+            double b=PointAt(34+delay);
+            if(delay is 24 or 44 or 59 or 114 or 207 or 235)
+                Lab.Require(SmoothScroll.Running(view)&&b>a&&b-a<.68,$"gap {delta} {delay}, progress {a:F3} to {b:F3}");
+            else if(delay==1500)
+                Lab.Require(!SmoothScroll.Running(view),"do not replay a stale gesture");
+            else
+                Lab.Require(b>a&&b<.5,"normal timeline stays gradual");
+            var last=b;
+            foreach(int frame in new[]{50,76,108,149,201,298})
+            {
+                double f=PointAt(frame+delay);
+                if(f+.001<last||f>1.025)throw new Exception("reverse on catch-up");
+                last=f;
+            }
+            Lab.Require(Math.Abs(1-last)<.025&&!SmoothScroll.Running(view),"exact finish "+delta+" after "+delay);
         }
     }
 

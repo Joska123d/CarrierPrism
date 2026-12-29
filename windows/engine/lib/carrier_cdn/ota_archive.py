@@ -5,11 +5,13 @@ Never mounts the filesystem, executes an updater, follows on-disk links or
 applies a delta. POSIX cksum matches the BOM inventory, not an authenticity
 test. BundleCache additionally verifies the original Apple signatures.
 """
+import binascii
 import io
 import lzma
 import re
 import struct
 import zipfile
+from .download_retry import check_read
 from .errors import IntegrityError
 from .util import require
 
@@ -32,7 +34,7 @@ def _block(data, offset, length):
     return data[offset:offset+length]
 
 
-def bom_carriers(data,prefix=BASE):
+def bom_carriers(data,prefix=BASE,*,context=None):
     """Walk the Paths B-tree, retaining only direct parents in this subtree."""
     require(32 <= len(data) <= 64 * MiB and data[:8] == b"BOMStore", "Invalid OTA BOM")
     version, count, base, size, labels, namesize = struct.unpack_from(">6I", data, 8)
@@ -53,6 +55,7 @@ def bom_carriers(data,prefix=BASE):
     require(n <= 128, "Large OTA name table")
     at, tree = 4, None
     for _ in range(n):
+        require(at+5<=len(keys), "Incomplete OTA name record")
         k, length = struct.unpack_from(">IB", keys, at)
         name = _block(keys, at+5, length).rstrip(b"\0")
         if name == b"Paths":
@@ -64,13 +67,16 @@ def bom_carriers(data,prefix=BASE):
     require(version == 1 and 1 <= total <= 780_000 and 12 <= node_size <= 65536,
             "Unsupported OTA path table")
     parents, visited, rows = {0:b""}, set(), {}
+    destinations = set()
     root = b"./"+prefix
     num = last = 0
     leaf_level = False
     while pointer:
+        check_read(network=True)
         require(pointer not in visited and len(visited)<12000, "Invalid OTA tree link")
         visited.add(pointer)
         leaf = get(pointer)
+        require(len(leaf)>=12, "Incomplete OTA tree node")
         branch, entries, nxt, _ = struct.unpack_from(">HHII", leaf)
         require(branch in (0,1) and 1 <= entries and 12+entries*8 <= len(leaf) <= node_size,
                 "Invalid OTA tree node")
@@ -84,6 +90,7 @@ def bom_carriers(data,prefix=BASE):
         for key, val in struct.iter_unpack(">II", leaf[12:12+entries*8]):
             # Ignore all other folders without decoding filenames or file contents.
             raw = get(val)
+            require(len(raw)>=4, "Missing OTA parent")
             parent, = struct.unpack_from(">I", raw)
             if parent<last:
                 raise IntegrityError("Disordered OTA parent index")
@@ -95,7 +102,9 @@ def bom_carriers(data,prefix=BASE):
             path=parents[parent]+b"/"+name if parent else name
             if not (root.startswith(path+b"/") or path.startswith(root)):
                 continue
-            item, reference = struct.unpack(">II", get(key))
+            entry=get(key)
+            require(len(entry)==8, "Invalid OTA file reference")
+            item, reference = struct.unpack(">II", entry)
             meta=get(reference)
             require(item and len(meta)>=27 and meta[0] in (1,2,3), "Unsupported OTA file")
             if meta[0]==2:
@@ -105,12 +114,16 @@ def bom_carriers(data,prefix=BASE):
                 continue
             sub=path[len(root):]
             parts=sub.split(b"/")
-            if parts[0].decode("ascii","replace") in SKIP or parts[0].startswith(b"._"):
+            bundle=parts[0].decode("ascii","replace")
+            if parts[0].startswith(b"._") or (bundle in SKIP if context is None else bundle not in context):
                 continue
-            require(len(parts)<=16 and all(_safe(p) for p in parts), "Unsafe OTA path")
+            require(b"/" not in name and len(parts)<=16 and all(_safe(p) for p in parts), "Unsafe OTA path")
             sub=sub.decode("ascii")
-            require(sub not in rows and len(rows)<30000, "Duplicate or excessive OTA entries")
+            folded=sub.casefold()
+            require(folded not in destinations and len(rows)<30000, "Duplicate or excessive OTA entries")
+            destinations.add(folded)
             if meta[0]==3:
+                require(len(meta)>=31, "Incomplete OTA alias")
                 size, = struct.unpack_from(">I", meta, 27)
                 require(len(parts)==1 and 1<size<=240, "Unsupported OTA alias")
                 target=_block(meta,31,size)
@@ -130,23 +143,24 @@ def bom_carriers(data,prefix=BASE):
     return rows
 
 
-def _ck_table(i):
-    crc=i<<24
-    for _ in range(8):
-        crc=((crc<<1)&0xffffffff) ^ (0x04c11db7 if crc&0x80000000 else 0)
-    return crc
-
-
-_CKSUM=tuple(map(_ck_table,range(256)))
+_REFLECT=bytes(int(f"{n:08b}"[::-1],2) for n in range(256))
+_CHUNK=256<<10
 
 
 def cksum(data):
-    n=len(data)
-    crc=0
-    table=_CKSUM
-    for byte in data + n.to_bytes((n.bit_length()+7)//8,"little"):
-        crc=((crc<<8)&0xffffffff)^table[(crc>>24)^byte]
-    return ~crc&0xffffffff
+    """POSIX cksum over the file followed by the shortest little-endian size.
+
+    crc32 uses reflected bytes and inverts the register on entry/exit.
+    Start at an all-zero internal register and reflect the final 32 bits.
+    """
+    size=len(data)
+    crc=0xffffffff
+    for offset in range(0,size,_CHUNK):
+        check_read(network=True)
+        crc=binascii.crc32(data[offset:offset+_CHUNK].translate(_REFLECT),crc)
+    tail=size.to_bytes((size.bit_length()+7)//8,"little")
+    crc=binascii.crc32(tail.translate(_REFLECT),crc)
+    return int.from_bytes(crc.to_bytes(4,"little").translate(_REFLECT),"big")
 
 
 def _zipitem(archive,name,limit):
@@ -158,15 +172,33 @@ def _zipitem(archive,name,limit):
 
 
 def member(archive,name,limit):
-    with archive.open(_zipitem(archive,name,limit)) as stream:
-        return b"".join(iter(lambda:stream.read(2*MiB),b""))
+    part=_zipitem(archive,name,limit)
+    remaining=part.file_size
+    with archive.open(part) as stream:
+        with io.BytesIO() as data:
+            while True:
+                check_read(network=True)
+                chunk=stream.read(min(remaining+1,2*MiB))
+                if not chunk:
+                    require(not remaining,"Incomplete OTA ZIP member")
+                    return data.getvalue()
+                require(len(chunk)<=remaining,"Excessive OTA ZIP member")
+                data.write(chunk)
+                remaining-=len(chunk)
 
 
 def hardlinks(data,rows,prefix=BASE):
     """Map aliases to the exact source inside the same verified subtree."""
     source=None
     copies={}
-    for line in data.splitlines():
+    check_read(network=True)
+    # Keep every change of source, including resets outside our subtree.
+    # Avoid a list of millions of strings for a large sparse inventory.
+    records=rb"(?:\A|[\r\n])(=[^\r\n]*|\+"+re.escape(prefix)+rb"[^\r\n]*)"
+    for i,match in enumerate(re.finditer(records,data)):
+        if i%1024==0:
+            check_read(network=True)
+        line=match[1]
         if line.startswith(b"="):
             source=line[1+len(prefix):].decode("ascii") if line.startswith(b"="+prefix) else None
         elif line.startswith(b"+"+prefix):
@@ -176,6 +208,7 @@ def hardlinks(data,rows,prefix=BASE):
                         and rows[source]==rows[name] and name not in copies,
                         "Invalid OTA hardlink")
                 copies[name]=source
+    check_read(network=True)
     return copies
 
 
@@ -183,13 +216,20 @@ def _bytes(stream,n):
     # A PBZX block can be larger than one allowed HTTP range. Bound
     # each request without changing the existing payload and transfer limits.
     require(0<=n<=8*MiB, "Invalid OTA block size")
-    parts=[]
+    # Avoid retaining one Python object per fragment on short network reads.
+    parts=None
     while n:
-        value=stream.read(min(n,2*MiB))
-        require(0<len(value)<=n,"Short OTA payload")
-        parts.append(value)
+        check_read(network=True)
+        requested=min(n,2*MiB)
+        value=stream.read(requested)
+        require(0<len(value)<=requested,"Short OTA payload")
+        if parts is None:
+            if len(value)==n:
+                return value
+            parts=io.BytesIO()
+        parts.write(value)
         n-=len(value)
-    return b"".join(parts)
+    return parts.getvalue() if parts is not None else b""
 
 
 def _pbzx(src):
@@ -198,18 +238,25 @@ def _pbzx(src):
     magic, nominal = struct.unpack(">4sQ",_bytes(src,12))
     require(magic==b"pbzx" and 1<=nominal<=8*MiB, "Unsupported OTA compression")
     for _ in range(24):
-        header=src.read(16)
-        if not header:
+        check_read(network=True)
+        first=src.read(1)
+        if not first:
             return
-        expected,packed=struct.unpack(">QQ",header)
+        require(len(first)==1, "Invalid OTA stream read")
+        expected,packed=struct.unpack(">QQ",first+_bytes(src,15))
         require(0<packed<=expected<=nominal, "Invalid PBZX sizes")
         data=_bytes(src,packed)
+        check_read(network=True)
         if packed!=expected:
-            dec=lzma.LZMADecompressor(format=lzma.FORMAT_XZ,memlimit=64*MiB)
-            data=dec.decompress(data,max_length=expected+1)
-            require(dec.eof and not dec.unused_data and len(data)==expected,"Corrupt PBZX block")
+            try:
+                dec=lzma.LZMADecompressor(format=lzma.FORMAT_XZ,memlimit=64*MiB)
+                data=dec.decompress(data,max_length=expected+1)
+            except lzma.LZMAError as exc:
+                raise IntegrityError("Corrupt OTA compression") from exc
+            require(dec.eof and not dec.unused_data and len(data)==expected,"Corrupt OTA PBZX block")
         yield data
-    raise IntegrityError("OTA stream exceeds the selective reader limit")
+    # Exactly 24 complete blocks may be followed by EOF, never a 25th block.
+    require(not src.read(1), "OTA stream exceeds the selective reader limit")
 
 
 class _Payload:
@@ -252,47 +299,67 @@ def _entry(inp):
     name=_block(info,11,length)
     i=11+length
     size=None
+    target=None
+    known=set()
     while i<len(info):
+        require(i+4<=len(info),"Short OTA field")
         key=info[i:i+3]
         kind=info[i+3:i+4]
         i+=4
+        require(key not in known, "Repeated OTA archive field")
+        known.add(key)
         if key==b"LNK" and kind==b"P":
+            require(info[4:5]==b"L" and i+2<=len(info),"Invalid OTA link field")
             count,=struct.unpack_from("<H",info,i)
+            target=_block(info,i+2,count)
             i+=2+count
             continue
         count=_FIELDS.get(kind,0)
         if count==0 or key not in (b"UID",b"GID",b"MOD",b"FLG",b"MTM",b"DAT",b"AFT",b"AFR"):
             raise IntegrityError("Unknown OTA archive field")
+        require(i+count<=len(info), "Bad OTA field length")
         if key==b"DAT":
             require(size is None and kind in (b"A",b"B",b"C") and info[4]==70,
                     "Duplicate or invalid OTA data field")
             size=int.from_bytes(info[i:i+count],"little")
         i+=count
     require(i==len(info) and (size or 0)<=8*MiB,"Bad OTA archive header")
-    return name,info[4],size or 0
+    return name,info[4],size or 0,target
 
 
-def _scan(src,rows,files,remaining,aliases,prefix=BASE):
+def _scan(src,rows,files,remaining,aliases,prefix=BASE,*,context=None):
     stream=_Payload(_pbzx(src))
     seen=False
-    for _ in range(250000):
+    for record in range(250000):
+        if record%128==0:
+            check_read(network=True)
         entry=_entry(stream)
         if not entry:
             return
-        name,kind,length=entry
+        name,kind,length,target=entry
         if not name.startswith(prefix):
             if seen and name>prefix:
+                if context is not None:
+                    context.tail(stream,entry)
                 return
-            stream.take(length)
+            skip=stream.take(length)
+            if context is not None:
+                context.take(name,kind,skip)
+            del skip
             continue
         seen=True
+        require(name.isascii(), "Invalid OTA file name")
         name=name[len(prefix):].decode("ascii")
         if name.split("/")[0] in SKIP or name.startswith("._"):
-            stream.take(length)
+            skip=stream.take(length)
+            if context is not None:
+                context.take(entry[0],kind,skip)
+            del skip
             continue
         require(name in rows,"Extra OTA carrier file")
         if kind==76:
-            require(isinstance(rows[name],str),"Bad OTA link")
+            require(isinstance(rows[name],str) and target==rows[name].encode("ascii"),
+                    "Bad OTA link")
             continue
         if kind==68:
             require(rows[name] is None,"Bad OTA directory")
@@ -305,15 +372,22 @@ def _scan(src,rows,files,remaining,aliases,prefix=BASE):
         files[name]=buf
         remaining.remove(name)
         if not remaining:
+            if context is not None:
+                context.tail(stream)
             return
     raise IntegrityError("Excessive OTA record count")
 
 
-def collect(archive,progress,*,tablet=False):
+def collect(archive,progress,*,tablet=False,context=None):
     prefix=PAD_BASE if tablet else BASE
     progress("Сверяем список файлов обновления Apple…")
-    rows=bom_carriers(member(archive,"AssetData/post.bom",64*MiB),prefix)
-    aliases=hardlinks(member(archive,"AssetData/payloadv2/links.txt",16*MiB),rows,prefix)
+    inventory=member(archive,"AssetData/post.bom",64*MiB)
+    rows=bom_carriers(inventory,prefix)
+    links=member(archive,"AssetData/payloadv2/links.txt",16*MiB)
+    aliases=hardlinks(links,rows,prefix)
+    if context is not None:
+        context.prepare(inventory,links,prefix)
+    del inventory,links
     wanted={name for name,meta in rows.items() if isinstance(meta,tuple)}
     require(1<=len(wanted)<=18000 and sum(rows[n][0] for n in wanted)<=64*MiB,
             "Unsupported OTA carrier data size")
@@ -335,7 +409,7 @@ def collect(archive,progress,*,tablet=False):
         part=_zipitem(archive,name,512*MiB)
         with archive.open(part) as unbuffered:
             with io.BufferedReader(unbuffered,buffer_size=2*MiB) as source:
-                _scan(source,rows,files,remaining,aliases,prefix)
+                _scan(source,rows,files,remaining,aliases,prefix,context=context if name==parts[0] else None)
     require(not remaining, "OTA layout incomplete for the selected build")
     for name,original in aliases.items():
         require(original in files and original not in aliases,"Unresolved OTA file")

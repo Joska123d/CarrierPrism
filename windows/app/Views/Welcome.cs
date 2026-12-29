@@ -11,6 +11,7 @@ namespace CarrierSelector;
 // and no raster background scaled to the current monitor.
 internal sealed class Spectrum : FrameworkElement
 {
+    internal bool TextOnly { get; init; }
     static Color C(string value)=>(Color)ColorConverter.ConvertFromString("#"+value);
     static Pen Line(string value,double w)=>new(new SolidColorBrush(C(value)),w);
     protected override void OnRender(DrawingContext dc)
@@ -51,7 +52,7 @@ internal sealed class Spectrum : FrameworkElement
         }
         // In the text-only layout the copy spans the light side of the
         // illustration. Fade the highlights there to preserve contrast.
-        if(w<520)
+        if(w<520||TextOnly)
             dc.DrawRectangle(new LinearGradientBrush(Color.FromArgb(0,10,23,84),Color.FromArgb(158,10,23,84),0d),
                 null,new Rect(0,0,w,h));
         dc.Pop();

@@ -140,6 +140,53 @@ class Directory(unittest.TestCase):
             http._bounded_response(stream,65536,'Metadata',allow_gzip=True)
         self.assertEqual(stream.raw.tell(),6144)
 
+    def test_listing_trickle_has_a_deadline_without_cutting_normal_slow_links(self):
+        from carrier_cdn import discovery,download_retry as retry
+        from carrier_cdn.download_retry import firmware_download,ReadStopped,FirmwareUnavailable
+        class Trickling(io.BytesIO):
+            def __init__(self,length,burst=0):
+                super().__init__(b'['+b' '*65536+b']')
+                self.headers={'Content-Length':'65538'} if length else {}
+                self.calls=0
+                self.burst=burst
+            def read1(self,limit):
+                self.calls+=1
+                if self.calls>80:raise ValueError("socket still active after 80 reads")
+                return super().read(min(limit,self.burst if self.calls==1 and self.burst else 1))
+        for length,burst in ((True,0),(False,0),(True,32768),(False,32768)):
+            with self.subTest(length=length,burst=burst):
+                stream=Trickling(length,burst)
+                with patch('time.monotonic',side_effect=lambda:stream.calls*10),self.assertRaises(TimeoutError):
+                    http._bounded_response(stream,100000,'Apple catalog',allow_gzip=True)
+                self.assertLessEqual(stream.calls,12)
+        for length in (True,False):
+            stream=Trickling(length)
+            with patch('time.monotonic',side_effect=lambda:stream.calls*10),firmware_download(
+                    lambda:stream.calls>=4,lambda _:None),self.assertRaises(ReadStopped):
+                http._bounded_response(stream,100000,'Metadata',allow_gzip=True)
+            self.assertEqual(stream.calls,4)
+        for recovery in (True,False):
+            calls=[]
+            def open_listing(request,timeout):
+                stream=Trickling(True)
+                if recovery and calls:
+                    stream.burst=65536
+                calls.append(stream)
+                return stream
+            env={'CARRIER_CDN_OFFLINE':'0'}
+            def clock():return (sum(s.calls for s in calls)*9)
+            with (patch.dict(os.environ,env),patch.object(http,'opener_for',return_value=Mock(open=open_listing)),
+                   patch.object(retry,'_pause'),patch('time.monotonic',side_effect=clock),
+                   firmware_download(lambda:False,lambda _:None)):
+                if recovery:
+                    self.assertEqual(discovery._history_request({})[0],[])
+                    self.assertEqual(len(calls),2)
+                else:
+                    with self.assertRaises(FirmwareUnavailable):discovery._history_request({})
+                    self.assertEqual(len(calls),3)
+            self.assertTrue(all(s.closed for s in calls))
+            self.assertTrue(all(s.calls<=12 for s in calls))
+
     def test_real_http_chunked_stream_including_crc_and_bad_terminator(self):
         from http.client import IncompleteRead
         from carrier_cdn.errors import IntegrityError
@@ -267,6 +314,20 @@ class Directory(unittest.TestCase):
         for version in ('9'*5000,'０.１',1.0,True,None):
             self.assertEqual(index._as_version(version),())
 
+    def test_native_version_requires_unambiguous_identity(self):
+        data=self.example()
+        identity='com.apple.Test'
+        profiles=data['profiles']
+        self.assertIsNone(index.native_version(self.load(data),'com.apple.Other'))
+        profiles['Another.bundle']=dict(identifier=identity,version='74.1')
+        self.assertEqual(index.native_version(self.load(data),identity),'74.1')
+        for version in ('74.0','74.2','74.1.0'):
+            profiles['Another.bundle']['version']=version
+            for keys in (list(profiles),list(reversed(profiles))):
+                copy=self.load(dict(data,profiles={k:profiles[k] for k in keys}))
+                with self.subTest(v=version,first=keys[0]),self.assertRaises(DynamicError):
+                    index.native_version(copy,identity)
+
     def broken_index(self):
         root=self.file.parent
         self.store=provider.DynamicProvider(index_root=root/'indexes',cache_root=root/'packages',offline=False)
@@ -365,6 +426,32 @@ class Directory(unittest.TestCase):
         t=dict(zip(('product','build','hardware','version'),self.args))
         return engine,t
 
+    def test_phone_view_and_file_inventory_expose_same_signature_restrictions(self):
+        import cs_packages
+        from carrier_cdn import probe
+        engine,t=self.single_request()
+        engine.dynamic_rows=self.store.profiles(t)
+        view=dict(catalog_ready=True,device=t,lines={},rows=[],
+                  cache_summary=dict(total=1,missing=1,cached=0,errors=0),
+                  download_only=[(engine.dynamic_rows[0],'Не загружен')])
+        request=Mock()
+        request.stopped.return_value=False
+        for state,names in [('ready',[]),('ready',['Test']),('format',[]),('unconfirmed',[]),('invalid',[])]:
+            with self.subTest(state=state,failed=names):
+                result=dict(state=state,checked=1,groups=1,matched=0,unverified=names)
+                with patch.object(probe,'report',return_value=result),patch.object(
+                        self.store,'assess_release',side_effect=AssertionError('unexpected network')):
+                    from_phone=cs_packages.device_view(engine,view)
+                    files=cs_packages.enumerate_rows(engine,t,request)
+                self.assertEqual(from_phone.get('sigcheck'),files['sigcheck'])
+                self.assertEqual(files['sigcheck'],result)
+                self.assertFalse(from_phone['rows'] or from_phone['downloadOnly'][0]['eligible'])
+        with patch.object(self.store,'index_for',return_value={**self.example(),'ios':'27.2'}):
+            with self.assertRaises(DynamicError):cs_packages.device_view(engine,view)
+        with patch.object(self.store,'index_for',side_effect=AssertionError('no active catalog')):
+            passive=cs_packages.device_view(engine,{**view,'catalog_ready':False})
+            self.assertFalse(passive.get('sigcheck') or passive.get('downloadOnly'))
+
     def test_one_directory_per_download_screen(self):
         import cs_packages
         engine,t=self.single_request()
@@ -380,6 +467,37 @@ class Directory(unittest.TestCase):
         with patch.object(self.store,'profiles',side_effect=ReadStopped('cancel')):
             with self.assertRaises(ReadStopped):
                 cs_packages.enumerate_rows(engine,t,req)
+
+    def test_current_catalog_cannot_silently_change_selected_bundle(self):
+        _,target=self.single_request()
+        newer=self.example()
+        newer['profiles']['Extra.bundle']=dict(identifier='com.apple.Extra',version='74.1')
+        util.atomic_write_json(self.index,newer)
+        first,second=self.store.profiles(target)
+        self.store.cache=Mock()
+        cache=self.store.cache.get
+        cache.return_value=self.file
+        self.assertEqual(self.store.materialize(first),self.file)
+        self.assertEqual(self.store.materialize_virtual(second['path']),self.file)
+        cache.reset_mock()
+        for field in ('path','key','version','ios','build','origin','marker'):
+            copy=dict(first,cdn=dict(first['cdn']))
+            if field=='origin':
+                copy.update(identifier=second['identifier'],cdn=second['cdn'])
+            elif field=='marker':
+                del copy['cdn']['index_path']
+                copy['identifier']='com.apple.Unknown'
+            else:
+                copy[field]=second[field] if field in ('path','key') else '1'
+            with self.subTest(field=field),self.assertRaises(DynamicError):
+                self.store.materialize(copy)
+        # A caller holding an obsolete reference still has the old key.
+        original=first['path']
+        first.update(second)
+        with self.assertRaises(DynamicError):
+            self.store.materialize_virtual(original)
+        self.assertIsNone(self.store.cached_bundle(original))
+        cache.assert_not_called()
 
     def test_device_review_updates_fields_even_without_count_change(self):
         engine,t=self.single_request(offline=False)
@@ -583,6 +701,36 @@ class Directory(unittest.TestCase):
                 engine.materialize_virtual(relative)
             for name in ('not-cdn','cdn/../../x/y/Test.bundle','cdn/'+'a/'*64):
                 self.assertIsNone(engine.cached_bundle(name))
+
+    def test_warm_index_rechecks_even_preserved_timestamps(self):
+        engine,show,rows=self.warmed()
+        args=('iPhone18,1','24C22','v53')
+        path=self.file.parent/'iPhone18,1_24C22_v53.json'
+        row=rows[-1]['path']
+        self.assertIn(row,engine._rows)
+        stat=path.stat()
+        raw=path.read_bytes()
+        self.assertEqual(raw.count(b'74.1'),1)
+        path.write_bytes(raw.replace(b'74.1',b'74.9'))
+        os.utime(path,ns=(stat.st_atime_ns,stat.st_mtime_ns))
+        recovered=engine.index_for(*args)
+        self.assertEqual(recovered['profiles']['Test.bundle']['version'],'74.9')
+        self.assertNotIn(row,engine._rows)
+        with self.assertRaises(DynamicError):
+            engine.materialize_virtual(row)
+        self.assertIs(recovered, engine.index_for(*args))
+
+    def test_warm_index_expires_on_unsafe_path(self):
+        engine,show,rows=self.warmed()
+        path=self.file.parent/'iPhone18,1_24C22_v53.json'
+        try:
+            os.link(path,path.with_suffix('.copy'))
+        except OSError:
+            self.skipTest('Filesystem has no hard link support')
+        with self.assertRaises(DynamicError):
+            engine.index_for('iPhone18,1','24C22','V53AP')
+        self.assertNotIn(rows[-1]['path'],engine._rows)
+        self.assertNotIn(('iPhone18,1','24C22','v53'),engine._indexes)
 
     def test_metadata_alias_is_not_a_private_cache_file(self):
         self.file.write_bytes(b'{}')

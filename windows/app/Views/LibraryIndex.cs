@@ -10,9 +10,50 @@ internal sealed partial class ShellWindow
         =>OperatorIdentity.Image(id) is {} logo?OperatorIdentity.Tile(logo,size):Box("globe","Muted","Field",size,size*.6);
     static FrameworkElement BookFlag(GuideFile f,double size)
         =>Handbook.Manual.ByNative(f.Name) is {} op?BookLogo(op.Id,size):RegionSign(f.Region,size);
-    ActionButton BookRow(string id,string name,string sub,FrameworkElement logo,bool mine=false,bool pinned=false)
+    // The row and its page are one snapshot. Identifiers can coincide after
+    // a refresh. A queued command must still belong to the displayed index.
+    bool OwnsBookItem(ActionButton item)=>current==Section.Library&&!sheet.Active&&!closing&&
+        bookIndex.IsVisible&&item.IsEnabled&&ReferenceEquals(item.Parent,bookIndex);
+
+    sealed record LineMarker(string Id,Border Frame,TextBlock Label,ActionButton? Item,string Name);
+    readonly List<LineMarker> operatorMarkers=[];
+    LineMarker? operatorHeading;
+    LineMarker MarkOperator(Grid owner,string id,ActionButton? item=null,string name="")
     {
-        var b=Btn(name,()=>BookPick(id),style:"QuietButton").NameAs(name+" "+sub).Hint(name+(sub.Length>0?" · "+sub:""));
+        var text=Natural("",item==null?12.4:11.5,"AccentInk",true);
+        var badge=owner.Put(Card(text,0,"Tint",7,null).Pad(6),2);
+        badge.Padding=new Thickness(item==null?9:6,4,item==null?9:6,4);
+        badge.VerticalAlignment=VerticalAlignment.Center;
+        var marker=new LineMarker(id,badge,text,item,name);
+        UpdateLineMarker(marker);
+        return marker;
+    }
+
+    void UpdateLineMarker(LineMarker marker)
+    {
+        // A sample from another firmware is a reference, never a statement
+        // about which lines are active on that model.
+        bool matches=!bookActive.Snapshot&&Connected&&!adapterUncertain&&connected!.Ready&&BookSet.Target.Same(connected.Target);
+        bool Has(string key)=>matches&&connected!.Lines.GetValueOrDefault(key) is {Usable:true,Identified:not false} sim&&
+            OperatorIdentity.Line(sim)==marker.Id;
+        var pair=(Has("kOne"),Has("kTwo"));
+        string title=pair switch{(true,true)=>"SIM 1 и 2",(true,_)=>"SIM 1",(_,true)=>"SIM 2",_=>""};
+        marker.Label.Text=title;
+        marker.Frame.Show(title!="");
+        marker.Item?.NameAs(marker.Name+(title==""?"":" · "+(pair==(true,true)?"SIM 1 и SIM 2":title)));
+    }
+
+    void RefreshBookMarkers()
+    {
+        if(current!=Section.Library||bookActive==null)return;
+        foreach(var marker in operatorMarkers)UpdateLineMarker(marker);
+        if(operatorHeading!=null)UpdateLineMarker(operatorHeading);
+    }
+
+    ActionButton BookRow(string id,string name,string sub,FrameworkElement logo,bool pinned=false)
+    {
+        var b=Btn(name,style:"QuietButton").NameAs(name+" "+sub).Hint(name+(sub.Length>0?" · "+sub:""));
+        b.Click+=(_,_)=>{if(OwnsBookItem(b))BookPick(id);};
         b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
         b.BorderThickness=new Thickness(1);
         b.Padding=new Thickness(9,7,9,7);
@@ -22,7 +63,7 @@ internal sealed partial class ShellWindow
         var lines=g.Put(Stack(),1);
         lines.Put(Text(name,14,"Ink",true,true));
         if(sub.Length>0)lines.Put(Text(sub,12.3,"Muted",false,true).Pad(0,1));
-        if(mine)g.Put(Glyph("sim",16,"Accent").Pad(6),2);
+        if(!bookPackages)operatorMarkers.Add(MarkOperator(g,id,b,(name+" "+sub).TrimEnd()));
         b.Content=g;
         if(pinned)bookRows.Insert(0,(b,id));
         else bookRows.Add((b,id));
@@ -38,7 +79,7 @@ internal sealed partial class ShellWindow
         var region=f.Region;
         string index=ProfileRow.SearchName(f.Name)+ProfileRow.Normalize(" "+f.Version+" "+region.Name+" "+
             region.Also+" "+(f.Bundled?"комплект":"")+" "+Handbook.Manual.ByNative(f.Name)?.Aliases+" "+
-            ProfileRow.ServerIndex(f.Field(Handbook.Server)));
+            ProfileRow.ServerIndex(f.Field(Handbook.Server)))+" "+ProfileRow.Normalize(f.OperatorMark.Text+" "+f.KnownIdentifier);
         bookDescriptions.Add(f,index);
         return words.Match(index);
     }
@@ -46,11 +87,11 @@ internal sealed partial class ShellWindow
     {
         OnOff(bookNetworks,!bookPackages,"Surface");OnOff(bookFiles,bookPackages,"Surface");
         BookUpdateFilter();
-        bookIndex.Children.Clear();bookRows.Clear();
+        bookIndex.Children.Clear();bookRows.Clear();operatorMarkers.Clear();
         BookTop(bookScroll);
         var words=new ProfileSearch(bookQuery.Text);
         bool tablet=BookSet.Target.Tablet;
-        bookQuery.Hint(bookPackages?"Название, регион, версия или сервер проверки услуг. Работают обе раскладки.":
+        bookQuery.Hint(bookPackages?"Название пакета, имя сети, регион, версия или сервер проверки услуг. Работают обе раскладки.":
             tablet?"Оператор, страна или APN для iPad. Для поиска пакета откройте «Профили».":"Оператор, профиль, APN, отзывы и ограничения. Можно искать в обеих раскладках.");
         bookPreviews.Clear();
         var manual=Handbook.Manual;
@@ -65,7 +106,6 @@ internal sealed partial class ShellWindow
             }
             var ops=manual.Entries.Where(x=>hits.ContainsKey(x.Id)).ToArray();
             string origin="";
-            string mine=MyOperatorId();
             if(words.Length==0)
             {
                 var known=ops.Where(x=>x.Id!="other").ToArray();
@@ -80,7 +120,7 @@ internal sealed partial class ShellWindow
                     origin=op.Country;
                     bookIndex.Put(Text(origin.ToUpperInvariant(),11.4,"Muted",true).Pad(6,first?3:12,0,5));
                 }
-                bookIndex.Put(BookRow(op.Id,op.Name,hits[op.Id].Detail,BookLogo(op.Id,29),op.Id==mine).Pad(0,0,1,2));
+                bookIndex.Put(BookRow(op.Id,op.Name,hits[op.Id].Detail,BookLogo(op.Id,29)).Pad(0,0,1,2));
             }
             if(choose&&ops.All(x=>x.Id!=bookId))bookId=ops.FirstOrDefault()?.Id??"";
         }
@@ -114,6 +154,9 @@ internal sealed partial class ShellWindow
                         bookIndex.Put(Text(Featured(item)?(BookSet.Target.Tablet?"РОССИЯ И БЕЛАРУСЬ":"С ПОЯСНЕНИЯМИ"):"ОСТАЛЬНЫЕ ПРОФИЛИ",11.4,"Muted",true).Pad(6,bookLimit==0?3:10,0,5));
                     if(item.Id==pinnedId)continue;
                     string desc=item.Region.Name+" · "+item.Version+(item.Bundled?" · Комплект":"");
+                    if(words.Length>0&&item.OperatorMark.Text is {Length:>0} label&&
+                       words.Match(ProfileRow.Normalize(label))&&!item.Name.Contains(label,StringComparison.OrdinalIgnoreCase))
+                        desc+=" · "+label;
                     var badge=BookFlag(item,27);
                     bookIndex.Put(BookRow(item.Id,item.Name,desc,badge).Pad(0,0,1,2));
                 }
@@ -122,6 +165,7 @@ internal sealed partial class ShellWindow
                     var more=bookIndex.Put(Btn("Показать ещё",null,"down","SecondaryButton").Pad(1,6,1,6));
                     more.Click+=(_,_)=>
                     {
+                        if(!OwnsBookItem(more))return;
                         bool continueReading=more.IsKeyboardFocusWithin;
                         int first=bookRows.Count;
                         bookIndex.Children.Remove(more);More();BookSelection();
@@ -158,21 +202,26 @@ internal sealed partial class ShellWindow
                 void OfferPackages(bool clear)
                 {
                     var set=BookSet;string query=bookQuery.Text;
-                    bookIndex.Put(Btn(clear?"Искать без фильтров":"Искать в профилях",()=>{
-                        if(current!=Section.Library||bookPackages||!ReferenceEquals(set,BookSet)||bookQuery.Text!=query)return;
+                    var offer=bookIndex.Put(Btn(clear?"Искать без фильтров":"Искать в профилях",null,"package","SecondaryButton").Pad(4,4,6,2));
+                    offer.Click+=(_,_)=>{
+                        if(!OwnsBookItem(offer)||bookPackages||!ReferenceEquals(set,BookSet)||bookQuery.Text!=query)return;
                         if(clear)bookSelected.Clear();
                         bookPackages=true;bookUnavailable="";bookReturn="";
                         BookList(true);
                         BookFocus();
-                    },"package","SecondaryButton").Pad(4,4,6,2));
+                    };
                 }
             }
-            if(bookQuery.Text!="")bookIndex.Put(Btn("Сбросить поиск",bookQuery.Clear,style:"SecondaryButton").Pad(4,6,6));
+            if(bookQuery.Text!="")
+            {
+                var reset=bookIndex.Put(Btn("Сбросить поиск",style:"SecondaryButton").Pad(4,6,6));
+                reset.Click+=(_,_)=>{if(OwnsBookItem(reset))bookQuery.Clear();};
+            }
         }
         if(choose)
         {
             if(bookRows.Count>0)BookDraw(false);
-            else {bookCanvas.Children.Clear();BookEmpty("По вашему запросу ничего не найдено.");}
+            else {ClearBookPage();BookEmpty("По вашему запросу ничего не найдено.");}
         }
     }
 }

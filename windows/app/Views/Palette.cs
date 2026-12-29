@@ -8,7 +8,15 @@ namespace CarrierSelector;
 internal static class Palette
 {
     internal static bool Dark {get; private set;}
-    internal static bool Animate {get;private set;}
+    static bool motionAllowed;
+    internal static bool Suspended {get;private set;}
+    internal static bool Animate=>motionAllowed&&!Suspended;
+    internal static void SuspendVisuals(bool suspended)
+    {
+        if(Suspended==suspended)return;
+        Suspended=suspended;
+        Motion.PreferenceChanged();
+    }
     internal static bool Compact {get; private set;}
     internal static bool SystemDark()
     {
@@ -50,7 +58,7 @@ internal static class Palette
         bool high=Contrast=pair.HasValue;
         Dark=IsDark(p,pair);
         Compact=p.Compact;
-        Animate=!high && p.Animations && SystemParameters.ClientAreaAnimation;
+        motionAllowed=!high && p.Animations && SystemParameters.ClientAreaAnimation;
         if(wasMoving!=Animate)Motion.PreferenceChanged();
         var app=Application.Current.Resources;
         var palette=new ResourceDictionary();
@@ -67,14 +75,19 @@ internal static class Palette
         var fg=pair?.Ink??default;
         var hi=pair?.Action??default;
         var ht=pair?.Label??default;
-        Set("Page","F5F7FB","17191F",bg);
-        Set("Rail","EEF2F9","13151B",bg);
-        Set("Surface","FFFFFF","22252E",bg);
-        Set("Raised","FFFFFF","292C36",bg);
-        Set("Field","F4F6FA","1C1F27",bg);
-        Set("Subtle","F8F9FC","1D2028",bg);
-        Set("Stroke","E2E6EF","323642",fg);
-        Set("Divider","EBEEF5","303441",fg);
+        Set("Page","F6F8FC","111522",bg);
+        Set("Rail","EAF0FB","0E1321",bg);
+        Set("RailMiddle","E9EDFB","141B2D",bg);
+        Set("RailBase","EDF4FA","101D2D",bg);
+        Set("NavPlate","FFFFFF","283957",bg);
+        Set("NavEdge","D8E2F8","283851",fg);
+        Set("NavHot","F5F9FF","2B3D59",bg);
+        Set("Surface","FFFFFF","1C2232",bg);
+        Set("Raised","FFFFFF","252E42",bg);
+        Set("Field","F4F6FC","151B2A",bg);
+        Set("Subtle","F8FAFE","181F2E",bg);
+        Set("Stroke","DFE6F2","313B50",fg);
+        Set("Divider","EAF0F8","2B364B",fg);
         Set("Frame","D4DAE7","414651",fg);
         Set("Ink","141C30","F2F4FE",fg);
         Set("Secondary","414C65","CED4E3",fg);
@@ -89,7 +102,7 @@ internal static class Palette
         Set("Tint","E9EFFF","293554",bg);
         Set("Hint","F3F6FF","202A41",bg);
         Set("NavPick","DBE5FF","293658",bg);
-        Set("NavHover","E5EAF4","212531",bg);
+        Set("NavHover","DDE7F9","202A40",bg);
         Set("Hover","F1F4FA","2D3240",bg);
         Set("Pressed","E6EAF3","353B4A",hi);
         // These are alpha layers over the title bar, not opaque substitutes for it.
@@ -113,9 +126,26 @@ internal static class Palette
         Set("Clear","00000000","00000000");
         Set("White","FFFFFF","FFFFFF",fg);
         Set("HeroHover","E6EFFF","E6EFFF",fg);
+        Set("HeroActionHot","20FFFFFF","20FFFFFF",bg);
         Set("Shadow","162447","090B11");
         Set("Night","151B35","141B35",bg);
         Set("Hero","344ED2","344ED2",bg);
+        // Keep the upper edge continuous with the title bar. One immutable
+        // brush for the entire rail, including redraws of the compact drawer.
+        if(high)palette["RailFade"]=palette["Rail"];
+        else if(!changed&&colours?["RailFade"] is LinearGradientBrush current)
+            palette["RailFade"]=current;
+        else
+        {
+            Color Read(string key)=>((SolidColorBrush)palette[key]).Color;
+            var fade=new LinearGradientBrush(new GradientStopCollection
+            {
+                new(Read("Rail"),0),new(Read("RailMiddle"),.52),new(Read("RailBase"),1)
+            },90);
+            fade.Freeze();palette["RailFade"]=fade;
+        }
+        palette["SignalPanel"]=high?palette["Surface"]:
+            !changed&&colours?["SignalPanel"] is DrawingBrush art?art:SignalArt.Lines(Dark);
         // The visual tree should observe the new set in a single notification.
         // Resolved brushes can be reused because they are immutable.
         if(changed||colours==null||!app.MergedDictionaries.Contains(colours))
@@ -128,7 +158,9 @@ internal static class Palette
         void Use(string key,object value){if(!Equals(app[key],value))app[key]=value;}
         Use("RowHeight",p.Compact?44d:53d);
         Use("NavHeight",p.Compact?38d:43d);
-        Use("PopupEffect",Animate?System.Windows.Controls.Primitives.PopupAnimation.Fade:System.Windows.Controls.Primitives.PopupAnimation.None);
+        // The palette can be rebuilt on a system theme change while the
+        // window is minimized. Menus opened after restore need this setting.
+        Use("PopupEffect",motionAllowed?System.Windows.Controls.Primitives.PopupAnimation.Fade:System.Windows.Controls.Primitives.PopupAnimation.None);
         if(!app.Contains("Typeface"))app["Typeface"]=new FontFamily(WindowsDesktop.Current.BodyFont);
         if(!app.Contains("DisplayFace"))app["DisplayFace"]=new FontFamily(WindowsDesktop.Current.TitleFont);
     }

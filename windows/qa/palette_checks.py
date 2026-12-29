@@ -30,7 +30,7 @@ def ratio(a,b):
 
 
 def text_pairs():
-    base="Page Rail Surface Raised Field Subtle Tint Hint NavPick NavHover Hover".split()
+    base="Page Rail Surface Raised Field Subtle Tint Hint NavPick NavHover Hover RailMiddle RailBase NavPlate NavEdge NavHot".split()
     for ink in ["Ink","Secondary","Muted","AccentInk"]:
         for background in base:
             yield ink,background

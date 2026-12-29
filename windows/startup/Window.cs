@@ -16,7 +16,7 @@ internal sealed class StartupWindow : Window
     readonly Border panel;
     readonly ScrollViewer viewport;
     readonly Button test,select,open,copy;
-    readonly CheckBox withoutUsb,software;
+    readonly CheckBox withoutUsb,software,offline;
     readonly Brush ink,muted,blue,surface,subtle,good,attention;
     Finding current;
     string selected="";
@@ -93,13 +93,19 @@ internal sealed class StartupWindow : Window
         message=Label("Выберите файл. Сначала программа сверит контрольную сумму. Проверка запуска использует отдельную временную папку. Настройки Windows сохранятся.",14,muted,false,5);
         AutomationProperties.SetLiveSetting(message,AutomationLiveSetting.Polite);
         result.Children.Add(message);
-        withoutUsb=new CheckBox{Content=Label("Открыть без подключения по USB",14,ink),Foreground=ink,
+        withoutUsb=new CheckBox{Content=Label("Без подключения по USB",14,ink),Foreground=ink,
             IsChecked=true,Margin=new Thickness(0,12,0,0),Visibility=Visibility.Collapsed};
         result.Children.Add(withoutUsb);
+        offline=new CheckBox{Content=Label("Автономно, без сети и USB",14,ink),Foreground=ink,
+            IsChecked=false,Margin=new Thickness(0,8,0,0),Visibility=Visibility.Collapsed,
+            ToolTip="Работайте с файлами на компьютере. Загрузки, проверка обновлений и подключение устройства недоступны."};
+        offline.Checked+=(_,_)=>{withoutUsb.IsChecked=true;withoutUsb.IsEnabled=false;};
+        offline.Unchecked+=(_,_)=>withoutUsb.IsEnabled=true;
+        result.Children.Add(offline);
         software=new CheckBox{Content=Label("Без графического ускорения",14,ink),Foreground=ink,
             IsChecked=false,Margin=new Thickness(0,8,0,0),Visibility=Visibility.Collapsed,
             ToolTip="Только для этого запуска. Помогает проверить проблемы с отрисовкой окна."};
-        foreach(var option in new[]{withoutUsb,software})
+        foreach(var option in new[]{withoutUsb,software,offline})
             AutomationProperties.SetName(option,((TextBlock)option.Content).Text);
         result.Children.Add(software);
         var extras=new WrapPanel();
@@ -152,19 +158,33 @@ internal sealed class StartupWindow : Window
     {
         var pick=new OpenFileDialog{Title="Выберите CarrierPrism.exe",FileName="CarrierPrism.exe",
             Filter="CarrierPrism (CarrierPrism.exe)|CarrierPrism.exe",CheckFileExists=true,Multiselect=false,RestoreDirectory=true};
-        try{if(pick.ShowDialog(this)==true)SetFile(pick.FileName);}
+        try
+        {
+            if(selected.Length>0)pick.InitialDirectory=Path.GetDirectoryName(selected);
+            if(pick.ShowDialog(this)==true)SetFile(pick.FileName);
+        }
         catch(Exception){notice.Text="Не удалось выбрать файл. Откройте папку с распакованной программой.";}
+    }
+
+    void ResetOptions()
+    {
+        offline.IsChecked=false;
+        withoutUsb.IsChecked=true;
+        software.IsChecked=false;
     }
 
     internal void SetFile(string path)
     {
-        selected=path;file.Text=Path.GetFileName(path);file.ToolTip=path;
+        selected=path;
+        file.Text=string.Equals(Path.GetFileName(path),"CarrierPrism.exe",StringComparison.OrdinalIgnoreCase)?
+            "CarrierPrism.exe":"Выбран файл с другим именем";
+        file.ToolTip="Чтобы увидеть папку, нажмите «Выбрать EXE…».";
         test.IsEnabled=true;copy.IsEnabled=false;current=null;
-        withoutUsb.Visibility=open.Visibility=software.Visibility=Visibility.Collapsed;
-        withoutUsb.IsChecked=true;software.IsChecked=false;
+        ResetOptions();
+        withoutUsb.Visibility=offline.Visibility=open.Visibility=software.Visibility=Visibility.Collapsed;
         headline.Text="2. Проверьте файл";headline.Foreground=ink;
         message.Text="Будет запущена только известная версия CarrierPrism. При проверке телефон не используется.";
-        notice.Text="Путь к файлу виден при наведении. В сводку он не попадёт.";
+        notice.Text="Путь скрыт. Чтобы проверить папку или выбрать другую копию, нажмите «Выбрать EXE…».";
         viewport.ScrollToTop();
     }
 
@@ -180,12 +200,15 @@ internal sealed class StartupWindow : Window
 
     internal void Display(Finding result)
     {
+        // Run captures the chosen options before showing Busy. Never carry
+        // a previous launch's USB opt-in into the next verified program.
+        if(!result.Good)ResetOptions();
         current=result;
         var code=result.Code;
         string label=result.Status switch
         {
             State.Ready=>"Готово",State.Started=>"Запуск",State.Busy=>"Проверяем…",
-            State.Unknown or State.Replaced or State.WrongFile or State.Redirected=>"Файл не запущен",
+            State.Unknown or State.Replaced or State.WrongFile or State.Redirected or State.UnsupportedMode=>"Файл не запущен",
             _=>"Проверка не пройдена"
         };
         headline.Text=label+(result.Version!=""?" · "+result.Version:"")+
@@ -193,10 +216,14 @@ internal sealed class StartupWindow : Window
         headline.Foreground=result.Status==State.Busy?blue:result.Good||result.Status==State.Started?good:attention;
         message.Text=result.Description;
         withoutUsb.Visibility=open.Visibility=result.Good?Visibility.Visible:Visibility.Collapsed;
+        offline.Visibility=result.Good&&Probe.SupportsOffline(result.Version)?Visibility.Visible:Visibility.Collapsed;
+        if(result.Good&&offline.Visibility!=Visibility.Visible)offline.IsChecked=false;
         software.Visibility=result.Good&&Probe.SupportsSoftware(result.Version)?Visibility.Visible:Visibility.Collapsed;
+        if(result.Good&&software.Visibility!=Visibility.Visible)software.IsChecked=false;
         copy.IsEnabled=result.Status!=State.Busy;
-        notice.Text=result.Good?"Параметры действуют только для этого запуска. Для работы с устройством снимите первый флажок.":
-            "В сводке нет путей, имён пользователей и данных SIM.";
+        notice.Text=!result.Good?"В сводке нет путей, имён пользователей и данных SIM.":
+            Probe.SupportsOffline(result.Version)?"Для работы с устройством отключите автономный режим и снимите флажок «Без подключения по USB». Повторная проверка сбросит эти параметры.":
+            "Чтобы подключить устройство, снимите флажок «Без подключения по USB». Повторная проверка вернёт флажок.";
     }
 
     async void Run(bool verify)
@@ -204,7 +231,8 @@ internal sealed class StartupWindow : Window
         if(checking||(!verify&&current?.Good!=true))return;
         checking=true;
         select.IsEnabled=test.IsEnabled=false;
-        bool offline=withoutUsb.IsChecked==true;
+        bool noUsb=withoutUsb.IsChecked==true;
+        bool localOnly=offline.IsChecked==true;
         bool cpu=software.IsChecked==true;
         var prior=verify?null:current.VerifiedHash;
         var target=selected;
@@ -216,7 +244,7 @@ internal sealed class StartupWindow : Window
         }
         try
         {
-            var check=Task.Run(()=>Probe.Run(target,verify,offline,cpu,prior));
+            var check=Task.Run(()=>Probe.Run(target,verify,noUsb,cpu,prior,localOnly));
             var result=verify&&await Task.WhenAny(check,Task.Delay(95000))!=check?
                 new Finding(State.Waiting):await check;
             Display(result);

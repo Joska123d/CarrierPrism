@@ -8,9 +8,9 @@ internal sealed record GuideDetails(int Schema,GuideDetails.Map[] Sets,GuideDeta
 {
     internal sealed record Facts(DeviceEvidence DeviceEvidence,VoiceMode[]? VoiceModes);
     internal sealed record Map(Firmware Target,string Roster,int[] Indices);
-    static string Roster(GuideFile[] files)
+    internal static string Roster(GuideFile[] files)
     {
-        string text=string.Join('\n',files.Select(f=>f.Id+"|"+(f.Bundled?"1":"0")));
+        string text=string.Join('\n',files.Select(f=>f.ReleaseId+"|"+(f.Bundled?"1":"0")));
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 

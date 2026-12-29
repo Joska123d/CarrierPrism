@@ -133,7 +133,8 @@ def populate(work, *, partial=False):
         target = dict(final["target"],build=build)
         emit(folder+"/latest-catalog",dict(sample_catalog(final, guide["fields"], later=True),target=target,excluded=[]))
         emit(folder+"/diff",dict(target=target,baseline=first["target"],total=len(after),previous=len(before),
-             compared=True,items=changes,excluded=[]))
+             compared=True,items=changes,excluded=[],
+             filesUnknown=sum(before.get(n)==version for n,version in after.items())))
         versions = [item for item in builds[PRODUCT] if item["released"]<day]
         for name, latest in ([("stable",build)] if stable else [("stable","24B156"),("preview",build)]):
             choice = next(row for row in versions if row["build"]==latest)

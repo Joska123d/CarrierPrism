@@ -27,7 +27,7 @@ LABELS = {
     "other": "Подключите то же устройство, что до перезагрузки",
     "retry": "Проверяем USB повторно. Не отключайте кабель",
     "lines": "Устройство на связи. Сверяем профили SIM",
-    "version": "Версия пока отличается. Ждём обновления данных SIM",
+    "version": "Профиль пока отличается. Ждём обновления данных SIM",
     "uncertain": "Перезагрузка не обнаружена. Сверяем данные",
 }
 
@@ -80,19 +80,40 @@ def mark_transfer():
         watch[1]()
 
 
-def progress(state, mismatches=()):
+_MISSING = {"kOne": "SIM 1 · недостаточно данных для сверки профиля.",
+            "kTwo": "SIM 2 · недостаточно данных для сверки профиля."}
+_MISSING_ONLY = (*_MISSING.values(), " ".join(_MISSING.values()))
+
+
+def incomplete_notice(text):
+    """Only slot-specific statements belong to the incomplete lines phase."""
+    return text if text in _MISSING_ONLY else ""
+
+
+def progress(state, mismatches=(), *, incomplete=()):
     # The progress feed only carries fixed states. On a version mismatch
     # retain at most two short numeric comparisons for the final notice.
     update = _state.get()
     if update and state in LABELS:
         detail = []
         if state == "version":
-            for slot, expected, actual in mismatches[:2]:
+            for slot, expected, actual, *reason in mismatches[:2]:
                 if slot in ("kOne", "kTwo") and all(
                         isinstance(value, str) and re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,4}){1,3}", value)
                         for value in (expected, actual)):
                     label = "SIM 1" if slot == "kOne" else "SIM 2"
-                    detail.append(f"{label} · ожидалась {expected}, прочитана {actual}.")
+                    if reason == ["previous"]:
+                        detail.append(f"{label} · по USB виден прежний профиль ({actual}). Ожидалась версия {expected}.")
+                    elif reason == ["different"] and expected == actual:
+                        detail.append(f"{label} · версия совпала ({actual}), но название отличается.")
+                    elif reason == ["different"]:
+                        detail.append(f"{label} · другой профиль. Ожидалась версия {expected}, прочитана {actual}.")
+                    else:
+                        detail.append(f"{label} · ожидалась {expected}, прочитана {actual}.")
+        if state in ("lines","version"):
+            for slot,notice in _MISSING.items():
+                if slot in incomplete and len(detail)<2:
+                    detail.append(notice)
         update(state, " ".join(detail))
 
 
@@ -115,18 +136,30 @@ def return_unavailable(slot):
         observer.return_slot = "SIM 1" if slot == "kOne" else "SIM 2" if slot == "kTwo" else "SIM"
 
 
+def _causes(exc):
+    """Unwind transport wrappers, including failures during asynchronous cleanup."""
+    pending = [exc]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+        pending.extend((current.__context__, current.__cause__))
+
+
 def trust_declined(exc):
     """Only an explicit refusal ends this wait. Never inspect driver text."""
     from pymobiledevice3.exceptions import UserDeniedPairingError
-    seen = set()
-    while exc is not None and id(exc) not in seen:
+    for exc in _causes(exc):
         if isinstance(exc, UserDeniedPairingError):
             observer = _current.get()
             if observer is not None:
                 observer.declined = True
             return True
-        seen.add(id(exc))
-        exc = exc.__cause__
     return False
 
 
@@ -138,17 +171,34 @@ def poll_error(exc):
     progress(error_state(exc))
 
 
+def usb_topology(exc):
+    from tools.read_phone_carrier_state import DeviceAbsent, DifferentDevice, MultipleDevices
+    from pymobiledevice3.exceptions import DeviceNotFoundError
+    missing = False
+    for cause in _causes(exc):
+        if isinstance(cause, DifferentDevice):
+            return "other"
+        if isinstance(cause, MultipleDevices):
+            return "multiple"
+        if isinstance(cause, (DeviceAbsent, DeviceNotFoundError)):
+            missing = True
+    return "absent" if missing else ""
+
+
 def error_state(exc):
-    text = (type(exc).__name__ + ' ' + str(exc)).lower()
-    if any(x in text for x in ("passwordprotected", "passwordrequired", "passcoderequired", "pairingdialog",
-                               "invalidhostid", "locked", "заблокирован")):
-        return "locked"
-    if "другое устройство" in text:
-        return "other"
-    if "несколько устройств" in text:
-        return "multiple"
-    if "не найдено устройство usb" in text or "devicenotfound" in text:
-        return "absent"
+    from pymobiledevice3.exceptions import (PasswordRequiredError, PasscodeRequiredError,
+                                           PairingDialogResponsePendingError, InvalidHostIDError)
+    if status := usb_topology(exc):
+        return status
+    for cause in _causes(exc):
+        if isinstance(cause, (PasswordRequiredError, PasscodeRequiredError,
+                              PairingDialogResponsePendingError, InvalidHostIDError)):
+            return "locked"
+        # A legacy message is a display hint only. It cannot change the
+        # device identity or decide whether to abandon a connection.
+        if isinstance(cause, RuntimeError) and re.match(
+                r"^(?:iPhone|iPad|Устройство) заблокирован(?:о)?\b", str(cause), re.I):
+            return "locked"
     return "retry"
 
 
@@ -219,26 +269,35 @@ class Observer:
         started = time.monotonic()
         deadline = started + seconds
         finished = threading.Event()
+        retired = threading.Event()
         channel = {}
-        label = stage
-
-        self.detail = ""
+        report = (stage, "")
 
         def update(code, comparison):
-            nonlocal label
-            label = code
-            self.detail = comparison
+            # A stalled reader may outlive this wait. It can only update its
+            # own snapshot, never the published observer or a later window.
+            nonlocal report
+            report = (code, comparison)
 
         async def query():
             token = _state.set(update)
             try:
                 channel["task"] = asyncio.current_task()
+                # The worker may start after the owner's stop, deadline or
+                # cancellation, before task.cancel could even be scheduled.
+                # Publish the task first, then check this particular window.
+                if retired.is_set() or self._cancelled.is_set() or not self.active:
+                    raise WaitEnded("stopped")
+                if time.monotonic() >= deadline:
+                    raise WaitEnded("timeout")
                 return await reader()
             finally:
                 _state.reset(token)
 
         def watch_usb():
             try:
+                if retired.is_set():
+                    return
                 channel["value"] = asyncio.run(query())
             except BaseException as exc:
                 channel["error"] = exc
@@ -248,7 +307,7 @@ class Observer:
         if not self.active or self._cancelled.is_set():
             raise WaitEnded("stopped")
         try:
-            self.last = stage
+            self.last, self.detail = report
             self.notify(stage, math.ceil(seconds))
             if self._cancelled.is_set():
                 finished.set()
@@ -260,19 +319,20 @@ class Observer:
                 now = time.monotonic()
                 if now >= deadline + 0.7:
                     break
-                self.last = label
-                tick = (label, max(0, math.ceil(deadline - now)))
+                self.last, self.detail = report
+                tick = (self.last, max(0, math.ceil(deadline - now)))
                 if tick != previous:
                     previous = tick
                     self.notify(*tick)
                 await asyncio.sleep(0.12)
-            self.last = label
+            self.last, self.detail = report
             if self._cancelled.is_set() or not finished.is_set():
                 raise WaitEnded("stopped" if self._cancelled.is_set() else "timeout")
             if "error" in channel:
                 raise channel["error"]
             return channel["value"]
         finally:
+            retired.set()
             if not finished.is_set():
                 task = channel.get("task")
                 if task is not None:

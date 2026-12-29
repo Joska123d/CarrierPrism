@@ -265,6 +265,21 @@ class OperatorMetadata(unittest.TestCase):
 
 
 class ProfileReceipts(unittest.TestCase):
+    def test_generic_package_readable_but_not_selectable(self):
+        from gui_backend import eligible_for_target
+        phone={'product':'iPhone18,4','hardware':'D23AP','version':'27.4','build':'24D5036l'}
+        for value in ('Unknown','UNKNOWN','none','NULL','Carrier'):
+            with self.subTest(value=value):
+                row=dict(identifier='com.apple.'+value,version='74.5.1',compatibility_score=400)
+                self.assertEqual(probe.profile_name(row['identifier']),row['identifier'])
+                self.assertFalse(eligible_for_target(core,phone,row))
+                with self.assertRaises(core.BuildError):
+                    core.require_profile_installable(row,phone)
+        for value in ('Carrier+2','Carrier_za','unknown_ae','UnknownMobile_mn','Tele2_ru'):
+            row=dict(identifier='com.apple.'+value,version='74.5.1',compatibility_score=400)
+            self.assertTrue(eligible_for_target(core,phone,row))
+            core.require_profile_installable(row,phone)
+
     def test_same_profile_rules_before_and_after_storing(self):
         state,=observe([row()])
         offer=dict(selector_sha256=core.selector_digest(state),format=1,attempt="test",status=core.BINDING_PENDING,
@@ -443,12 +458,32 @@ class HostNetwork(unittest.TestCase):
         self.assertIsNone(core.operator_name(dict(mcc='250', mnc='2'*5000)))
         self.assertEqual(core.operator_name(dict(mcc='257', mnc=2)), 'МТС BY')
 
-    def test_same_network_has_no_matching_id_in_older_catalog(self):
+    def test_missing_and_conflicting_virtual_aliases_are_distinct(self):
         line = dict(mcc='250', mnc='20', gid1='FA3207', product='iPhone18,1')
         for aliases in ({}, {'25020_GID1-FA3207':'Unrelated.bundle'}):
             data = dict(profiles=dict.fromkeys([*self.aliases.values(), 'Unrelated.bundle'], {}),
                         resolved_aliases={'25020':'Tele2_ru.bundle', **aliases})
-            self.assertEqual(index.native_bundle(data, line), 'Tele2_ru.bundle')
+            self.assertEqual(index.native_bundle(data, line), None if aliases else 'Tele2_ru.bundle')
+
+    def test_raw_and_resolved_apple_alias_must_agree(self):
+        for code, line in [('25002',dict(mcc='250',mnc='02')),
+                           ('25020_GID1-FA3207',dict(mcc='250',mnc='20',gid1='FA3207'))]:
+            expected = self.aliases[code]
+            data = dict(profiles=dict.fromkeys(self.aliases.values(), {}),
+                        resolved_aliases=self.aliases, aliases=dict(self.aliases))
+            for name, changes in (
+                ('invalid table',dict(aliases=[])),
+                ('bad numeric',dict(numeric_aliases='bad')),
+                ('bad raw entry',dict(aliases={code:{}})),
+                ('unresolved',dict(unresolved_aliases={code:expected})),
+                ('another target',dict(aliases={code:'Tele2_ru.bundle'})),
+                ('unresolved chain',dict(aliases={code:'missing'})),
+                ('loop',dict(aliases={code:'other','other':code})),
+            ):
+                with self.subTest(key=code, case=name):
+                    self.assertIsNone(index.native_bundle(dict(data,**changes),line))
+            self.assertEqual(index.native_bundle(dict(data,aliases={code:"chain","chain":expected}),line),expected)
+            self.assertEqual(index.native_bundle(data,line),expected)
 
     def test_second_line_never_borrows_a_stale_shared_code(self):
         second = row('kTwo', mnc='20', pair=SIM_B)
@@ -489,6 +524,37 @@ class VariantRanking(unittest.TestCase):
 
 
 class SpeechDetails(unittest.TestCase):
+    def test_incoming_warning_follows_selected_files_and_state(self):
+        import cs_packages
+        from profile_info import profile_details
+        from carrier_cdn import catalog_facts
+        base=dict(IMSConfig=dict(Signaling={'Preconditions':'None','other':'must not leave'}))
+        safe=dict(IMSConfig=dict(Signaling={'Preconditions':'None','RequirePreconditionsWhenMandatory':True}))
+        row=dict(path='test',identifier='com.apple.Example',version='74.0')
+        # A board override that omits an individual key retains its base
+        # value. In particular it cannot unset the mandatory fallback.
+        neutral=dict(IMSConfig=dict(Signaling={'Preconditions':'Other'}))
+        for root,override,want in [(base,safe,False),(safe,base,False),({},base,True),
+                                    (neutral,base,True),(base,neutral,False),({},{},None)]:
+            files={'carrier.plist':plistlib.dumps(root),'overrides_V53.plist':plistlib.dumps(override)}
+            with self.subTest(want=want,base=bool(root)):
+                raw,fields=profile_details(files,'V53','iPhone18,1')
+                self.assertIs(fields.get('beelineIncomingRisk'),want)
+                self.assertNotIn('must not leave',str(fields))
+                self.assertNotIn('beelineIncomingRisk',profile_details(files,'V53','iPad13,6')[1])
+                with patch.object(core,'bundle_settings',return_value=raw):
+                    self.assertIs(core.breaks_beeline_incoming(row,dict(hardware='V53AP')),want is True)
+                group={}
+                catalog_facts.collect(group,'Example.bundle',row,files,'V53AP',b'digest','iPhone18,1')
+                with patch.object(catalog_facts,'get',return_value=group['Example.bundle'][3]):
+                    preview=cs_packages.display(row,'Не загружен')
+                for item in (preview,cs_packages.display(row,'Проверен',evidence=fields),
+                             cs_packages.display(row,'В комплекте',evidence=fields)):
+                    self.assertIs(item.get('beelineIncomingRisk'),want)
+                    self.assertNotIn('beelineIncomingRisk',item['deviceEvidence'])
+                self.assertIsNone(cs_packages.display(row,'Ошибка проверки',evidence=fields).get('beelineIncomingRisk'))
+        self.assertIsNone(cs_packages.display(row,'Проверен',evidence={'beelineIncomingRisk':'true'}).get('beelineIncomingRisk'))
+
     def test_receive_modes_and_repeated_payloads(self):
         from profile_info import evs_modes,describe
         def evs(recv):
@@ -519,7 +585,7 @@ class SpeechDetails(unittest.TestCase):
         import cs_packages
         from carrier_cdn import catalog_facts
         media={'106':{'EncodingName':'EVS','bw':'nb-swb','br':'5.9-24.4','ch-aw-recv':'2'}}
-        settings=dict(IMSConfig=dict(Media=dict(AudioCodecs=media)))
+        settings=dict(IMSConfig=dict(Media=dict(AudioCodecs=media),AllowWiFiCallingInAirplaneMode=False))
         files={'carrier.plist':plistlib.dumps({'Show5GSwitch':False}),
                'overrides_V53.plist':plistlib.dumps(settings)}
         group={}
@@ -537,6 +603,12 @@ class SpeechDetails(unittest.TestCase):
             first=cs_packages.display(row,'Не загружен')
         second=cs_packages.display(row,'В комплекте',ready[0],evidence=ready[2])
         self.assertEqual(first['voiceModes'],second['voiceModes'])
+        self.assertIs(first['airplaneCalls'],False)
+        self.assertIs(second['airplaneCalls'],False)
+        self.assertNotIn('airplaneCalls',mismatch[2])
+        self.assertNotIn('airplaneCalls',first['deviceEvidence'])
+        self.assertIsNone(cs_packages.display(row,'Ошибка проверки',evidence=ready[2]).get('airplaneCalls'))
+        self.assertIsNone(cs_packages.display(row,'Проверен',evidence=dict(airplaneCalls='false')).get('airplaneCalls'))
         self.assertEqual(first['voiceModes'][0]['receive'],'2')
         self.assertEqual(first['features'],second['features'])
         self.assertEqual(len(first['features']),31)
@@ -546,6 +618,31 @@ class SpeechDetails(unittest.TestCase):
 
 
 class ProfileBoards(unittest.TestCase):
+    def test_airplane_policy_uses_exact_ims_flag_and_matching_override(self):
+        import cs_packages
+        from profile_info import profile_details
+        route='AllowWiFiCallingInAirplaneMode'
+        row=dict(path='test',identifier='com.apple.Air',version='74.0')
+        for value in [False, True, 0, 1, 'false', 'true', [], {}, None]:
+            base=dict(IMSConfig=dict(Signaling={'AllowPCNIInAirplaneMode':False,
+                'DropRegistrationOnAirplaneModeToggle':True}),TechSettings={route:True},
+                apns=[{'RecoversOnAirplaneMode':True}])
+            if value is not None:
+                base['IMSConfig'][route]=value
+            files={'carrier.plist':plistlib.dumps(base),
+                   'overrides_V53_V54.plist':plistlib.dumps({'IMSConfig':{route:False}})}
+            with self.subTest(value=value):
+                for board,product,expected in [('V53AP','iPhone18,1',False),
+                        ('d17','iPhone14,5',value if type(value) is bool else None),
+                        ('J308AP','iPad13,2',None)]:
+                    _,facts=profile_details(files,board,product)
+                    display=cs_packages.display(row,'В комплекте',evidence=facts)
+                    self.assertIs(display.get('airplaneCalls'),expected)
+                    self.assertNotIn('airplaneCalls',display['deviceEvidence'])
+                    self.assertEqual(display['deviceEvidence'].keys(),{'scope','list','exact','conditions'})
+                    if expected is not None:
+                        self.assertIs(facts['airplaneCalls'],expected)
+
     def test_device_evidence_comes_from_the_same_settings_bytes(self):
         from carrier_semantics import device_evidence
         files={'carrier.plist':plistlib.dumps({'Show5GSwitch':False})}
@@ -563,6 +660,32 @@ class ProfileBoards(unittest.TestCase):
         self.assertEqual(device_evidence(files,'V53AP')['list'],'unknown')
         files['supported_devices.plist']=b'bad'
         self.assertEqual(device_evidence(files,'V53AP')['list'],'unknown')
+
+    def test_partial_ipad_list_is_read_only_and_never_completes_the_short_code(self):
+        from carrier_semantics import parse_device_rules,device_evidence
+        data=plistlib.dumps({'SupportedDevicesExactMatch':['J308','172a','J218']})
+        files={'supported_devices.plist':data}
+        self.assertEqual(device_evidence(files,'J308AP'),
+                         {'list':'literal-in','scope':'common','exact':True,'conditions':False})
+        for board in ('j172a','J172aAP','J318xAP'):
+            self.assertEqual(device_evidence(files,board)['list'],'literal-out')
+        with self.assertRaises(ValueError):
+            parse_device_rules(data)
+        for board in ('','172a','D53AP','J308_AP','J308APAP'):
+            self.assertEqual(device_evidence(files,board)['list'],'unknown')
+
+    def test_unrelated_list_errors_stay_unreadable(self):
+        from carrier_semantics import parse_device_rules,device_evidence
+        for items in (['172a'],['J308','172a','173a'],['J308','172a',23],
+                      ['J308','172a','j308'],['J308','172a','J308\n'],
+                      ['J308','172a','?'],['J308','_172a'],['J308','172a']*2049):
+            raw=plistlib.dumps({'SupportedDevicesExactMatch':items})
+            with self.assertRaises(ValueError):
+                parse_device_rules(raw)
+            self.assertEqual(device_evidence({'supported_devices.plist':raw},'J308AP')['list'],'unknown')
+        for field in ('SupportedSIMOverrides','other'):
+            raw=plistlib.dumps({'SupportedDevicesExactMatch':['J308','172a'],field:True})
+            self.assertEqual(device_evidence({'supported_devices.plist':raw},'J308AP')['list'],'unknown')
 
     def test_facts_stay_tied_to_checked_files(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -672,6 +795,56 @@ class ProfileBoards(unittest.TestCase):
 
 
 class NativeProfile(unittest.TestCase):
+    def test_native_lookup_stops_before_entering_another_source(self):
+        from carrier_cdn import integration
+        from carrier_cdn.download_retry import ReadStopped
+        from carrier_cdn.errors import IntegrityError, IndexError as CatalogError
+        line = dict(product="iPhone18,1", hardware="V53AP", version="27.3", build="24C69")
+        with patch.object(integration, "enabled", return_value=True), \
+             patch.object(integration, "provider") as provider, \
+             patch.object(core, "_cdn_integration", return_value=integration), \
+             patch.object(core, "load_catalog", return_value={}) as local, \
+             patch.object(core, "matching_family", return_value=None) as choose:
+            for name, run in (("native_profile", lambda:core.native_profile({}, line)),
+                              ("native_version", lambda:core.native_firmware_version(line,"com.apple.TEST"))):
+                fn = getattr(provider.return_value, name)
+                for error in (ReadStopped, IntegrityError, CatalogError):
+                    local.reset_mock()
+                    choose.reset_mock()
+                    with self.subTest(name=name,error=error):
+                        fn.side_effect = error("native")
+                        with self.assertRaises(error):
+                            run()
+                        local.assert_not_called()
+                        choose.assert_not_called()
+                fn.side_effect = TimeoutError("offline")
+                self.assertIsNone(run())
+                choose.assert_called_once()
+
+    def test_local_inventory_never_trusts_an_unsigned_or_newly_changed_root(self):
+        with tempfile.TemporaryDirectory() as name, patch.object(core, "profiles_root", return_value=Path(name)):
+            for kind, probe in (
+                ("local-a", lambda k: core._native_index(k)),
+                ("local-b", lambda k: core._catalog_root_profiles(k, "demo")),
+            ):
+                root = Path(name)/kind
+                root.mkdir()
+                self.assertFalse(probe(kind))
+                folder = root/"Example.bundle"
+                folder.mkdir()
+                info = dict(CFBundleIdentifier="com.apple.Example", CFBundleVersion="73.0")
+                (folder/"Info.plist").write_bytes(plistlib.dumps(info))
+                (folder/"carrier.plist").write_bytes(plistlib.dumps(dict(SupportedSIMs=["25020"])))
+                with self.subTest(kind=kind, source="changed"), self.assertRaises(core.BuildError):
+                    probe(kind)
+                second = kind + "-copy"
+                root.rename(Path(name)/second)
+                with self.subTest(kind=kind, source="cold"), self.assertRaises(core.BuildError):
+                    probe(second)
+                (Path(name)/second/"Example.bundle"/"Info.plist").write_bytes(plistlib.dumps([]))
+                with self.subTest(kind=kind, source="malformed"), self.assertRaises(core.BuildError):
+                    probe(second)
+
     def test_device_view_does_not_restore_host_after_a_conflict(self):
         import gui_backend
         with patch.object(core,"load_catalog",return_value={}):
@@ -720,17 +893,42 @@ class NativeProfile(unittest.TestCase):
                 data = dict(profiles={'Other.bundle': {}}, numeric_aliases={extra: 'Other.bundle'})
                 self.assertIsNone(index.native_bundle(data, line))
 
+    family = dict(catalog_root="ios2721-v53", products=["iPhone18,1","iPhone18,2"],
+                  hardwares=["V53AP","V54AP"], extra_roots=["full-v54"])
+    catalog = dict(families=[family], root_ios={"ios2721-":"27.2", "full-":"27.0"},
+                   target_build="24B156", target_version="27.2.1")
+    phone = dict(product="iPhone18,1", hardware="V53AP", version="27.2.1", build="24B156",
+                 mcc="250", mnc="02")
+
+    def test_other_board_or_release_cannot_supply_a_native_version(self):
+        selected = self.family["catalog_root"]
+        def versions(root, _):
+            return [dict(identifier="com.apple.Test", version="73.0" if root==selected else "80.0")]
+        def lookup(root):
+            return {"25002":[("com.apple.Test","73.0",root+"/Test.bundle")]}
+        with patch.object(core, '_cdn_integration', return_value=None), \
+             patch.object(core,'load_catalog',return_value=self.catalog), \
+             patch.object(core,'_catalog_root_profiles',side_effect=versions), \
+             patch.object(core,'_native_index',side_effect=lookup):
+            for changed in (dict(version="27.2.2"), dict(build="24B900"), dict(build=""),
+                            dict(product="iPhone18,2",hardware="V54AP"), dict(version="27.3")):
+                state=dict(self.phone,**changed)
+                with self.subTest(change=changed):
+                    self.assertIsNone(core.native_firmware_version(state,"com.apple.Test"))
+                    self.assertIsNone(core.native_profile(self.catalog,state))
+            self.assertEqual(core.native_firmware_version(self.phone,"com.apple.Test"),"73.0")
+            self.assertEqual(core.native_profile(self.catalog,self.phone)["identifier"],"com.apple.Test")
+            with patch.object(core,"_native_index",side_effect=lambda name:{} if name==selected else lookup(name)):
+                self.assertIsNone(core.native_profile(self.catalog,self.phone))
+
     def test_embedded_catalog_obeys_same_rule(self):
         rows = {'250020': [('other', '1', 'A')], '25002': [('ok', '1', 'B')]}
         with patch.object(core, '_cdn_integration', return_value=None), \
-             patch.object(core, 'matching_family', return_value={'catalog_root': 'x'}), \
-             patch.object(core, '_roots_for_device', return_value=['x']), \
-             patch.object(core, '_root_release', return_value=(27,)), \
              patch.object(core, '_native_index', return_value=rows):
-            self.assertIsNone(core.native_profile({}, dict(mcc='250', mnc='20')))
-            self.assertEqual(core.native_profile({}, dict(mcc='250', mnc=2))['identifier'], 'ok')
+            self.assertIsNone(core.native_profile(self.catalog, dict(self.phone, mnc='20')))
+            self.assertEqual(core.native_profile(self.catalog, dict(self.phone, mnc=2))['identifier'], 'ok')
             rows['25002'].append(('ambiguous', '1', 'C'))
-            self.assertIsNone(core.native_profile({}, dict(mcc='250', mnc=2)))
+            self.assertIsNone(core.native_profile(self.catalog, dict(self.phone, mnc=2)))
 
 
 if __name__ == '__main__':

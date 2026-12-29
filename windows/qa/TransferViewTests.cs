@@ -7,6 +7,47 @@ using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task ProfileNote(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        var source=connected!;
+        Navigate(Section.Profiles);
+        profiles.Filter(ProfileFilter.All);
+        var sample=source.Rows.First(x=>x.State=="cloud");
+        const string board="точные настройки V53",warning="Проверьте входящие",alternate="Проверьте роуминг";
+        int cases=0,broken=0;
+        foreach(var (note,expected) in new (string,string)[]{
+            ("",""),(board,""),(warning,warning),(warning+" · "+board,warning),
+            ("★ "+warning+" · "+board+" · "+alternate,warning+" · "+alternate),
+            (board+" · "+board,""),("Нет данных про "+board,"Нет данных про "+board)})
+        foreach(var (width,dark) in new[]{(485,false),(1300,true)})
+        {
+            resize(width,width<500?559:825);theme(dark?"dark":"light",false,false);
+            ChooseSim("kOne");
+            var item=sample with{Compatibility=board,Notes=new(){{"kOne",note},{"kTwo",alternate+" · "+board}},
+                Recommended=note.StartsWith('★')?["kOne"]:[]};
+            var data=source with{Rows=source.Rows.Select(x=>x.Key==item.Key?item:x).ToArray()};
+            connected=data;AcceptProfiles(data);
+            var focus=profiles.Model.Row(item.Key)!;profiles.Select(focus);
+            await wait(92);ViewProfile(profiles,focus);await wait(123);
+            string[] Read()=>BookVisual<TextBlock>(sheet).Where(x=>x.IsVisible).Select(x=>x.Text).ToArray();
+            var texts=Read();
+            bool good=sheet.Active&&texts.Count(x=>x=="Совместимость")==1&&texts.Count(x=>x==board)==1&&
+                (expected==""||texts.Count(x=>x==expected)==1)&&!texts.Any(x=>x.Contains(" · "+board))&&
+                !texts.Contains("★ "+warning)&&!texts.Contains(board+" · "+board);
+            if(note==board||note.StartsWith('★'))await shot((note==board?"plain":"paired")+width,1);
+            sheet.Dismiss();await wait(100);
+            ChooseSim("kTwo");ViewProfile(profiles,focus);await wait(146);
+            var second=Read();
+            good&=second.Count(x=>x==board)==1&&second.Count(x=>x==alternate)==1&&!second.Any(x=>x.Contains(warning));
+            sheet.Dismiss();await wait(105);
+            Lab.Log($"Profile note {cases++} · width {width}, valid {good}");
+            if(!good)broken++;
+        }
+        Lab.Log($"Card facts {cases*2}, broken pairs {broken}");
+        Lab.Require(cases==14&&broken==0&&plan.Count==0,"one compatibility fact, all distinct SIM notes preserved");
+    }
+
     async Task TransferHistory(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
         Action<string,bool,bool> theme,Action<double,double> resize)
     {

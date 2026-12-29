@@ -35,7 +35,7 @@ internal sealed partial class ShellWindow
                 (op.Id=="mts")==n.Sources.Contains("mtsNr"),
                 "radio: "+src.Set.Title+" / "+op.Id);
         }
-        Lab.Require(sources.Length==16&&guide.Entries.Length==14,"radio: 224 operator and reference combinations");
+        Lab.Require(sources.Length==41&&guide.Entries.Length==14,"radio: 574 operator and reference combinations");
         foreach(var src in sources)
         {
             bool tablet=src.Set.Target.Tablet;
@@ -108,6 +108,36 @@ internal sealed partial class ShellWindow
         }
         bool Has(string text)=>BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains(text));
         resize(1240,840);
+        var us=Data("iPhone19,3").Target;
+        var other=us with{Product="iPhone19,7",Hardware="V64sAP"};
+        string Facts(Firmware fw)=>NetworkGuide.Read(fw,null,"mts").Equipment;
+        Lab.Log("5G · US · "+Facts(us));
+        Lab.Log("5G · other · "+Facts(other));
+        Lab.Require(Facts(us).Contains("A3473")&&!Facts(us).Contains("A3717")&&
+            Facts(other).Contains("A3716, A3717, A3718")&&!Facts(other).Contains("A3473")&&
+            new[]{us,other}.All(f=>Facts(f).Contains("n78")&&Facts(f).Contains("n79")),"no cross-market phone claim");
+        foreach(var f in new[]{us,other})
+        {
+            var bad=f with{Hardware=f==us?"V64sAP":"V64AP"};
+            Lab.Require(Facts(f)==Facts(f with{Hardware=f.Hardware.ToLowerInvariant()})&&
+                !Facts(bad).Contains("n79")&&!Facts(bad).Contains("A3473")&&!Facts(bad).Contains("A3716")&&
+                !Facts(f with{Hardware=""}).Contains("n78"),"do not use radio facts after a board mismatch");
+            var model=new PhoneModel(f.Product,f.Hardware,"iPhone 18 Pro Max");
+            foreach(var spec in RadioVariant.For(f.Product))
+                Lab.Require(spec.Choices([model]).Length==1&&spec.Choices([model with{Hardware=bad.Hardware}]).Length==0&&
+                    spec.Choices([model with{Hardware=""}]).Length==0&&spec.Choices([model,model]).Length==0,
+                    "the model picker requires the corresponding board "+spec.Model);
+            foreach(string address in new[]{"https://support.apple.com/ru-ru/108044","https://www.apple.com/iphone/cellular/"})
+                Lab.Require(NetworkGuide.Read(f,null,"mts").Sources.Any(k=>guide.Sources[k] is {Allowed:true,Category:"Apple"} link&&link.Url==address),
+                    "exact Apple reference in radio sheet");
+        }
+        Lab.Require(!new GuideLink("x","https://www.apple.com/iphone/cellular/?other").Allowed,"no relaxation for other addresses");
+        await Open("iPhone19,3","mts","Vodafone_ro");
+        Lab.Require(Has("A3473")&&!Has("A3717")&&Has("МТС")&&Has("MTS 5G"),"US equipment separate from operator access");
+        await shot("device-us",1);sheet.Dismiss();await wait(100);
+        ShowNetwork(new(other,"iPhone 18 Pro Max · Международная · iOS 27.3 (24C69)",[]),null,guide.ById("mts"));
+        await wait(115);Lab.Require(Has("A3718")&&Has("не прочитаны")&&!Has("A3473"),"radio only, no profile substitution");
+        await shot("device-global",1);sheet.Dismiss();await wait(100);
         await Open("iPhone14,5","mts","Vodafone_ro");
         Lab.Require(Has("Vodafone_ro 74.0")&&Has("n79")&&Has("включён показ")&&Has("A2635"),"radio: MTS selected variant carried to sheet");
         await shot("network-mts",1);sheet.Dismiss();await wait(90);

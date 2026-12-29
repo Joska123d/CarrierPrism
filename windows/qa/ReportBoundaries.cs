@@ -38,6 +38,29 @@ internal sealed partial class ShellWindow
         Denied(()=>EventFile.Save(other+":stream.txt",content));
         Lab.Require(File.ReadAllText(other)=="external"&&Directory.GetFiles(home).Length==2,
             "new unrelated file, alternate stream and wrong file type protected");
+        Denied(()=>EventFile.Publish(other,s=>{
+            s.WriteByte(65);
+            File.WriteAllText(other,"racing writer");
+        }));
+        Lab.Require(File.ReadAllText(other)=="external","cannot truncate an existing document during export");
+        string moved=Path.Combine(home,"предыдущий документ.txt");
+        Denied(()=>EventFile.Publish(other,s=>{
+            s.WriteByte(65);
+            File.Move(other,moved);
+            File.WriteAllText(other,"new document");
+        }));
+        Lab.Require(File.ReadAllText(other)=="new document"&&File.ReadAllText(moved)=="external"&&
+            !Directory.GetFiles(home,"*.part").Any(),"external rename and new document survive stale export");
+        using(var reader=new FileStream(other,FileMode.Open,FileAccess.Read,FileShare.Read))
+            Denied(()=>EventFile.Save(other,content));
+        Lab.Require(File.ReadAllText(other)=="new document","existing reader denies replacement without truncation");
+        EventFile.Save(other,content);
+        Lab.Require(File.ReadAllText(other)==content&&!Directory.GetFiles(home,"*.part").Any(),"save after conflict");
+        string alias=Path.Combine(home,"также журнал.txt");
+        Lab.Require(CreateHardLinkW(alias,other,IntPtr.Zero),"journal test shared name");
+        Denied(()=>EventFile.Save(alias,"not for this destination"));
+        Lab.Require(File.ReadAllText(other)==content&&File.ReadAllText(alias)==content&&
+            !Directory.GetFiles(home,"*.part").Any(),"both linked names unchanged");
     }
 
     async Task DigestCheck(Func<int,Task> wait)
@@ -143,6 +166,18 @@ internal sealed partial class ShellWindow
             examined++;
         }
         Lab.Log($"Opaque input variants {examined} · exact output comparisons {examined*4}");
+        foreach(string key in new[]{"MatchingID","ActivationCode","SM-DP+ Address","Authorization","DeviceName",
+                "Serial Number","UDID2","session_id","номер SIM-карты","X-Apple-Device-ID","IMEI (SIM 2)","PairingRecord"})
+        foreach(string sample in new[]{"FixtureOnlyVV","{\"value\":[\"FixtureOnlyVV\"]}","O'Brien FixtureOnlyVV",
+                "wrong\nFixtureOnlyVV","\\\"FixtureOnlyVV\\\"","「FixtureOnlyVV」"})
+        {
+            string opaque=key+"="+sample;
+            var failure=SupportReport.Failure("read",target,new AdapterException("space",opaque));
+            var shown=EventDigest.Format([new ArchiveLine(opaque,"USB "+opaque,"error")]);
+            if(failure.Text!=problem||shown.Contains("FixtureOnlyVV")||shown.Contains(opaque))
+                throw new InvalidOperationException("untrusted event entered public data");
+        }
+        Lab.Log("72 nested or irregular inputs kept out of the report and event export");
         Lab.Require(transfer.Contains("Проверено 0 из 7")&&transfer.Contains("Без проверки 6")&&
             transfer.Contains("MTN_cy 73.0")&&plan.Contains("Линия недоступна"),"useful public labels remain");
         const string rejected="Результат не совпал с запросом";

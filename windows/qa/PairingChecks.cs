@@ -31,7 +31,7 @@ internal sealed partial class ShellWindow
         fake.pairingFault=new AdapterException("UserDeniedPairingError","На устройстве выбрано «Не доверять».");
         await ReadPhone(true);await wait(160);
         int reads=fake.readAttempts;
-        retryAfter=DateTime.MinValue;
+        retryAfter=TimeSpan.Zero;
         for(int i=0;i<8;i++)await Detect();
         Check(fake.readAttempts==reads&&!canRetry&&!Connected&&trustPaused&&!CanChange&&
             welcomeTitle.Text=="Чтение приостановлено"&&welcomeHint.Text.Contains("без USB"),
@@ -54,9 +54,9 @@ internal sealed partial class ShellWindow
         Check(!Connected&&canRetry&&!trustPaused&&welcomeState.Child is Vector { Symbol:"info" }&&welcomeTitle.Text=="Запрос на устройстве"&&
             welcomeHint.Text.Contains("ответ"),"pending trust dialog has its own instructions");
         fake.pairingFault=new AdapterException("UserDeniedPairingError","На устройстве выбрано «Не доверять».");
-        retryAfter=DateTime.MinValue;
+        retryAfter=TimeSpan.Zero;
         await Detect();reads=fake.readAttempts;
-        retryAfter=DateTime.MinValue;
+        retryAfter=TimeSpan.Zero;
         await Detect();
         Check(trustPaused&&!canRetry&&fake.readAttempts==reads,"refusal while waiting stops further reads");
         fake.found=false;fake.pairingFault=null;
@@ -67,7 +67,7 @@ internal sealed partial class ShellWindow
         Check(Connected&&CanChange&&fake.readAttempts==reads+1,"real connection opens one read");
         fake.pairingFault=new AdapterException("InvalidHostIDError","Не удалось подтвердить доверие к компьютеру.");
         await ReadPhone(true);reads=fake.readAttempts;
-        retryAfter=DateTime.MinValue;await Detect();
+        retryAfter=TimeSpan.Zero;await Detect();
         Check(!Connected&&!canRetry&&!trustPaused&&fake.readAttempts==reads&&welcomeTitle.Text=="Проверьте подключение",
             "invalid pairing record never loops");
         fake.pairingFault=null;fake.locked=true;
@@ -75,9 +75,10 @@ internal sealed partial class ShellWindow
         Check(canRetry&&!trustPaused&&welcomeState.Child is Vector { Symbol:"lock" }&&welcomeTitle.Text=="Разблокируйте устройство"&&
             welcomeHint.Text.Contains("ещё раз"),"locked prompt repaints before next timer");
         await Detect();
-        Check(reads==fake.readAttempts,"locked read observes backoff");
+        Check(reads==fake.readAttempts&&retryAfter>Uptime&&retryAfter<=Uptime+TimeSpan.FromSeconds(25),
+            "locked read observes bounded backoff");
         theme("dark",true,false);resize(860,665);await wait(300);await shot("locked",1);
-        for(int i=0;i<7;i++){retryAfter=DateTime.MinValue;await Detect();}
+        for(int i=0;i<7;i++){retryAfter=TimeSpan.Zero;await Detect();}
         Check(fake.readAttempts==reads+5&&!canRetry&&!welcomeHint.Text.Contains("ещё раз"),"passcode prompt limited to five retries");
         fake.locked=false;
         await RefreshExplicit();await wait(170);

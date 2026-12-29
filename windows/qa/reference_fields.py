@@ -29,7 +29,8 @@ def public_details(row):
     """Revalidate the QA adapter's format before including a public sample."""
     device = row.get('deviceEvidence')
     if (type(device) is not dict or set(device) != {'list', 'scope', 'exact', 'conditions'} or
-            device['list'] not in ('listed', 'outside', 'none', 'unknown') or
+            device['list'] not in ('listed', 'outside', 'none', 'unknown', 'literal-in', 'literal-out') or
+            device['list'] in ('literal-in', 'literal-out') and (not device['exact'] or device['conditions']) or
             device['scope'] not in ('board', 'common', 'other') or
             type(device['exact']) is not bool or type(device['conditions']) is not bool):
         raise ValueError('Missing or malformed device evidence')

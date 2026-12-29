@@ -26,7 +26,8 @@ internal sealed class CatalogPane : Border
     public event Action? PickChanged;
     public event Action? EmptyClick;
     readonly TextBlock counter=Text("",12.5,"Muted");
-    readonly TextBlock heading=Text("Каталог",18,"Ink",true);
+    readonly TextBlock heading=Natural("Каталог",18,"Ink",true);
+    readonly StackPanel identity=Line();
     readonly TextBlock emptyTitle=Text("",16,"Secondary",true,true);
     readonly TextBlock emptyHint=Body("");
     readonly Border search;
@@ -73,7 +74,9 @@ internal sealed class CatalogPane : Border
         var layout=Rows(0,0,0,-1);
         Child=layout;
         top=layout.Put(Cols(0,-1,0,0).Pad(20,15,16,0));
-        top.Put(Line(heading,counter.Pad(10,2)));
+        top.Put(identity);
+        identity.Put(heading);
+        identity.Put(counter);
         debounce=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(85)};
         debounce.Tick+=(_,_)=>{debounce.Stop();Filter(Model.Filter);};
         search=top.Put(Search("Профиль или регион",out var box,_=>{debounce.Stop();debounce.Start();}),2);
@@ -317,6 +320,7 @@ internal sealed class CatalogPane : Border
         Visible("MarkVisibility",downloads&&!offline);
         if(downloads)markAll.Show(!offline||SelectingCached);
         Resources["RegionColumn"]=band<1?new GridLength(0):Size(band>=6?-1.03:-.93);
+        Resources["InternationalCaption"]=band<=1?"Несколько стран":"Международный";
         Resources["VersionColumn"]=new GridLength(band>=3?(band>=5?84:72):0);
         Visible("InlineVersion",band<3);
         Visible("VersionVisibility",band>=3);Visible("RegionVisibility",band>=1);
@@ -324,15 +328,21 @@ internal sealed class CatalogPane : Border
         Visible("StarVisibility",band>=3);
         bool showText=band>=(downloads?6:5);
         Length("FetchColumn",showText?133:44);
-        Visible("StatusSymbol",!showText);Visible("StatusText",showText);Visible("BadgeVisibility",band>=4);
+        Visible("StatusText",showText);Visible("BadgeVisibility",band>=4);
         headings[OrderByProfile.Status].Content=showText?"Статус":Glyph("cloud",17,"Muted");
         headings[OrderByProfile.Version].Show(band>=3);
         headings[OrderByProfile.Region].Show(band>=1);
         search.Width=band>=6?310:band>=4?269:band>=2?222:band==1?196:156;
         bool stretch=compactHeader&&band<3;
-        heading.Text="Каталог";
+        // A compact window hides the filter tabs. Use two lines in the same
+        // space so the scope and the result count stay visible without hover.
+        bool stack=band==1||stretch&&band==2;
+        identity.Orientation=stack?Orientation.Vertical:Orientation.Horizontal;
+        identity.Width=stack?110:double.NaN;
+        heading.FontSize=stack?12.5:18;
+        counter.Margin=stack?Zero:new Thickness(10,2,0,0);
         heading.Show(band>=1);
-        counter.Show(band>=2);
+        counter.Show(band>=1);
         top.ColumnDefinitions[1].Width=stretch?Auto:Star;
         top.ColumnDefinitions[2].Width=stretch?Star:Auto;
         if(stretch)search.Width=double.NaN;
@@ -350,6 +360,7 @@ internal sealed class CatalogPane : Border
         foreach(var pair in tabs)OnOff(pair.Value,pair.Key==Model.Filter);
         bool extra=compactHeader?Model.Filter!=ProfileFilter.All:!basic||tab!.Visibility!=Visibility.Visible;
         var label=choices.First(x=>x.filter==Model.Filter).name;
+        heading.Text=identity.Orientation==Orientation.Vertical&&Model.Filter!=ProfileFilter.All?label:"Каталог";
         if(bands>=(compactHeader?4:extra?3:4))SetButton(more,extra?label:"Фильтры","filter");
         else {more.Content=Glyph("filter",18);more.NameAs(extra?"Фильтр · "+label:"Все фильтры");}
         more.Hint(FilterMenuOpen?"Скрыть фильтры":extra?"Фильтр · "+label:"Все фильтры");

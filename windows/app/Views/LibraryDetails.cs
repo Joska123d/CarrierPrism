@@ -6,6 +6,18 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    static void FocusNotes(Panel parent,ProfileSearch query,(string Header,FieldReading Cell)[] columns)
+    {
+        foreach(var group in columns.GroupBy(p=>query.Focus(p.Cell)))
+        {
+            if(group.Key=="")continue;
+            var caption=string.Join("  ·  ",group.Select(p=>p.Header).Distinct());
+            var body=Stack(Text(caption,12.9,"AccentInk",true,true),
+                Body(group.Key,13.3,"Ink").Pad(0,5,0,0));
+            parent.Put(Card(body,12,"Subtle",10,null).Pad(6,3,6,9));
+        }
+    }
+
     void BookReferences(IEnumerable<string> keys)
     {
         var s=Stack();
@@ -43,11 +55,21 @@ internal sealed partial class ShellWindow
         var s=Stack();
         BookInfo(s,"book","Выбор оператора","Откройте карточку своей сети и выберите задачу. Если связь устраивает, можно оставить штатный пакет. Просмотр в гиде не загружает файлы и не меняет выбранный план.");
         s.Put(Divider(14));
-        BookInfo(s,"package","Откуда берутся параметры","В «Гиде» есть встроенные примеры. Источники «Профили SIM» и «Загрузки» показывают открытые каталоги. После проверки прошивки можно сравнить параметры ещё до сохранения файла. Версия у каждого пакета своя.");
+        BookInfo(s,"package","Откуда берутся параметры","Нажмите «Все модели» или значок телефона вверху, чтобы выбрать модель и выпуск без интернета. В архиве указаны настройки файлов. Встроенные примеры дополняют их сведениями о прошивке. Источники «Профили SIM» и «Загрузки» показывают открытые каталоги. После проверки прошивки можно сравнить параметры ещё до сохранения файла. Версия у каждого пакета своя.");
+        s.Put(Divider(14));
+        BookInfo(s,"search","Поиск по архиву","Откройте «Найти в архиве» под нужной строкой в «Пояснениях». Сначала показаны настройки выбранного файла. Можно найти другие профили той же сборки или посмотреть, как параметр менялся в выпусках для этой модели. Другие модели вынесены отдельно.");
         s.Put(Divider(14));
         BookInfo(s,"journal","Как читать результаты","Советы составлены по изученным пакетам и отзывам на 4PDA. Факты в таблице относятся только к выбранным модели и сборке. Даже одинаковые параметры не гарантируют одинаковую связь.","Purple");
         s.Put(Divider(14));
         BookInfo(s,"shield","Перед сменой","Запишите имя штатного пакета и APN обеих секций. Убедитесь, что доступны данные для возврата. Меняйте по одной SIM. Проверьте входящие, интернет, раздачу и обычные SMS. Повторная активация iMessage может стоить денег.","Warning");
+        if(Handbook.Networks is {} directory)
+        {
+            s.Put(Divider(14));
+            BookInfo(s,"signal","Сети и услуги",
+                $"Для iPhone доступно {directory.Rows.Length} записей Apple"+(Handbook.NetworksFor(true) is {} pad?$", для iPad — {pad.Rows.Length}":"")+". Без интернета можно найти страну, сеть, профиль или услугу.");
+            s.Put(Btn("Сети и услуги",()=>NetworkBrowser(tablet:BookSet.Target.Tablet),"search","SecondaryButton").Pad(0,10));
+        }
+        RegionLink(s,BookSet.Target);
         s.Put(Text("Коротко о терминах",17,"Ink",true).Pad(0,17,0,4));
         foreach(var (label,hint) in new (string,string)[]{
             ("VoLTE и VoWiFi","Звонки по LTE и по Wi-Fi. Пункт меню не подтверждает, что SIM зарегистрирована для звонков."),
@@ -69,43 +91,57 @@ internal sealed partial class ShellWindow
     sealed record BookRevision(GuideFile File,BookSource? Source=null,PackageData? Local=null,string Detail="",string ReferenceOs="")
     {
         public string Title=>Source!=null?ReferenceOs+" · профиль "+File.Version:
-            ReferenceOs!=""?File.Caption+" · "+ReferenceOs:File.Caption;
-        public string Header=>Source==null?File.Caption:ReferenceOs.Split(" (")[0];
-        public string Origin=>File.Preview?"проверенная прошивка Apple без сохранения пакета":
-            Source?.Pane==null?"пример из гида":"открытый каталог";
+            ReferenceOs!=""?File.LongTitle+" · "+ReferenceOs:File.LongTitle;
+        public string Header=>Source==null?File.LongTitle:ReferenceOs.Split(" (")[0];
+        public string Origin=>Source?.Snapshot==true?"снимок каталога":
+            File.Preview?"проверенная прошивка Apple без сохранения пакета":
+            Source?.Set.Match is {} m?"совпадение всех файлов с "+m.SourceLabel:
+            Source?.Archive==true?"архив прошивок Apple":Source?.Pane==null?"пример из гида":"открытый каталог";
         public override string ToString()=>ReferenceOs!=""?Title:Detail.Length>0?File.Caption+" · "+Detail:Source is null?File.LongTitle:Title;
     }
 
     // Only the same product and board, with an exact package in each catalog.
     // A built-in alternative from the app is not a release of that OS.
-    BookRevision[] BookHistory(GuideFile file)
+    BookRevision[] BookHistory(GuideFile file,GuideSet[]? additional=null)
     {
-        if(file.Bundled||file.Values.Length==0)return [];
+        if(file.Bundled||file.Values.Length==0||!ReferenceEquals(BookSet.Selected(file.Id),file))return [];
         var here=BookSet.Target;
         var choices=new List<BookRevision>{new(file,bookActive,ReferenceOs:SystemTitle(here))};
-        foreach(var source in bookSource.Items.OfType<BookSource>().OrderBy(x=>x.Pane==null))
+        // The source picker intentionally keeps just the currently relevant
+        // matches. History also includes the other verified releases for this
+        // exact device. Prefer actual open catalogs and never switch the picker.
+        var matches=Handbook.Matches.Where(s=>s.Target.Product==here.Product&&
+            StringComparer.OrdinalIgnoreCase.Equals(s.Target.Hardware,here.Hardware))
+            .Select(s=>new BookSource(s,null,"Сверено · "+s.Title));
+        var archive=(additional??[]).Where(s=>s.Files.Length==1&&s.Files[0].Name==file.Name&&
+                s.Target.Same(s.Files[0].ArchiveTarget)&&ArchiveStory.FromArchive(s.Files[0]))
+            .Select(s=>new BookSource(s,null,"Архив · "+s.Title,Archive:true));
+        foreach(var source in bookSource.Items.OfType<BookSource>().OrderBy(x=>x.Pane==null).Concat(matches).Concat(archive))
         {
             var target=source.Set.Target;
             if(target.Product!=here.Product||!StringComparer.OrdinalIgnoreCase.Equals(target.Hardware,here.Hardware)||
                 choices.Any(x=>x.Source!.Set.Target.Build==target.Build))continue;
-            var files=source.Set.Files.Where(f=>!f.Bundled&&f.Name==file.Name&&f.Values.Length>0).Take(2).ToArray();
-            if(files.Length==1)choices.Add(new(files[0],source,ReferenceOs:SystemTitle(target)));
+            var files=source.Set.Files.Where(f=>!f.Bundled&&StringComparer.OrdinalIgnoreCase.Equals(f.Name,file.Name)).Take(2).ToArray();
+            if(files.Length==1&&files[0].Values.Length==Handbook.Examples.Fields.Length)
+                choices.Add(new(files[0],source,ReferenceOs:SystemTitle(target)));
         }
-        return choices.OrderBy(x=>RevisionOrder(x.Source!.Set.Target)).ToArray();
+        return choices.OrderBy(x=>RevisionOrder(x.Source!.Set.Target))
+            .ThenBy(x=>x.Source!.Set.Target.Build,StringComparer.Ordinal).ToArray();
     }
 
-    void BookCompare(GuideFile first,GuideFile second)
+    void BookCompare(GuideFile first,GuideFile second,string focusField="",Action? returnToSearch=null)
     {
-        var collection=BookSet.Files.Where(f=>f.Values.Length>0).OrderBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)
+        var collection=BookSet.Comparable().OrderBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(f=>f.SortKey,StringComparer.Ordinal).Select(f=>new BookRevision(f)).ToArray();
-        var a=Array.FindIndex(collection,x=>x.File==first);
-        var b=Array.FindIndex(collection,x=>x.File==second);
-        if(a>=0&&b>=0)ShowComparison(collection,a,b,false);
+        var a=Array.FindIndex(collection,x=>ReferenceEquals(x.File,first));
+        var b=Array.FindIndex(collection,x=>ReferenceEquals(x.File,second));
+        if(a>=0&&b>=0&&a!=b)ShowComparison(collection,a,b,false,back:returnToSearch,focusField:focusField);
     }
 
-    void BookCompareVersions(GuideFile file)
+    void BookCompareVersions(GuideFile file)=>PresentHistory(BookHistory(file));
+
+    void PresentHistory(BookRevision[] versions)
     {
-        var versions=BookHistory(file);
         int i=Array.FindIndex(versions,x=>x.Source==bookActive);
         if(i<0||versions.Length<2)return;
         // Start on the adjacent pair which includes the user's explicit choice.
@@ -113,14 +149,64 @@ internal sealed partial class ShellWindow
         ShowComparison(versions,pos,pos+1,true);
     }
 
+    static void AddHistory(Panel parent,OtherRelease? note)
+    {
+        if(note==null)return;
+        var heading=Text(note.Title,12.9,note.HasValue?"AccentInk":"Secondary",true,true);
+        var noteBody=Body(note.Text,12.9,"Secondary").Pad(0,4,0,0);
+        parent.Put(Stack(heading,noteBody).Pad(0,10,0,3));
+    }
+
+    // Identical evidence is printed once. The links still come from each
+    // individual file, never from a rule borrowed from a neighbouring column.
+    static void ComparisonEvidence(Panel parent,bool tablet,params (string Name,GuideFile File,FieldReading Cell)[] columns)
+    {
+        if(columns.Length==0)return;
+        var panel=Stack();
+        string tip=Handbook.Tip(columns[0].Cell.Label);
+        if(tip!="")panel.Put(Body(tip,13.2,"Secondary").Pad(0,0,0,5));
+        foreach(var group in columns.GroupBy(x=>(x.Cell.Path,x.Cell.Detail,History:Handbook.AlsoSeen(x.File,x.Cell))))
+        {
+            var (path,detail,history)=group.Key;
+            if((detail==""||detail==tip)&&history==null)continue;
+            if(group.Count()!=columns.Length)
+                panel.Put(Text(string.Join("  ·  ",group.Select(x=>x.Name)),13,"AccentInk",true,true).Pad(0,7));
+            if(detail!=""&&detail!=tip)panel.Put(Body(detail,13.1,"Secondary").Pad(0,3));
+            if(path!="")panel.Put(Text(path,12.1,"Muted",false,true).Pad(0,4));
+            AddHistory(panel,history);
+        }
+        var references=new WrapPanel();
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var side in columns)
+        {
+            int i=Array.IndexOf(Handbook.Examples.Fields,side.Cell.Label);
+            if(i<0||FieldContext.Platform(side.File)!=tablet)continue;
+            var citation=FieldContext.ReadingLink(side.File,i,side.Cell);
+            var link=citation!=null?new GuideLink("Apple · услуги в сети "+citation.Caption,citation.Network.Url):
+                Handbook.Manual.SourceFor(side.File,tablet,i);
+            if(link is not {Allowed:true} source||!seen.Add(source.Url))continue;
+            string label=source.Label;
+            var help=Btn(label,()=>
+            {
+                if(panel.IsVisible&&Window.GetWindow(panel) is ShellWindow shell)shell.OpenProject(source.Url);
+            },style:"SecondaryButton");
+            help.Content=Text(label+" ↗",12.8,"AccentInk",true,true);
+            help.Padding=new Thickness(10,6,10,6);help.MaxWidth=228;
+            help.Hint(label+"\n"+source.Url).NameAs("Источник · "+label);
+            references.Put(help.Pad(0,8,7));
+        }
+        if(references.Children.Count>0)panel.Put(references);
+        if(panel.Children.Count>0)parent.Put(Card(panel,12,"Subtle",10,null).Pad(0,1,0,10));
+    }
     void ShowComparison(BookRevision[] collection,int first,int second,bool history,
-        string? origin=null,UIElement? intro=null,string? product=null,Action? back=null)
+        string? origin=null,UIElement? intro=null,string? product=null,Action? back=null,string focusField="")
     {
         var body=Stack();
         string model=product??BookSet.Target.Product;
         bool isPad=model.StartsWith("iPad",StringComparison.Ordinal);
         var radio=NetworkGuide.For(model);
         var headline=origin??(history?collection[0].File.Name+" · "+ModelName(BookSet.Target.Product,models):bookActive.Label);
+        if(origin==null&&!history&&bookActive.Evidence is {Length:>0} evidence)headline+="\n"+evidence;
         body.Put(Body(headline,13.7,"Secondary").Pad(0,0,0,12));
         if(intro!=null)body.Put(intro);
         var controls=body.Put(Cols(-1,0,-1));
@@ -150,25 +236,27 @@ internal sealed partial class ShellWindow
         toolbar.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         toolbar.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         var options=toolbar.Put(new WrapPanel{VerticalAlignment=VerticalAlignment.Center});
-        bool diff=true,describe=false;
+        bool diff=focusField.Length==0,describe=false,gaps=false,changingFilter=false;
         var summary=Text("",13.5,"AccentInk",true,true);
         System.Windows.Automation.AutomationProperties.SetLiveSetting(summary,System.Windows.Automation.AutomationLiveSetting.Polite);
         string limit=radio==RadioClass.LteOnly?"Этот iPad поддерживает связь до LTE. Параметры 5G и звонков в файлах не добавляют эти возможности устройству.":
             isPad?"На iPad сравнивайте мобильный интернет, 5G и раздачу. Голосовые параметры в файле не означают, что iPad сможет звонить по SIM.":
-            "Показаны настройки файлов. Работа услуг зависит от сети и тарифа. «Нет данных» означает, что значение неизвестно.";
+            "Счётчик учитывает и различия в правилах ОС и региона. Доступность услуг зависит от сети и тарифа.";
         body.Put(Body(limit,12.9).Pad(0,0,0,10));
+        var topics=TopicShelf(body,isPad);
         var review=body.Put(new ReviewPanel());
         var rows=body.Put(Stack());
         ProfileComparison? result=null;
         ComparisonGroup[] visibleGroups=[];
-        CheckBox? onlyChanges=null;
-        ActionButton copy=Btn("Скопировать",icon:"copy").Hint("Скопировать видимые строки обычным текстом для сообщения.");
-        ActionButton table=Btn("В таблицу",icon:"table").Hint("Скопировать видимые строки по столбцам для вставки в таблицу.");
+        CheckBox? onlyChanges=null,onlyGaps=null;
+        ActionButton copy=Btn("Скопировать",icon:"copy").Hint("Скопировать видимые строки. Адреса центров MMS заменены буквами. Совпадающие адреса обозначены одинаково.");
+        ActionButton table=Btn("В таблицу",icon:"table").Hint("Скопировать по столбцам. Вместо адресов центров MMS вставляются буквы.");
         string countLabel="";
         int attempts=0;
         string searchText="";
         var finder=toolbar.Put(Search("Поиск параметров",out var fieldSearch,s=>{searchText=s;Render();}),1);
-        fieldSearch.Hint("Ctrl + F · Например, VoWiFi, 5G, EVS или раздача. Можно ввести значение из таблицы.");
+        fieldSearch.Hint(isPad?"Ctrl + F · Например, 5G, APN или раздача. Можно ввести значение из таблицы.":
+            "Ctrl + F · Например, VoWiFi, 5G, EVS или раздача. Если совпадений нет, поиск продолжится в пояснениях.");
         void FitSearch(double width)
         {
             bool narrow=width<574;
@@ -191,24 +279,41 @@ internal sealed partial class ShellWindow
             if(!history&&preview)context.Text=originNote+" Для установки нужен скачанный пакет.";
             if(history)context.Text=l.Origin!=r.Origin?$"Первый источник — {l.Origin}. Второй — {r.Origin}.":
                 preview?"Оба профиля прочитаны из проверенных прошивок Apple без сохранения пакетов.":
+                l.Source?.Set.Match!=null?$"У обоих выпусков подтверждено {l.Origin}.":
+                l.Source?.Archive==true?"Оба выпуска из архива прошивок Apple для этой модели.":
                 l.Source!.Pane==null?"Оба выпуска из примеров в гиде.":"Оба выпуска из открытых каталогов.";
             bool sameHeader=l.Header==r.Header;
+            topics(l==r?[]:[(l.Title,l.File),(r.Title,r.File)]);
             if(l==r){review.Update([]);summary.Text=history?"Выберите разные выпуски системы.":"Выберите разные профили.";return;}
             result=new(l.File,r.File,l.Local,r.Local,isPad);
             summary.Text=$"Различий   {result.Differences} из {result.Total}";
             var query=new ProfileSearch(searchText);
-            visibleGroups=result.Filter(diff,query);
+            var inNotes=result.ExplanationMatches(query,l.File,r.File);
+            ComparisonGroup[] AllMatches()=>result.Filter(false,query,false,inNotes);
+            visibleGroups=result.Filter(diff,query,gaps,inNotes);
             review.Update(query.Length==0?PlanReview.Check(result.Groups,isPad,radio):[],r.Title);
-            if(query.Length>0)
+            if(gaps)
             {
-                var matches=(diff?result.Filter(false,query):visibleGroups).SelectMany(g=>g.Items).ToArray();
-                if(matches.Length>0)summary.Text+=$"   ·   По запросу   {matches.Count(x=>x.Changed)} из {matches.Length}";
+                int shown=visibleGroups.Sum(g=>g.Items.Length);
+                int total=query.Length>0?AllMatches().Sum(g=>g.Items.Length):result.Total;
+                summary.Text=$"Неполные данные   {shown} из {total}";
             }
+            else if(query.Length>0)
+            {
+                var matches=(diff?AllMatches():visibleGroups).SelectMany(g=>g.Items).ToArray();
+                if(matches.Length>0)summary.Text+=$"   ·   По запросу   {matches.Count(result.VisibleChange)} из {matches.Length}";
+            }
+            if(inNotes is {Count:>0}&&visibleGroups.Length>0)summary.Text+="   ·   В пояснениях";
             countLabel=summary.Text;
             copy.IsEnabled=table.IsEnabled=visibleGroups.Length>0;
             if(visibleGroups.Length==0)
             {
-                if(diff&&result.Filter(false,query).Length>0)
+                if(gaps&&AllMatches().Length>0)
+                {
+                    rows.Put(Body("Здесь нет строк с неполными данными. Это не гарантирует работу услуг в сети."));
+                    rows.Put(Btn("Показать все значения",()=>{if(onlyGaps!=null)onlyGaps.IsChecked=false;},"compare","SecondaryButton").Pad(0,9));
+                }
+                else if(diff&&AllMatches().Length>0)
                 {
                     rows.Put(Body(query.Length>0?"В найденных строках нет видимых различий. Часть значений может быть неизвестна.":"В доступных данных различий нет."));
                     rows.Put(Btn("Показать все значения",()=>{if(onlyChanges!=null)onlyChanges.IsChecked=false;},"compare","SecondaryButton").Pad(0,9));
@@ -235,20 +340,42 @@ internal sealed partial class ShellWindow
                 top.Put(Text(sameHeader?r.Title:r.Header,12.6,"Muted",true,true).Pad(7,3,7,3),compact?1:2,y);
                 foreach(var field in fields)
                 {
-                    bool changed=field.Changed;
+                    bool observed=result.VisibleChange(field);
+                    bool changed=observed&&!field.HasGap;
                     var line=Values();
                     var key=line.Put(Text(field.Name,13.5,"Secondary",false,true).Pad(8,9,8,compact?2:9));
                     if(compact)Grid.SetColumnSpan(key,2);
-                    line.Put(Text(field.Left,13.5,BookRead(field.Left)?"Ink":"Muted",changed,true).Pad(7,compact?2:9,7,9),compact?0:1,y);
-                    line.Put(Text(field.Right,13.5,BookRead(field.Right)?(changed?"AccentInk":"Ink"):"Muted",changed,true).Pad(7,compact?2:9,7,9),compact?1:2,y);
-                    var box=rows.Put(Card(line,0,changed?"Hint":"Clear",8,null).Pad(0,0,0,2));
+                    var a=FieldReading.For(l.File,field.Name,field.Left);
+                    var b=FieldReading.For(r.File,field.Name,field.Right);
+                    line.Put(Text(a.Display,13.5,a.Direct?"Ink":"Secondary",changed,true).Pad(7,compact?2:9,7,9),compact?0:1,y).Hint(a.Help);
+                    line.Put(Text(b.Display,13.5,b.Direct?(changed?"AccentInk":"Ink"):"Secondary",changed,true).Pad(7,compact?2:9,7,9),compact?1:2,y).Hint(b.Help);
+                    var box=rows.Put(Card(line,0,changed?"Hint":observed?"Subtle":"Clear",8,null).Pad(0,0,0,2));
                     box.Hint(Handbook.Tip(field.Name));
-                    if(describe)rows.Put(Body(Handbook.Tip(field.Name),12.9).Pad(7,2,7,11));
+                    if(!describe&&inNotes!=null)
+                    {
+                        FocusNotes(rows,query,[(l.Title,a),(r.Title,b)]);
+                    }
+                    else if(describe)ComparisonEvidence(rows,isPad,(l.Title,l.File,a),(r.Title,r.File,b));
                 }
             }
         }
-        onlyChanges=BookToggle(options,"Только отличия",diff,v=>{diff=v;Render();});
+        void SetScope(bool changes,bool missing)
+        {
+            if(changingFilter)return;
+            changingFilter=true;
+            try
+            {
+                diff=changes;gaps=missing;
+                if(onlyChanges!=null)onlyChanges.IsChecked=diff;
+                if(onlyGaps!=null)onlyGaps.IsChecked=gaps;
+            }
+            finally{changingFilter=false;}
+            Render();
+        }
+        onlyChanges=BookToggle(options,"Только отличия",diff,v=>SetScope(v,false));
         BookToggle(options,"Пояснения",describe,v=>{describe=v;Render();});
+        onlyGaps=BookToggle(options,"Неполные данные",gaps,v=>SetScope(false,v));
+        onlyGaps.Hint("Значение отсутствует, скрыто или не даёт однозначного ответа хотя бы в одном профиле.");
         left.SelectionChanged+=(_,_)=>Render();right.SelectionChanged+=(_,_)=>Render();
         swap.Click+=(_,_)=>{
             swapping=true;
@@ -262,7 +389,7 @@ internal sealed partial class ShellWindow
                 l==r||result==null||visibleGroups.Length==0)return;
             int request=++attempts;
             var source=headline+(context.Visibility==Visibility.Visible?" · "+context.Text:"");
-            bool copied=TryCopy(ComparisonText.Format(source,l.Title,r.Title,countLabel,limit,visibleGroups,asTable));
+            bool copied=TryCopy(ComparisonText.Format(source,l.Title,r.Title,countLabel,limit,visibleGroups,asTable,l.File,r.File));
             summary.Text=copied?(asTable?"Скопировано по столбцам":"Скопировано для сообщения"):
                 "Буфер обмена занят. Повторите копирование.";
             summary.Ink(copied?"Good":"Warning");
@@ -280,8 +407,10 @@ internal sealed partial class ShellWindow
             if(compact==next)return;
             compact=next;Render();
         };
-        Render();
-        var finish=back==null?Btn("Закрыть",sheet.Dismiss,style:"Primary"):Btn("К снимку",back,style:"Primary");
+        if(focusField!="")fieldSearch.Text=focusField;
+        else Render();
+        var finish=back==null?Btn("Закрыть",sheet.Dismiss,style:"Primary"):
+            Btn(focusField==""?"К снимку":"К поиску",back,style:"Primary");
         sheet.ShowContent(history?"Профиль в разных выпусках":"Сравнение профилей",body,[copy,table,finish],"compare",875,query:fieldSearch,note:summary);
     }
 }

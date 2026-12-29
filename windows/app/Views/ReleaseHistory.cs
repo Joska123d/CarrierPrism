@@ -11,6 +11,32 @@ internal sealed partial class ShellWindow
     readonly TextBlock pairNotice=Body("",13.5,"Warning");
     bool comparingPair;
 
+    // Keep the two headings readable and keyboard accessible even when
+    // comparing archives in reverse or when there were no changed entries.
+    void PairLinks(ReleaseDiff pair,Firmware prior)
+    {
+        releaseTotals.Inlines.Clear();
+        void Link(Firmware target)
+        {
+            string title=SystemTitle(target);
+            var link=new System.Windows.Documents.Hyperlink{
+                ToolTip="Открыть каталог · "+title,Focusable=true};
+            link.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty,"AccentInk");
+            System.Windows.Automation.AutomationProperties.SetName(link,"Открыть каталог "+title);
+            link.Click+=(_,_)=>{
+                if(ReferenceEquals(pair,chosenPair)&&current==Section.Releases&&
+                   releaseTotals.IsVisible&&releaseTotals.Inlines.Contains(link)&&
+                   !busy&&checking==null&&!sheet.Active&&!closing&&!waitingForClose)
+                    _=ShowRelease(null,target);
+            };
+            releaseTotals.Inlines.Add(link);
+            link.Inlines.Add(new System.Windows.Documents.Run(title));
+        }
+        Link(prior);
+        releaseTotals.Inlines.Add(new System.Windows.Documents.Run("  →  "));
+        Link(pair.Target);
+    }
+
     void ClearPair()
     {
         chosenPair=null;

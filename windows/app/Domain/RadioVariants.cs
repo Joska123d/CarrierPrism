@@ -33,7 +33,8 @@ internal sealed record RadioVariant(string Model,string Name,string Product,stri
     {
         if(WifiOnly)return [];
         var candidates=items.Where(m=>Matches(m.Product)).Take(3).ToArray();
-        if(OtherProduct==null)return candidates.Length==1?[new(candidates[0],"")]:[];
+        if(OtherProduct==null)return candidates.Length==1&&PhoneModel.MatchesBoard(Product,candidates[0].Hardware)
+            ?[new(candidates[0],"")]:[];
         var pair=pairs.FirstOrDefault(p=>p.First==Product&&p.Other==OtherProduct);
         if(pair==null||candidates.Length!=2)return [];
         var left=candidates.FirstOrDefault(m=>m.Product==Product);

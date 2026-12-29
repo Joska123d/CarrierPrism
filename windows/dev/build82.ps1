@@ -105,13 +105,15 @@ try {
     Invoke-VerifiedTool $py @('-B','-u','qa/offline_suite.py')
     Invoke-VerifiedTool $py @('-B','-u','-m','PyInstaller','--clean','--noconfirm','--distpath','tmp/pi315-dist','--workpath','tmp/pi315a','dev/adapter.spec')
     Invoke-VerifiedTool $py @('-B','-u','dev/bundle315.py')
+    Invoke-VerifiedTool $py @('-B','-u','dev/component_inventory.py')
+    Invoke-VerifiedTool $py @('-I','-S','-B','-u','qa/native_imports.py')
     Invoke-VerifiedTool $sdk @('restore','app/CarrierSelector.csproj','-p:Configuration=Release','-r','win-x64','--configfile','NuGet.Config','--locked-mode')
     Invoke-VerifiedTool $sdk @('publish','app/CarrierSelector.csproj','-c','Release','-r','win-x64','--no-restore','-o','artifacts/rebuilt')
     Invoke-VerifiedTool $py @('-B','-u','qa/release_info.py','--exe','artifacts/rebuilt/CarrierPrism.exe')
     Invoke-VerifiedTool $py @('-B','-u','dev/portable82.py','artifacts/rebuilt/CarrierPrism.exe','artifacts/package')
     if(-not $SkipPortableCheck){
         Invoke-VerifiedTool $py @('-B','-u','qa/startup_files.py','artifacts/rebuilt/CarrierPrism.exe')
-        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.10.0-Portable-Windows-x64.zip')
+        Invoke-VerifiedTool $py @('-B','-u','qa/portable.py','portable_test','artifacts/package/CarrierPrism-8.11.0-Portable-Windows-x64.zip')
     }
     Write-Output 'Ready in artifacts\package'
 } finally {Pop-Location}

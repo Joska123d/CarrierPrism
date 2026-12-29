@@ -230,11 +230,12 @@ class TabletSupport(unittest.TestCase):
             plan.assert_not_called()
             with self.assertRaises(core.BuildError):engine.restore(['kOne'])
             engine._profiles.return_value.append(sample('MegaFon_ru'))
-            self.assertEqual(engine.bind({'kOne':key}),0)
+            self.assertIs(engine.bind({'kOne':key}),core.WriteResult.UNCHANGED)
             plan.assert_called_once()
             engine._confirm_profiles.assert_not_called()
     def test_restore_refuses_unscoped_package(self):
-        with patch.object(core,'remember_baseline',return_value=ORIGINAL), \
+        with patch.object(core,'load_binding',return_value=None), \
+             patch.object(core,'remember_baseline',return_value=ORIGINAL), \
              patch.object(core,'cached_rollback_package',side_effect=AssertionError('unscoped cache')), \
              patch.object(core,'require_suitable') as check,patch.object(core,'already_active',return_value=True):
             with self.assertRaises(core.BuildError):core.build_restore_plan([sample()],[LINE])

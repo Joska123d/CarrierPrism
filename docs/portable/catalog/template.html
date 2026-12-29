@@ -13,13 +13,22 @@
 <main>
 <header>
   <div class="brand"><img width="34" height="34" alt="" src="data:image/png;base64,@ICON@">CarrierPrism <span>@VERSION@</span></div>
-  <span>Каталог от 24 декабря 2026 г.</span>
+  <span>Справка от 27 декабря 2026 г.</span>
 </header>
 <h1>Подойдёт ли моё устройство?</h1>
 <p class="intro">Выберите модель и версию системы. Справка работает без интернета и не считывает данные с устройства.</p>
 <noscript>Для выбора модели откройте файл в браузере с поддержкой JavaScript. Программа рассчитана на iPhone с серии 12 и SE 3, а также на подходящие модели iPad Wi-Fi + Cellular с версией ОС 18.0 и новее.</noscript>
 <section class="panes">
 <article>
+  <details id="identify">
+    <summary>Найти по номеру модели</summary>
+    <p>Откройте «Настройки → Основные → Об этом устройстве». Коснитесь номера модели, чтобы увидеть код с буквой A.</p>
+    <label for="number">Номер модели Apple</label>
+    <input id="number" type="search" placeholder="Например, A3523" maxlength="9" spellcheck="false" autocomplete="off">
+    <p id="interpretation" role="status"></p>
+    <div id="choices"></div>
+    <a id="datasheet" target="_blank" rel="noopener noreferrer" hidden>Сведения Apple ↗</a>
+  </details>
   <div class="tabs" role="group" aria-label="Тип устройства">
     <button id="phone" type="button" aria-pressed="true">iPhone</button>
     <button id="pad" type="button" aria-pressed="false">iPad Cellular</button>
@@ -28,7 +37,7 @@
   <select id="model"></select>
   <div class="tags"><span id="tag"></span><span id="models"></span></div>
   <label for="find">Найти версию или сборку</label>
-  <input id="find" type="search" placeholder="Например, 27.3 или 24C69" maxlength="64" autocomplete="off" spellcheck="false">
+  <input id="find" type="search" placeholder="Например, iOS 27.3 (24C69)" maxlength="64" autocomplete="off" spellcheck="false">
   <label for="version" class="row"><span id="os">Версия iOS</span><span id="found" aria-live="polite"></span></label>
   <select id="version"></select>
   <p id="copies" hidden></p>
@@ -46,7 +55,7 @@
   <p id="coverage"></p>
   <div class="duo">
     <div><small>Первая стабильная</small><span id="first"></span><small id="firstId"></small></div>
-    <div><small>Последняя стабильная</small><span id="latest"></span><small id="lastId"></small></div>
+    <div><small>Последняя стабильная в списке</small><span id="latest"></span><small id="lastId"></small></div>
   </div>
   <p id="radio"></p>
   <details>

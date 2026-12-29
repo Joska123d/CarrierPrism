@@ -30,20 +30,29 @@ def migrate_settings(data):
     migrated.setdefault('theme', 'system')
     return migrated, True
 
-def read_settings(path):
-    from storage_safety import private_bytes, json_object, private_file
+def settings_bytes(path):
+    from storage_safety import private_bytes, private_file
     if not private_file(path):
         raise OSError('Путь настроек перенаправлен.')
     if path.stat().st_size>SETTINGS_LIMIT:
         raise ValueError('Файл настроек слишком большой.')
+    return private_bytes(path, SETTINGS_LIMIT)
+
+
+def decode_settings(raw):
+    from storage_safety import json_object
     try:
         # Legacy Windows text editors commonly write a UTF-8 byte order mark.
-        return json_object(private_bytes(path, SETTINGS_LIMIT).removeprefix(b'\xef\xbb\xbf'))
+        return json_object(raw.removeprefix(b'\xef\xbb\xbf'))
     except RecursionError as exc:
         raise ValueError('Не удалось разобрать структуру настроек.') from exc
 
 
-def write_settings(path,data):
+def read_settings(path):
+    return decode_settings(settings_bytes(path))
+
+
+def write_settings(path,data,*,before_replace=None):
     from storage_safety import private_file
     from carrier_cdn.util import atomic_write_json
     if not private_file(path):
@@ -52,14 +61,13 @@ def write_settings(path,data):
     raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode('utf-8')
     if not isinstance(data, dict) or len(raw)>SETTINGS_LIMIT:
         raise ValueError('Файл настроек слишком большой или имеет неизвестный формат.')
-    atomic_write_json(path,data)
+    atomic_write_json(path,data,before_replace=before_replace)
 
 
 def display_text(text):
-    """Translate legacy progress for the GUI after evaluating the command.
+    """Translate older logs for Windows. These labels never drive an action.
 
-    Never modify a prompt before it is parsed or the transcript that determines
-    the outcome. Keep model names and the iPad voice-service warning intact.
+    Keep model names and the iPad voice-service warning intact.
     """
     return (text
         .replace("  Отменить можно на следующем шаге: не вводите INSTALL.", "")
@@ -130,7 +138,7 @@ def cache_set_path(root, product, hardware, build, models):
 def cache_inventory(cache_dir, index_dir, models):
     """Local inventory only. File presence is NOT signature validation."""
     from carrier_cdn.util import board_component
-    from carrier_cdn.cache import inspect_entry
+    from carrier_cdn.cache import inspect_record
     from carrier_cdn.index import load_index, entries
     from carrier_cdn.provider import DynamicProvider
     cache_dir, index_dir=Path(cache_dir),Path(index_dir)
@@ -151,7 +159,7 @@ def cache_inventory(cache_dir, index_dir, models):
             if not safe_dir(build_dir) or not re.fullmatch(r'\d+[A-Z]\d+[a-z]?',build):continue
             board_dir=build_dir/board
             if not safe_dir(board_dir):continue
-            present=set(); incomplete=0; size=0; outside=0; preserved=0
+            present={}; incomplete=0; size=0; outside=0; preserved=0
             for version_dir in board_dir.iterdir():
                 if not safe_dir(version_dir) or not re.fullmatch(r'\d+(?:\.\d+)*',version_dir.name):continue
                 for entry in version_dir.iterdir():
@@ -161,9 +169,9 @@ def cache_inventory(cache_dir, index_dir, models):
                         continue
                     if not entry.name.endswith('.bundle.entry') or not safe_dir(entry):continue
                     bundle=entry.name.removesuffix('.entry')
-                    complete,amount=inspect_entry(entry,product,build,board,version_dir.name)
+                    identifier,amount=inspect_record(entry,product,build,board,version_dir.name)
                     size=None if size is None or amount is None else size+amount
-                    if complete:present.add((version_dir.name,bundle))
+                    if identifier:present[version_dir.name,bundle]=identifier
                     else:incomplete+=1
             if not present and not incomplete and not preserved:continue
             ios='—';total=None;matched=None;note='Индекс отсутствует'
@@ -171,10 +179,15 @@ def cache_inventory(cache_dir, index_dir, models):
             if safe_file(index):
                 try:
                     data=load_index(index);DynamicProvider._check_index(data,product,build,hardware)
-                    expected={(str(r['version']),b) for b,r in entries(data)}
-                    ios=str(data['ios']);total=len(expected);matched=len(present & expected)
+                    expected={(str(r['version']),b):r['identifier'] for b,r in entries(data)}
+                    ios=str(data['ios']);total=len(expected)
+                    for key in present.keys() & expected.keys():
+                        if present[key]!=expected[key]:
+                            del present[key]
+                            incomplete+=1
+                    matched=len(present.keys() & expected.keys())
                     note='Все записи на диске' if matched==total else 'Не все записи на диске'
-                    outside=len(present-expected)
+                    outside=len(present.keys()-expected.keys())
                     if outside:note+=' · вне каталога '+str(outside)
                 except Exception:note='Ошибка локального индекса'
             if incomplete:note+=' · неполных '+str(incomplete)

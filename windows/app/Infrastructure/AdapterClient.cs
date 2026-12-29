@@ -23,22 +23,28 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
     volatile bool inWrite;
     Task? shutdown;
     readonly object lifetime=new();
-    private Process? Detach()
+    // At most one process can be active. A command awaits retirement before
+    // releasing activity. Window shutdown must also join an earlier retirement.
+    Task<int?>? retiring;
+    private Task<int?> Retire(bool protect)
     {
         lock(lifetime)
         {
-            var old=process;
+            if(process is not {} old)return retiring??Task.FromResult<int?>(null);
             process=null;
-            return old;
+            frames=null;
+            return retiring=Task.Run(()=>Close(old,protect));
         }
     }
 
-    private (Process,WorkerFrames) Start()
+    private (Process,WorkerFrames,long) Start(bool changing)
     {
         lock(lifetime)
         {
             var active=StartLocked();
-            return (active,frames!);
+            retiring=null;
+            inWrite=changing;
+            return (active,frames!,Interlocked.Increment(ref sequence));
         }
     }
     private Process StartLocked()
@@ -87,7 +93,7 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
         await output.WaitAsync().ConfigureAwait(false);
         try
         {
-            if(p.HasExited)throw new EndOfStreamException();
+            if(closing||p.HasExited)throw new EndOfStreamException();
             var input=p.StandardInput.BaseStream;
             await input.WriteAsync(encoded.WrittenMemory).ConfigureAwait(false);
             await input.FlushAsync().ConfigureAwait(false);
@@ -111,7 +117,9 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
     // A USB driver may not return from a read, even after the coroutine has
     // been cancelled. Keep a hard inactivity limit outside the worker.
     // Local settings use atomic replace. No device write is timed out here.
-    static bool IsTimedRead(string method)=>method is "probe" or "read" or "settings";
+    // The local startup handshake must finish before the window can offer a
+    // retry. Bound a silent Python import or library read as well as USB.
+    static bool IsTimedRead(string method)=>method is "probe" or "read" or "settings" or "hello" or "health" or "app_release";
     internal static async Task<T> Reader<T>(Task<T> line, string method,
         CancellationToken stopDeadline, int readSeconds=90)
     {
@@ -119,7 +127,8 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
         if(!timed && !(stopDeadline.CanBeCanceled && CanRetireOnStop(method)))
             return await line.ConfigureAwait(false);
         var inactivity=timed?TimeSpan.FromSeconds(method switch {
-            "probe"=>15,"settings"=>Math.Min(12,readSeconds),_=>readSeconds}):Timeout.InfiniteTimeSpan;
+            "probe"=>15,"settings"=>Math.Min(12,readSeconds),"app_release"=>Math.Min(30,readSeconds),
+            _=>readSeconds}):Timeout.InfiniteTimeSpan;
         try {return await line.WaitAsync(inactivity,stopDeadline).ConfigureAwait(false);}
         catch(Exception ex) when(ex is TimeoutException || ex is OperationCanceledException && stopDeadline.IsCancellationRequested)
         {
@@ -134,7 +143,8 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
     // another progress frame must never renew this allowance. Never force a
     // device command, a confirmed import or a deletion through this path.
     internal static bool CanRetireOnStop(string method)=>method is
-        "download" or "originals" or "catalog" or "disk" or "compare_original" or "archive_check";
+        "download" or "originals" or "catalog" or "disk" or "compare_original" or "archive_check"
+        or "updates" or "rollback" or "return_files";
 
     public async Task<T> Call<T>(string method,object? args=null,IProgress<Notification>? stream=null,CancellationToken cancel=default)
     {
@@ -142,9 +152,7 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
         bool changing=method is "bind" or "reset" or "restore" or "apply" or "delete" or "delete_profiles";
         try
         {
-            var (p,reader)=await Task.Run(Start,cancel).ConfigureAwait(false);
-            long id=Interlocked.Increment(ref sequence);
-            inWrite=changing;
+            var (p,reader,id)=await Task.Run(()=>Start(changing),cancel).ConfigureAwait(false);
             // Progress may reset the inactivity timer, never the deadline after Stop.
             var grace=IsTimedRead(method)?2500:CanRetireOnStop(method)?8000:0;
             using var retire=cancel.CanBeCanceled&&grace>0?new CancellationTokenSource():null;
@@ -165,27 +173,35 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
                 {
                     // Only a completed command can relinquish an unresponsive
                     // observation thread. All receipts and locks are settled.
-                    if(msg.Renew && Detach() is {} spent)
-                        await Close(spent,changing&&!msg.Success).ConfigureAwait(false);
+                    if(msg.Renew)await Retire(changing&&!msg.Success).ConfigureAwait(false);
                     if(!msg.Success) throw new AdapterException(msg.Code,msg.Message);
-                    return msg.Result();
+                    var result=msg.Result();
+                    if(method=="read"&&(result is not CatalogData catalog||!catalog.ConsistentRead()))
+                        throw new InvalidDataException("Не удалось подтвердить сеанс чтения USB.");
+                    return result;
                 }
                 if(msg.Type=="confirm" && stream is null)await Answer(id,msg.Nonce,false).ConfigureAwait(false);
                 else stream?.Report(msg);
             }
         }
-        catch(TimeoutException) when(method is "probe" or "read" or "settings")
+        catch(TimeoutException) when(IsTimedRead(method))
         {
-            if(Detach() is {} spent)await Close(spent,false).ConfigureAwait(false);
+            await Retire(false).ConfigureAwait(false);
             if(cancel.IsCancellationRequested)throw new OperationCanceledException(cancel);
             if(method=="settings")throw new AdapterException("timeout",
                 "Не удалось подтвердить сохранение. Проверьте параметры при следующем запуске.");
+            if(method is "hello" or "health")throw new AdapterException("timeout",
+                "Модуль запуска не ответил вовремя. Проверьте доступ к папке программы и повторите запуск.");
+            if(method=="app_release")throw new AdapterException("timeout",
+                "Не удалось получить ответ от GitHub. Повторите проверку позже.");
             throw new AdapterException("usb_timeout",
                 "Служба USB не ответила вовремя. Разблокируйте устройство и обновите данные. Сеанс USB будет открыт заново.");
         }
         catch(TimeoutException) when(cancel.IsCancellationRequested&&CanRetireOnStop(method))
         {
-            if(Detach() is {} spent)await Close(spent,false).ConfigureAwait(false);
+            await Retire(false).ConfigureAwait(false);
+            if(method is "updates" or "rollback" or "return_files")
+                throw new AdapterException("stopped_files","Проверка остановлена. На устройство ничего не отправлено. Повторите чтение по USB.");
             throw new AdapterException("stopped_files","Загрузка или проверка не ответила на отмену. Обновите кеш выбранной сборки.");
         }
         catch(AdapterException){throw;}
@@ -193,8 +209,7 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
         catch(Exception ex) when(ex is IOException or InvalidDataException or JsonException or InvalidOperationException
                 or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
-            var p=Detach();
-            int? exit=p==null?null:await Close(p,changing).ConfigureAwait(false);
+            int? exit=await Retire(changing).ConfigureAwait(false);
             if(method is "delete" or "delete_profiles")
                 throw new AdapterException("storage","Связь с хранилищем прервалась. Проверьте кеш перед повторным удалением.");
             throw Failure(changing,boot.Code,exit);
@@ -204,7 +219,7 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
 
     internal static string TestCode(string? code)=>code switch
     {
-        "access" or "integrity" or "redirect" or "path" or "runtime-clr" or "space" or "file-busy"=>code,
+        "access" or "integrity" or "redirect" or "path" or "temp-path" or "runtime-clr" or "space" or "file-busy"=>code,
         _=>"runtime"
     };
     internal static AdapterException Failure(bool changing,string? cause,int? exit)
@@ -216,9 +231,10 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
         {
             "space"=>Startup.SpaceHelp,
             "file-busy"=>Startup.LockedHelp,
-            "access"=>"Нет доступа к файлам программы. Перенесите распакованную папку в место, где можно сохранять файлы.",
+            "access"=>Startup.AccessHelp,
             "integrity"=>"Не прошла проверка файлов. Заново распакуйте исходный ZIP в чистую папку. Сохраните прежнюю Data отдельно.",
-            "redirect"=>"Папка Data или часть пути перенаправлена. Распакуйте ZIP в обычную локальную папку без ссылок.",
+            "redirect"=>Startup.RedirectHelp,
+            "temp-path"=>Startup.TemporaryHelp,
             "path"=>"Путь к файлам слишком длинный. Распакуйте ZIP ближе к корню локального диска.",
             "runtime-clr"=>"Встроенный модуль завершился с кодом 0x80131506. Сохраните Data. Проверьте запуск из новой папки и укажите код в сообщении на 4PDA.",
             _=>"Не удалось открыть встроенный модуль. Проверьте доступ к папке Data и перезапустите приложение."
@@ -262,10 +278,7 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
         {
             if(shutdown!=null)return shutdown;
             closing=true;
-            var p=process;
-            process=null;
-            bool protect=inWrite;
-            return shutdown=p==null?Task.CompletedTask:Task.Run(()=>Close(p,protect));
+            return shutdown=Retire(inWrite);
         }
     }
     public ValueTask DisposeAsync()=>new(ShutdownAsync());

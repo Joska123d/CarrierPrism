@@ -35,15 +35,57 @@ def attached_runtime(home,profiles,phone):
     settings.update(CARRIER_CDN_DISABLE="0", CARRIER_CDN_OFFLINE="1", CARRIER_CDN_BUNDLE_ROOT="",
                     CARRIER_CDN_INDEX_ROOT=str(cache / "indexes"), CARRIER_CDN_CACHE_ROOT=str(cache),
                     CARRIER_CDN_METADATA_ROOT=str(cache / "metadata"))
+    # The shared legacy fixture predates the PID field in our trace checks.
+    # Model the pymobiledevice3 SyslogEntry without editing that fixture.
+    def trace(lockdown):
+        relay = phone.os_trace(lockdown)
+        original_syslog = relay.syslog
+        async def entries(pid=-1, **kwargs):
+            assert pid == 104
+            async for entry in original_syslog(pid=pid, **kwargs):
+                entry.pid = 104
+                yield entry
+        relay.syslog = entries
+        return relay
     with patch.dict(os.environ, settings), patch.object(sys, "_carrier_home", home, create=True), \
             patch.object(core, "program_root", return_value=home), \
             patch.multiple(core, POLL_INTERVAL=.035, REBOOT_DOWN_TIMEOUT=.42, VERIFY_TIMEOUT=1.25,
                            RECONNECT_TIMEOUT=1.4, AFTER_SEND_TIMEOUT=1.4, RESET_LOG_WAIT=.7, RESET_LOG_SETTLE=.03), \
-            phone.attached(), patch.object(op, "read_usb_ids", return_value=(phone.udid,)):
+            phone.attached(), patch("pymobiledevice3.services.os_trace.OsTraceService", trace), \
+            patch.object(op, "read_usb_ids", return_value=(phone.udid,)):
         integration.reset_provider()
         core.bundle_settings.cache_clear()
         assert integration.provider().offline and integration.provider().index_root == cache / "indexes"
         yield
+
+
+def previous_entry(previous, cache, phone):
+    """Keep the original fixture immutable and reject ambiguous or mixed inputs."""
+    from carrier_cdn.util import board_component
+    pattern = f"{phone.product}/*/{board_component(phone.hardware)}/*/MobiCom_mn.bundle.entry"
+    entries = [p for p in previous.glob(pattern) if p.parents[2].name != phone.build
+               and (p / 'MobiCom_mn.bundle').is_dir()]
+    if len(entries) != 1:
+        raise ValueError('Provide exactly one previous test package for the same product and board')
+    donor = entries[0]
+    target = cache / donor.relative_to(previous)
+
+    def content(root):
+        if root.resolve() != root.absolute() or not root.is_dir():
+            raise ValueError('Unexpected fixture path')
+        files = {}
+        for path in root.rglob('*'):
+            if path.is_symlink() or path.is_junction():
+                raise ValueError('Link in virtual package')
+            files[path.relative_to(root)] = None if path.is_dir() else path.read_bytes()
+        return files
+
+    original = content(donor)
+    if not target.exists():
+        shutil.copytree(donor, target)
+    if content(target) != original:
+        raise ValueError('Conflicting previous package in the isolated test cache')
+    return target
 
 
 def exercise(home, test_cache, profiles, phone, mode, target_version, previous=None, wire_frames=None):
@@ -51,9 +93,7 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
     shutil.copytree(test_cache, cache)
     if mode.startswith('update'):
         assert previous and previous.is_dir()
-        donor=next(previous.rglob('MobiCom_mn.bundle'))
-        entry=donor.parent
-        shutil.copytree(entry,cache/entry.relative_to(previous))
+        entry=previous_entry(previous,cache,phone)
         for sim in phone.sims:
             sim.bundle='com.apple.MobiCom_mn'
             sim.version=entry.parent.name
@@ -70,7 +110,8 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
         first_host = "es.epic.com.cy" if mode == "split" and target_version != "73.0" else "Не указан"
         declines=mode in ('updateDecline','updateDeclineHeld')
         changed_while_open=mode in ('updateRetryDrift','updateRetryProof','updateRetryMissing')
-        retry_dialog=declines or changed_while_open or mode=='updateRetryAccept'
+        point_change=mode.startswith('updatePoint')
+        retry_dialog=declines or changed_while_open or mode in ('updateRetryAccept','updatePointRetry')
         decisions=[]
         def call(name, **kwargs):
             def out(event):
@@ -103,8 +144,20 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                         req.cancel()
             req = Request(1, name, ws, out)
             result = req.execute(kwargs)
+            # Do not let a failed fixture assertion masquerade as an expected
+            # transport failure in one of the negative scenarios.
+            assert 'AssertionError' not in str(result.get('message','')), (mode, name, 'assertion inside request')
             if wire_frames is not None:
                 wire_frames.append(json.dumps(result,ensure_ascii=False))
+            if name=='apply' and mode=='updateRoundResume' and len(phone.sent_selectors)==3:
+                assert req.transfer_attempted and not result['success'], result.get('code')
+                return result
+            if name=='apply' and mode.startswith('updateHistory'):
+                assert req.transfer_attempted==bool(phone.sent_selectors)
+                return result
+            if name=='apply' and point_change:
+                assert req.transfer_attempted==bool(phone.sent_selectors)
+                return result
             if name=='apply' and changed_while_open:
                 assert not req.transfer_attempted and not phone.sent_selectors, 'data changed but sent'
                 assert not result['success'] and result['code']=='not-sent',result
@@ -116,6 +169,9 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             if name=='apply' and mode in ('updateChanged','updateAttempt','updateOwner'):
                 assert req.transfer_attempted
                 assert not result['success'] or result['data']['status']=='unconfirmed', result
+                return result
+            if name=='apply' and mode.startswith(('rollbackGap','rollbackPair')):
+                assert req.transfer_attempted==(len(phone.sent_selectors)>2)
                 return result
             if name == 'apply' and mode.startswith('between'):
                 assert req.transfer_attempted is True
@@ -161,6 +217,15 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             print('PASS catalogBoards verified facts, live virtual USB view, no write',flush=True)
             return
         if mode.startswith('update'):
+            if mode.startswith('updateHistory'):
+                lines=ws.engine.snapshot['lines']
+                second=next(row for row in lines if row['slot']=='kTwo')
+                owner={k:ws.engine.snapshot[k] for k in ("udid","hardware","product","version","build")}
+                donor=next(cache.rglob("MTN_cy.bundle"))
+                history=core.recovery_dir(second)/'metadata.json'
+                def other_point():
+                    core.save_recovery_bundle(second,donor,"com.apple.MTN_cy",donor.parent.parent.name,metadata={"device":owner})
+                if mode!='updateHistoryAppeared':other_point()
             offer=call('updates',handle=pre['handle'])
             slots=[x['slot'] for x in offer['choices']]
             assert slots==['kOne','kTwo'],offer.get('blockers')
@@ -168,7 +233,53 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             lines=ws.engine.snapshot['lines']
             run=core.execute_plan
             held={}
+            def change_history():
+                assert history.resolve().is_relative_to(home)
+                if mode=='updateHistoryAppeared':other_point()
+                else:core.write_receipt(history,dict(core.read_private_receipt(history),origin='new point'))
+                held['active']=history.read_bytes()
+            if mode=='updateHistoryConsent':change_history()
+            def damage():
+                assert 'path' not in held
+                second=next(row for row in lines if row['slot']=='kTwo')
+                path=core.recovery_dir(second)/'pending-metadata.json'
+                assert path.resolve().is_relative_to(home)
+                if mode=='updatePointRemoved':
+                    path=path.rename(home/'held-point.json')
+                elif mode=='updatePointPackage':
+                    archive,=held['return'].glob('*.ipcc')
+                    assert archive.resolve().is_relative_to(home)
+                    path=archive.rename(home/'held-return.ipcc')
+                elif mode=='updatePointBaseline':
+                    path=core.baseline_path(second)
+                    assert path.resolve().is_relative_to(home)
+                    path=path.rename(home/'held-baseline.json')
+                else:
+                    core.write_receipt(path,dict(core.read_private_receipt(path),preparation='e'*32))
+                held['path'],held['bytes']=path,path.read_bytes()
+            prepare,create,dispatch=core.prepare_package,core._reserve_receipt,core._dispatch
+            def observe(profile,line):
+                path=prepare(profile,line)
+                if profile.get('key','').startswith('recovery-') and line['slot']=='kTwo':
+                    held['return']=path
+                return path
+            def created(*args,**kwargs):
+                p=create(*args,**kwargs)
+                if mode=='updatePointLate':damage()
+                return p
+            async def sent(*args,**kwargs):
+                result=await dispatch(*args,**kwargs)
+                if mode=='updatePointSecond' and len(phone.sent_selectors)==1:damage()
+                return result
             async def simulate(plan,**opts):
+                if mode in ('updateHistoryPrepared','updateHistoryAppeared'):change_history()
+                if mode.startswith('updateHistory'):
+                    reply=await run(plan,**opts)
+                    if mode=='updateHistorySent':change_history()
+                    return reply
+                if point_change:
+                    if mode not in ('updatePointSecond','updatePointRetry','updatePointLate'):damage()
+                    if not retry_dialog:return await run(plan,**opts)
                 if retry_dialog:
                     import hashlib
                     pairs=[]
@@ -186,7 +297,8 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                             selector_sha256=core.selector_digest(lines[-1]),attempt='later',reason='install-verified'))
                         held['foreign']=record.read_bytes()
                 result=await run(plan,**opts)
-                assert result==0,result
+                if point_change:return result
+                assert result is (core.WriteResult.CANCELLED if declines else core.WriteResult.PROFILE_REPORTED),result
                 if mode=='updateChanged':
                     path=core.recovery_dir(lines[-1])/'pending-metadata.json'
                     core.write_receipt(path,dict(core.read_private_receipt(path),preparation='D'*32))
@@ -202,6 +314,7 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                     # Mimic a conflicting, valid receipt arriving after the update started.
                     core.binding_path(lines[-1]).write_bytes(held['foreign'])
                 answer=original_retry(previous,items)
+                if mode=='updatePointRetry':damage()
                 if changed_while_open:
                     assert answer
                     file=core.binding_path(lines[-1])
@@ -215,8 +328,44 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                         held['foreign']=file.read_bytes()
                 return answer
             original_retry=core.confirm_retry
-            with patch.object(core,'execute_plan',simulate),patch.object(core,'confirm_retry',refuse):
+            with patch.object(core,'execute_plan',simulate),patch.object(core,'confirm_retry',refuse),\
+                    patch.object(core,'prepare_package',observe),patch.object(core,'_reserve_receipt',created),\
+                    patch.object(core,'_dispatch',sent):
                 result=call('apply',handle=ws.handle,ticket=offer['ticket'],slots=slots)
+            if mode.startswith('updateHistory'):
+                info=result.get('data') or result
+                print('HISTORY',mode,len(phone.sent_selectors),phone.restarts,info.get('status',info.get('code')),flush=True)
+                if mode=='updateHistoryOK':
+                    assert len(phone.sent_selectors)==2 and phone.restarts==1 and info['status']=='reported'
+                    assert all(core.load_recovery_bundle(line)['version']==old for line in lines)
+                    assert list((history.parent/'archive').glob('*/carrier.plist'))
+                else:
+                    assert not result['success'] or info['status']=='unconfirmed'
+                    assert history.read_bytes()==held['active']
+                    assert not list((history.parent/'archive').glob('*'))
+                    if mode=='updateHistorySent':
+                        assert len(phone.sent_selectors)==2 and phone.restarts==1
+                        assert all(core.load_pending_recovery_bundle(line) for line in lines)
+                    else:
+                        assert not phone.sent_selectors and not phone.restarts and not any(core.load_binding(r) for r in lines)
+                print("PASS",mode,flush=True)
+                return
+            if point_change:
+                info=result.get('data') or result
+                print('POINT',mode,decisions,len(phone.sent_selectors),phone.restarts,info.get('code',info.get('status')),flush=True)
+                assert held['path'].read_bytes()==held['bytes']
+                assert not ws.observation and not core.load_binding(lines[-1])
+                if mode=='updatePointSecond':
+                    assert len(phone.sent_selectors)==phone.restarts==1 and phone.sent_selectors==[phone.sims[0].selector]
+                    assert not result['success'] or info['status']=='unconfirmed',result
+                else:
+                    assert not result['success'] and info['code']=='not-sent' and 'SIM 2' in info['message'],info
+                    assert not phone.sent_selectors and not phone.restarts and not core.load_binding(lines[0])
+                if mode=='updatePointRetry':
+                    assert decisions==['UPDATE','RETRY'] and held['marker'].read_bytes()==b'earlier operation'
+                else:assert decisions==['UPDATE']
+                print('PASS',mode,flush=True)
+                return
             if changed_while_open:
                 assert decisions==['UPDATE','RETRY'] and not phone.restarts
                 assert held['marker'].read_bytes()==b'earlier operation'
@@ -250,14 +399,56 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                 assert point['format']==2 and set(point['device'])=={'proof'}
                 assert len(point['target']['digest'])==64
                 assert phone.udid not in json.dumps(point)
-                if mode in ('updateBoth','updateRetryAccept'):
+                if mode.startswith('updateRound') or mode in ('updateBoth','updateRetryAccept'):
                     assert active and active['version']==old and not saved
                 else:
                     assert not active and saved and saved['version']==old
-            if mode in ('updateBoth','updateRetryAccept'):
+            if mode.startswith('updateRound') or mode in ('updateBoth','updateRetryAccept'):
                 if mode=='updateRetryAccept':assert decisions==['UPDATE','RETRY']
                 assert result['status']=='reported'
                 assert call('read')['observation']['matched']
+            if mode.startswith('updateRound'):
+                picked={'updateRoundBoth':['kTwo','kOne'],'updateRoundSecond':['kTwo']}.get(mode,['kOne'])
+                records={core.recovery_dir(line)/'metadata.json' for line in lines}
+                original={p:p.read_bytes() for p in records}
+                assert len(original)==2 and old!=target_version
+                # Discard the workspace. Rollback must rely on the committed
+                # receipts, not on the pending plan or the preceding read.
+                ws=op.Workspace()
+                assert call('read')['ready']
+                offer=call('rollback',handle=ws.handle)
+                assert [row['slot'] for row in offer['choices']]==slots and not offer['blockers'],offer.get('blockers')
+                assert not any(row['resume'] for row in offer['choices'])
+                if mode=='updateRoundResume':
+                    async def interrupt(plan,**opts):
+                        assert opts['operation']=='rollback-bindings'
+                        raise core.BuildError('Проверка прерывания после RESET')
+                    with patch.object(core,'execute_plan',interrupt):
+                        stopped=call('apply',handle=ws.handle,ticket=offer['ticket'],slots=picked)
+                    assert not stopped['success'] and phone.resets==1 and phone.restarts==2
+                    ws=op.Workspace()
+                    assert call('read')['ready']
+                    offer=call('rollback',handle=ws.handle)
+                    assert {r['slot']:r['resume'] for r in offer['choices']}=={'kOne':True,'kTwo':False}
+                answer=call('apply',handle=ws.handle,ticket=offer['ticket'],slots=picked)
+                print('RETURN',mode,answer['status'],len(phone.sent_selectors),phone.resets,
+                      phone.restarts,[s.version for s in phone.sims],decisions,flush=True)
+                assert answer['status']=='reported' and call('read')['observation']['matched']
+                assert decisions==['UPDATE','ROLLBACK']+['ROLLBACK']*(mode=='updateRoundResume')
+                assert phone.resets==len(picked) and phone.restarts==3
+                assert len(phone.sent_selectors)==2+2*len(picked)
+                for sim,line in zip(phone.sims,lines,strict=True):
+                    restored=sim.slot in picked
+                    assert sim.bundle=='com.apple.MobiCom_mn' and sim.version==(old if restored else target_version)
+                    assert phone.sent_selectors.count(sim.selector)==(3 if restored else 1)
+                    assert core.load_binding(line)['status']==core.BINDING_BOUND
+                    assert core.load_recovery_bundle(line)['version']==old and not core.load_pending_recovery_bundle(line)
+                ws=op.Workspace()
+                assert call('read')['ready']
+                check=call('rollback',handle=ws.handle)
+                assert not check['blockers'] and {r['slot'] for r in check['choices']}==set(slots)-set(picked)
+                assert bool(check['ticket'])==(len(picked)<2)
+                assert all(p.read_bytes()==b for p,b in original.items())
             print('PASS',mode,'two checked points',old,'to',target_version,flush=True)
             return
         if mode=='prepareContext' or mode.startswith('pair'):
@@ -570,13 +761,17 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             assert phone.sent_selectors[0]==next(s.selector for s in phone.sims if s.slot==slot)
         assert not ws.handle and not ws.selection
         assert notices[0] == "down" and notices[-1] == "end"
-        recovery_mode = mode.startswith('between') or mode in ('rollback','cachedRestore')
+        recovery_mode = mode.startswith(('between','rollbackGap','rollbackPair')) or mode in ('rollback','cachedRestore','legacyRollback')
         success = single or recovery_mode or mode.startswith("reset") or mode in ("normal", "delayed", "split")
         assert answer["status"] == ("reported" if success else "unconfirmed"), answer
         if not success:
             assert "Прочитать по USB" in answer["message"] and not ws.observation
+        if mode=="silent":
+            assert "Отключение по USB не замечено" in answer["message"],answer
+            assert all(slot in answer["message"] for slot in ("SIM 1","SIM 2")),answer
+            assert "Дождитесь включения" not in answer["message"] and phone.restarts==0
         if mode in ("higher", "partial", "alias"):
-            assert "Версия профиля не совпала" in answer["message"], answer
+            assert "ожидалась" in answer["message"] and "прочитана" in answer["message"], answer
             assert ("SIM 1" in answer["message"]) == (mode != "partial")
             assert "SIM 2" in answer["message"] and target_version in answer["message"]
             assert phone.restarts == 1
@@ -641,13 +836,113 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             owner = {k:snapshot[k] for k in ("udid","hardware","product","version","build")}
             donor = next(cache.rglob("MTN_cy.bundle"))
             core.save_recovery_bundle(line, donor, "com.apple.MTN_cy", donor.parent.parent.name,
-                                      metadata={"device":owner})
+                                      metadata={} if mode=='legacyRollback' else {"device":owner})
+            point=core.recovery_dir(line)/'metadata.json'
+            saved_point=point.read_bytes()
+            if mode.startswith('rollbackPair'):
+                other=next(r for r in snapshot["lines"] if r["slot"]=="kTwo")
+                core.save_recovery_bundle(other,donor,"com.apple.MTN_cy",donor.parent.parent.name,metadata={"device":owner})
+                other_binding=core.load_binding(other)
+                other_point=core.recovery_dir(other)/'metadata.json'
+                old=other_point.read_bytes()
+                offer=call("rollback",handle=ws.handle)
+                assert [i['slot'] for i in offer['choices']]==['kOne','kTwo']
+                save=core.save_binding
+                held={}
+                def inject(*args,**kwargs):
+                    if kwargs.get('reason')=='reset-started' and args[0]['slot']=='kTwo':
+                        if mode=='rollbackPairSpace':
+                            held['full']=True
+                            raise OSError('disk full')
+                        if mode=='rollbackPairFile':
+                            held['file']=other_point.rename(home/'held-point.json')
+                    return save(*args,**kwargs)
+                with patch.object(core,'save_binding',inject):
+                    answer=call("apply",handle=ws.handle,ticket=offer['ticket'],slots=['kTwo','kOne'])
+                info=answer.get('data') or answer
+                print("PAIR-ROLLBACK",mode,len(phone.sent_selectors)-2,phone.resets,phone.restarts-1,
+                      info.get('status',info.get('code')),(core.load_binding(line) or {}).get('status'),flush=True)
+                assert point.read_bytes()==saved_point and held.get('file',other_point).read_bytes()==old
+                if mode=='rollbackPairOK':
+                    assert not held and answer['success'] and info['status']=='reported'
+                    assert phone.resets==2 and len(phone.sent_selectors)==6 and phone.restarts==3
+                    assert all(s.bundle=='com.apple.MTN_cy' for s in phone.sims)
+                    assert call('read')['observation']['matched']
+                else:
+                    assert held and not ws.observation and phone.restarts==2
+                    assert len(phone.sent_selectors)==3 and phone.resets==1 and phone.sent_selectors[-1]==phone.sims[0].selector
+                    assert core.load_binding(line)['status']==core.BINDING_UNBOUND
+                    assert core.load_binding(other)==other_binding
+                    assert (not answer['success'] or info['status']=='unconfirmed') and phone.sims[1].bundle=='com.apple.MobiCom_mn'
+                print("PASS",mode,flush=True)
+                return
+            before_check=(len(phone.sent_selectors),phone.restarts,len(decisions))
             candidate = call("rollback", handle=ws.handle)
+            if mode=='legacyRollback':
+                assert not candidate['choices'] and any('не указано устройство' in x for x in candidate['blockers'])
+                assert point.read_bytes()==saved_point and core.load_recovery_bundle(line)
+                assert before_check==(len(phone.sent_selectors),phone.restarts,len(decisions))
+                assert not candidate['ticket'] and not ws.pending
+                print('PASS legacyRollback readable, no RESET, no prompt or metadata change',flush=True)
+                return
             assert [i["slot"] for i in candidate["choices"]] == ["kOne"], candidate
             reset = core.execute_reset
+            if mode.startswith('rollbackGap'):
+                saved=core.load_binding(line)
+                held={}
+                send_plan,save,prepare=core.execute_plan,core.save_binding,core.prepare_package
+                def damage():
+                    assert not held
+                    p=point
+                    if mode=='rollbackGapPending':
+                        core.save_recovery_bundle(line,donor,"com.apple.MTN_cy",donor.parent.parent.name,
+                                                  pending=True,metadata={"device":owner})
+                        p=point.with_name('pending-metadata.json')
+                    elif mode=='rollbackGapFile':
+                        file,=packages[-1].glob('*.ipcc')
+                        assert file.resolve().is_relative_to(home)
+                        p=file.rename(home/'rollback.ipcc')
+                    elif mode=='rollbackGapBaseline':
+                        p=core.baseline_path(line)
+                        assert p.resolve().is_relative_to(home)
+                        p=p.rename(home/'baseline-removed.json')
+                    else:
+                        core.write_receipt(p,dict(core.read_private_receipt(p),origin='other generation'))
+                    held[p]=p.read_bytes()
+                packages=[]
+                def prepared(*args,**kwargs):
+                    folder=prepare(*args,**kwargs)
+                    packages.append(folder)
+                    return folder
+                async def before_reset(entries):
+                    if mode not in ('rollbackGapLate','rollbackGapResume'):damage()
+                    return await reset(entries)
+                def updated(*args,**kwargs):
+                    result=save(*args,**kwargs)
+                    if mode=='rollbackGapLate' and kwargs.get('reason')=='reset-started':
+                        damage()
+                    return result
+                async def resume(*args,**kwargs):
+                    if mode=='rollbackGapResume':damage()
+                    return await send_plan(*args,**kwargs)
+                with patch.multiple(core,execute_reset=before_reset,save_binding=updated,prepare_package=prepared,execute_plan=resume):
+                    answer=call("apply",handle=ws.handle,ticket=candidate['ticket'],slots=['kOne'])
+                info=answer.get('data') or answer
+                print("GAP",mode,len(phone.sent_selectors)-2,phone.restarts-1,info.get('code',info.get('status')),flush=True)
+                assert held and all(p.read_bytes()==b for p,b in held.items())
+                assert not ws.observation and (not answer['success'] or info['status']=='unconfirmed')
+                if mode=='rollbackGapResume':
+                    assert len(phone.sent_selectors)==3 and phone.restarts==2 and phone.resets==1
+                    assert core.load_binding(line)['status']==core.BINDING_UNBOUND
+                else:
+                    assert len(phone.sent_selectors)==2 and phone.restarts==1 and not phone.resets
+                    assert core.load_binding(line)==saved and 'SIM 1' in info['message']
+                print('PASS',mode,flush=True)
+                return
+            stage_checked=[]
             async def between(steps):
                 result = await reset(steps)
-                assert result == 0
+                assert result is core.WriteResult.RESET_REPORTED
                 if mode == 'betweenProfile':
                     phone.sims[0].version = '74.9'
                 elif mode == 'betweenAttempt':
@@ -657,9 +952,11 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                     changed = core.read_private_receipt(path)
                     changed["origin"] = "previous-attempt"
                     core.write_receipt(path, changed)
+                stage_checked.append(mode)
                 return result
             with patch.object(core,"execute_reset",between):
                 answer = call("apply", handle=ws.handle, ticket=candidate['ticket'], slots=['kOne'])
+            assert stage_checked==[mode], 'No successful reset and second-stage challenge'
             if mode.startswith('between'):
                 assert len(phone.sent_selectors)==3 and phone.restarts==2
                 assert core.load_recovery_bundle(line)
@@ -711,6 +1008,66 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             assert not ws.handle and not ws.observation
             print('PASS',mode,'refusal final, no more USB, previous state preserved',flush=True)
             return
+        if mode in ("resetHaltAccept", "resetHaltMissing", "resetHaltDisconnect", "resetHaltReject"):
+            first,sibling=ws.engine.snapshot['lines']
+            first_key=phone.sims[0].selector
+            intact=core.binding_path(sibling).read_bytes()
+            old_send, old_note = core._dispatch, core._note_reset_message
+            if mode == "resetHaltAccept":
+                phone.reset_answer="accept"
+            async def simulated_send(*args):
+                if mode == "resetHaltReject":
+                    core.reconnect.mark_transfer()
+                    raise core.InstallRejectedError("explicit refusal")
+                await old_send(*args)
+                if mode == "resetHaltDisconnect":
+                    raise core.InstallResultUnknownError("lost response")
+            def simulated_note(message, selector, evidence, **kwargs):
+                if mode=="resetHaltMissing" and "Deleting Bundle" in message:
+                    return
+                old_note(message, selector, evidence, **kwargs)
+            from unittest.mock import AsyncMock
+            between=AsyncMock(wraps=core.wait_for_selected_lines_by_digest)
+            with patch.multiple(core,_dispatch=simulated_send,_note_reset_message=simulated_note,
+                                wait_for_selected_lines_by_digest=between):
+                answer=call("reset",handle=ws.handle,slots=["kOne","kTwo"])
+            refused=mode=="resetHaltReject"
+            assert phone.sent_selectors[2:]==([] if refused else [first_key]),"transfer continued on a second SIM"
+            assert phone.restarts==(1 if refused else 2) and between.await_count==0
+            assert core.binding_path(sibling).read_bytes()==intact
+            assert answer["status"]==("failed" if refused else "unconfirmed"),answer.get("status")
+            assert not ws.observation and not ws.handle
+            if refused:
+                assert "SIM 1" in answer["message"]
+            expected=core.BINDING_BOUND if refused else (
+                core.BINDING_UNBOUND if mode=="resetHaltDisconnect" else core.BINDING_PENDING)
+            assert core.load_binding(first)["status"]==expected
+            assert call("read")["handle"] and len(phone.sent_selectors)==(2 if refused else 3)
+            print('PASS',mode,'second SIM untouched, only the sent request observed',flush=True)
+            return
+        if mode in ("resetTraceStopped", "resetTraceConflict"):
+            first,sibling=ws.engine.snapshot['lines']
+            original_note = core._note_reset_message
+            visited = []
+            def note(message, selector, evidence, **kwargs):
+                original_note(message, selector, evidence, **kwargs)
+                if "Deleting Bundle" in message and evidence.get("removed"):
+                    visited.append(True)
+                    if mode == "resetTraceStopped":
+                        raise OSError("simulated trace ended")
+                    original_note("Verification is failing " + selector, selector, evidence, **kwargs)
+            with patch.object(core,"_note_reset_message",note):
+                answer=call("reset",handle=ws.handle,slots=["kOne"])
+            assert visited==[True]
+            assert answer["status"]=="unconfirmed" and not ws.observation and not ws.handle,answer
+            assert core.load_binding(first)["status"]==core.BINDING_PENDING
+            assert core.load_binding(sibling)["status"]==core.BINDING_BOUND
+            assert "Прочитать по USB" in answer["message"]
+            fresh=call("read")
+            assert fresh["handle"] and not fresh.get("observation")
+            assert phone.sent_selectors[2:]==[phone.sims[0].selector] and phone.restarts==2
+            print('PASS',mode,'trace inconclusive, pending state, no automatic retry',flush=True)
+            return
         if mode in ("resetOld","resetGeneric"):
             first,sibling=ws.engine.snapshot['lines']
             if mode=='resetOld':
@@ -720,6 +1077,7 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             answer=call("reset",handle=ws.handle,slots=["kOne"])
             assert answer['status']=='unconfirmed' and not ws.observation and not ws.handle,answer
             assert 'Прочитать по USB' in answer['message'] and 'не отправляйте' in answer['message']
+            assert 'журнал' in answer['message'] and 'привязка не снялась' not in answer['message'].lower()
             assert phone.sent_selectors[2:]==[phone.sims[0].selector] and phone.restarts==2
             assert core.load_binding(first)['status']==core.BINDING_PENDING
             assert core.load_binding(sibling)['status']==core.BINDING_BOUND
@@ -735,8 +1093,12 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             assert len(phone.sent_selectors)==3 and phone.restarts==2
             print('PASS',mode,'uncertain reset, consistent journal, separate read, no retry',flush=True)
             return
-        if mode in ("resetDrift","resetEvidence","resetLostAck","resetCorrupt"):
+        reset_fault=mode.removesuffix('Second')
+        if reset_fault in ("resetDrift","resetEvidence","resetLostAck","resetCorrupt"):
             first,sibling=ws.engine.snapshot['lines']
+            if mode.endswith('Second'):
+                first,sibling=sibling,first
+            expected_line="SIM 1" if first["slot"]=="kOne" else "SIM 2"
             pending=core.binding_path(first)
             observed=core.evidence_path(first)
             previous=core._observe_restart
@@ -746,19 +1108,19 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                 assert kwargs.get('reset')
                 original=core.read_private_receipt(pending)
                 assert original['reason']=='reset-started'
-                if mode=='resetDrift':
+                if reset_fault=='resetDrift':
                     core.write_receipt(pending,dict(original,attempt='another-operation'))
-                elif mode=='resetEvidence':
+                elif reset_fault=='resetEvidence':
                     core.write_receipt(observed,dict(format=1,selector_sha256=core.selector_digest(first),
                         attempt='unrelated',phase=core.VERIFIED_PHASE,observed=core._identity(first)))
-                elif mode=='resetCorrupt':
+                elif reset_fault=='resetCorrupt':
                     pending.write_bytes(b'{')
                 for file in (pending,observed):
                     held[file]=file.read_bytes() if file.exists() else None
                 return result
             original_write=core._write_binding_record
             def partial_write(state,record):
-                if mode=='resetLostAck' and record['status']==core.BINDING_UNBOUND and core.binding_path(state)==pending:
+                if reset_fault=='resetLostAck' and record['status']==core.BINDING_UNBOUND and core.binding_path(state)==pending:
                     return True
                 return original_write(state,record)
             with patch.object(core,"_observe_restart",changed),patch.object(core,"_write_binding_record",partial_write):
@@ -768,8 +1130,17 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                 assert (file.read_bytes() if file.exists() else None)==prior,'reset overwrote another operation'
             assert core.load_binding(sibling)['status']==core.BINDING_UNBOUND
             assert answer['status']=='unconfirmed' and not ws.observation,answer
-            assert answer.get("localIssue") and "SIM 1" in answer['message'] and "Data" in answer['message'], 'missing PC warning'
+            assert answer.get("localIssue") and expected_line in answer['message'] and "Data" in answer['message'], 'missing PC warning'
             assert "разблокируйте" not in answer['message'] and phone.udid not in answer['message']
+            # A user can read again. It must not synthesize a receipt, reissue
+            # either write or turn the former operation into a reported success.
+            count=len(decisions)
+            second_read=call("read")
+            assert not second_read.get('observation') and second_read['handle']
+            assert len(decisions)==count and len(phone.sent_selectors)==4 and phone.restarts==2
+            for file,prior in held.items():
+                assert (file.read_bytes() if file.exists() else None)==prior,'read rewrote an unresolved result'
+            assert core.load_binding(sibling)['status']==core.BINDING_UNBOUND
             print('PASS',mode,'reset conflict contained, sibling recorded, no retry',flush=True)
             return
         if mode == "reset":
@@ -913,6 +1284,38 @@ def privacy_check(home, probe, capture, mode):
     assert counts['frames'] and counts['files'] and not found,sorted(set(found))
 
 
+DEFAULT_MODES = tuple("""
+    normal delayed stop timeout silent reset resetTraceStopped resetTraceConflict
+    resetHaltAccept resetHaltMissing resetHaltDisconnect resetHaltReject
+    higher partial alias split first second sibling otherVersion beforeSibling
+    beforeVersion beforeRemoval beforeCard beforeSkipped stalePlan wrongDialog
+    rollback betweenProfile betweenAttempt betweenGeneration trustSecond cachedRestore
+    prepareContext catalogBoards
+""".split())
+
+UPDATE_MODES = tuple("""
+    updateBoth updateChanged updateAttempt updateOwner updateDecline updateDeclineHeld
+    updateRetryDrift updateRetryProof updateRetryMissing updateRetryAccept
+    updatePointRemoved updatePointShift updatePointPackage updatePointLate updatePointRetry updatePointSecond updatePointBaseline
+    updateHistoryConsent updateHistoryPrepared updateHistoryAppeared updateHistorySent updateHistoryOK
+    updateRoundBoth updateRoundFirst updateRoundSecond updateRoundResume
+""".split())
+
+MODES = DEFAULT_MODES + UPDATE_MODES + tuple("""
+    resetTrustLog resetTrustRead resetOld resetGeneric legacyRollback
+    rollbackGapRecord rollbackGapFile rollbackGapBaseline rollbackGapPending rollbackGapLate rollbackGapResume
+    rollbackPairOK rollbackPairSpace rollbackPairFile
+    afterAttempt afterProof afterMissing afterEvidence afterCheck
+    returnGuardMix returnGuardLost returnGuardFile returnGuardLater returnGuardSecond
+    returnGuardRetry returnGuardClean
+    pairOK pairHistory pairRace pairActive pairReject pairAttempt pairAfterCheck pairProof
+    pairSilent pairBefore pairAlias pairHigher pairBuild pairSlot
+    wireComplete wireDenied wireEmpty wireLost wireMasked wireReject wireRestartDenied
+""".split()) + tuple(
+    name+suffix for name in ("resetDrift","resetEvidence","resetLostAck","resetCorrupt")
+    for suffix in ("","Second"))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--original", type=Path, required=True)
@@ -921,9 +1324,7 @@ def main():
     parser.add_argument("--check-private",action="store_true")
     parser.add_argument("--prompt-samples",type=Path,help="New NDJSON fixture for the WPF confirmwire lab")
     parser.add_argument("--profiles", type=Path, default=ROOT/"artifacts/portable/profiles.zip")
-    parser.add_argument("--modes", nargs="+", default=["normal","delayed","stop","timeout","silent","reset","higher","partial","alias","split","first","second","sibling","otherVersion",
-                                                        "beforeSibling","beforeVersion","beforeRemoval","beforeCard","beforeSkipped","stalePlan","wrongDialog",
-                                                        "rollback","betweenProfile","betweenAttempt","betweenGeneration","trustSecond","cachedRestore","prepareContext","catalogBoards"])
+    parser.add_argument("--modes", nargs="+", choices=MODES, default=DEFAULT_MODES)
     systems = {
         # Synthetic device, board, OS, initial carrier version and target version.
         "24B156": ("iPhone18,1", "V53AP", "27.2.1", "73.0", "73.0"),
@@ -932,6 +1333,10 @@ def main():
     }
     parser.add_argument("--build", choices=systems, default="24B156")
     args = parser.parse_args()
+    if len(set(args.modes)) != len(args.modes):
+        parser.error("Choose each scenario once per run")
+    if not args.previous and any(name in UPDATE_MODES for name in args.modes):
+        parser.error("Update scenarios require --previous with a separate verifiable catalog")
     product, board, os_version, native, target_version = systems[args.build]
     print("Virtual", product, board, os_version, args.build, flush=True)
     assert __debug__ and Path(core.__file__).resolve().is_relative_to(ROOT / "engine/lib")

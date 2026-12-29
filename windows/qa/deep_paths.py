@@ -258,7 +258,7 @@ def verify_profiles(source,fixture):
     initial=snapshot(fixture)
     with tempfile.TemporaryDirectory(prefix="data-",dir=ROOT/"tmp") as name:
         base=Path(name)
-        deep=base/"Пакеты с телефона ① 💙"/("сеть "*23+"путь")/("новая версия "*9+"да")
+        deep=base/"Пакеты с телефона ① 💙 [1] %TEMP%"/("сеть "*23+"путь")/("новая версия "*9+"да")
         deep.mkdir(parents=True)
         alias=short_name(deep)
         if alias is None or units(alias/source.name)>=260:
@@ -266,7 +266,10 @@ def verify_profiles(source,fixture):
             deep=base/("москва "*13+"тест")
             deep.mkdir(parents=True)
             alias=deep
-        data=deep/"Data"
+        # Model a portable move after a real first run. The old copy must
+        # survive deletions and settings changes in the copied tree.
+        original=base/"Первая копия; локальная #1"
+        data=original/"Data"
         cdn=data/"cdn"
         shutil.copytree(fixture,cdn)
         assert snapshot(cdn)==initial
@@ -274,8 +277,8 @@ def verify_profiles(source,fixture):
         sensitive.mkdir()
         (sensitive/"keep.txt").write_bytes(b"untouched")
         untouched=snapshot(sensitive)
-        def new():
-            return LocalFiles(deep,False,source,directory=alias)
+        def new(path=deep,directory=alias):
+            return LocalFiles(path,False,source,directory=directory,runtime=base/'private-runtime')
         def reopen(cli,final):
             assert cli.command("health")["filesOnly"]
             settings=cli.command("hello")["settings"]
@@ -286,12 +289,24 @@ def verify_profiles(source,fixture):
             assert len(stock)==1 and stock[0]["count"]==stock[0]["matched"]==len(final)
             assert stock[0]["incomplete"]==0 and stock[0]["total"]==679
             return settings,present
-        with new() as cli:
+        with new(original,original) as cli:
             prefs,rows=reopen(cli,expected)
             opts=prefs|dict(theme="dark",favorites=["MobiCom_mn","MTN_cy"],autoCheck=False)
             newer=cli.command("settings",**opts)
             assert newer==opts|dict(favorites=sorted(opts["favorites"]))
             opts=newer
+        original_data=snapshot(data)
+        previous={k:v['key'] for k,v in rows.items()}
+        shutil.copytree(data,deep/'Data')
+        data=deep/'Data'
+        sensitive=data/'private'
+        cdn=data/'cdn'
+        assert snapshot(data)==original_data
+        with new() as cli:
+            copied,rows=reopen(cli,expected)
+            assert copied==opts and previous=={k:v['key'] for k,v in rows.items()}
+            opts=cli.command("settings",**(opts|dict(theme='light')))
+            assert opts['theme']=='light' and opts['favorites']==newer['favorites']
             selected=[rows[n]["key"] for n in ("MobiCom_mn","MTN_cy")]
             saved=cli.command("download",target=t,mode="selection",keys=selected)
             assert (saved["status"],saved["fetched"],saved["existing"])==("verified",0,2)
@@ -307,6 +322,13 @@ def verify_profiles(source,fixture):
         with new() as cli:
             stored,current=reopen(cli,kept)
             assert stored==opts and all(rows[n]["key"]==current[n]["key"] for n in kept)
+        assert snapshot(original/'Data')==original_data
+        with new(original,original) as cli:
+            unchanged,originals=reopen(cli,expected)
+            assert unchanged==newer and previous=={k:v['key'] for k,v in originals.items()}
+        assert snapshot(original/'Data')==original_data
+        print("PASS original copy unchanged, transferred settings and stable profile keys",
+              len(original_data),len(previous))
         assert snapshot(fixture)==initial
         # Both selected folders have gone, not just their rows in the UI.
         final=snapshot(cdn)

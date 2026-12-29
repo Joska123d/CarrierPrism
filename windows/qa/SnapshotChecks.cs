@@ -9,6 +9,51 @@ using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task ReturnRecordChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+                                  Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        int reads=fake.reads;
+        var original=connected!;
+        var good=original.Lines["kTwo"] with {BaselineState="saved",Original="MegaFon_ru 73.0"};
+        var bad=original.Lines["kOne"] with {BaselineState="unreadable"};
+        void Set(SimLine first,bool offline=false)
+        {
+            connected=original with{Handle=offline?"":original.Handle,Ready=!offline,Lines=new(){
+                ["kOne"]=first,["kTwo"]=good}};
+            PaintConnection();RenderRecovery();UpdateAccess();
+        }
+        bool Has(string value)=>BookVisual<TextBlock>(restoreChoices).Any(t=>t.Text.Contains(value));
+        resize(1240,880);
+        Navigate(Section.Recovery);
+        Set(bad);await wait(100);
+        chosenLines["kOne"].IsChecked=true;
+        await shot("record-unreadable",1);
+        Lab.Require(Has("не читается")&&Has("MegaFon_ru 73.0")&&!repairs["restore"].IsEnabled,
+                    "damaged baseline cannot be mistaken for missing");
+        chosenLines["kTwo"].IsChecked=true;
+        Lab.Require(!repairs["restore"].IsEnabled,"do not silently reduce invalid selection");
+        chosenLines["kOne"].IsChecked=false;
+        Lab.Require(repairs["restore"].IsEnabled,"other saved profile can be checked");
+        Set(bad with{BaselineState="missing"});await wait(75);
+        chosenLines["kOne"].IsChecked=true;
+        Lab.Require(Has("прежние записи")&&repairs["restore"].IsEnabled,"legacy recovery remains accessible");
+        Set(bad with{BaselineState="incomplete",Original="Unknown 73.0"});await wait(70);
+        Lab.Require(Has("оператор не определён"),"general record explained");
+        theme("dark",false,false);resize(590,705);
+        Set(bad with{BaselineState="saved",Original="Tele2_ru 73.0",
+            HistoryState="pending",History="Предыдущая операция не подтверждена."});
+        chosenLines["kOne"].IsChecked=true;
+        repairs["restore"].BringIntoView();await wait(220);
+        Lab.Require(!repairs["restore"].IsEnabled&&repairs["reset"].IsEnabled&&Has("не подтверждена"),
+                    "repeating a pending transfer blocked, reset remains separate");
+        await shot("record-pending",1);
+        Set(bad with{BaselineState="unchecked",Identified=true,Usable=false},true);
+        await wait(100);
+        Lab.Require(Has("не проверялась")&&!chosenLines.ContainsKey("kOne")&&repairs.Values.All(x=>!x.IsEnabled),
+                    "offline observation stays visible without actions");
+        Lab.Require(fake.reads==reads&&!busy&&!sheet.Active,"no operation or background device reading");
+    }
+
     static bool FailsSnapshot<T>(Action action) where T:Exception
     {
         try {action();return false;}
@@ -92,6 +137,21 @@ internal sealed partial class ShellWindow
         using(var locked=new FileStream(filename,FileMode.Open,FileAccess.Read,FileShare.None))
             Require(FailsSnapshot<IOException>(()=>SnapshotStore.Change(opened,now)),"sharing error preserves previous observation");
         Require(File.ReadAllText(filename)==file&&!File.Exists(filename+".lock"),"write guard released after sharing error");
+        var link=Path.Combine(folder,"ещё одно имя.json");
+        Require(CreateHardLinkW(link,filename,IntPtr.Zero),"test alias in private fixture");
+        try
+        {
+            Require(FailsSnapshot<AdapterFiles.RedirectedPath>(()=>SnapshotStore.Read()),
+                "shared snapshot does not appear as a trusted local record");
+            Require(FailsSnapshot<AdapterFiles.RedirectedPath>(()=>SnapshotStore.Change(opened,now)),
+                "replacement under shared name refused");
+            Require(FailsSnapshot<AdapterFiles.RedirectedPath>(()=>SnapshotStore.Change(opened,null)),
+                "deletion under shared name refused");
+            Require(File.ReadAllText(filename)==file&&File.ReadAllText(link)==file&&!File.Exists(filename+".lock"),
+                "both names and original bytes preserved without orphan lock");
+        }
+        finally { File.Delete(link); }
+        Require(SnapshotStore.Read()!.SameReading(opened),"ordinary name usable after alias removal");
         SnapshotStore.Change(opened,now);
         Require(SnapshotStore.Read()!.SameReading(now)&&!Directory.GetFiles(Path.GetDirectoryName(filename)!,"*.part").Any(),
             "replacement leaves no staging file");
@@ -99,6 +159,28 @@ internal sealed partial class ShellWindow
             SnapshotStore.Read()!.SameReading(now),"repeated slot rejected without overwrite");
         SnapshotStore.Change(now,null);
         Require(!File.Exists(filename),"explicit deletion");
+        var silent=0;
+        var cases=0;
+        foreach(var layer in new[]{"root","sim"})
+        {
+            var computed=layer=="root"?new[]{"Model","Tablet","SystemLabel"}:new[]{"Known","Operator","Caption"};
+            var mandatory=layer=="root"?new[]{"Format","Taken","Product","Version","Build","HasReference","Lines"}:
+                new[]{"Slot","Network","Profile","Version"};
+            foreach(var key in computed.Concat(mandatory))
+            {
+                var doc=System.Text.Json.Nodes.JsonNode.Parse(file)!.AsObject();
+                var obj=layer=="root"?doc:doc["Lines"]![0]!.AsObject();
+                if(computed.Contains(key))obj[key]=canary;
+                else Require(obj.Remove(key),"fixture removed "+key);
+                var encoded=doc.ToJsonString();
+                File.WriteAllText(filename,encoded);
+                try {SnapshotStore.Read();silent++;Lab.Log("accepted unexpected property shape "+key);}
+                catch(Exception e)when(e is InvalidDataException or JsonException){}
+                cases++;
+                Require(File.ReadAllText(filename)==encoded,"schema failure leaves original bytes");
+            }
+        }
+        Require(cases==17&&silent==0,"reject ignored or omitted properties "+silent+" / "+cases);
         foreach(var bad in new[]{"{}",file.Replace("\"Product\":","\"Product\":\"iPhone18,1\",\"Product\":"),
             file.Replace("\"Product\":","\"UnknownKey\":11,\"Product\":"),file.Replace("MegaFon_ru",canary),
             file.Replace("iPhone18,1",canary),file.Replace("CarrierPrism.profiles/1","CarrierPrism.profiles/99"),new string('x',4097)})
@@ -115,6 +197,21 @@ internal sealed partial class ShellWindow
         bool HasButton(string text)=>BookVisual<ActionButton>(sheet).Any(b=>AutomationProperties.GetName(b)==text);
         void Set(CatalogData? data){connected=data;PaintConnection();RenderRecovery();UpdateAccess();}
         resize(1240,880);
+        var partialRead=original with{Handle="",Ready=false,Lines=new(){
+            ["kOne"]=sim1 with{Usable=false,Identified=true,Profile="Unknown"},
+            ["kTwo"]=sim2 with{Usable=false,Identified=true}}};
+        Set(partialRead);
+        click(openSnapshot);await wait(110);
+        Require(Has("только просмотр")&&Has("MegaFon_ru 73.0")&&Has("Профиль не распознан")&&
+            HasButton("Сохранить снимок")&&!CanChange&&CurrentSnapshot() is {Lines.Length:2} seen&&
+            !seen.Lines[0].Known&&seen.Lines[1].Known,"no catalog required for a privacy-safe observation");
+        await shot("snapshot-readonly",1);
+        sheet.Dismiss();await wait(90);
+        Require(ProfileSnapshot.Capture(pad with{Handle="",Lines=new(){["kOne"]=sim1 with{Identified=true,Usable=false}}})
+            is {Tablet:true,Lines.Length:1},"read-only iPad can keep a snapshot without a return package");
+        Require(ProfileSnapshot.Capture(partialRead with{Lines=new(){["kOne"]=sim1 with{Identified=false,Usable=true}}})==null,
+            "ambiguous identity wins over a stale permission");
+        Set(original);
         click(openSnapshot);await wait(110);
         Require(Has("Tele2_ru 73.0")&&Has("MegaFon_ru 73.0")&&HasButton("Сохранить снимок")&&!HasButton("Удалить")&&
             !File.Exists(filename),"preview, no implicit save");
@@ -127,10 +224,27 @@ internal sealed partial class ShellWindow
             "visible line changes after upgrade");
         await shot("snapshot-after",1);
         var exact=ProfileSnapshot.Examples(stamp,now,delta[1])!.Value;
+        var observedPair=new ProfileComparison(exact.Left,exact.Right);
+        var center=observedPair.Groups.SelectMany(g=>g.Items).Single(f=>f.Name=="Адрес центра MMS");
         Require(exact.Left.Id=="MegaFon_ru@73.0"&&exact.Right.Id=="MobiCom_mn@74.0"&&
-            new ProfileComparison(exact.Left,exact.Right).Differences==17&&
-            new ProfileComparison(exact.Left with{DeviceEvidence=null},exact.Right).Differences==15,"exact public guide pair");
-        Require(Has("Различий в гиде   17 из 34")&&Has("По данным гида различий нет"),"two guide summaries");
+            !center.Changed&&observedPair.VisibleChange(center)&&
+            FieldReading.For(exact.Left,center.Name,center.Left).Secondary=="http://mmsc:8002 · 307\u202f200 Б"&&
+            FieldReading.For(exact.Right,center.Name,center.Right).Secondary=="http://mms · 307\u202f200 Б"&&
+            observedPair.Differences==18&&new ProfileComparison(exact.Left with{DeviceEvidence=null},exact.Right).Differences==16,
+            "exact guide pair includes a different MMSC at the same size limit");
+        var priorLeft=exact.Left with{FieldBasis=null};
+        var priorRight=exact.Right with{FieldBasis=null};
+        Require(new ProfileComparison(priorLeft,priorRight).Differences==17&&
+            new ProfileComparison(priorLeft with{DeviceEvidence=null},priorRight).Differences==15,"legacy guide pair");
+        Require(Has("Различий в гиде   18 из 34")&&Has("По данным гида различий нет"),"two guide summaries");
+        foreach(var matched in Handbook.Matches)
+        {
+            var witness=matched.Target.Tablet?pad:original;
+            var target=matched.Target;
+            Require(ProfileSnapshot.Capture(witness with{Target=target})?.ReferenceSet()==matched&&
+                ProfileSnapshot.Capture(witness with{Target=target with{Hardware="X00AP"}}) is {HasReference:false} mismatched&&
+                mismatched.ReferenceSet()==null,"matched observation still requires an exact board "+target.Product+"/"+target.Build);
+        }
         var badBoard=ProfileSnapshot.Capture(changed with{Target=release with{Hardware="V999AP"}});
         var oldName=ProfileSnapshot.Capture(original with{Lines=new(){["kOne"]=sim1 with{Version="98.7"}}});
         var stock=ProfileSnapshot.Capture(original with{Lines=new(){["kOne"]=sim1 with{Profile="MTN_cy",Version="72.0"}}});
@@ -141,23 +255,52 @@ internal sealed partial class ShellWindow
             ProfileSnapshot.Examples(stamp,tablet,delta[0])==null,
             "wrong board, missing version, included bundle, identical pair and other model have no inferred values");
         click(Button("Сравнить по гиду · SIM 2"));await wait(100);
-        Require(sheet.Title=="Сравнение профилей"&&Has("Различий   17 из 34")&&Has("Примеры гида")&&
+        Require(sheet.Title=="Сравнение профилей"&&Has("Различий   18 из 34")&&Has("Примеры гида")&&
             Has("Файлы с устройства не считывались"),"reference values are labelled as examples");
         var selected=BookVisual<ComboBox>(sheet).Select(x=>x.SelectedItem?.ToString()??"").ToArray();
         Require(selected.Length==2&&selected[0]=="MegaFon_ru 73.0 · iOS 27.2.1 (24B156)"&&
             selected[1]=="MobiCom_mn 74.0 · iOS 27.3 (24C69)","package, version and build retained in comparison");
         await shot("snapshot-compare",1);
+        var explain=BookVisual<TextBox>(sheet).Single(t=>t.Name=="SearchBox");
+        explain.Text="ChildSAs";await wait(95);
+        Require(Has("ChildSAs")&&Has("В пояснениях")&&Has("Различий   18 из 34"),"deep search preserves comparison count");
+        await shot("snapshot-notes",1);
+        explain.Clear();await wait(84);
+        Require(!Has("В пояснениях")&&Has("Различий   18 из 34"),"search reset hides automatic detail");
         click(Button("К снимку"));await wait(120);
         click(Button("Сравнить по гиду · SIM 1"));await wait(120);
         Require(Has("Различий   0 из 33")&&HasButton("Показать все значения"),"stable settings across release versions");
         click(Button("К снимку"));await wait(90);
         click(Button("Номер в iMessage"));await wait(90);
         Require(Has("24 часов")&&Has("международные SMS")&&Has("не переключайте"),"iMessage activation guidance");
+        Require(Has("детализацию каждой SIM")&&Has("отдельно FaceTime")&&Has("недоступны и по почте")&&
+            Has("не останавливает проверку номера")&&Has("не подтверждает активацию")&&Has("не меняет эти настройки"),
+            "repeated verification charges, two SIMs, delivery and email are different");
+        Require(Has("В первые сутки после замены SIM или eSIM")&&Has("может ограничить приём и отправку SMS")&&
+            Has("входящие и исходящие международные SMS")&&Has("внутри страны не проверяет международную связь"),
+            "partial SMS restrictions depend on the operator and differ from the Apple waiting time");
+        await shot("activation-steps",1);
         click(Button("К снимку"));await wait(120);
         click(Button("Заменить"));await wait(80);
         Require(sheet.Title=="Заменить снимок?","replace requires confirmation");
         sheet.Dismiss();await wait(80);
         Require(SnapshotStore.Read()!.SameReading(stamp),"cancel keeps former data");
+        Set(partialRead);click(openSnapshot);await wait(100);
+        click(Button("Заменить"));await wait(100);
+        Require(Has("не попадут")&&Has("SIM 1")&&Has("Tele2_ru 73.0")&&!Has("MegaFon_ru 73.0"),
+                "list only the previous details omitted by an incomplete replacement");
+        await shot("snapshot-loss",1);
+        sheet.Dismiss();await wait(80);
+        Require(SnapshotStore.Read()!.SameReading(stamp),"aborted partial update keeps complete snapshot");
+        Set(original with{Lines=new(){["kTwo"]=sim1,["kOne"]=sim2}});
+        click(openSnapshot);await wait(90);click(Button("Заменить"));await wait(90);
+        Require(!Has("не попадут"),"a simple swap does not lose either profile");
+        sheet.Dismiss();await wait(90);
+        Set(original with{Lines=new(){["kOne"]=sim1}});
+        click(openSnapshot);await wait(90);click(Button("Заменить"));await wait(90);
+        Require(Has("SIM 2")&&Has("MegaFon_ru 73.0"),"a temporarily missing line is named before replacement");
+        sheet.Dismiss();await wait(90);
+        Set(changed);
         click(openSnapshot);await wait(80);click(Button("Заменить"));await wait(80);
         Set(original);sheet.ChooseForLab();await wait(110);
         Require(sheet.Title=="Данные изменились"&&SnapshotStore.Read()!.SameReading(stamp),"changed reading blocks stale acceptance");

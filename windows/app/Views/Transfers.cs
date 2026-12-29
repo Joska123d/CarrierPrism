@@ -18,7 +18,7 @@ internal sealed partial class ShellWindow
         var left=new HashSet<string>(StringComparer.Ordinal);
         foreach(var key in expected)if(string.IsNullOrEmpty(key)||!left.Add(key))return false;
         if(left.Count!=result.Total||
-            result.Items.Any(i=>i is not {State:"saved",Source:"apple"}||!left.Remove(i.Key))||
+            result.Items.Any(i=>i is not {State:"saved",Source:"apple"}||!i.ValidEntry()||!left.Remove(i.Key))||
             result.Issues.Any(i=>i==null||!left.Remove(i.Key)))return false;
         return result.Status switch
         {
@@ -124,12 +124,14 @@ internal sealed partial class ShellWindow
         if(keys.Distinct().Count()!=keys.Length)return;
         var body=Stack(Text(TargetName(target,models),16,"Ink",true,true));
         body.Put(Body($"Выбрано пакетов — {keys.Length}. Дважды получим их из прошивки Apple и побайтно сверим файлы.").Pad(0,10));
+        if(source==downloads&&source.Model.OutsideView(choices) is >0 and var outside)
+            body.Put(Body($"Вне текущего фильтра — {outside} из {keys.Length}. Они тоже попадут в архив.",13.5,"Warning").Pad(0,8));
         body.Put(BoxedInfo("Проверить подпись пока не удалось. Архив останется в Data\\Originals отдельно от рабочего кеша. Повторить проверку и перенести подтверждённые профили в кеш можно через «Настройки → Проверить ZIP».","warning","Warning").Pad(0,12));
         if(!await sheet.Decide("Сохранить оригиналы отдельно?",body,"Сверить и сохранить ZIP",icon:"download"))return;
         if(!ReviewCurrent(source,target,approved,zip:true))return;
         var result=await Run<OriginalArchive>("originals","Сверяем оригиналы с прошивкой Apple",new{target,keys},reportTarget:target);
         if(closing||result==null)return;
-        if(result.Count!=keys.Length||!OriginalArchive.ValidName(result.Filename))
+        if(!result.Matches(target,keys,automatic:false))
         {
             RememberProblem(SupportReport.Issue("originals",target,"mismatch"));
             Say("Данные архива не соответствуют выбору. Проверьте папку Data\\Originals.","Warning");return;
@@ -143,12 +145,22 @@ internal sealed partial class ShellWindow
             [Btn("Закрыть",sheet.Dismiss),Btn("Открыть Data",OpenData,"folder","Primary")],"folder");
     }
 
-    async Task Fetch(CatalogPane origin,IReadOnlyList<ProfileRow> choices,bool all=false,bool queued=false,bool guided=false)
+    const int ReviewBatchSize=15;
+    static void AddReviewList(StackPanel review,IReadOnlyList<ProfileRow> choices,int hidden)
+    {
+        review.Put(Body($"Отмечено {choices.Count}. Вне текущего фильтра — {hidden}.",14,hidden>0?"Warning":"Secondary").Pad(0,7));
+        var list=Stack();
+        foreach(var c in choices)list.Put(Text(c.Caption,13.3,"Secondary").Pad(4,3));
+        var scroll=Scroll(list);scroll.MaxHeight=190;review.Put(scroll.Pad(0,10));
+    }
+
+    async Task Fetch(CatalogPane origin,IReadOnlyList<ProfileRow> choices,bool all=false,bool queued=false,bool guided=false,
+        int archiveExcluded=0)
     {
         if(LocalOnly||!ready||closing||origin.Model.Target is not {} target)return;
         if(busy)
         {
-            if(!all&&!queued&&!sheet.Active)ChangeWaiting(origin,choices);
+            if(!all&&!queued&&!sheet.Active)await QueueSelection(origin,choices);
             return;
         }
         if(sheet.Active&&!queued)return;
@@ -157,6 +169,9 @@ internal sealed partial class ShellWindow
         if(choices.Any(r=>!r.CanMark||origin.Model.Row(r.Key)!=r)||
             choices.Select(r=>r.Key).Distinct().Count()!=choices.Count)return;
         if(all&&(!HasIndex||!target.Same(SelectedTarget)))return;
+        // A click can arrive before the search debounce. Explain the scope
+        // against the filter the user just entered, even for the full set.
+        if(all)origin.CommitPendingSearch();
         if(origin==profiles&&choices.Any(r=>RequiresArchive(origin,r)))
         {
             if(choices.All(r=>RequiresArchive(origin,r)))await ArchiveOriginals(origin,target,choices);
@@ -171,7 +186,7 @@ internal sealed partial class ShellWindow
                 if(all&&!ArchiveOnly)
                 {
                     var eligible=chosen.Where(r=>!NeedsZip(r)).ToArray();
-                    if(eligible.Length>0)await Fetch(origin,eligible);
+                    if(eligible.Length>0)await Fetch(origin,eligible,archiveExcluded:chosen.Count-eligible.Length);
                     return;
                 }
                 if(!chosen.All(NeedsZip))
@@ -192,28 +207,40 @@ internal sealed partial class ShellWindow
              (current==Section.Library&&bookActive?.Pane==origin&&BookSet.Target.Same(target)&&
               bookKey==choices[0].Name+"@"+choices[0].Version))
             ?0:origin.Model.OutsideView(choices);
-        if(!queued&&(all||hidden>0||choices.Count>=15))
+        if(!queued&&(all||hidden>0||choices.Count>=ReviewBatchSize||archiveExcluded>0))
         {
             var approved=(all?origin.Model.Rows.Where(r=>!r.Bundled):choices).Select(r=>r.Data).ToArray();
             var review=Stack(Text(TargetName(target,models),16,"Ink",true,true));
             if(all)
             {
-                review.Put(Body($"В прошивке {n} {Files(n)}. На компьютере уже проверено {origin.Model.Saved}. Программа запросит недостающие данные у Apple и перепроверит файлы.").Pad(0,10));
-                review.Put(Body("Загрузка всех пакетов может занять много времени. Один пакет можно скачать кнопкой в его строке.").Pad(0,8));
+                var model=origin.Model;
+                var pending=model.Rows.Where(row=>row.CanFetch).ToArray();
+                int outside=model.OutsideView(pending);
+                review.Put(Body($"В каталоге {model.Total}   ·   В комплекте {model.Included}   ·   На компьютере {model.Saved}",13.5,"Secondary").Pad(0,10));
+                review.Put(Text($"Нужно скачать {pending.Length}",18,"AccentInk",true,true).Pad(0,12));
+                if(outside>0)
+                    review.Put(BoxedInfo($"Вне текущего фильтра — {outside} из {pending.Length}. Команда охватывает весь каталог. Для одного пакета нажмите «Скачать» в его строке.",
+                        "info","Warning","WarningTint").Pad(0,9));
+                review.Put(Body($"Программа проверит {n} {Files(n)}. Подходящие файлы возьмёт из кеша, остальные запросит у Apple. Для полного каталога может потребоваться время.").Pad(0,10));
             }
-            else
+            else if(archiveExcluded>0)
             {
-                review.Put(Body($"Отмечено {n}. Вне текущего фильтра — {hidden}.",14,hidden>0?"Warning":"Secondary").Pad(0,7));
-                var list=Stack();
-                foreach(var c in choices)list.Put(Text(c.Caption,13.3,"Secondary").Pad(4,3));
-                var scroll=Scroll(list);scroll.MaxHeight=190;review.Put(scroll.Pad(0,10));
+                review.Put(Text($"Доступно для кеша {n}   ·   Только в ZIP {archiveExcluded}",15,"Ink",true,true).Pad(0,10));
+                review.Put(Body("Загрузятся только пакеты для кеша. Для остальных потребуется отдельная сверка с Apple и сохранение в ZIP.",13.5,"Secondary").Pad(0,7));
+                if(n<=ReviewBatchSize)AddReviewList(review,choices,hidden);
+                else if(hidden>0)review.Put(Body($"Вне текущего фильтра — {hidden} из {n}. Они тоже загрузятся.",13.5,"Warning").Pad(0,9));
             }
+            else AddReviewList(review,choices,hidden);
             review.Put(BoxedInfo("Пакеты сохранятся на компьютере. Настройки устройства не изменятся.","devicepc").Pad(0,15));
             if(!await sheet.Decide(all?"Скачать все пакеты?":"Проверить выбор",review,all?"Скачать все":$"Скачать ({n})",icon:"download"))return;
             if(!ReviewCurrent(origin,target,approved,all))return;
         }
         var keys=choices.Select(r=>r.Key).ToArray();
-        var expected=all?origin.Model.Rows.Where(x=>!x.Bundled).Select(x=>x.Key).ToArray():keys;
+        // A refresh can reuse a row object and its key during the transfer.
+        // Pin every requested entry, including failures and unprocessed items.
+        var sent=(all?origin.Model.Rows.Where(r=>!r.Bundled):choices).Select(r=>r.Data).ToArray();
+        bool StillCurrent()=>target.Same(origin.Model.Target)&&(!all||origin.Model.Dynamic==sent.Length)
+            &&sent.All(data=>ReferenceEquals(origin.Model.Row(data.Key)?.Data,data));
         var marked=all?origin.Model.Rows.Where(x=>x.CanFetch).Select(x=>x.Key).ToHashSet():keys.ToHashSet();
         void Mark(bool v)
         {
@@ -225,11 +252,12 @@ internal sealed partial class ShellWindow
                 }
             downloads.Touch();
         }
-        if(origin==downloads)remainingSelection.Clear();
+        if(origin==downloads||target.Same(downloads.Model.Target))remainingSelection.Clear();
         Mark(true);transferring=target;reported.Clear();
-        var label=!all&&n==1?"Скачиваем "+choices[0].Caption:$"Загружаем {n} {Files(n)}";
+        var label=all?$"Проверяем и загружаем · {n} {Files(n)}":n==1?"Скачиваем "+choices[0].Caption:$"Загружаем {n} {Files(n)}";
         DownloadResult? result=null;
         stopTransferRequested=false;
+        waitingAtStop=0;
         try
         {
             result=await Run<DownloadResult>("download",label,new{target,mode=all?"all":"selection",keys},reportTarget:target);
@@ -237,15 +265,15 @@ internal sealed partial class ShellWindow
         finally
         {
             Mark(false);transferring=null;reported.Clear();
-            if(result?.Status!="verified"||closing||waitingForClose)ClearWaiting(target,!closing&&!waitingForClose);
+            if(result?.Status!="verified"||closing||waitingForClose)ClearWaiting(target,!closing&&!waitingForClose&&StillCurrent());
             if(!closing){DisplayTotals();SelectedCount();}
         }
-        if(closing||result==null)return;
-        if(!MatchesDownload(target,expected,result)||result.Items.Any(d=>
+        if(closing||waitingForClose||result==null)return;
+        if(!StillCurrent()||!MatchesDownload(target,sent.Select(d=>d.Key),result)||result.Items.Any(d=>
             origin.Model.Row(d.Key) is not {} row||row.Name!=d.Name||row.Version!=d.Version)||!ApplyTransfer(target,result))
         {
             RememberProblem(SupportReport.Issue("download",target,"mismatch"));
-            ClearWaiting(target,true);
+            ClearWaiting(target,StillCurrent());
             Say("Результат не совпал с запросом. Проверьте кеш выбранной сборки.","Danger");return;
         }
         if(result.Status=="cancelled"&&origin==downloads&&result.Issues.Length==0)
@@ -256,9 +284,17 @@ internal sealed partial class ShellWindow
             "verified"=>$"Проверено {result.Saved} из {n}   ·   Скачано {result.Fetched}   ·   Уже было {result.Existing}",
             _=>$"{result.Message}   ·   Проверено {result.Saved} из {n}   ·   Ошибок {result.Issues.Length}"
         };
-        if(stopTransferRequested&&result.Status=="verified")
-            note+=hadWaiting?"   ·   Очередь остановлена":"   ·   Завершено до остановки";
-        Say(note,result.Status switch{"verified"=>"Good","cancelled"=>"Muted",_=>"Warning"});
+        // Count only rows still queued when Stop was pressed. The first
+        // response can arrive as verified after the stop request has won.
+        bool stoppedQueue=stopTransferRequested&&waitingAtStop>0&&result.Status is "verified" or "cancelled";
+        if(stoppedQueue)
+        {
+            note=$"Остановлено   ·   Проверено {result.Saved} из {n+waitingAtStop}   ·   В очереди было {waitingAtStop}";
+            if(result.Issues.Length>0)note+=$"   ·   Ошибок {result.Issues.Length}";
+        }
+        else if(stopTransferRequested&&result.Status=="verified")note+="   ·   Завершено до остановки";
+        Say(note,result.Issues.Length>0?"Warning":stoppedQueue?"Muted":
+            result.Status switch{"verified"=>"Good","cancelled"=>"Muted",_=>"Warning"});
         if(later.Count>0)
         {
             var next=TakeWaiting(target,origin,out var source);
@@ -297,7 +333,7 @@ internal sealed partial class ShellWindow
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
         string heading=result.Total==1?"Не удалось скачать пакет":interrupted?"Загрузка прервана":"Загрузка не завершена";
         void Summary()=>sheet.ShowContent(heading,report,buttons,"warning",600);
-        AddTransferProblems(report,result.Issues,Summary);
+        AddTransferProblems(report,result.Issues.Select(f=>f.ForDisplay(origin.Model.Row(f.Key)?.Caption)).ToArray(),Summary);
         var requested=interrupted
             ? all ? origin.Model.Rows.Select(r=>r.Key) : keys.AsEnumerable()
             : result.Issues.Select(f=>f.Key);

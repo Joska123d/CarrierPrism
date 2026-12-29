@@ -4,12 +4,28 @@ namespace CarrierSelector;
 // The guide explains why to compare a file. It cannot grant eligibility.
 internal enum SetupGoal { Wifi, FiveG, Both, Tether, Data }
 internal sealed record SetupOption(ProfileRow Row,string Why,string Risk,GuideFile? Evidence,bool Reference);
+internal sealed record SetupExclusion(string Key,string Reason);
 internal sealed record SetupSession(string Session,string Context,string Handle,Firmware Firmware,string Slot,SimLine Line)
 {
     internal static SetupSession? Capture(CatalogData? data,string slot)=>
         data is {Ready:true,Summary:not null,Target:{} target,Handle.Length:>0}&&
         data.Lines.TryGetValue(slot,out var line)&&line.Usable
             ? new(data.Session,data.Context,data.Handle,target,slot,line) : null;
+}
+
+internal sealed record SetupBaseline(ProfileRow? Row,GuideFile? File,bool Ambiguous)
+{
+    // The device reports the carrier name and version, not a local catalog id.
+    // An ambiguous pair may not fall back to the example for the same name.
+    internal static SetupBaseline Resolve(SetupSession session,IEnumerable<ProfileRow> rows)
+    {
+        var line=session.Line;
+        if(string.IsNullOrWhiteSpace(line.Profile)||string.IsNullOrWhiteSpace(line.Version))return new(null,null,false);
+        var choices=rows.Where(r=>r.Name==line.Profile&&r.Version==line.Version).Take(2).ToArray();
+        if(choices.Length>1)return new(null,null,true);
+        var row=choices.SingleOrDefault();
+        return new(row,GuidedSetup.Evidence(row,session.Firmware,line.Profile,line.Version),false);
+    }
 }
 
 internal static class GuidedSetup
@@ -61,18 +77,65 @@ internal static class GuidedSetup
         "SMS через IMS в Wi-Fi"=>"SMS через Wi-Fi",
         "APN интернета"=>"APN интернета",_=>key
     };
+    internal enum Match { Unknown, Same, Different }
+    // Compare explicit file settings. Two missing values do not prove that
+    // the service will behave identically, even when both files are verified.
+    internal static Match Compare(string field,GuideFile? current,GuideFile? next)
+    {
+        if(current==null||next==null)return Match.Unknown;
+        bool Known(GuideFile f,string value)=>field switch
+        {
+            Handbook.Server=>value==Handbook.Absent||value!=Handbook.Hidden&&Handbook.HasServer(value),
+            "Приоритет звонков" or "Приоритет в роуминге"=>value is "Wi-Fi" or "Сотовая сеть",
+            "APN интернета" or "Режим модема"=>SetupBenefits.AccessPoint(f,field)!=null,
+            _=>value is "Включено" or "Выключено"
+        };
+        var a=current.Field(field);
+        var b=next.Field(field);
+        if(!Known(current,a)||!Known(next,b))return Match.Unknown;
+        if(field is "Режим модема" or "APN интернета"&&
+           string.Equals(SetupBenefits.AccessPoint(current,field),SetupBenefits.AccessPoint(next,field),StringComparison.OrdinalIgnoreCase)&&
+           (a.EndsWith(" · нет флага правки",StringComparison.Ordinal)||b.EndsWith(" · нет флага правки",StringComparison.Ordinal)))
+            return Match.Unknown;
+        return string.Equals(a,b,StringComparison.OrdinalIgnoreCase)?Match.Same:Match.Different;
+    }
+
+    // Descriptive context must not alter eligibility, equality or recommendations.
+    internal static string ShownValue(GuideFile? data,string field)
+    {
+        if(data==null)return "Нет файла";
+        var reading=FieldReading.For(data,field);
+        if(reading.Direct)return Value(data,field);
+        if(field=="VoWiFi без проверки услуги"&&reading.Indirect)
+        {
+            string note=reading.Value switch {
+                "Включено" or "Выключено"=>EntitlementLabel(reading.Value),
+                _=>reading.Value
+            };
+            return reading.Source+" · "+note;
+        }
+        if(reading.Kind==ReadingSource.Unavailable&&data.Field(field)=="Неизвестно")
+            return Value(data,field);
+        return reading.Display;
+    }
+
+    static string EntitlementLabel(string state)=>state=="Включено"
+        ?"Флаг «без проверки» включён":"Флаг «без проверки» выключен";
+
     internal static string Value(GuideFile? data,string field)
     {
         if(data==null)return "Нет файла";
         string raw=data.Field(field);
         if(field=="VoWiFi без проверки услуги")return raw switch
         {
-            "Включено"=>"Флаг проверки отключён","Выключено"=>"Нужна проверка",
+            "Включено" or "Выключено"=>EntitlementLabel(raw),
             _=>"Нет явной настройки"
         };
         return raw switch
         {
             "Нет данных" or "Не задан" or ""=>"Не указано",
+            "IMS" when field is "Приоритет звонков" or "Приоритет в роуминге"=>"IMS · выбор сети не указан",
+            "Неизвестно"=>"Не распознано",
             "Включено" when field=="Выбор 5G в меню"=>"Показать",
             "Выключено" when field=="Выбор 5G в меню"=>"Скрыть",
             _=>raw
@@ -81,9 +144,11 @@ internal static class GuidedSetup
 
     // A match is only about the APN strings. It says nothing about the plan,
     // credentials, the ability to edit the fields, or actual service.
-    internal static string ModemCheck(GuideOperator? op,GuideFile? file,bool tablet)
+    internal static string ModemCheck(GuideOperator? op,GuideFile? file,Firmware target,LineConditions where=default)
     {
-        if(tablet||op==null||Handbook.Manual.Advice(op.Id) is not {} tips)return "";
+        if(target.Tablet||op==null||Handbook.Manual.Advice(op.Id) is not {} tips)return "";
+        string limitation=tips.Limitation(op,target,where);
+        if(limitation!="")return limitation;
         if(file==null)return tips.Scope;
         var matches=new List<string>();
         var changes=new List<string>();
@@ -91,12 +156,10 @@ internal static class GuidedSetup
         void Compare(string field,string label,string? expected)
         {
             if(expected==null)return;
-            string value=file.Field(field);
-            int cut=value.IndexOf(" · ",StringComparison.Ordinal);
-            if(cut<1||value[..cut].Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not ('.' or '-' or '_'))||
-                value[(cut+3)..] is not ("редактируется" or "фиксирован" or "нет флага правки"))
+            string? value=SetupBenefits.AccessPoint(file,field);
+            if(value==null)
                 unknown.Add(label);
-            else if(expected.Equals(value[..cut],StringComparison.OrdinalIgnoreCase))matches.Add(label);
+            else if(expected.Equals(value,StringComparison.OrdinalIgnoreCase))matches.Add(label);
             else changes.Add(label);
         }
         Compare("APN интернета","интернета",tips.Cellular);
@@ -132,11 +195,19 @@ internal static class GuidedSetup
 
     internal static GuideFile? Evidence(ProfileRow? row,Firmware target,string name,string version)
     {
-        if(row is {CanCompare:true}&&row.Data.Features.Count>0&&row.Name==name&&row.Version==version)
+        if(string.IsNullOrEmpty(name)||string.IsNullOrEmpty(version)||
+           row!=null&&(row.Name!=name||row.Version!=version||row.State is "checking" or "error"))return null;
+        if(row is {CanCompare:true}&&row.Data.Features.Count>0)
             return GuideFile.From(row);
-        if(row?.State=="error"||string.IsNullOrEmpty(name)||string.IsNullOrEmpty(version))return null;
-        return Handbook.Exact(target)?.Find(name+"@"+version);
+        // A SIM reports a name/version, not the path of a bundled donor.
+        // Use the firmware example only, never infer a portable file.
+        if(row?.Data.Source=="app")return null;
+        return Handbook.Reference(target)?.Selected(name+"@"+version);
     }
+
+    internal static string ReferenceOrigin(Firmware target)=>Handbook.Reference(target)?.Match is {} match
+        ? $"Файлы совпали с образцом из {match.SourceLabel}."
+        : "Встроенный пример этой сборки.";
 
     internal static string VoicePreference(ProfileRow? row,Firmware target,SimLine line)
     {
@@ -146,7 +217,7 @@ internal static class GuidedSetup
         var source=Evidence(row,target,line.Profile,line.Version);
         if(source==null)return unknown;
         bool file=row is {CanCompare:true}&&row.Data.Features.Count>0;
-        string origin=!file?"Встроенный пример этой сборки. ":
+        string origin=!file?ReferenceOrigin(target)+" ":
             row!.Preview?"Сведения из прошивки Apple. ":
             row.Bundled?"Комплектный пакет. ":"Проверенный пакет на ПК. ";
         string home=source.Field("Приоритет звонков") switch
@@ -157,16 +228,24 @@ internal static class GuidedSetup
             "Не задан"=>"Явный приоритет звонков не задан. Выбор зависит от сети и устройства.",
             _=>""
         };
-        if(home.Length==0)return unknown;
-        string away=source.Field("VoWiFi в роуминге")=="Выключено"
-            ?" В профиле отключены звонки по Wi-Fi в роуминге."
-            :source.Field("Приоритет в роуминге") switch
+        string flight=GuideFile.AirplaneNote(source.AirplaneCalls,false) is {} note?" "+note:"";
+        // The preference and the permission are separate carrier fields.
+        // Some profiles explicitly prefer Wi-Fi but disable it while away.
+        var pref=source.Field("Приоритет в роуминге");
+        string away=source.Field("VoWiFi в роуминге") switch
         {
-            "Wi-Fi" when source.Field("Приоритет звонков")!="Wi-Fi"=>" В роуминге предпочтителен Wi-Fi.",
-            "Сотовая сеть" when source.Field("Приоритет звонков")!="Сотовая сеть"=>" В роуминге предпочтительна сотовая сеть.",
+            "Выключено"=>" В профиле отключены звонки по Wi-Fi в роуминге.",
+            "Включено" when pref=="Wi-Fi"&&source.Field("Приоритет звонков")!=pref=>
+                " В роуминге предпочтителен Wi-Fi.",
+            "Включено" when pref=="Сотовая сеть"&&source.Field("Приоритет звонков")!=pref=>
+                " В роуминге предпочтительна сотовая сеть.",
+            "Включено"=>"",
+            _ when pref is "Wi-Fi" or "Сотовая сеть"=>
+                " В файле задан приоритет для поездок, разрешение на звонки по Wi-Fi в роуминге не указано.",
             _=>""
         };
-        return origin+home+away;
+        if(home.Length==0)return away.Length+flight.Length==0?unknown:origin+unknown+away+flight;
+        return origin+home+away+flight;
     }
 
     internal static ChangeNote[] Notices(SetupSession session,GuideFile? before,GuideFile after,string risk)
@@ -186,8 +265,13 @@ internal static class GuidedSetup
         return notes.FirstOrDefault()?.Attention==true?[..notes,extra]:[extra,..notes];
     }
 
-    internal static IReadOnlyList<SetupOption> Options(SetupSession session,SetupGoal goal,IEnumerable<ProfileRow> rows)
+    internal static IReadOnlyList<SetupOption> Options(SetupSession session,SetupGoal goal,IEnumerable<ProfileRow> rows)=>
+        Options(session,goal,rows,out _,out _);
+    internal static IReadOnlyList<SetupOption> Options(SetupSession session,SetupGoal goal,IEnumerable<ProfileRow> rows,
+        out List<string> ambiguous,out List<SetupExclusion> excluded)
     {
+        ambiguous=[];
+        excluded=[];
         var line=session.Line;
         var network=Network(line);
         bool tablet=session.Firmware.Tablet;
@@ -199,27 +283,38 @@ internal static class GuidedSetup
         {
             var choice=network.Choices.FirstOrDefault(c=>c.Key==key);
             if(choice==null)continue;
-            var row=matching.Where(r=>key==r.Name+"@"+r.Version||key==r.Name&&!r.Bundled)
-                .OrderByDescending(r=>System.Version.TryParse(r.Version,out var parsed)?parsed:null)
-                .FirstOrDefault();
-            if(row==null||output.Any(x=>x.Row.Key==row.Key))continue;
+            // A guide key is a human label, never a physical package id.
+            // Do not guess by cache status, order, or fallback to an older file.
+            var matches=matching.Where(r=>key==r.Name+"@"+r.Version||key==r.Name&&!r.Bundled)
+                .OrderByDescending(r=>r.Sortable,StringComparer.Ordinal).Take(2).ToArray();
+            if(matches.Length==0)continue;
+            var row=matches[0];
+            if(matches.Length==2&&row.Sortable==matches[1].Sortable)
+            {
+                ambiguous.Add(row.Caption);
+                continue;
+            }
+            if(output.Any(x=>x.Row.Key==row.Key))continue;
+            if(row.Data.IncomingNotice(network.Id,tablet) is {} warning)
+            {
+                excluded.Add(new(row.Key,$"Мастер исключил {row.Caption}. {warning}"));
+                continue;
+            }
             var file=Evidence(row,session.Firmware,row.Name,row.Version);
             // Never promise a requested capability when the matching file
             // explicitly disables it, even if an old guide named the operator.
-            if(goal is SetupGoal.FiveG or SetupGoal.Both&&file?.Field("Выбор 5G в меню")=="Выключено")continue;
-            if(goal is SetupGoal.Wifi or SetupGoal.Both&&file?.Field("VoWiFi без проверки услуги")=="Выключено")continue;
-            bool reference=file!=null&&(!row.Available||row.Data.Features.Count==0);
+            if(goal is SetupGoal.FiveG or SetupGoal.Both&&file?.Field("Выбор 5G в меню")=="Выключено")
+            {
+                excluded.Add(new(row.Key,$"Мастер исключил {row.Caption}. В параметрах профиля отключён выбор 5G в меню."));
+                continue;
+            }
+            // EnableWiFiCallingWithoutEntitlement only controls the service
+            // check. A required check is not an explicit ban on Wi-Fi calling.
+            bool reference=file!=null&&(!row.CanCompare||row.Data.Features.Count==0);
             string why=tablet
-                ?"Пакет из каталога iPadOS для вашей модели. Сравните параметры мобильных данных."
-                :choice.Benefit;
-            string risk=tablet
-                ?"Поддержка iPad экспериментальная. Проверьте APN и сохраните доступ к Wi-Fi для возврата."
-                :network.Id=="mts"&&row.Name=="Vodafone_ro"?file?.Field("VoWiFi в роуминге") switch
-                {
-                    "Выключено"=>"В профиле отключены звонки по Wi-Fi в роуминге. Сверьте APN для интернета и раздачи.",
-                    "Включено"=>"В профиле разрешены звонки по Wi-Fi в роуминге. Проверьте доступность и стоимость у оператора.",
-                    _=>"Если важны звонки по Wi-Fi в роуминге, проверьте настройки этого пакета. Сверьте APN для интернета и раздачи."
-                }:choice.Risk;
+                ?"Сравните параметры мобильных данных для iPad."
+                :SetupFacts.Voice(file);
+            string risk=SetupFacts.Risk(network,file,tablet);
             output.Add(new(row,why,risk,file,reference));
         }
         return output;

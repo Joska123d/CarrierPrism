@@ -1,11 +1,11 @@
 """Volatile proof for the *next* read only. Never publish or persist a device/SIM identifier.
 Does not authorize a transfer, alter receipts or make inferences about radio services."""
-import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 import device_reconnect as reconnect
-from gui_backend import slot_map, firmware_identity
-from tools.read_phone_carrier_state import network_key
+from gui_backend import slot_map, identified_lines
+from tools.read_phone_carrier_state import profile_name, profile_version, generic_profile
+from privacy import export_text
 
 @contextmanager
 def device_session(core):
@@ -29,43 +29,57 @@ VALID_SLOTS=('kOne','kTwo')
 def _label(slot):
     return 'SIM '+str(1+VALID_SLOTS.index(slot))
 def _name(value):
-    name=str(value or '').removeprefix('com.apple.')
-    return name if re.fullmatch(r'[A-Za-z0-9._+-]{1,140}',name) else ''
+    if not isinstance(value, str):
+        return ''
+    name = value.removeprefix('com.apple.')
+    if not profile_name('com.apple.' + name) or export_text(name) != name:
+        return ''
+    return name
+
 def _version(value):
-    version=str(value or '')
-    return version if re.fullmatch(r'[0-9]{1,6}(?:\.[0-9]{1,6}){0,6}',version) else ''
+    version = profile_version(value)
+    return version if version and export_text(version) == version else ''
+
 def _profile(row):
-    return _name(row.get('bundle_identifier')),_version(row.get('bundle_version'))
+    return _name(profile_name(row.get('bundle_identifier'))), _version(row.get('bundle_version'))
 def _identity(core,snapshot):
-    if not snapshot:return None
-    try:
-        owner=firmware_identity(snapshot)
-        if not owner:return None
-        lines={}
-        profiles={}
-        cards=set()
-        for slot,row in slot_map(core,snapshot).items():
-            if not core.valid_line(row):
-                if row.get('conflict') or row.get('imsi') or row.get('iccid'):return None
-                continue
-            if any(k in row and row[k] != snapshot.get(k)
-                   for k in ('udid','product','hardware','version','build')):
-                return None
-            if row['iccid'] in cards:return None
-            cards.add(row['iccid'])
-            line=(core.selector_digest(row),str(row.get('mcc') or ''),str(row.get('mnc') or ''),network_key(row))
-            if not all(line):return None
-            lines[slot]=line
-            profiles[slot]=_profile(row)
-        if not lines or len({v[0] for v in lines.values()})!=len(lines):return None
-        return owner,lines,profiles
-    except (AttributeError,TypeError,KeyError,ValueError,core.BuildError):
-        return None
+    parts=identified_lines(core,snapshot)
+    if not parts:return None
+    owner,lines,rows=parts
+    return owner,lines,{slot:_profile(row) for slot,row in rows.items()}
 
 def _known(profile):
     name,version=profile
-    return bool(name and name.casefold() not in ('unknown','none','null') and
+    return bool(name and not generic_profile(name) and
                 version and any(int(part) for part in version.split('.')))
+
+
+def offer_labels(core,action,line,profile,resume):
+    """Validate before issuing a ticket. Never repair missing labels with str()."""
+    current=_profile(line)
+    target=(_name(profile_name(profile.get('identifier'))),_version(profile.get('version')))
+    if not _known(current) or not _known(target):
+        raise core.BuildError('Не удалось определить точное название и версию профиля. Обновите данные устройства.')
+    if action=='updates':
+        if (resume is not None or current[0]!=target[0]
+                or core.version_tuple(target[1])<=core.version_tuple(current[1])):
+            raise core.BuildError('Обновить можно только тот же профиль до более новой версии.')
+    elif resume is not None and (not isinstance(resume,str) or not resume.strip()):
+        raise core.BuildError('Не удалось подтвердить предыдущий этап отката. Проверьте данные восстановления.')
+    return ' '.join(current),' '.join(target)
+
+
+def unreadable_profile(owner):
+    """Only active subscriptions are in owner. Empty trays do not block work."""
+    if owner:
+        missing = [_label(slot) for slot, profile in sorted(owner[2].items()) if not _known(profile)]
+        if missing:
+            if any(generic_profile(profile[0]) for profile in owner[2].values()):
+                return (f"{', '.join(missing)} · Устройство сообщает общий пакет или неполные данные. "
+                        "Определить профиль оператора нельзя. Дождитесь регистрации в сети и нажмите «Прочитать по USB».")
+            return (f"{', '.join(missing)} · Не удалось определить текущий профиль. "
+                    "Дождитесь регистрации в сети и обновите данные устройства.")
+    return ""
 
 
 @contextmanager
@@ -80,6 +94,8 @@ def protect_selection(engine, chosen, request):
     approved = frozenset(chosen)
     if not before or not approved or not approved.issubset(before[1]):
         raise core.BuildError("Не удалось подтвердить выбранные SIM. Обновите данные устройства.")
+    if problem := unreadable_profile(before):
+        raise core.BuildError(problem)
     def check(now, slots, targets, reset):
         # A profile already active at preparation time is omitted from the
         # confirmation. From then on its line is a companion too.
@@ -145,7 +161,12 @@ class FollowUp:
             same=valid and (name,version)==actual
             if self.reset and valid and name==actual[0]:
                 same=engine.core.version_tuple(actual[1])>=engine.core.version_tuple(version)
-            if not same:reason='version'
+            if not valid:
+                # Do not turn missing data into a diagnosis. Keep a proven
+                # mismatch on a second selected line in either slot order.
+                reason=reason or 'profile-unknown'
+            elif not same:
+                reason='version'
             seen=' '.join(actual) if _known(actual) else 'нет точных данных'
             expected=(name+' '+version) if _known((name,version)) else 'штатный профиль не определён'
             text=_label(slot)+'  ·  '+seen
@@ -170,6 +191,31 @@ class FollowUp:
             details.append(text)
         return answer(not reason,'\n'.join(details),reason)
 
+def _history(c,owner,line,record):
+    if record.get('device_proof') and record['device_proof']!=owner:
+        return 'foreign','Запись относится к другому устройству.'
+    if record['status']==c.BINDING_UNBOUND:
+        return 'unbound','Ранее программа получила подтверждение сброса.'
+    pending=record['status']==c.BINDING_PENDING
+    if pending:
+        # A same-attempt receipt can survive a failed record update. It is
+        # evidence of a past reading, never an instruction to rewrite history.
+        seen=c._verified_threshold(record,line)
+        if seen is None:
+            return 'pending','Предыдущая операция не подтверждена.'
+    else:
+        seen=record.get('identity') or {}
+    saved=_profile(seen)
+    current=_profile(line)
+    if not _known(saved) or not _known(current):
+        return 'incomplete','Недостаточно данных для сверки с текущим профилем.'
+    if saved!=current:
+        return 'changed','Ранее на устройстве был '+' '.join(saved)+'. Текущий профиль отличается.'
+    if pending:
+        return 'observed','Сверка после перезагрузки совпадает с текущим профилем. Итоговая запись не завершена.'
+    return 'match','Последняя запись совпадает с данными USB.'
+
+
 def histories(engine,public):
     """Distinguish local evidence from today's USB observation, including a reissued eSIM."""
     c=engine.core
@@ -181,17 +227,8 @@ def histories(engine,public):
         try:
             record=c.load_binding(line)
             if not record:continue
-            if record.get('device_proof') and record['device_proof']!=owner:
-                note='Запись относится к другому устройству.'
-            elif record['status']==c.BINDING_PENDING:
-                note='Предыдущая операция не подтверждена.'
-            elif record['status']==c.BINDING_UNBOUND:
-                note='Ранее программа получила подтверждение сброса.'
-            else:
-                saved=_profile(record.get('identity') or {})
-                if not all(saved):note='Нет точных данных о предыдущей привязке.'
-                elif saved==_profile(line):note='Последняя запись совпадает с данными USB.'
-                else:note='Ранее записан другой профиль · '+' '.join(saved)+'. Сверьте данные на устройстве.'
+            status,note=_history(c,owner,line,record)
         except (ValueError,OSError,AttributeError,KeyError,TypeError,c.BuildError):
+            status='unreadable'
             note='Не удалось прочитать запись об этой SIM. Сохраните папку Data.'
-        ui['history']=note
+        ui.update(history=note,historyState=status)

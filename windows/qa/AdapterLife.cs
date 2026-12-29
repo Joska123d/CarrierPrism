@@ -5,6 +5,11 @@ using System.IO;
 
 namespace CarrierSelector;
 
+internal sealed partial class AdapterClient
+{
+    internal bool DetachedForTest { get { lock(lifetime)return process==null; } }
+}
+
 // Test-only worker. A real redirected child process without any device,
 // network or file access. It can only respond to this closed set of cases.
 internal static class AdapterLife
@@ -19,6 +24,11 @@ internal static class AdapterLife
             using var doc=JsonDocument.Parse(line);
             var id=doc.RootElement.GetProperty("id").GetInt64();
             string? method=doc.RootElement.GetProperty("method").GetString();
+            if(method is "hello" or "health")
+            {
+                Thread.Sleep(15000);
+                return 0;
+            }
             if(method is "download" or "read")
             {
                 for(int i=0;i<320;i++)
@@ -41,6 +51,12 @@ internal static class AdapterLife
                     case "wrong":Console.WriteLine(JsonSerializer.Serialize(new{type="final",id=id+1,success=true,data=1}));continue;
                     case "unexpected":Console.WriteLine(JsonSerializer.Serialize(new{type="unsupported",id}));Console.WriteLine(json);continue;
                 }
+            }
+            if(method=="retire-slow")
+            {
+                delay=650;
+                Console.WriteLine(JsonSerializer.Serialize(new{type="final",id,success=true,data=Environment.ProcessId,renew=true}));
+                continue;
             }
             if(method=="retire")
             {
@@ -65,6 +81,54 @@ internal static class AdapterLife
     internal static async Task Check()
     {
         await Frames();
+        foreach(var method in new[]{"updates","rollback","apply","bind","reset","restore","delete","delete_profiles","archive_import"})
+        {
+            var pending=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var cancel=new CancellationTokenSource();
+            var result=AdapterClient.Reader(pending.Task,method,cancel.Token);
+            cancel.Cancel();
+            await Task.Delay(60);
+            bool expired=result.IsFaulted;
+            pending.SetResult(1);
+            try{await result;}catch(TimeoutException){}
+            Lab.Require(expired==(method is "updates" or "rollback"),"cancel deadline only for plan, never apply · "+method);
+        }
+        foreach(string method in new[]{"hello","health","app_release","bind","reset","apply","restore","delete","delete_profiles"})
+        {
+            var signal=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var pending=AdapterClient.Reader(signal.Task,method,CancellationToken.None,0);
+            await Task.Delay(20);
+            bool expired=pending.IsFaulted;
+            signal.SetResult(1);
+            try{await pending;}catch(TimeoutException){}
+            Lab.Require(expired==(method is "hello" or "health" or "app_release"),"startup deadline excludes changing commands · "+method);
+        }
+        await using(var link=new AdapterClient(true))
+        {
+            int pid=await link.Call<int>("echo");
+            using var worker=Process.GetProcessById(pid);
+            using var stop=new CancellationTokenSource(250);
+            try{await link.Call<int>("hello",cancel:stop.Token).WaitAsync(TimeSpan.FromSeconds(8));
+                throw new Exception("silent startup accepted");}
+            catch(OperationCanceledException)when(stop.IsCancellationRequested){}
+            Lab.Require(worker.HasExited&&await link.Call<int>("echo")!=pid,"silent startup cancelled and retried in fresh worker");
+        }
+        await using(var link=new AdapterClient(true))
+        {
+            int pid=await link.Call<int>("echo");
+            using var worker=Process.GetProcessById(pid);
+            var retiring=link.Call<int>("retire-slow");
+            using var bound=new CancellationTokenSource(5000);
+            while(!link.DetachedForTest)await Task.Delay(10,bound.Token);
+            bool overlapped=!worker.HasExited;
+            var timer=Stopwatch.StartNew();
+            await Task.WhenAll(Enumerable.Range(0,8).Select(_=>link.ShutdownAsync())).WaitAsync(bound.Token);
+            bool observed=worker.HasExited;
+            timer.Stop();
+            Lab.Require(await retiring.WaitAsync(bound.Token)==pid,"receipt belongs to retiring process");
+            Lab.Log($"retiring worker joined in {timer.ElapsedMilliseconds} ms · {observed}");
+            Lab.Require(overlapped&&observed,"shutdown joins a process already detached for renewal");
+        }
         var hanging=new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var timed=AdapterClient.Reader(hanging.Task,"settings",CancellationToken.None,0);
         try

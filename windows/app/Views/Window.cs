@@ -47,11 +47,12 @@ internal sealed partial class ShellWindow : Window
     readonly Border rail=new(),indicator=Card(null,0,"Accent",2,null);
     readonly TranslateTransform drawerShift=new();
     bool drawerClosing;
-    readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Text("CarrierPrism",17,"Ink",true);
+    readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Natural("CarrierPrism",17,"Ink",true);
     readonly TextBlock navTitle=Text("РАБОТА",11,"Muted",true),navTools=Text("ИНСТРУМЕНТЫ",11,"Muted",true);
-    readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true,true),deviceStatus=Text("Поиск…",12,"Muted",true);
+    readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true,true),deviceStatus=Natural("Поиск…",12,"Muted",true);
     readonly TextBlock deviceOs=Text("",12.2,"Muted");
-    readonly Border deviceBox=Card(null,0,"Surface",14,"Stroke"),deviceLamp=Card(null,0,"Scroll",4,null);
+    readonly ActionButton deviceBox=Btn("Сведения об устройстве");
+    readonly Border deviceLamp=Card(null,0,"Scroll",4,null);
     readonly Image phonePicture=new(){Width=45,Height=78,Stretch=Stretch.Uniform};
     readonly Border phonePlaceholder=Box("device","Accent","Tint",40,24);
     readonly Grid deviceLine=Cols(49,-1),headingGrid=Cols(-1,0),sidebar=Rows(0,-1,0);
@@ -61,10 +62,10 @@ internal sealed partial class ShellWindow : Window
     readonly HashSet<string> favorites=new(StringComparer.OrdinalIgnoreCase);
     readonly DispatcherTimer watch=new(){Interval=TimeSpan.FromSeconds(2)};
     readonly DispatcherTimer settingsSave=new(){Interval=TimeSpan.FromMilliseconds(450)};
+    readonly DispatcherTimer pickerSettled=new(){Interval=TimeSpan.FromMilliseconds(160)};
     readonly CatalogPane profiles,downloads;
     readonly StackPanel identityTitle;
     readonly Grid topbar;
-    readonly Border navDevice;
     readonly ActionButton quickTheme;
     readonly Dictionary<Section,FrameworkElement> pageButtons=[];
     Preferences preferences=new();
@@ -117,7 +118,7 @@ internal sealed partial class ShellWindow : Window
         identityTitle=topbar.Put(Line(Brand(28),brand.Pad(10)).Pad(18,0,14));
         railToggle=topbar.Put(Icon("menu","Свернуть меню",ToggleRail,18),1);
         WindowChrome.SetIsHitTestVisibleInChrome(railToggle,true);
-        var sys=topbar.Put(Line(),4);sys.VerticalAlignment=VerticalAlignment.Top;
+        var sys=topbar.Put(Line(),4);sys.VerticalAlignment=VerticalAlignment.Stretch;
         quickTheme=sys.Put(Btn("",QuickTheme,style:"ThemeCaption").Pad(0,0,2));
         quickTheme.Content=Glyph("moon",17);
         WindowChrome.SetIsHitTestVisibleInChrome(sys,true);
@@ -134,7 +135,7 @@ internal sealed partial class ShellWindow : Window
         windowMax=Caption("winMax","Развернуть",ToggleWindow);
         Caption("winClose","Закрыть",Close,"CloseCaption");
         frame.Put(region,0,1);
-        rail.Paint(Border.BackgroundProperty,"Rail");
+        rail.Paint(Border.BackgroundProperty,"RailFade");
         rail.Child=sidebar;
         rail.RenderTransform=drawerShift;
         region.Put(dim.Show(false),0,0,2);Panel.SetZIndex(dim,2);
@@ -157,20 +158,18 @@ internal sealed partial class ShellWindow : Window
         strip.Cancel+=CancelNow;
         strip.Details+=()=>Navigate(Section.Journal);
 
-        navDevice=sidebar.Put(deviceBox.Pad(13,10,13,17));
-        deviceBox.Child=deviceLine;
+        sidebar.Put(deviceBox.Pad(13,10,13,17));
+        deviceBox.Content=deviceLine;
+        deviceBox.Radius=new CornerRadius(14);
+        deviceBox.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+        deviceBox.FontWeight=FontWeights.Normal;
         deviceBox.Padding=new Thickness(10,9,10,9);
-        deviceBox.Cursor=Cursors.Hand;
-        deviceBox.Paint(Motion.EdgeProperty,"Stroke");
-        void HighlightDevice()=>deviceBox.Paint(Motion.EdgeProperty,
+        void HighlightDevice()=>deviceBox.Paint(Control.BorderBrushProperty,
             deviceBox.IsKeyboardFocused?"Accent":deviceBox.IsMouseOver?"Scroll":"Stroke");
+        HighlightDevice();
         deviceBox.MouseEnter+=(_,_)=>HighlightDevice();
         deviceBox.MouseLeave+=(_,_)=>HighlightDevice();
         deviceBox.IsKeyboardFocusedChanged+=(_,_)=>HighlightDevice();
-        deviceBox.MouseLeftButtonUp+=(_,_)=>{HideDrawer();DeviceDetails();};
-        deviceBox.Focusable=true;
-        deviceBox.KeyDown+=(_,e)=>{if(e.Key is Key.Return or Key.Space){HideDrawer();DeviceDetails();}};
-        deviceBox.NameAs("Сведения об устройстве");
         deviceLine.Put(phonePicture.Center().Show(false));
         RenderOptions.SetBitmapScalingMode(phonePicture,BitmapScalingMode.HighQuality);
         deviceLine.Put(phonePlaceholder.Center());
@@ -188,7 +187,7 @@ internal sealed partial class ShellWindow : Window
             var area=page is Section.Settings or Section.About?bottom:primaryNav;
             var button=Btn(label,()=>Navigate(page),style:"Navigation").Pad(0,1,0,2);
             var pair=Cols(24,-1);
-            pair.Put(Glyph(icon,20).Center());
+            pair.Put(Glyph(icon,20.5).Center());
             navLabels[page]=pair.Put(Text(label,14).Pad(11),1);
             navLabels[page].ClearValue(TextBlock.ForegroundProperty);
             navLabels[page].ClearValue(TextBlock.FontWeightProperty);
@@ -203,7 +202,7 @@ internal sealed partial class ShellWindow : Window
             nav[page]=area.Put(button);
             button.Show(!NeedsDeviceWindow(page));
         }
-        indicator.Width=3.5;indicator.Height=20;
+        indicator.Width=3.5;indicator.Height=23;
         indicator.VerticalAlignment=VerticalAlignment.Top;
         indicator.HorizontalAlignment=HorizontalAlignment.Left;
         indicator.IsHitTestVisible=false;
@@ -212,7 +211,17 @@ internal sealed partial class ShellWindow : Window
         // while the whole menu is moving or the user resizes the window.
         indicator.Show(false);sidebar.Put(indicator,0,0,1,3);
         scroll.ScrollChanged+=(_,_)=>AlignIndicator(false);
+        sidebar.SizeChanged+=(_,_)=>FitNavigation();
+        deviceBox.SizeChanged+=(_,_)=>FitNavigation();
+        navTitle.SizeChanged+=(_,_)=>FitNavigation();
+        navTools.SizeChanged+=(_,_)=>FitNavigation();
         sheet=stage.Put(new Sheet(frame));
+        deviceBox.Click+=(_,_)=>{
+            if(!deviceBox.IsEnabled||!deviceBox.IsVisible||sheet.Active||writing||closing)return;
+            HideDrawer();DeviceDetails();
+        };
+        pickerSettled.Tick+=(_,_)=>{pickerSettled.Stop();_=OpenPendingCatalog();};
+        sheet.IsVisibleChanged+=(_,_)=>{if(!sheet.Active&&pendingCatalog!=null)RefreshWhenIdle();};
         profiles=new CatalogPane(favorites);
         downloads=new CatalogPane(favorites,true,LocalOnly);
         BuildPages();
@@ -232,7 +241,7 @@ internal sealed partial class ShellWindow : Window
         };
         Closing+=WindowClosing;
         Closed+=(_,_)=>{
-            closed=true;EndThemeTransition();releaseClock.Stop();watch.Stop();settingsSave.Stop();SystemEvents.UserPreferenceChanged-=SystemChanged;
+            closed=true;EndThemeTransition();releaseClock.Stop();watch.Stop();settingsSave.Stop();pickerSettled.Stop();SystemEvents.UserPreferenceChanged-=SystemChanged;
             SystemParameters.StaticPropertyChanged-=ParametersChanged;
         };
         PreviewKeyDown+=Keys;
@@ -243,15 +252,34 @@ internal sealed partial class ShellWindow : Window
         windowEdge.BorderThickness=new Thickness(!max&&!WindowsDesktop.Current.ModernFrame?1:0);
         stage.Margin=max?WindowsDesktop.Current.MaximizedInsets(dpi):new Thickness(0);
     }
+    // Keep active devices, retries and trust decisions responsive. An
+    // unattended, empty window need not wake the USB service every 2 s.
+    void RefreshWatchInterval()
+    {
+        if(!watch.IsEnabled||closing||closed)return;
+        bool quiet=WindowState==WindowState.Minimized&&lastState=="empty"&&!Connected&&!canRetry&&!trustPaused;
+        var interval=TimeSpan.FromSeconds(quiet?12:2);
+        if(watch.Interval!=interval)watch.Interval=interval;
+    }
     void WindowStateChanged()
     {
         EndThemeTransition();
+        // A minimized WPF window may keep IsVisible=true. Suspend visual
+        // clocks only, not the transfer itself, its elapsed time or polling.
+        Palette.SuspendVisuals(WindowState==WindowState.Minimized);
+        strip.MotionChanged();
         bool max=WindowState==WindowState.Maximized;
         UpdateInsets(VisualTreeHelper.GetDpi(this));
         ResetCaption();
         if(WindowState!=WindowState.Minimized)
             Motion.IconChange((Vector)windowMax.Content,max?"winBack":"winMax",false);
         windowMax.NameAs(max?"Восстановить":"Развернуть").Hint(max?"Восстановить":"Развернуть");
+        bool wake=WindowState!=WindowState.Minimized&&watch.IsEnabled&&watch.Interval.TotalSeconds>2;
+        RefreshWatchInterval();
+        if(wake)Dispatcher.InvokeAsync(()=>
+        {
+            if(watch.IsEnabled&&WindowState!=WindowState.Minimized&&lastState=="empty")_=Detect();
+        });
     }
     void ToggleWindow()
     {
@@ -353,9 +381,32 @@ internal sealed partial class ShellWindow : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>
         {
             alignmentPending=false;
-            if(!closed)AlignIndicator(false);
+            if(!closed){FitNavigation();AlignIndicator(false);}
         });
     }
+    // Fit the eleven navigation entries when there is room for usable
+    // hit targets. Extremely short windows retain the scrolling sidebar.
+    // The calculation only uses dimensions independent of item height.
+    void FitNavigation()
+    {
+        if(!sidebar.IsVisible||sidebar.ActualHeight<=0)return;
+        double budget=sidebar.ActualHeight-deviceBox.DesiredSize.Height-
+            navTitle.DesiredSize.Height-navTools.DesiredSize.Height-
+            secondaryNav.Margin.Top-secondaryNav.Margin.Bottom;
+        int count=0;
+        foreach(var b in nav.Values)
+        {
+            if(b.Visibility!=Visibility.Visible)continue;
+            budget-=b.Margin.Top+b.Margin.Bottom;
+            count++;
+        }
+        if(count==0)return;
+        double normal=preferences.Compact?38:43;
+        double h=Math.Clamp(Math.Floor(budget/count-1),36,normal);
+        if(!Equals(sidebar.Resources["NavHeight"],h))
+            sidebar.Resources["NavHeight"]=h;
+    }
+
     void ArrangeFrame(double w,bool small,bool overlay)
     {
         if(!overlay)
@@ -384,7 +435,7 @@ internal sealed partial class ShellWindow : Window
         foreach(var (key,button) in nav)
         {
             button.HorizontalContentAlignment=collapsed?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
-            button.Padding=collapsed?new Thickness(2):new Thickness(12,4,8,4);
+            button.Padding=collapsed?new Thickness(1):new Thickness(11,3,7,3);
             navLabels[key].Show(!collapsed);
             if(collapsed)button.Hint(Sections[key].Label);else button.ToolTip=null;
         }
@@ -423,15 +474,26 @@ internal sealed partial class ShellWindow : Window
         HideDrawer();
         bool switched=current!=page||initial;
         if(!switched)return;
+        if(current==Section.Settings&&page!=Section.Settings)backToReleases.Show(false);
+        // A preview belongs to this visit, even if the user returns to the
+        // same screen before the worker has finished. Never interrupt a write.
+        if(current==Section.Recovery&&page!=Section.Recovery&&!writing&&
+           operation is "updates" or "rollback" or "return_files")CancelNow();
         if(current==Section.Storage&&page!=Section.Storage)LeaveStorage();
         EndThemeTransition();
         current=page;
         foreach(var (id,value) in nav)
         {
             OnOff(value,id==page,"NavPick");
-            value.Paint(ActionButton.HotBrushProperty,id==page?"NavPick":"NavHover");
+            value.Paint(Control.BorderBrushProperty,id==page?"NavEdge":"Clear");
             AutomationProperties.SetItemStatus(value,id==page?"Открыто":"");
         }
+        // Page jumps (including Ctrl+J and links from other pages) can
+        // select an item outside the short sidebar. Reveal once on selection.
+        // Leave subsequent manual scrolling alone and do not move focus.
+        var target=nav[page];
+        if(!initial&&target.IsVisible&&target.Parent==primaryNav)
+            target.BringIntoView();
         AlignIndicator(!initial);
         pageHeading.Text=ShortTitle(page);
         foreach(var (id,panel) in pages)panel.Show(id==page);
@@ -495,13 +557,16 @@ internal sealed partial class ShellWindow : Window
             HideDrawer();
             if(current==Section.Journal){findLog.Focus();findLog.SelectAll();}
             else if(current==Section.Library)BookFocus();
-            else if(current==Section.Guide){searchApn.Focus();searchApn.SelectAll();}
+            else if(current==Section.Storage)FindStorage();
+            else if(current==Section.Guide)FocusNetworkSearch();
             else if(current==Section.Releases){if(releaseQuery.IsVisible){releaseQuery.Focus();releaseQuery.SelectAll();}else releasePhone.Focus();}
             else if(current==Section.Profiles&&Connected)profiles.FocusSearch();
             else {Navigate(Section.Downloads);downloads.FocusSearch();}
         }
         else if(ctrl&&OpenShortcut(e.Key))e.Handled=true;
         else if(e.Key==Key.F5){e.Handled=true;if(current==Section.Library)BookOpened(true);else if(current==Section.Storage)_=LoadStorage();else if(current==Section.Releases)_=CheckReleases();else if(current==Section.Downloads)_=OpenCatalog(false);else _=RefreshExplicit();}
+        else if(e.Key==Key.Escape&&current==Section.Settings&&backToReleases.IsVisible)
+        {e.Handled=true;LeaveReleasePreferences();}
         else if(e.Key==Key.Escape&&current==Section.Wizard&&setupStep>0){e.Handled=true;SetupBack();}
         else if(e.Key==Key.Escape&&current==Section.Library&&BookTight&&bookHasDetails&&!bookSource.IsDropDownOpen)
         {e.Handled=true;BookBackToList();}
@@ -509,7 +574,7 @@ internal sealed partial class ShellWindow : Window
         {e.Handled=true;ReturnToNetworks();}
         else if(e.Key==Key.Escape&&Keyboard.FocusedElement is TextBox {IsReadOnly:false,Text.Length:>0} search&&
             (search==profiles.QueryBox||search==downloads.QueryBox||search==bookQuery||search==searchApn||
-             search==releaseQuery||search==findLog))
+             search==releaseQuery||search==storageInput||search==findLog))
         {e.Handled=true;search.Clear();}
     }
 }

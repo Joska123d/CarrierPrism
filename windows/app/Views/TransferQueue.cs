@@ -19,7 +19,9 @@ internal sealed partial class ShellWindow
         if(pending.Length==0)return;
         // Don't widen a separate user selection made while this job was running.
         var keys=pending.Select(r=>r.Key).ToHashSet(StringComparer.Ordinal);
-        if(downloads.Model.Marked.Any(r=>!keys.Contains(r.Key)))return;
+        // CancelNow moves the explicitly queued rows back first. These
+        // belong to this stop too, unlike other selections in the pane.
+        if(downloads.Model.Marked.Any(r=>!keys.Contains(r.Key)&&!remainingSelection.Contains(r.Key)))return;
         remainingSelection.UnionWith(keys);
         foreach(var r in pending)r.Marked=true;
         downloads.RefreshMarked();
@@ -44,6 +46,35 @@ internal sealed partial class ShellWindow
                 r.Queued=value;
                 if(value)r.Marked=false;
             }
+    }
+    async Task QueueSelection(CatalogPane pane,IReadOnlyList<ProfileRow> choices)
+    {
+        if(!CanQueue(pane)||transferring is not {} target||choices.Count==0)return;
+        if(choices.Count==1){ChangeWaiting(pane,choices);return;}
+        var batch=choices.ToArray();
+        bool Eligible()=>batch.All(row=>CanRequest(pane,row)&&!row.Queued)&&pane.Model.OutsideView(batch)==0;
+        if(batch.Select(r=>r.Key).Distinct().Count()!=batch.Length||!Eligible())return;
+        if(batch.Length>=ReviewBatchSize)
+        {
+            var session=activeCancel;
+            var approved=batch.Select(r=>r.Data).ToArray();
+            var review=Ui.Stack(Ui.Text(TargetName(target,models),16,"Ink",true,true));
+            AddReviewList(review,batch,0);
+            review.Put(BoxedInfo("Загрузка начнётся после текущей. Пакеты сохранятся на компьютере.","devicepc").Pad(0,15));
+            if(!await sheet.Decide("Добавить в очередь?",review,$"Добавить ({batch.Length})",icon:"queue"))return;
+            if(closing||waitingForClose)return;
+            if(activeCancel!=session||!CanQueue(pane))
+            {
+                Record("Предыдущая загрузка завершена. Отметки сохранены. Повторите выбор, чтобы скачать пакеты.");
+                return;
+            }
+            if(!Eligible()||approved.Any(d=>!ReferenceEquals(pane.Model.Row(d.Key)?.Data,d)))
+            {
+                Record("Каталог изменился. Проверьте выбор в очереди ещё раз.","warn");
+                return;
+            }
+        }
+        ChangeWaiting(pane,batch);
     }
     void ChangeWaiting(CatalogPane pane,IReadOnlyList<ProfileRow> choices)
     {
@@ -70,11 +101,14 @@ internal sealed partial class ShellWindow
         downloads.Touch();SetProfileAccess();SelectedCount();
     }
 
+    static bool SameRequest(PackageData data,ProfileRow row)=>
+        data.Key==row.Key&&data.Name==row.Name&&data.Version==row.Version&&data.Source==row.Data.Source;
+
     ProfileRow[] TakeWaiting(Firmware target,CatalogPane fallback,out CatalogPane pane)
     {
         bool Matches(CatalogPane p)=>target.Same(p.Model.Target)&&(p!=downloads||HasIndex)&&
             later.Values.All(data=>p.Model.Row(data.Key) is {Queued:true,CanFetch:true,Busy:false} row&&
-                data.Name==row.Name&&data.Version==row.Version&&data.Source==row.Data.Source&&!RequiresArchive(p,row));
+                SameRequest(data,row)&&!RequiresArchive(p,row));
         pane=Matches(downloads)?downloads:fallback;
         if(!Matches(pane))
         {
@@ -96,7 +130,13 @@ internal sealed partial class ShellWindow
         foreach(string key in later.Keys)
         {
             SetWaiting(target,key,false);
-            if(keepChecked&&target.Same(downloads.Model.Target)&&downloads.Model.Row(key) is {CanMark:true} row)row.Marked=true;
+            if(keepChecked&&HasIndex&&target.Same(downloads.Model.Target)&&target.Same(SelectedTarget)&&
+                downloads.Model.Row(key) is {CanMark:true} row&&SameRequest(later[key],row)&&
+                !RequiresArchive(downloads,row))
+            {
+                row.Marked=true;
+                if(stopTransferRequested)remainingSelection.Add(key);
+            }
         }
         later.Clear();
         strip.Waiting(0);

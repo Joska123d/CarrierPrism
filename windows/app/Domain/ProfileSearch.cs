@@ -33,6 +33,23 @@ internal sealed class ProfileSearch(string text)
         var alt=letters>=3?ProfileRow.Normalize(buffer.ToString()):"";
         return new(literal,alt.Length>=3?alt:"");
     }
+    // Search the extra text only if no primary row matches. A routine query
+    // such as APN must not pull in every suggestion mentioning mobile data.
+    internal bool WithNotes(string index,params FieldReading[] readings)=>
+        Length>0&&Match(index+" "+string.Join(" ",readings.Select(v=>ProfileRow.Normalize(v.Display+" "+v.Help))));
+    // Retain full paragraphs. Shortening a sentence can remove an important
+    // restriction (for example, a network claim is not a SIM test).
+    internal string Focus(FieldReading cell)
+    {
+        var spans=cell.Help.Split('\n',StringSplitOptions.RemoveEmptyEntries);
+        var matches=spans.Where(s=>Match(ProfileRow.Normalize(s))).ToArray();
+        if(matches.Length>0)return string.Join('\n',matches);
+        return string.Join('\n',spans.Where(s=>{
+            var text=ProfileRow.Normalize(s);
+            return words.Any(w=>text.Contains(w.Literal,StringComparison.Ordinal)||
+                w.Alternate.Length!=0&&text.Contains(w.Alternate,StringComparison.Ordinal));
+        }));
+    }
     internal bool Match(string field)
     {
         foreach(var word in words)

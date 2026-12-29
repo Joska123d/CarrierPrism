@@ -6,8 +6,10 @@ from playwright.sync_api import sync_playwright
 target=Path(sys.argv[1]).resolve();test=Path('tmp')/sys.argv[2];test.mkdir(exist_ok=True,parents=True)
 sample=json.loads(Path('app/Assets/GuideExamples.json').read_bytes())['snapshots']
 sample.extend(json.loads(f.read_bytes()) for f in sorted(Path('app/Assets/Guides').glob('iPhone*.json')))
-sample=[s for s in sample if s['target']['product'].startswith('iPhone')]
-assert len(sample)==14
+sample.extend(json.loads(f.read_bytes()) for f in sorted(Path('app/Assets/Guides').glob('iPad*.json')))
+from table_data import expanded
+sample=[s for s in expanded(sample) if s['target']['product'].startswith('iPhone')]
+assert len(sample)==37
 with sync_playwright() as pw:
  br=pw.chromium.launch(headless=True)
  for w,h,theme in [(1280,920,'light'),(390,844,'dark'),(320,740,'light'),(1024,710,'dark'),(768,955,'light')]:
@@ -25,7 +27,9 @@ with sync_playwright() as pw:
    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth'),('overflow',w)
   check()
   assert page.locator('.net').count()==13
-  assert page.locator('#build').input_value()=='1' and page.locator('#build option').count()==len(sample)
+  assert page.locator('#build').input_value()=='9' and page.locator('#build option').count()==len(sample)
+  assert '27.3.1 (24C101)' in page.locator('#build option:checked').inner_text()
+  page.locator('#build').select_option('1')
   assert page.evaluate("Array.from(document.querySelectorAll('img')).every(x=>x.complete&&x.naturalWidth>0)")
   if w in (1280,390,320,1024):page.screenshot(path=test/f'matrix-{w}.png')
   page.locator('.flagset button').nth(1).click()
@@ -44,6 +48,18 @@ with sync_playwright() as pw:
   page.locator('#reset').click()
   assert page.locator('.net').count()==13
   page.locator('[data-id="t2"] button.selectnet').click()
+  assert 'не поддерживает VoWiFi' in page.locator('.policy').inner_text()
+  manual = page.locator('.manual')
+  manual.locator('summary').click()
+  assert manual.locator('dd').all_text_contents()[:3] == ['internet','internet','Оставьте оба поля пустыми']
+  assert manual.locator('.manual-caution').count()==0 and 'internet.tele2.ru' in manual.inner_text()
+  assert manual.locator('a').count()==2
+  page.locator('#build').select_option('2')
+  assert manual.locator('dd').first.is_visible() and '13 Pro' in manual.locator('.manual-caution').inner_text()
+  assert 'Москва · iPhone 14 и новее' in manual.inner_text()
+  page.locator('#build').select_option('1')
+  manual.locator('summary').click()
+  assert manual.locator('dd').first.is_hidden()
   assert page.locator('tbody tr').count()==10
   assert 'es.epic.com.cy' in page.locator('tbody').inner_text() and 'Сервер проверки услуг' in page.locator('tbody').inner_text()
   if w==1280:page.screenshot(path=test/'open-t2.png')
@@ -69,6 +85,9 @@ with sync_playwright() as pw:
   assert page.locator('tbody .repeat:visible').count()==(18 if w<=670 else 0)
   assert page.locator('.showall').is_hidden()
   assert 'По ним нельзя определить' in page.locator('.comparison').inner_text()
+  assert 'Отдельно показаны общие правила' in page.locator('.comparison').inner_text()
+  assert page.locator('tbody .kind').all_text_contents()[:6]==['Правило РФ']*3+['В ОС']*3
+  assert 'Нет данных' not in page.locator('.comparison').inner_text()
   capture('unspecified')
   feature('Все')
   assert page.locator('tbody tr').count()==31
@@ -84,6 +103,10 @@ with sync_playwright() as pw:
   assert page.locator('tbody tr').count()==31
   page.locator('.detail input').check()
   page.locator('.net[data-id=mega] .selectnet').click()
+  manual.locator('summary').click()
+  assert '17 Pro' in manual.locator('.manual-caution').inner_text() and '14 Pro' in manual.inner_text()
+  assert manual.locator('dt').all_text_contents()==['Режим модема · APN','Имя пользователя и пароль']
+  manual.locator('summary').click()
   assert page.locator('tbody tr').count()==17
   page.locator(".net[data-id=mts] .selectnet").click()
   page.locator(".opt").nth(1).click()
@@ -126,6 +149,13 @@ with sync_playwright() as pw:
   page.locator('.opt').nth(1).click()
   page.locator('#build').select_option('2')
   assert page.locator('table').count()==0 and '68.0' in page.locator('.detail:visible').inner_text()
+  assert 'В этом каталоге отсутствует Telia_dk 68.0' in page.locator('.absent').inner_text()
+  assert 'Нет в сборке' not in page.locator('#items').inner_text()
+  assert 'iOS 18.7.2 (22H124)' in page.locator('.absent').inner_text()
+  page.locator('#build').select_option('1')
+  assert page.locator('.absent').count()==0
+  assert 'Telia_dk 68.0 · В комплекте' in page.locator('thead th').all_text_contents()
+  page.locator('#build').select_option('2')
   check()
   if w in (1280,320):
    for j in range(len(sample)):
@@ -138,6 +168,71 @@ with sync_playwright() as pw:
        labels=page.locator('thead th').all_text_contents()[1:]
        assert not set(labels)&set(page.locator('.extra option').all_text_contents()[1:])
   check()
+  page.locator('#build').select_option('1')
+  page.locator('#atlas').click()
+  assert page.locator('#catalog option').count()==41
+  assert page.locator('#reading0 option').count()==684
+  assert page.locator('#allFacts tbody tr').count()==31
+  page.locator('#filterFile').fill('теле2 россия')
+  page.get_by_role('button',name='Открыть отдельно Tele2_ru 74.0',exact=True).click()
+  for name in ['MobiCom_mn','MTN_cy']:
+   page.locator('#filterFile').fill(name)
+   page.get_by_role('button',name='Добавить к сравнению '+name+' 74.0',exact=True).click()
+  assert page.locator('#allFacts td').count()==93
+  assert 'Нет данных' not in page.locator('#allFacts').inner_text()
+  assert [page.locator('#reading'+str(i)+' option:checked').inner_text().split()[0] for i in range(3)]==['Tele2_ru','MobiCom_mn','MTN_cy']
+  page.locator('#notes').check()
+  assert page.locator('#allFacts details[open]').count()==93
+  page.locator('#notes').uncheck()
+  page.locator('#allFacts summary').first.click()
+  page.locator('#filterFile').fill('xyz123-no-match')
+  assert page.locator('#allFacts details[open]').count()==1
+  assert 'Нет совпадений' in page.locator('#pickStatus').inner_text()
+  page.locator('.clearquery').click()
+  page.locator('#qField').fill('ChildSAs')
+  assert page.locator('#allFacts tbody tr').count()==1
+  assert page.locator('#allFacts details[open]').count()==3
+  assert 'ChildSAs' in page.locator('#allFacts').inner_text()
+  assert 'Показано 1 из 31. Совпадение в пояснениях. Учитываются' in page.locator('#howMany').inner_text()
+  assert not page.locator('#notes').is_checked()
+  page.locator('#qField').fill('SupportedDomains.WiFi')
+  assert page.locator('#allFacts details[open]').count()==0
+  assert page.locator('#allFacts tbody tr').count()==1
+  assert 'Домен Wi-Fi не перечислен' in page.locator('#allFacts').inner_text()
+  page.locator('#qField').fill('')
+  page.locator('#delta').check()
+  assert page.locator('#allFacts td.different').count()>0
+  assert page.locator('#allFacts tbody tr').count()<31
+  check()
+  page.locator('#delta').uncheck()
+  page.locator('#qField').fill('SupportedDomains.WiFi')
+  page.locator('#catalog').select_option(label='iPhone 17 Pro · iOS 27.3.1 (24C101)')
+  assert 'Пакеты сверены' in page.locator('#howMany').inner_text()
+  assert page.locator('#qField').input_value()=='SupportedDomains.WiFi'
+  page.locator('#catalog').select_option(label='iPad Air 4 · iPadOS 27.4 beta 1 (24D5036h)')
+  assert page.locator('#qField').input_value()==''
+  assert page.locator('#allFacts tbody tr').count()==9
+  assert 'только функции мобильных данных' in page.locator('#howMany').inner_text()
+  assert 'VoLTE' not in page.locator('#allFacts').inner_text()
+  check()
+  page.locator('#market').click()
+  assert page.locator('#marketPad').get_attribute('aria-pressed')=='true'
+  page.locator('#network').fill('МегаФон')
+  assert 'MegaFon_ru' in page.locator('#networks').inner_text()
+  assert page.locator('#networks a').get_attribute('href')=='https://support.apple.com/en-us/101586'
+  page.locator('#marketPhone').click()
+  assert 'Совпадений нет' in page.locator('#mCount').inner_text()
+  page.locator('#network').fill('Беларусь')
+  assert page.locator('#networks article').count()==3
+  page.locator('#network').fill('MobiCom_mn')
+  assert 'MobiCom · Монголия' in page.locator('#networks').inner_text()
+  assert 'VoLTE' not in page.locator('#networks').inner_text()
+  page.locator('#network').fill('')
+  page.locator('#mNext').click()
+  assert '13–24 из 571' in page.locator('#mCount').inner_text()
+  check()
+  page.locator('#ops').click()
+  assert page.locator('#atlasView').is_hidden() and page.locator('#marketView').is_hidden()
   print('PASS',w,theme,'links, icons, widths, no network requests, 13 operators, target switch, totals')
   ctx.close()
  br.close()

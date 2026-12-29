@@ -4,7 +4,6 @@ from http.client import HTTPException
 import os
 from storage_safety import json_document
 import ssl
-import time
 import urllib.error
 import urllib.request
 import zlib
@@ -19,7 +18,7 @@ APPLE_HOSTS = {
     "fcs-keys-pub-prod.cdn-apple.com",
 }
 METADATA_HOSTS = {"raw.githubusercontent.com"}
-USER_AGENT = "CarrierPrism/8.10.0"
+USER_AGENT = "CarrierPrism/8.11.0"
 
 
 def require_network():
@@ -65,10 +64,11 @@ def opener_for(hosts: set[str], *, apple: bool = False):
 
 def _listing_bytes(response, max_bytes: int, expected: int | None, source: str) -> bytes:
     """Keep long metadata transfers interruptible even if the socket trickles."""
-    from .download_retry import check_read
+    from .download_retry import check_read, ReadProgress
     reader = getattr(response, 'read1', None) or response.read
     data = bytearray()
-    due = time.monotonic() + 6
+    progress = ReadProgress()
+    due = progress.at + 6
     name = 'AppleDB' if source == 'Metadata' else 'Apple'
     check_read(network=True)
     while len(data) <= max_bytes:
@@ -77,7 +77,7 @@ def _listing_bytes(response, max_bytes: int, expected: int | None, source: str) 
         if not part:
             break
         data.extend(part)
-        now = time.monotonic()
+        now = progress.observe(len(data), expected)
         if now >= due and (expected is None or len(data) < expected):
             total = f' из {(expected + 1023) // 1024}' if expected else ''
             check_read(f'Список выпусков {name} · получено {(len(data) + 1023) // 1024}{total} КБ')

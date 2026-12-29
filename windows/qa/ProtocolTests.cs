@@ -8,6 +8,7 @@ namespace CarrierSelector;
 internal sealed partial class Demo
 {
     internal int archiveWrites;
+    internal Action? duringSuggestion;
     internal bool ProtocolLab=>Environment.GetEnvironmentVariable("TEST_MODE")=="releaseproof";
     internal bool corrupt,peersAvailable;
     internal int referenceDownloads;
@@ -54,19 +55,26 @@ internal sealed partial class Demo
         foreach(var m in list)listed[m.Product]=[latest];
         return new(id,model.Hardware,latest,[latest],true,false,"","","live","live",true,null,listed);
     }
+    static PackageChange[] DemoCatalog()=>[new("ATT_US","","82.0","catalog"),
+        new("TMobile_US","","82.0","catalog"),new("Verizon_LTE_US","","82.0","catalog")];
     internal ReleaseDiff FutureCompare(object? args)
     {
         var a=JsonSerializer.SerializeToElement(args,JsonFormat.Options);
         var target=a.GetProperty("target").Deserialize<Firmware>(JsonFormat.Options)!;
         bool auto=a.GetProperty("autoPackages").GetBoolean();
+        if(auto)
+        {
+            var change=duringSuggestion;duringSuggestion=null;
+            change?.Invoke();
+        }
         if(peersAvailable)
         {
             verifiedTarget=target;
-            return new(target,null,3,0,false,[new("ATT_US","","82.0","catalog")],[],ConfirmedCheck(),auto?["one"]:[],false,[]);
+            return new(target,null,3,0,false,DemoCatalog(),[],ConfirmedCheck(),auto?["one"]:[],auto,[]);
         }
         var info=new SignatureAnalysis("","","","Смена ключа не подтверждена.","",["ATT_US · другой формат","TMobile_US · другой формат","Verizon_LTE_US · другой формат"]);
         var check=new SignatureCheck(corrupt?"invalid":"format",0,0,0,"",info,3,0,0,"",["ATT_US","TMobile_US","Verizon_LTE_US"]);
-        return new(target,null,3,0,false,[new("ATT_US","","82.0","catalog")],[],check,[],false,
+        return new(target,null,3,0,false,DemoCatalog(),[],check,[],false,
             auto&&!corrupt?["one"]:[]);
     }
     internal OriginalArchive SimulateArchive(object? args)
@@ -75,7 +83,19 @@ internal sealed partial class Demo
         Lab.Require(a.GetProperty("automatic").GetBoolean()&&a.GetProperty("keys").GetArrayLength()==1,
                      "only a separate ZIP is allowed for unconfirmed protocols");
         archiveWrites++;
-        return new(1,"Test.zip");
+        var target=a.GetProperty("target").Deserialize<Firmware>(JsonFormat.Options)!;
+        var keys=a.GetProperty("keys").Deserialize<string[]>(JsonFormat.Options)!;
+        var receipt=new OriginalArchive(1,"Test.zip",target,keys);
+        Lab.Require(receipt.Matches(target,keys,true)&&receipt.Matches(target,keys,false)&&
+            !(receipt with {Reused=true}).Matches(target,keys,false)&&
+            !(receipt with {Filename="../wrong.zip"}).Matches(target,keys,true)&&
+            !(receipt with {Target=target with {Hardware="bad"}}).Matches(target,keys,true)&&
+            !(receipt with {Target=target with {Build="24C69"}}).Matches(target,keys,true)&&
+            !(receipt with {Keys=["other"]}).Matches(target,keys,true)&&
+            !(receipt with {Count=2,Keys=["one","one"]}).Matches(target,["one","two"],false)&&
+            !(receipt with {Keys=null!}).Matches(target,keys,true),
+            "receipt bound to model, board, build, selection and source");
+        return receipt;
     }
 }
 internal sealed partial class ShellWindow
@@ -90,8 +110,16 @@ internal sealed partial class ShellWindow
         {
             var m=models.Single(x=>x.Product==id);
             if(id.StartsWith("iPad")){theme("dark",false,false);resize(920,695);}
+            int initialAttempts=demo.saveAttempts;
+            demo.duringSuggestion=()=>favorites.Remove("ATT_US");
             releasePhone.SelectedItem=m;
             await wait(()=>!ReleaseRunning&&checking==null,13000);
+            Lab.Require(demo.duringSuggestion==null&&demo.saveAttempts==initialAttempts&&
+                feed?.Target is {} candidate&&diff!=null&&newlyFound.Contains((id,candidate.Build))&&
+                !archivedReleases.Contains(candidate)&&releaseSaved.Text.Contains("избранн"),
+                "discard superseded ZIP suggestions on "+id);
+            favorites.Add("ATT_US");
+            await CheckReleases();
             Lab.Require(feed?.Latest?.Version=="28.0"&&diff?.Sigcheck is {Confirmed:false}&&releaseSaved.Text.Contains("ZIP")&&
                         !Connected&&SelectedTarget==null&&plan.Count==0,"separate original, no device writes "+id);
             Lab.Require(releaseTrust.Text.Contains("недоступна")&&releaseCaveat.Text=="","no silent approval");
@@ -103,6 +131,13 @@ internal sealed partial class ShellWindow
             await CheckReleases();
             int before=demo.referenceDownloads;
             demo.peersAvailable=true;
+            demo.duringSuggestion=()=>favorites.Add("Verizon_LTE_US");
+            await CheckReleases();
+            Lab.Require(demo.duringSuggestion==null&&demo.referenceDownloads==before&&
+                !completedTransfers.Contains(feed!.Target!)&&newlyFound.Contains((id,feed.Target!.Build))&&
+                diff?.FullCoverage==true&&releaseSaved.Text.Contains("избранн"),
+                "discard superseded cache selection on "+id);
+            favorites.Remove("Verizon_LTE_US");
             bool showFailure=id.StartsWith("iPad");
             if(showFailure)
             {
@@ -143,6 +178,9 @@ internal sealed partial class ShellWindow
             else await recovery;
             Lab.Require(demo.referenceDownloads==before+1&&diff?.Sigcheck?.Confirmed==true&&
                 releaseSaved.Text.Contains("Автозагрузка")&&plan.Count==0,"retry when reference images are available");
+            Lab.Require(diff!.LargeSet&&releaseIssue==""&&releaseCaveat.Text.Contains("вручную")&&
+                !strip.Message.Contains("прервана"),"a bounded set of favorites is complete on "+id);
+            await shot(showFailure?"ipad-selected":"iphone-selected",1);
             await CheckReleases();
             Lab.Require(demo.referenceDownloads==before+1,"no second auto transfer");
             if(showFailure)

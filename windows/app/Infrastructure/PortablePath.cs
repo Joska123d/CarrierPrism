@@ -13,14 +13,17 @@ internal static class PortablePath
 
     // Keep the same existing directory. Never create an alias, edit Windows
     // policy, follow a junction, or silently redirect to a shared TEMP folder.
-    internal static string ShortDirectory(string original)
+    internal static string ShortDirectory(string original)=>ShortPath(original,true);
+
+    static string ShortPath(string original,bool directory)
     {
         if(!Path.IsPathFullyQualified(original)||
            original.Length<3||!char.IsAsciiLetter(original[0])||original[1]!=':'||
            original[2]!='\\'||original[3..].Contains(':'))throw new PathTooLongException();
         string full=Path.TrimEndingDirectorySeparator(Path.GetFullPath(original));
-        AdapterFiles.RequireLocal(full,true);
-        if(!Directory.Exists(full))throw new DirectoryNotFoundException();
+        AdapterFiles.RequireLocal(full,directory);
+        if(directory&&!Directory.Exists(full))throw new DirectoryNotFoundException();
+        if(!directory&&!File.Exists(full))throw new FileNotFoundException();
         var result=new StringBuilder(260);
         uint written=GetShortPathNameW(full,result,(uint)result.Capacity);
         if(written==0||written>=result.Capacity)throw new PathTooLongException();
@@ -28,7 +31,7 @@ internal static class PortablePath
         if(!Path.IsPathFullyQualified(shortPath)||
            !string.Equals(Path.GetFullPath(shortPath),full,StringComparison.Ordinal))
             throw new PathTooLongException();
-        AdapterFiles.RequireLocal(shortPath,true);
+        AdapterFiles.RequireLocal(shortPath,directory);
         return shortPath;
     }
 
@@ -58,22 +61,65 @@ internal static class PortablePath
     [DllImport("kernel32.dll",ExactSpelling=true)]
     static extern uint WaitForSingleObject(SafeProcessHandle process,uint milliseconds);
 
+    // WPF resolves its native libraries using a list separated by ';'.
+    // A literal separator inside the extraction base can make a correct
+    // install unusable. Relaunch with an EXISTING alias of the same base.
+    static string? ShortBundleBase()
+    {
+        string? path=AdapterFiles.BundleDirectory();
+        if(path==null||!path.Contains(Path.PathSeparator))return null;
+        try
+        {
+            AdapterFiles.RequireLocal(path,true);
+            var root=Directory.GetParent(path)?.Parent?.FullName??throw new TemporaryPathError();
+            return UsableDirectory(root);
+        }
+        catch(Exception ex) when(ex is IOException or ArgumentException or
+                                   UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new TemporaryPathError();
+        }
+    }
+
+    internal static string UsableDirectory(string root)
+    {
+        var alias=ShortDirectory(root);
+        if(alias.Contains(Path.PathSeparator))throw new TemporaryPathError();
+        return alias;
+    }
+
     internal static int? OpenSameFile(string[] args)
     {
         string? path=Environment.ProcessPath;
-        if(path is not {Length:>=260})return null;
         bool probe=args is ["--self-test"];
         if(!probe&&!Startup.LaunchOptions(args,out _,out _))return null;
+        if(string.IsNullOrEmpty(path))throw new FileNotFoundException();
+        string? bundle=ShortBundleBase();
+        if(path.Length<260&&bundle==null)return null;
         const string guard="_CARRIERPRISM_SHORT_LAUNCH";
-        if(Environment.GetEnvironmentVariable(guard)=="1")throw new PathTooLongException();
+        if(Environment.GetEnvironmentVariable(guard)=="1")
+        {
+            if(bundle!=null)throw new TemporaryPathError();
+            throw new PathTooLongException();
+        }
 
         // An explicit Windows launch can reach Main, while COM waits and
         // Process.Start still fail on the original long command-line token.
         // Reopen only this same file, and only through an existing directory
         // spelling. Keep both handles locked until CreateProcess has returned.
         string normal=path.StartsWith(@"\\?\",StringComparison.Ordinal)?path[4..]:path;
-        string folder=ShortDirectory(Path.GetDirectoryName(normal)!);
+        string folder=Path.GetDirectoryName(normal)!;
+        if(path.Length>=260)folder=ShortDirectory(folder);
         string alias=Path.Combine(folder,Path.GetFileName(normal));
+        // The native host derives a separate extraction subdirectory from
+        // the program name. A separator in that name survives shortening
+        // the temp directory. Only use an existing spelling of the same EXE.
+        if(bundle!=null&&Path.GetFileName(alias).Contains(Path.PathSeparator))
+        {
+            try{alias=ShortPath(normal,false);}
+            catch(PathTooLongException){throw new TemporaryPathError();}
+            if(Path.GetFileName(alias).Contains(Path.PathSeparator))throw new TemporaryPathError();
+        }
         if(alias.Length>=260||!string.Equals(Path.GetFullPath(alias),Path.GetFullPath(normal),StringComparison.Ordinal))
             throw new PathTooLongException();
         AdapterFiles.RequireLocal(normal,false);
@@ -87,6 +133,7 @@ internal static class PortablePath
             WindowStyle=probe?ProcessWindowStyle.Hidden:ProcessWindowStyle.Normal};
         foreach(string value in args)options.ArgumentList.Add(value);
         options.Environment[guard]="1";
+        if(bundle!=null)options.Environment["DOTNET_BUNDLE_EXTRACT_BASE_DIR"]=bundle;
         using var child=Process.Start(options)??throw new IOException();
         if(!probe)return 0;
         // The self-test emits one small JSON object or one public failure

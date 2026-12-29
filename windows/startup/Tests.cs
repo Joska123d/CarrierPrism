@@ -15,6 +15,9 @@ namespace PrismCheck;
 // No launcher branch that opens a device window is ever executed here.
 internal static class Smoke
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,SetLastError=true)]
+    static extern bool CreateHardLinkW(string added,string existing,IntPtr opt);
+
     static string log;
     static void Check(bool success,string label)
     {
@@ -71,12 +74,29 @@ internal static class Smoke
             File.WriteAllText(app,"not an executable");
             Check(Probe.Run(app).Status==State.Unknown&&Probe.Run(app,false).Status==State.Unknown,
                 "unrecognized file rejected for test and launch");
+            string link=Path.Combine(root,"second-name.exe");
+            Check(CreateHardLinkW(link,app,IntPtr.Zero),"isolated sample second name created on NTFS");
+            try
+            {
+                Check(Probe.Run(app).Status==State.Redirected&&Probe.Run(app,false).Status==State.Redirected&&
+                    File.ReadAllText(link)=="not an executable","second names rejected before trust lookup");
+            }
+            finally { File.Delete(link); }
+            Check(Probe.Run(app).Status==State.Unknown,"single-name sample can be inspected again");
             Check(!File.Exists(Path.Combine(fake,"Data","gui-settings.json"))&&!Directory.Exists(Path.Combine(fake,"Data")),
                 "failed verification made no Data");
             File.SetLastWriteTimeUtc(app,DateTime.UtcNow);
             using(var locked=new FileStream(app,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
-                Check(Probe.Run(app).Status==State.NoAccess,"locked local file is handled");
-            Check(!File.Exists(Path.Combine(Probe.TestRoot,"CarrierPrism","StartCheck","net")),"no runtime before identity confirmed");
+            {
+                var refused=Probe.Run(app);
+                Check(!refused.Good&&refused.VerifiedHash==null&&refused.Description.Contains("занят")&&
+                    !refused.Report.Contains(fake)&&!refused.Report.Contains("прав")&&
+                    refused.Status!=State.NoAccess,"sharing violation has specific action");
+                Check(Probe.Run(app,false).Status==refused.Status,"blocked file stays blocked for interactive launch");
+            }
+            Check(Probe.Run(app).Status==State.Unknown&&File.ReadAllText(app)=="not an executable",
+                "read succeeds again after writer releases the file");
+            Check(!Directory.Exists(Path.Combine(Probe.TestRoot,"CarrierPrism","StartCheck","net")),"no runtime before identity confirmed");
             var simple=Probe.Scratch(Probe.TestRoot);
             Check(simple!=null&&simple==Probe.Scratch(Probe.TestRoot)&&Probe.Physical(simple),"short private folder reusable");
             string deep=Path.Combine(root,new string('d',Math.Max(1,159-root.Length)));
@@ -95,6 +115,17 @@ internal static class Smoke
             Check(Probe.Options(app,simple,false,false,true).Arguments=="--software"&&
                 Probe.Options(app,simple,false,true,true).Arguments=="--no-device-window --software"&&
                 Probe.Options(app,simple,true,false,true).Arguments=="--self-test","software option never alters the self-test");
+            Check(!Probe.SupportsOffline(null)&&!Probe.SupportsOffline("8.9.1")&&Probe.SupportsOffline("8.10.0")&&Probe.SupportsOffline(Pinned.Version),
+                "offline is offered only on releases containing the option");
+            foreach(bool usb in new[]{true,false})
+            {
+                var local=Probe.Options(app,simple,false,usb,false,true);
+                Check(local.Arguments=="--offline"&&local.EnvironmentVariables["CARRIER_CDN_OFFLINE"]=="1"&&
+                    local.EnvironmentVariables["USBMUXD_SOCKET_ADDRESS"]=="127.0.0.1:0"&&
+                    Probe.Options(app,simple,false,usb,true,true).Arguments=="--offline --software"&&
+                    Probe.Options(app,simple,true,usb,true,true).Arguments=="--self-test",
+                    "offline request supersedes USB and software remains independent");
+            }
             Check(opt.EnvironmentVariables["TEMP"]==simple&&opt.EnvironmentVariables["TMP"]==simple&&
                 opt.EnvironmentVariables["DOTNET_BUNDLE_EXTRACT_BASE_DIR"]==Path.Combine(simple,"net"),"all three temporary paths are process local");
             Check(opt.RedirectStandardError&&!standard.RedirectStandardError&&!noUsb.RedirectStandardError,
@@ -110,11 +141,38 @@ internal static class Smoke
                     publicInfo.Description!=new Finding(State.Failed,"8.8.0",2).Description,
                     "specific action "+pair.Key);
             }
+            foreach(var pair in new Dictionary<string,string>{{"temp-path","TEMP"},{"file-busy","занят"},{"space","места"}})
+            {
+                string signal="CarrierPrism/"+pair.Key;
+                var reason=Parse(signal+Environment.NewLine);
+                var message=new Finding(State.Failed,Pinned.Version,2,reason);
+                Check(reason!=Failure.None&&message.Report.Contains(pair.Value)&&!message.Report.Contains(signal)&&
+                     Parse(signal+" "+fake)==Failure.None&&Parse(signal+"\nnoise")==Failure.None&&
+                     Parse("extra "+signal)==Failure.None&&Parse(signal+new string('\n',49))==Failure.None,
+                     "exact private diagnostic for "+pair.Key);
+            }
+
             Check(Parse(fake)==Failure.None&&Parse("CarrierPrism/redirect "+fake)==Failure.None&&
                     Parse("CarrierPrism/path"+Environment.NewLine+"secret")==Failure.None&&
                     Parse("CarrierPrism/unknown")==Failure.None&&Parse(new string('f',1000000))==Failure.None,
                     "untrusted diagnostic private or large discarded");
             var denied=new Finding(State.Failed,"8.8.0",2,Failure.Start);
+            foreach(var pair in new[]{(0x800080a0u,"временн"),(0x8000809fu,"распаковать"),
+                (0xc0000135u,"не нашла"),(0xc000007bu,"формат"),(0xc0000142u,"инициализац")})
+            {
+                foreach(bool old in new[]{true,false})
+                foreach(var kind in new[]{Failure.None,Failure.Process,Failure.Start})
+                {
+                    var item=new Finding(State.Failed,old?"8.6.5":Pinned.Version,unchecked((int)pair.Item1),kind,old,false);
+                    Check(item.Description.Contains(pair.Item2)==(kind!=Failure.Start)&&!item.Description.Contains("SSE4.2")&&
+                        item.Report.Contains(item.Code)&&!item.Report.Contains(fake)&&!item.Report.Contains(root)&&
+                        item.Report.Contains(kind==Failure.Start?"Код Windows":kind==Failure.Process?"Код программы":"Код самопроверки"),
+                        "loader phase "+kind+" "+item.Code+" "+old);
+                }
+            }
+            Check(opt.EnvironmentVariables["DOTNET_DISABLE_GUI_ERRORS"]=="1"&&
+                standard.EnvironmentVariables["DOTNET_DISABLE_GUI_ERRORS"]==Environment.GetEnvironmentVariable("DOTNET_DISABLE_GUI_ERRORS"),
+                "self-test returns the runtime code to the helper, ordinary launch preserves Windows dialogs");
             Check(denied.Report.Contains("Код Windows")&&!denied.Description.Contains("встроенного"),
                     "Win32 code is distinct from self-test code");
             var fatal=new Finding(State.Failed,"8.6.5",-2146233082);
@@ -156,10 +214,55 @@ internal static class Smoke
                 Frame(demo,Path.Combine(root,pair.Item1+"-failure.png"),425,564,1.25);
                 demo.Display(new Finding(State.Failed,"8.9.0",-2146233082,Failure.None,true,false));
                 Frame(demo,Path.Combine(root,pair.Item1+"-cpu.png"),405,445,2);
+                demo.Display(new Finding(State.Failed,Pinned.Version,2,Failure.Scratch));
+                Frame(demo,Path.Combine(root,pair.Item1+"-temp-narrow.png"),340,350,2.5);
                 demo.Display(new Finding(State.Ready,Pinned.Version,0));
                 Frame(demo,Path.Combine(root,pair.Item1+"-ready.png"),615,602,1.25);
+                var page=(StackPanel)((ScrollViewer)demo.Content).Content;
+                var switches=((StackPanel)page.Children.OfType<Border>().Last().Child).Children.OfType<CheckBox>().ToArray();
+                Check(switches.Length==3&&switches.All(c=>c.Visibility==Visibility.Visible)&&switches[0].IsChecked==true&&
+                    switches[1].IsChecked==false&&switches[2].IsChecked==false,"three launch options with original defaults");
+                foreach(var outcome in new[]{State.Started,State.Replaced,State.Locked,State.Unknown,State.Failed,State.Waiting})
+                {
+                    switches[0].IsChecked=false;
+                    switches[2].IsChecked=true;
+                    demo.Display(new Finding(State.Busy));
+                    demo.Display(new Finding(outcome));
+                    demo.Display(new Finding(State.Busy));
+                    demo.Display(new Finding(State.Ready,Pinned.Version,0));
+                    Check(switches[0].IsChecked==true&&switches[0].IsEnabled&&switches.Skip(1).All(c=>c.IsChecked==false),
+                        "one-shot USB and graphics choices consumed after "+outcome);
+                }
+                switches[1].IsChecked=true;
+                switches[2].IsChecked=true;
+                demo.Display(new Finding(State.Busy));
+                demo.Display(new Finding(State.Started));
+                demo.Display(new Finding(State.Busy));
+                demo.Display(new Finding(State.Ready,Pinned.Version,0));
+                Check(switches[0].IsEnabled&&switches[0].IsChecked==true&&switches.Skip(1).All(c=>c.IsChecked==false),
+                    "one-time offline launch restores visible safe defaults for the next explicit launch");
+                var name=((StackPanel)page.Children.OfType<Border>().First().Child).Children.OfType<TextBlock>()
+                    .Single(c=>c.Text=="CarrierPrism.exe");
+                Check(name.ToolTip is not string hint||!hint.Contains(fake),
+                    "no private parent folder when hovering during a support capture");
+                demo.SetFile(Path.Combine(fake,"Иванов.exe"));
+                Check(!name.Text.Contains("Иванов")&&!name.ToolTip.ToString().Contains("Иванов"),
+                    "wrong file does not reveal a custom name");
+                demo.SetFile(app);
+                demo.Display(new Finding(State.Ready,Pinned.Version,0));
+                switches[0].IsChecked=false;
+                switches[1].IsChecked=true;
+                Check(!switches[0].IsEnabled&&switches[0].IsChecked==true,"offline disables the device path");
+                Frame(demo,Path.Combine(root,pair.Item1+"-offline.png"),585,640,1.25);
                 demo.Display(new Finding(State.Ready,"8.7.0",0));
+                Check(switches[0].IsEnabled&&switches[0].IsChecked==true&&switches[1].IsChecked==false&&
+                    switches[1].Visibility==Visibility.Collapsed&&switches[2].Visibility==Visibility.Collapsed,"older program has no unsupported controls");
                 Frame(demo,Path.Combine(root,pair.Item1+"-previous.png"),415,560,1);
+                demo.Display(new Finding(State.Ready,Pinned.Version,0));
+                switches[1].IsChecked=true;
+                demo.SetFile(app);
+                Check(switches.All(c=>c.Visibility==Visibility.Collapsed)&&switches[0].IsEnabled&&
+                    switches[1].IsChecked==false,"new selection resets local mode");
                 demo.Display(new Finding(State.Ready,Pinned.Version,0));
                 Frame(demo,Path.Combine(root,pair.Item1+"-narrow.png"),340,350,2.5);
                 demo.Close();
@@ -170,6 +273,28 @@ internal static class Smoke
                 string oldTemp=Environment.GetEnvironmentVariable("TEMP");
                 string oldTmp=Environment.GetEnvironmentVariable("TMP");
                 string oldNet=Environment.GetEnvironmentVariable("DOTNET_BUNDLE_EXTRACT_BASE_DIR");
+                var previousRoot=Probe.TestRoot;
+                foreach(string release in new[]{"8.6.5","8.10.0"})
+                {
+                    var verifiedPath=Path.Combine(input,release,"CarrierPrism.exe");
+                    if(!File.Exists(verifiedPath))continue;
+                    Probe.TestRoot=Path.Combine(root,"probe"+release);
+                    try
+                    {
+                        Directory.CreateDirectory(Probe.TestRoot);
+                        var net=Directory.CreateDirectory(Path.Combine(Probe.Scratch(Probe.TestRoot),"net"));
+                        string obstacle=Path.Combine(net.FullName,"CarrierPrism");
+                        using(var output=new FileStream(obstacle,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                            output.WriteByte(123);
+                        var occupied=Probe.Run(verifiedPath);
+                        Check(occupied.Status==State.Failed&&occupied.Code=="0x800080A0"&&
+                            occupied.VerifiedHash==null&&occupied.Report.Contains("временн")&&
+                            !occupied.Report.Contains(root)&&!occupied.Description.Contains("SSE4.2")&&
+                            File.ReadAllBytes(obstacle).SequenceEqual(new byte[]{123}),
+                            "actual extraction refused "+release+" "+occupied.Status+" "+occupied.Code);
+                    }
+                    finally{Probe.TestRoot=previousRoot;}
+                }
                 foreach(var folder in Directory.EnumerateDirectories(input).OrderBy(f=>f,StringComparer.Ordinal))
                 {
                     var path=Path.Combine(folder,"CarrierPrism.exe");
@@ -180,6 +305,9 @@ internal static class Smoke
                         Probe.Run(path,false,expectedHash:new string('0',64)).Status==State.Replaced,
                         "launch requires the exact tested binary "+label);
                     var actual=Probe.Run(path);
+                    bool requires42=Version.Parse(label)<new Version(8,10,0);
+                    Check(actual.Report.Contains("SSE4.2")==requires42,
+                        "processor requirements match the runtime of the tested EXE "+label);
                     Check(actual.Good&&actual.Version==label&&actual.Exit==0&&actual.Code=="0x00000000",
                         "known "+label+" exited "+actual.Code+" "+actual.Status);
                     Check(actual.VerifiedHash?.Length==64&&!actual.Report.Contains(actual.VerifiedHash)&&

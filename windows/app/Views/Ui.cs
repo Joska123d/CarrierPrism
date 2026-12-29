@@ -19,6 +19,12 @@ public enum ButtonFace { Normal, Caption, Close }
 
 public sealed class ActionButton:Button
 {
+    // Detached buttons can still receive a queued automation event. A
+    // retired command cannot close or complete a newer dialog.
+    internal bool Retired {get;set;}
+    static ActionButton()=>EventManager.RegisterClassHandler(typeof(ActionButton),ClickEvent,
+        new RoutedEventHandler((sender,e)=>{if(sender is ActionButton {Retired:true})e.Handled=true;}));
+
     public static readonly DependencyProperty HotBrushProperty=DependencyProperty.Register(nameof(HotBrush),typeof(Brush),typeof(ActionButton));
     public static readonly DependencyProperty RadiusProperty=DependencyProperty.Register(nameof(Radius),typeof(CornerRadius),typeof(ActionButton),new PropertyMetadata(new CornerRadius(8)));
     public static readonly DependencyProperty FaceProperty=DependencyProperty.Register(nameof(Face),typeof(ButtonFace),typeof(ActionButton));
@@ -179,6 +185,16 @@ internal static class Ui
         if(size>=19)t.Paint(TextBlock.FontFamilyProperty,"DisplayFace");
         return t;
     }
+    // A natural-width label inside an Auto column or horizontal stack has
+    // already been measured at its text width. Pixel rounding can take away
+    // a fraction of a DIP. Do not lose several characters to an ellipsis.
+    public static TextBlock Natural(string text,double size,string tone,bool strong=false)
+    {
+        var t=Text(text,size,tone,strong);
+        t.TextTrimming=TextTrimming.None;
+        return t;
+    }
+
     public static TextBlock Body(string text,double size=13.5,string tone="Muted")
     {
         var t=Text(text,size,tone,false,true);t.LineHeight=Math.Round(size*1.48);return t;
@@ -197,7 +213,7 @@ internal static class Ui
     {var b=Card(Glyph(icon,glyph,ink).Center(),0,back,size*.29,null);b.Width=size;b.Height=size;b.VerticalAlignment=VerticalAlignment.Center;return b;}
     public static Border Pill(string value,string color="AccentInk",string bg="Tint",string icon="")
     {
-        var text=Text(value,12,color,true);
+        var text=icon.Length==0?Text(value,12,color,true):Natural(value,12,color,true);
         var b=Card(icon.Length==0?text:Line(Glyph(icon,14,color).Pad(0,0,5),text),0,bg,7,null);
         b.HorizontalAlignment=HorizontalAlignment.Left;b.VerticalAlignment=VerticalAlignment.Center;b.Padding=new Thickness(9,4,9,4);return b;
     }
@@ -229,12 +245,12 @@ internal static class Ui
     }
     public static void OnOff(ActionButton button,bool active,string yes="Tint",string normal="Clear")
     {
-        button.Paint(Control.BackgroundProperty,active?yes:normal);
+        bool navigation=yes=="NavPick";
+        button.Paint(Control.BackgroundProperty,active?(navigation?"NavPlate":yes):normal);
         button.Paint(Control.ForegroundProperty,active?"AccentInk":"Secondary");
-        button.Paint(ActionButton.HotBrushProperty,active?"NavPick":"Hover");
+        button.Paint(ActionButton.HotBrushProperty,navigation?(active?"NavHot":"NavHover"):(active?"NavPick":"Hover"));
         // Navigation already has a moving rail. Other choices need a shape even
         // when Windows assigns the same system color to several surfaces.
-        bool navigation=yes=="NavPick";
         button.ChoiceIndicator=active&&!navigation;
         if(!navigation)AutomationProperties.SetItemStatus(button,active?"Выбрано":"");
         button.FontWeight=navigation?(active?FontWeights.SemiBold:FontWeights.Normal):FontWeights.Medium;
@@ -329,12 +345,30 @@ internal sealed class SmoothScroll
     // Integrate overlapping wheel pulses instead of restarting a cubic ease
     // with an abrupt change of speed on every notch. Short, precise deltas
     // settle sooner than a wheel detent. A change of direction cancels the tail.
-    readonly record struct Pulse(long Start,double Distance,double Seconds)
+    readonly record struct Pulse(long Start,double Distance,double Seconds,bool Retimed=false)
     {
+        // A short compositor stall should not spend the entire gesture in
+        // one step. Recover once, leaving a bounded tail. After a long stall
+        // or a second interruption, settle instead of replaying old input.
+        public Pulse AfterGap(long last,long now)
+        {
+            long from=Math.Max(last,Start);
+            long ticks=now-from;
+            if(Retimed||ticks<Stopwatch.Frequency*40/1000||ticks>Stopwatch.Frequency*320/1000)return this;
+            return this with{Start=Start+ticks-Stopwatch.Frequency*22/1000,Retimed=true};
+        }
+
         public double Remaining(long now)
         {
             double t=Math.Clamp(Stopwatch.GetElapsedTime(Start,now).TotalSeconds/Seconds,0,1);
-            return Distance*(1-t)*(1-t)*(1+2*t);
+            // Integral of a continuous velocity curve. The flat middle keeps
+            // multiple detents predictable. Both ends have zero velocity and
+            // zero acceleration so a final sub-pixel correction is invisible.
+            const double enter=.16,leave=.38,area=1-(enter+leave)/2;
+            static double Ramp(double x)=>x*x*x*(1-.5*x);
+            double remain=t<enter?1-enter*Ramp(t/enter)/area:
+                t>1-leave?leave*Ramp((1-t)/leave)/area:(1-t-leave/2)/area;
+            return Distance*remain;
         }
     }
     readonly List<Pulse> pulses=new(8);
@@ -351,7 +385,9 @@ internal sealed class SmoothScroll
     void FallbackFrame(object? sender,EventArgs e)
     {
         if(!inProgress||!scroll.IsVisible){Stop();return;}
-        if(lastArrange>0&&Stopwatch.GetElapsedTime(lastArrange).TotalMilliseconds<14)return;
+        // Avoid two updates on the same tick. Keep the fallback within one
+        // 60 Hz frame so a missed composition tick does not stall a gesture.
+        if(lastArrange>0&&Stopwatch.GetElapsedTime(lastArrange).TotalMilliseconds<10)return;
         Paint(this,EventArgs.Empty);
     }
     static SmoothScroll For(ScrollViewer v)=>Instances.GetValue(v,x=>new SmoothScroll(x));
@@ -378,8 +414,18 @@ internal sealed class SmoothScroll
         generation++;
         var current=scroll.VerticalOffset;
         double delta=-e.Delta/120d*step;
-        if(inProgress&&pulses.Count>0&&delta*pulses[^1].Distance<0)Stop();
         double basis=inProgress?goal:unpaintedOffset??current;
+        // A reversal should cancel the visible glide. Before a first frame
+        // actually moved, its opposite deltas belong to the same gesture.
+        // Use the pending destination for clamping, but animate the net
+        // distance from the position still on screen.
+        double origin=basis;
+        if(inProgress&&pulses.Count>0&&delta*pulses[^1].Distance<0)
+        {
+            if(lastArrange!=0)basis=current;
+            origin=current;
+            Stop();
+        }
         goal=Math.Clamp(basis+delta,0,scroll.ScrollableHeight);
         e.Handled=true;
         if(!Palette.Animate)
@@ -400,19 +446,52 @@ internal sealed class SmoothScroll
             }
             return;
         }
-        if(goal==basis)return;
+        if(goal==origin)return;
         long stamp=Stopwatch.GetTimestamp();
-        double duration=Math.Abs((double)e.Delta)>=120?.174:.090;
+        // Detents and high-resolution trackpads share a physical target.
+        double duration=Math.Abs((double)e.Delta)>=120?.184:.106;
         if(pulses.Count>0&&Stopwatch.GetElapsedTime(pulses[^1].Start,stamp).TotalMilliseconds<3)
-            pulses[^1]=pulses[^1] with{Distance=pulses[^1].Distance+goal-basis};
-        else pulses.Add(new Pulse(stamp,goal-basis,duration));
+            pulses[^1]=pulses[^1] with{Distance=pulses[^1].Distance+goal-origin};
+        else pulses.Add(new Pulse(stamp,goal-origin,duration));
+        BeginFrames();
+    }
+    // Called after expanding a section. Scroll only by the missing distance,
+    // keeping its button in view. Navigation or fresh input cancels the request.
+    internal static void RevealSection(FrameworkElement button,FrameworkElement panel)
+    {
+        if(Ui.Parent<ScrollViewer>(button) is not {} view||!button.IsVisible||
+            view.CanContentScroll||Running(view))return;
+        double before=view.VerticalOffset;
+        long epoch=Epoch(view);
+        view.Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>
+        {
+            if(!panel.IsVisible||!button.IsVisible||Ui.Parent<ScrollViewer>(panel)!=view||
+                Ui.Parent<ScrollViewer>(button)!=view||epoch!=Epoch(view)||
+                Math.Abs(before-view.VerticalOffset)>1||Running(view))return;
+            double top=button.TranslatePoint(new Point(),view).Y;
+            if(top>=view.ViewportHeight||top+button.ActualHeight<=0)return;
+            double bottom=panel.TranslatePoint(new Point(),view).Y+panel.ActualHeight;
+            double delta=Math.Min(top-6,bottom-view.ViewportHeight+10);
+            if(delta<=1)return;
+            var state=For(view);
+            double target=Math.Min(view.ScrollableHeight,view.VerticalOffset+delta);
+            if(target-view.VerticalOffset<=1)return;
+            state.Interrupt();
+            if(!Palette.Animate){view.ScrollToVerticalOffset(target);return;}
+            state.goal=target;
+            state.pulses.Add(new Pulse(Stopwatch.GetTimestamp(),target-view.VerticalOffset,.195));
+            state.BeginFrames();
+        });
+    }
+    void BeginFrames()
+    {
         if(!inProgress)
         {
             inProgress=true;
             CompositionTarget.Rendering+=Paint;
             if(backupFrame==null)
             {
-                backupFrame=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(12)};
+                backupFrame=new DispatcherTimer(DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(8)};
                 backupFrame.Tick+=FallbackFrame;
             }
             backupFrame.Start();
@@ -427,12 +506,27 @@ internal sealed class SmoothScroll
             if(frame.RenderingTime==previousPresentation)return;
             previousPresentation=frame.RenderingTime;
         }
-        long now=Stopwatch.GetTimestamp();
+        PaintAt(Stopwatch.GetTimestamp());
+    }
+#if QA
+    internal static long GestureStamp(ScrollViewer viewer)=>For(viewer).pulses[0].Start;
+    internal static void SampleAt(ScrollViewer viewer,long when)=>For(viewer).PaintAt(when);
+    internal static double Fraction(double t)
+    {
+        long hz=Stopwatch.Frequency;
+        return 1-new Pulse(hz,1,1).Remaining(hz+(long)Math.Round(t*hz));
+    }
+#endif
+    void PaintAt(long now)
+    {
+        if(!inProgress)return;
         if(lastArrange>0&&Stopwatch.GetElapsedTime(lastArrange,now).TotalMilliseconds<3.6)return;
         double offset=goal;
         for(int i=pulses.Count-1;i>=0;i--)
         {
-            double left=pulses[i].Remaining(now);
+            var pulse=pulses[i].AfterGap(lastArrange,now);
+            if(pulse.Start!=pulses[i].Start)pulses[i]=pulse;
+            double left=pulse.Remaining(now);
             if(left==0)pulses.RemoveAt(i);
             else offset-=left;
         }
@@ -441,7 +535,8 @@ internal sealed class SmoothScroll
         if(done)Stop();
         // Submit at most one command for this frame. Settle at the exact logical
         // destination to avoid accumulating rounding errors on scaled displays.
-        if(Math.Abs(scroll.VerticalOffset-requested)<(done?.001:.32))return;
+        double threshold=done?.001:Math.Min(.32,.44/VisualTreeHelper.GetDpi(scroll).DpiScaleY);
+        if(Math.Abs(scroll.VerticalOffset-requested)<threshold)return;
         if(!done)lastArrange=now;
         scroll.ScrollToVerticalOffset(requested);
     }

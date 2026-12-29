@@ -7,6 +7,34 @@ using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task JournalSpace(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        MinWidth=430;MinHeight=425;
+        Navigate(Section.Journal);resize(430,425);theme("light",false,false);await wait(180);
+        for(int i=1;i<=27;i++)Record($"Пакет {i} проверен");
+        await wait(140);
+        int failures=0;
+        double low=double.MaxValue,high=0;
+        string sent="";publishToClipboard=t=>sent=t;
+        foreach(var op in new[]{"","app_release","delete_profiles","return_files","versions","inventory","reset","updates","catalog"})
+        {
+            if(op!="")RememberProblem(SupportReport.Issue(op,connected!.Target,"access"));
+            await wait(95);
+            double h=logView.ViewportHeight;
+            low=Math.Min(h,low);high=Math.Max(h,high);
+            Lab.Log($"Log {op} viewport {h:F1}, label {supportHeading.ActualHeight:F1}, copy {journalCopy.ActualWidth:F1}");
+            if(h<114||AtStage(journalCopy).Width<journalCopy.ActualWidth-1||
+               AtStage(supportHeading).Height<supportHeading.ActualHeight-1)failures++;
+            if(op==""||op=="app_release")await shot(op==""?"session":"issue",1);
+            click(journalCopy);await wait(55);
+            Lab.Require(sent==((SupportReport)journalCopy.Tag).Text&&logView.ViewportHeight==h,"no jump while copying "+op);
+        }
+        resize(1240,425);theme("dark",false,false);await wait(160);await shot("wide",1);
+        Lab.Log($"Log low {low:F1}, high {high:F1}, wide {logView.ViewportHeight:F1}");
+        Lab.Require(logView.ViewportHeight>=114&&high-low<1.1&&failures==0,"stable room for journal on short displays");
+    }
+
     async Task ArchiveConsistency(Demo fake,Func<int,Task> wait,Action<ButtonBase> click)
     {
         Navigate(Section.Journal);await wait(180);

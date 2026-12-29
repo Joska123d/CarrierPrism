@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from dataclasses import dataclass
+from operation_result import WriteResult
+from storage_safety import recovery_generation
 import os
 import re
 from pathlib import Path
 import shutil
 import uuid
-from tools.read_phone_carrier_state import device_identity, network_key
+from tools.read_phone_carrier_state import device_identity, network_key, profile_version, generic_profile
 from carrier_cdn.download_retry import ReadStopped, check_read, inventory_stop_signal
-from carrier_cdn.index import supported_score
+from carrier_cdn.index import exact_score, supported_score
+
+from operation_dialog import channel, PLAN_PROMPTS
+from threading import RLock
 
 
 @dataclass(frozen=True)
@@ -29,36 +34,26 @@ class OperationOutcome:
 
 
 def operation_outcome(operation, code, transcript):
-    """Interpret the exact 7.0 core completion contract, never code 0 alone.
-
-    This is presentation only. Unknown or changed output fails closed.
-    """
-    lines = [line.strip() for line in ''.join(transcript).splitlines() if line.strip()]
-    if code == 0:
-        if lines and lines[-1] == 'Отменено; телефон не изменён.':
-            return OperationOutcome('cancelled', 'Операция отменена. Устройство не изменено.')
-        if lines and lines[-1] in ('Все выбранные профили уже активны; телефон не изменён.',
-                                  'Все выбранные профили уже активны; установка не требуется.',
-                                  'Возврат не требуется; телефон не изменён.'): 
-            return OperationOutcome('unchanged', 'Выбранные профили уже активны. Изменений нет.')
-        if lines and lines[-1] == 'Готово.':
-            if operation == 'RESET' and any('журнал iPhone сообщил об удалении привязки;' in x for x in lines):
-                return OperationOutcome('verified', 'Сброс подтверждён: iOS удалила выбранные привязки.')
-            if operation in ('INSTALL', 'UPDATE', 'ROLLBACK', 'RESTORE') and 'После перезагрузки подтверждены:' in lines:
-                text = {'INSTALL': 'Привязка выполнена. Профили подтверждены после перезагрузки.',
-                        'RESTORE': 'Возврат выполнен. Профили подтверждены после перезагрузки. Привязка может сохраниться.',
-                        'UPDATE': 'Обновление выполнено. Целевые профили подтверждены после перезагрузки.',
-                        'ROLLBACK': 'Откат выполнен. Восстановленные профили подтверждены после перезагрузки.'}[operation]
-                return OperationOutcome('verified', text)
-    if code == 2:
-        reason=next((line for line in reversed(lines) if line and line not in ('Готово.', 'Отменено; телефон не изменён.')), '')
-        return OperationOutcome('failed', ('Операция не завершена: '+reason) if reason else 'Операция не завершена. Подробности в журнале.')
-    return OperationOutcome('unconfirmed', 'Результат не подтверждён полностью. Проверьте журнал и текущие профили; не повторяйте отправку автоматически.')
+    """Use only the core result for state. Text is diagnostic, never evidence."""
+    if code is WriteResult.CANCELLED:
+        return OperationOutcome('cancelled', 'Операция отменена. Устройство не изменено.')
+    if code is WriteResult.UNCHANGED:
+        return OperationOutcome('unchanged', 'Выбранные профили уже активны. Изменений нет.')
+    if ((operation == 'RESET' and code is WriteResult.RESET_REPORTED) or
+            (operation in ('INSTALL', 'UPDATE', 'ROLLBACK', 'RESTORE') and
+             code is WriteResult.PROFILE_REPORTED)):
+        return OperationOutcome('reported', 'Получен ответ устройства. Сверяем профили по USB.')
+    if code is WriteResult.REJECTED:
+        lines = (line.strip() for line in reversed(''.join(transcript).splitlines()))
+        reason = next((line for line in lines if line and line != 'Готово.'), '')
+        return OperationOutcome('failed', ('Операция не завершена. '+reason) if reason
+                                else 'Операция не завершена. Подробности в журнале.')
+    return OperationOutcome('unconfirmed', 'Состояние профилей не подтверждено. Перечитайте устройство по USB и сверьте каждую SIM до новой отправки.')
 
 
 def eligible_for_target(core,target,row):
     """Same decision on USB, in Downloads, and after one disk operation."""
-    if not supported_score(row.get('compatibility_score')):
+    if generic_profile(row.get('identifier')) or not supported_score(row.get('compatibility_score')):
         return False
     if str(target.get('product','')).startswith('iPad'):
         try:
@@ -93,6 +88,34 @@ def slot_map(core, overview):
             raise core.BuildError('Неоднозначные SIM-слоты; операции запрещены')
         out[slot] = line
     return out
+
+
+def identified_lines(core,snapshot):
+    """Identify a coherent USB reading. Return raw rows to the caller only."""
+    if not snapshot:return None
+    try:
+        owner=firmware_identity(snapshot)
+        if not owner:return None
+        lines={}
+        rows={}
+        cards=set()
+        for slot,row in slot_map(core,snapshot).items():
+            if not core.valid_line(row):
+                if row.get('conflict') or row.get('imsi') or row.get('iccid'):return None
+                continue
+            if any(k in row and row[k] != snapshot.get(k)
+                   for k in ('udid','product','hardware','version','build')):
+                return None
+            if row['iccid'] in cards:return None
+            cards.add(row['iccid'])
+            line=(core.selector_digest(row),str(row.get('mcc') or ''),str(row.get('mnc') or ''),network_key(row))
+            if not all(line):return None
+            lines[slot]=line
+            rows[slot]=row
+        if not lines or len({v[0] for v in lines.values()})!=len(lines):return None
+        return owner,lines,rows
+    except (AttributeError,TypeError,KeyError,ValueError,core.BuildError):
+        return None
 
 
 _CATALOG_MESSAGES = {
@@ -300,37 +323,36 @@ class Engine:
         self.dynamic_rows = []
         self._catalog_warning = ''
         self.emit = lambda text: None
-        self.ask = lambda prompt, transcript: False
+        self.ask = lambda prompt, transcript, **kw: False
         self.transcript = []
         self.confirm_targets = None
+        self._session = RLock()
 
     @contextlib.contextmanager
     def callbacks(self, emit, ask):
         c = self.core
-        self.emit, self.ask, self.transcript = emit, ask, []
-        absent = object()
-        original = {key: getattr(c, key, absent) for key in ('print', 'input')}
-        def output(*args, sep=' ', end='\n', **kwargs):
-            value = gui_message(c.scrub(sep.join(map(str, args)) + end))
-            self.transcript.append(value)
+        if not self._session.acquire(blocking=False):
+            raise c.BuildError("Сеанс уже занят другой операцией.")
+        prior = self.emit, self.ask, self.transcript
+        transcript = []
+
+        def output(text):
+            value = gui_message(c.scrub(text))
+            transcript.append(value)
             emit(value)
-        def confirm(prompt=''):
-            # Never invent a reply or grant RETRY / legacy recovery automatically.
-            word = next((w for w in ('FOREIGN','INSTALL','RESTORE','RESET','RETRY','YES','CLEAR','DOWNLOAD')
-                         if re.search(r'(?<![A-Z])'+w+r'(?![A-Z])', prompt)), None)
-            if word is None:
-                raise c.BuildError('Неизвестный запрос подтверждения ядра; действие остановлено')
-            approved = ask(gui_message(c.scrub(prompt)), ''.join(self.transcript)[-12000:])
-            return word if approved else ''
-        c.print, c.input = output, confirm
+
+        def confirm(action):
+            if type(action) is not str or action not in PLAN_PROMPTS:
+                raise c.BuildError('Неизвестное подтверждение ядра. Действие остановлено.')
+            return ask(action, ''.join(transcript)[-12000:])
+
         try:
-            yield
+            self.emit, self.ask, self.transcript = emit, ask, transcript
+            with channel(output, confirm):
+                yield
         finally:
-            for k, old in original.items():
-                if old is absent:
-                    delattr(c, k)
-                else:
-                    setattr(c, k, old)
+            self.emit, self.ask, self.transcript = prior
+            self._session.release()
 
     def read(self):
         overview = asyncio.run(self.core.read_states())
@@ -426,7 +448,11 @@ class Engine:
                 self.snapshot = None; self.rows = []; self.dynamic_rows = []
                 self._catalog_warning = str(catalog_notice(exc))
                 self.emit(self._catalog_warning+'\n')
-                return self.device_view(overview, self._catalog_warning)
+                view = self.device_view(overview, self._catalog_warning)
+                observed = identified_lines(self.core, overview)
+                # Retain neither the raw observation nor the ability to write.
+                view['observed_slots'] = tuple(observed[1]) if observed else ()
+                return view
 
     def _refresh_catalog(self, overview):
         from carrier_cdn.os_labels import os_title
@@ -483,6 +509,7 @@ class Engine:
                 'profile': c.carrier_name(line), 'version': str(line.get('bundle_version','')),
                 'mcc': str(line.get('mcc','')), 'mnc': str(line.get('mnc','')),
                 'usable': c.valid_line(line), 'status': c.line_status(line),
+                'baselineState': 'unchecked',
             }
         return {'device':{k:str(overview.get(k,'')) for k in ('product','hardware','version','build')},
                 'lines':lines, 'rows':[], 'cache_summary':None, 'warning':warning,
@@ -529,6 +556,12 @@ class Engine:
             try:
                 load = getattr(c, 'load_baseline', None)
                 original = load(line) if load else None
+                if original:
+                    lines[slot]['baseline_profile'] = (str(original['bundle_identifier']).removeprefix('com.apple.')+' '+str(original['bundle_version']))
+                    lines[slot]['baselineState'] = ('incomplete' if generic_profile(original['bundle_identifier'])
+                                                    else 'saved')
+                elif load:
+                    lines[slot]['baselineState'] = 'missing'
                 if tablet:
                     source = c.exact_profile(self.rows, original or line)
                     if len(slots) != 1:
@@ -539,9 +572,9 @@ class Engine:
                             restriction = 'tablet-return'
                             warning = ('Для этого iPad нет подходящей версии исходного профиля для возврата. '
                                        'В «Загрузках» можно изучить пакеты без записи на устройство.')
-                if original:
-                    lines[slot]['baseline_profile'] = (str(original['bundle_identifier']).removeprefix('com.apple.')+' '+str(original['bundle_version']))
             except Exception as exc:
+                if lines[slot]['baselineState'] == 'unchecked':
+                    lines[slot]['baselineState'] = 'unreadable'
                 if str(overview['product']).startswith('iPad'):
                     lines[slot].update(usable=False, status='Не удалось проверить исходный пакет.')
                 self.emit('Исходный профиль: '+c.scrub(exc)+'\n')
@@ -571,6 +604,7 @@ class Engine:
             check_read()
             key = identity(row)
             notes = {}
+            file_notes = {}
             note = older_note(row, self.rows, latest)
             cache = statuses[key] if key in statuses else self.cache_status(row)
             for slot,line in slots.items():
@@ -581,10 +615,10 @@ class Engine:
                 if row.get('compatibility'): text.append(str(row['compatibility']))
                 if cache in ('Проверен', 'В комплекте') and c.valid_line(line):
                     try:
-                        if c.is_mts_russia(line) and c.mts_wifi_calling(row,line): text.append('Wi-Fi-звонки на МТС')
-                        text.extend(c.profile_warnings(row,line))
+                        details=c.profile_warnings(row,line,catalogue=True,tablet=tablet)
+                        if details:file_notes[slot]=' · '.join(details)
                     except Exception as exc:
-                        text.append('Предупреждения: не проверены')
+                        file_notes[slot]='Не удалось проверить предупреждения по этому файлу.'
                         self.emit(c.scrub(exc)+'\n')
                 notes[slot] = ' · '.join(text)
             identifier = str(row['identifier']).removeprefix('com.apple.')
@@ -605,8 +639,16 @@ class Engine:
             display.append({'info':info,'choice':key,'label':str(row['label']),'identifier':identifier,'country':region,'version':key.version,
                             'compatibility':str(row.get('compatibility') or ''),
                             'globalFlag':international,'deviceEvidence':evidence,
-                            'cache':cache,'notes':notes,'recommended':tuple(s for s in rec if key in rec[s])})
-        return dict(base, rows=display, cache_summary=cache_summary,
+                            'cache':cache,'notes':notes,'fileNotes':file_notes,
+                            'recommended':tuple(s for s in rec if key in rec[s])})
+        # A non-selectable entry (e.g. Unknown) still belongs in Downloads.
+        # Reuse the status from this exact pass. Don't reopen hundreds of
+        # packages or expand the set of action choices. Tablets already have
+        # a separate full catalog path that checks the board-specific files.
+        offered = {r['choice'] for r in display}
+        extra = [] if tablet else [(r,statuses[identity(r)]) for r in self.dynamic_rows
+                                  if identity(r) not in offered]
+        return dict(base, rows=display, download_only=extra, cache_summary=cache_summary,
                     restriction=restriction, warning=warning, catalog_ready=True)
 
     def _selected(self, now, slots):
@@ -621,24 +663,43 @@ class Engine:
             raise self.core.BuildError('Не выбрана ни одна SIM')
         return selected
 
+    def _read_recovery_point(self, line, *, pending):
+        """Absence is explicit. Never fall through on incomplete state."""
+        c = self.core
+        read = c.pending_recovery_bundle_state if pending else c.recovery_bundle_state
+        state, record, reason = read(line)
+        if state == 'absent' and record is None and reason == '':
+            return None
+        label = 'Незавершённая копия' if pending else 'Предыдущая копия'
+        if state == 'damaged':
+            raise c.BuildError(f'{label} для возврата повреждена ({reason}). Сохраните папку Data и проверьте восстановление.')
+        if state != 'valid' or not isinstance(record, dict) or not record or reason != '':
+            raise c.BuildError('Не удалось прочитать данные для возврата. Проверьте папку Data.')
+        return record
+
+    def _rollback_point(self, line):
+        """An interrupted update has priority over the last committed point."""
+        pending = self._read_recovery_point(line, pending=True)
+        if pending is not None:
+            return pending, True
+        return self._read_recovery_point(line, pending=False), False
+
     def _checked_update_points(self,line,overview):
         """A damaged active copy cannot be archived at commit. Stop before USB."""
         c=self.core
-        pending=None
-        for is_pending,read,label in ((False,c.recovery_bundle_state,'Предыдущая копия'),
-                                     (True,c.pending_recovery_bundle_state,'Незавершённая копия')):
-            state,record,reason=read(line)
-            if state=='absent' and record is None:
+        previous=pending=None
+        for is_pending in (False, True):
+            record = self._read_recovery_point(line, pending=is_pending)
+            if record is None:
                 continue
-            if state=='damaged':
-                raise c.BuildError(f'{label} для возврата повреждена ({reason}). Сохраните папку Data и проверьте восстановление.')
-            if state!='valid' or not record:
-                raise c.BuildError('Не удалось прочитать данные для возврата. Проверьте папку Data.')
-            if not self._recovery_belongs_to_device(c,record,overview):
-                raise c.BuildError(f'{label} создана на другом устройстве. Проверьте подключение и папку Data.')
+            label = 'Незавершённая копия' if is_pending else 'Предыдущая копия'
+            if issue := self._point_owner_issue(c,record,overview):
+                raise c.BuildError(f'{label}. {issue}')
             if is_pending:
                 pending=record
-        return pending
+            else:
+                previous=record
+        return recovery_generation(previous),pending
 
     def _check_update_pair(self,pending,identifier,version,digest,profile):
         if not pending:
@@ -668,6 +729,7 @@ class Engine:
         with c.device_operation_lock():
             overview = self._read_for_plan()
             updates, blockers, no_update = [], [], []
+            check_read()
             def report(line, result, reason):
                 text = f"{c.slot_label(line.get('slot'))}: {reason}"
                 if result == 'blocked': blockers.append(text)
@@ -688,6 +750,8 @@ class Engine:
                 if not all_rows:
                     raise c.BuildError('нет проверенного индекса пакетов текущей сборки iOS')
                 board = board_component(overview['hardware'])
+            except ReadStopped:
+                raise
             except Exception as exc:
                 for line in slot_map(c, overview).values():
                     report(line, 'blocked', c.explain_error(exc))
@@ -697,6 +761,7 @@ class Engine:
             if not lines:
                 blockers.append('Не обнаружено SIM для проверки обновлений')
             for line in lines.values():
+                check_read()
                 identifier = str(line.get('bundle_identifier', ''))
                 version = str(line.get('bundle_version', ''))
                 name = identifier.removeprefix('com.apple.')
@@ -709,10 +774,12 @@ class Engine:
                 # profile right now.
                 try:
                     c.refuse_unresolved_attempt(line, 'обновление')
+                except ReadStopped:
+                    raise
                 except Exception as exc:
                     report(line, 'blocked', c.explain_error(exc)); continue
                 try:
-                    pending_record=self._checked_update_points(line,overview)
+                    previous_key,pending_record=self._checked_update_points(line,overview)
                     native = c.native_profile(self.catalog, line)
                     if (native is not None and str(native.get('identifier')) == identifier
                             and str(native.get('version')) == version):
@@ -721,28 +788,40 @@ class Engine:
                         report(line, 'blocked', 'Telia_dk — UPDATE отключён; исторический донорский пакет сохраняется намеренно'); continue
                     candidates = [row for row in all_rows
                                   if str(row.get('identifier')) == identifier
-                                  and int(row.get('compatibility_score', 0)) >= 400
+                                  and exact_score(row.get('compatibility_score'))
                                   and isinstance(row.get('cdn'), dict)
                                   and str(row['cdn'].get('device')) == str(overview['product'])
                                   and board_component(row['cdn'].get('hardware', '')) == board
                                   and str(row['cdn'].get('build')) == str(overview['build'])]
                     if not candidates:
                         report(line, 'blocked', f'для {name} нет пакета точной модели/платы/сборки'); continue
-                    candidates.sort(key=lambda row: c.version_tuple(row.get('version')), reverse=True)
-                    cversion = str(candidates[0].get('version', ''))
-                    if c.version_tuple(cversion) < c.version_tuple(version):
-                        report(line, 'blocked', f'найден только старый пакет {cversion}'); continue
-                    if c.version_tuple(cversion) == c.version_tuple(version):
+                    # Ordering ignores trailing zeroes. A receipt, on the other
+                    # hand, identifies an exact string, including those zeroes.
+                    versions={profile_version(row.get('version')) for row in candidates}
+                    if '' in versions or not profile_version(version):
+                        report(line,'blocked','не удалось определить точную версию пакета'); continue
+                    ranked={text:c.version_tuple(text) for text in versions}
+                    best=max(ranked.values())
+                    current_rank=c.version_tuple(version)
+                    if best < current_rank:
+                        report(line, 'blocked', 'в каталоге есть только более старые пакеты'); continue
+                    if best == current_rank:
                         report(line, 'unchanged', f'{name} {version}: номер версии актуален'); continue
+                    exact=[text for text,rank in ranked.items() if rank==best]
+                    if len(exact)!=1:
+                        report(line,'blocked',f'{name} · у новой версии несколько обозначений. Автоматический выбор невозможен.'); continue
+                    cversion=exact[0]
                     # A clean installation is eligible. Read only on preview.
                     needs_original = c.load_baseline(line) is None
                     line_with_device = dict(line, product=overview['product'], hardware=overview['hardware'],
                                             version=overview['version'], build=overview['build'])
                     verified = []
                     for row in candidates:
+                        check_read()
                         if str(row.get('version')) != cversion: continue
                         self.emit(f"Скачивание и проверка варианта {row.get('label', cversion)}\n")
                         path = provider.materialize(row)
+                        check_read()
                         validate_bundle(path, identifier, cversion)
                         c.require_suitable(row, line_with_device)
                         verified.append((bundle_digest(path), row, path))
@@ -753,6 +832,7 @@ class Engine:
                     c.refuse_unresolved_attempt(line_with_device, candidate.get('label'))
                     current = provider.find_update_source_bundle(identifier, version, overview,
                                                               progress=lambda text: self.emit(text+'\n'))
+                    check_read()
                     validate_bundle(current, identifier, version)
                     if not supported_score(c.profile_compatibility(current, line_with_device)[0]):
                         raise c.BuildError('Не подтверждена совместимость пакета для отката с этим устройством.')
@@ -766,6 +846,8 @@ class Engine:
                         comparison = compare_bundles(current, cdir, board)
                         changes = list(comparison.get('changes', []))
                         changes += ['Предупреждение: ' + text for text in comparison.get('blockers', [])]
+                    except ReadStopped:
+                        raise
                     except Exception as exc:
                         changes = ['Не удалось сравнить функциональные настройки: ' + c.explain_error(exc)]
                     if needs_original:
@@ -775,8 +857,10 @@ class Engine:
                     updates.append({'slot': line.get('slot'), 'line': line, 'profile': candidate,
                                     'current': current, 'candidate': cdir, 'current_digest': current_digest,
                                     'candidate_digest': candidate_digest, 'version': cversion, 'changes': changes,
-                                    'same_version_content_change': False})
+                                    'previous_key': previous_key, 'same_version_content_change': False})
                     report(line, 'available', f'{name} {version} → {cversion}; подписанный пакет отката найден; функциональность не гарантируется')
+                except ReadStopped:
+                    raise
                 except Exception as exc:
                     report(line, 'blocked', f'{name} {version}: {c.explain_error(exc)}')
             warnings = []
@@ -818,6 +902,7 @@ class Engine:
                 raise c.BuildError('Устройство или прошивка изменились после проверки; обновление не начато')
             current_slots = slot_map(c, now)
             chosen, selected, before_bindings = [], {}, {}
+            previous_keys={}
             for item in plan['updates']:
                 old = item.get('line') or {}
                 slot = item.get('slot')
@@ -842,7 +927,9 @@ class Engine:
                 c.refuse_unresolved_attempt(current_line, profile.get('label'))
                 before_bindings[slot] = c.load_binding(current_line)
                 try:
-                    pending=self._checked_update_points(current_line,now)
+                    previous_keys[slot],pending=self._checked_update_points(current_line,now)
+                    if previous_keys[slot]!=item.get('previous_key'):
+                        raise c.BuildError('Предыдущая точка возврата изменилась. Проверьте обновления заново.')
                     self._check_update_pair(pending,identifier,version,item['current_digest'],profile)
                 except c.BuildError as exc:
                     raise c.BuildError(f"{c.slot_label(slot)}: {exc}") from exc
@@ -860,8 +947,7 @@ class Engine:
                 if now.get('udid'):
                     record['udid'] = now['udid']
                 try:
-                    saved = c.remember_baseline(record, allow_current=True,
-                                                allow_legacy_prompt=False)
+                    saved = c.remember_baseline(record, allow_current=True)
                 except Exception as exc:
                     raise c.BuildError(
                         f"{c.slot_label(line.get('slot'))}: не удалось сохранить исходный профиль: "
@@ -872,7 +958,7 @@ class Engine:
                         "обновление не начато")
             # Every selected donor is explicit and already verified. Do not
             # re-resolve the historical native baseline from today's catalog.
-            built = c.build_plan([], chosen, selected, allow_legacy_prompt=False,
+            built = c.build_plan([], chosen, selected,
                                  preserve_baseline=True, exact_active=True)
             if not built or len(built) != len(chosen):
                 raise c.BuildError('Не удалось подготовить все выбранные обновления; телефон не изменён')
@@ -881,6 +967,7 @@ class Engine:
             # donor and build a signed SIM-specific rollback IPCC before send.
             created = []
             prepared_points = {}
+            prepared_packages = {}
             try:
                 for item, line in zip(plan['updates'], chosen):
                     slot = item['slot']
@@ -918,7 +1005,14 @@ class Engine:
                             or str(entry.get('bundle_version')) != version):
                         raise c.BuildError(f"{c.slot_label(slot)}: подготовленный пакет восстановления не совпадает с recovery; обновление не начато")
                     c.inspect_package(prepared, 'forward', manifest)
+                    prepared_packages[slot]=(prepared,manifest)
                     self.emit(f"{c.slot_label(slot)}: пакет для отката {identifier.removeprefix('com.apple.')} {version} подготовлен и проверен.\n")
+                # Bind each consent to its own recovery files, including SIM 2
+                # while a retry or USB wait is outstanding for SIM 1.
+                built=[(line,dict(profile,_return_point=c._PreparedPoint(
+                    line,prepared_points[line['slot']],*prepared_packages[line['slot']],pending=True,
+                    previous_key=previous_keys[line['slot']])),folder)
+                    for line,profile,folder in built]
             except BaseException:
                 # Only discard pending points created by this invocation, and
                 # only while no device write has started. Keep older points.
@@ -927,9 +1021,9 @@ class Engine:
             attempts={}
             code = asyncio.run(c.execute_plan(built, remember_original=True, operation='update-bindings',
                                               preserve_baseline=True,attempts=attempts))
-            if code == 0:
-                # The core also returns zero on cancellation. Promote only
-                # after it saved a new verified binding for the target.
+            if code in (WriteResult.CANCELLED, WriteResult.UNCHANGED, WriteResult.PROFILE_REPORTED):
+                # Promote only after a new verified binding for every target.
+                # A cancelled command may discard only its own untouched drafts.
                 confirmed = []
                 owner=c.device_proof(now)
                 for item, line in zip(plan['updates'], chosen):
@@ -941,18 +1035,20 @@ class Engine:
                             and attempt != (before_bindings[slot] or {}).get('attempt')
                             and owner and binding.get('device_proof')==owner
                             and c.load_pending_recovery_bundle(line)==prepared_points[slot]
+                            and recovery_generation(self._read_recovery_point(line,pending=False))==previous_keys[slot]
                             and str(identity.get('bundle_identifier')) == str(profile['identifier'])
                             and str(identity.get('bundle_version')) == str(profile['version'])):
                         confirmed.append(line)
-                if len(confirmed) == len(chosen):
+                if code is WriteResult.PROFILE_REPORTED and len(confirmed) == len(chosen):
                     for line in confirmed:
-                        c.commit_recovery_bundle(line,expected=prepared_points[line['slot']])
-                elif not attempts and not confirmed and all(c.load_binding(line) == before_bindings[line['slot']] for line in chosen):
+                        c.commit_recovery_bundle(line,expected=prepared_points[line['slot']],
+                                                 previous_key=previous_keys[line['slot']])
+                elif code is not WriteResult.PROFILE_REPORTED and not attempts and not confirmed and all(c.load_binding(line) == before_bindings[line['slot']] for line in chosen):
                     cleanup_error=self._discard_unwritten(created)
                     if cleanup_error:raise c.BuildError(cleanup_error)
                 else:
                     getattr(c, 'print', print)('Не удалось подтвердить обновление всех SIM. Копии для возврата сохранены. Снова прочитайте устройство по USB.')
-                    return 3
+                    return WriteResult.UNCERTAIN
             # Partial/unconfirmed writes retain pending points for recovery.
             return code
 
@@ -997,36 +1093,26 @@ class Engine:
             overview = self._read_for_plan()
             updates, blockers, no_rollback = [], [], []
             for line in slot_map(c, overview).values():
+                check_read()
                 slot = c.slot_label(line.get('slot'))
                 if not c.valid_line(line):
                     blockers.append(f"{slot}: SIM недоступна")
                     continue
                 try:
-                    pending_state, pending, pending_reason = c.pending_recovery_bundle_state(line)
-                    active_state, active, active_reason = c.recovery_bundle_state(line)
+                    recovery, _ = self._rollback_point(line)
+                except ReadStopped:
+                    raise
                 except Exception as exc:
                     blockers.append(f"{slot}: данные восстановления не читаются: {c.explain_error(exc)}")
                     continue
-                # A damaged generation is NOT an absent one: silently falling
-                # back would offer the wrong package after an interrupted UPDATE.
-                if pending_state == 'damaged':
-                    blockers.append(f"{slot}: незавершённая точка восстановления повреждена ({pending_reason}); откат запрещён")
-                    continue
-                if pending is None and active_state == 'damaged':
-                    blockers.append(f"{slot}: сохранённый пакет восстановления повреждён ({active_reason}); откат запрещён")
-                    continue
-                # Pending is the exact pre-update package for an operation that
-                # has not been confirmed; otherwise active is the last confirmed
-                # pre-update package. Their version normally differs from the
-                # version currently installed, so do not require equality.
-                recovery = pending or active
+                check_read()
                 if recovery is None:
                     # A SIM without a recovery point must not block another SIM's
                     # rollback. Explain the missing item for each line.
                     no_rollback.append(f"{slot}: нет точки восстановления. Для отката нужна сохранённая копия профиля до обновления.")
                     continue
-                if not self._recovery_belongs_to_device(c, recovery, overview):
-                    blockers.append(f"{slot}: пакет восстановления сохранён на другом iPhone; откат на этом устройстве запрещён")
+                if issue := self._point_owner_issue(c, recovery, overview):
+                    blockers.append(f"{slot}: {issue}")
                     continue
                 baseline = c.load_baseline(line)
                 if baseline is None:
@@ -1036,14 +1122,19 @@ class Engine:
                     from carrier_cdn.cache import validate_bundle
                     validate_bundle(c.bundle_path(str(recovery['path'])), str(recovery['identifier']),
                                     str(recovery['version']))
+                except ReadStopped:
+                    raise
                 except Exception as exc:
                     blockers.append(f"{slot}: пакет восстановления не прошёл проверку до RESET: {c.explain_error(exc)}")
                     continue
+                check_read()
                 try:
                     if self._recovery_already_active(c, line, recovery):
                         no_rollback.append(f"{slot}: профиль восстановления уже активен")
                         continue
                     resume_reset = self._confirmed_reset_for_recovery(line, recovery, overview)
+                except ReadStopped:
+                    raise
                 except Exception as exc:
                     blockers.append(f"{slot}: состояние привязки не читается: {c.explain_error(exc)}")
                     continue
@@ -1071,20 +1162,22 @@ class Engine:
         return bool(expected and expected == device_identity(overview, stable=True))
 
     @staticmethod
-    def _recovery_belongs_to_device(c, recovery, overview):
-        """Only this physical iPhone's recovery may be used for RESET/restore.
-
-        The iOS version/build is deliberately not compared, so a recovery saved
-        before an iOS upgrade stays valid on the same phone. A legacy record
-        (no device field) keeps the previous behaviour; a malformed device
-        field is not treated as legacy and never authorizes the recovery.
-        """
+    def _point_owner_issue(c, recovery, overview):
+        """A readable v1 entry can lack any link with the hardware. A SIM can move."""
         state, owner, _reason = c.recovery_owner(recovery)
         if state == 'legacy':
-            return True
-        if state == 'damaged':
-            return False
-        return Engine._device_owner_matches(c, owner, overview)
+            return ('В старой точке возврата не указано устройство. Сохраните Data. '
+                    'Для записи нужна копия с подтверждением этого устройства.')
+        if state != 'valid':
+            return 'Не удалось проверить устройство для этой точки возврата. Сохраните папку Data.'
+        if not Engine._device_owner_matches(c, owner, overview):
+            return 'Копия создана на другом устройстве или подключение не подтверждено. Проверьте устройство и папку Data.'
+        return ''
+
+    @staticmethod
+    def _recovery_belongs_to_device(c, recovery, overview):
+        # An OS upgrade alone does not invalidate the stable device identity.
+        return not Engine._point_owner_issue(c, recovery, overview)
 
     @staticmethod
     def _recovery_already_active(c, line, recovery):
@@ -1140,6 +1233,7 @@ class Engine:
             verified_targets = {}
             verified_returns = {}
             baselines = {}
+            points = {}
             seen = set()
             for item in plan['updates']:
                 slot = item.get('slot')
@@ -1154,15 +1248,9 @@ class Engine:
                 seen.add(slot)
                 recovery = item.get('recovery') or {}
                 profile = item.get('profile') or {}
-                pending_state, pending, pending_reason = c.pending_recovery_bundle_state(line)
-                if pending_state == 'damaged':
-                    raise c.BuildError(f"{c.slot_label(slot)}: незавершённая точка восстановления повреждена ({pending_reason}); RESET не начат")
-                active_state, active, active_reason = c.recovery_bundle_state(line)
-                if pending is None and active_state == 'damaged':
-                    raise c.BuildError(f"{c.slot_label(slot)}: сохранённый пакет восстановления повреждён ({active_reason}); RESET не начат")
+                fresh, is_pending = self._rollback_point(line)
                 if not self._recovery_belongs_to_device(c, recovery, now):
                     raise c.BuildError(f"{c.slot_label(slot)}: пакет восстановления сохранён на другом iPhone; RESET не начат")
-                fresh = pending or active
                 if (not fresh or not recovery.get('digest') or fresh != recovery
                         or any(str(recovery.get(k)) != str(profile.get(k))
                                for k in ('path', 'identifier', 'version'))):
@@ -1188,6 +1276,7 @@ class Engine:
                         or str(entry.get('bundle_version')) != str(recovery['version'])):
                     raise c.BuildError(f"{c.slot_label(slot)}: подготовленный пакет восстановления не совпадает с recovery; RESET не начат")
                 c.inspect_package(prepared, 'forward', manifest)
+                points[slot]=c._PreparedPoint(line,recovery,prepared,manifest,pending=is_pending)
                 if item.get('resume_reset'):
                     if self._confirmed_reset_for_recovery(line, recovery, now) != item['resume_reset']:
                         raise c.BuildError(f"{c.slot_label(slot)}: подтверждение предыдущего RESET изменилось; восстановление не начато")
@@ -1195,7 +1284,7 @@ class Engine:
                     reset_chosen.append(line)
                     # Only a committed, signed recovery from this device can
                     # identify an exact return when iOS has no SIM mapping.
-                    if pending is None and c.recovery_owner(recovery)[0] == 'valid':
+                    if not is_pending and c.recovery_owner(recovery)[0] == 'valid':
                         verified_targets[c.selector_digest(line)] = {
                             'bundle_identifier': str(recovery['identifier']),
                             'bundle_version': str(recovery['version']),
@@ -1205,7 +1294,11 @@ class Engine:
             # for the current firmware; it does not install the old baseline.
             if reset_chosen:
                 reset_items = c.build_reset_items(self.catalog, reset_chosen)
+                # All selected returns must remain possible before resetting
+                # the first line. Include any line already waiting to resume.
+                checks=tuple(dict(state=line,profile={'_return_point':points[line['slot']]}) for line in chosen)
                 for reset in reset_items:
+                    reset['_rollback_checks']=checks
                     if not reset.get('expected'):
                         # Pin the original reference before the first transfer.
                         # iOS may have updated its version since it was saved.
@@ -1216,7 +1309,7 @@ class Engine:
                             if target:
                                 reset['rollback_target'] = target
                 reset_code = asyncio.run(c.execute_reset(reset_items))
-                if reset_code != 0:
+                if reset_code is not WriteResult.RESET_REPORTED:
                     return reset_code
                 verified_returns = {r['digest']: r.get('verified_return') for r in reset_items}
             else:
@@ -1253,13 +1346,8 @@ class Engine:
                                  and verified_returns.get(target_digest) == (binding['attempt'], c._identity(line)))
                 if not confirmed:
                     raise c.BuildError(f"{c.slot_label(slot)}: изменился профиль или подтверждение сброса. Откат остановлен. Сверьте профили по USB.")
-                pending_state, pending, pending_reason = c.pending_recovery_bundle_state(line)
-                if pending_state == 'damaged':
-                    raise c.BuildError(f"{c.slot_label(slot)}: незавершённая точка восстановления повреждена ({pending_reason}); повторная установка не начата")
-                active_state, active, active_reason = c.recovery_bundle_state(line)
-                if pending is None and active_state == 'damaged':
-                    raise c.BuildError(f"{c.slot_label(slot)}: сохранённый пакет восстановления повреждён ({active_reason}); повторная установка не начата")
-                if (pending or active) != recovery or c.load_baseline(line) != baselines[slot]:
+                fresh, _ = self._rollback_point(line)
+                if fresh != recovery or c.load_baseline(line) != baselines[slot]:
                     raise c.BuildError(f"{c.slot_label(slot)}: после сброса точка восстановления изменилась. Откат остановлен. Проверьте копию.")
                 if not self._recovery_belongs_to_device(c, recovery, now):
                     raise c.BuildError(f"{c.slot_label(slot)}: пакет восстановления сохранён на другом устройстве. Установка остановлена.")
@@ -1268,13 +1356,14 @@ class Engine:
                 if bundle_digest(path) != recovery['digest']:
                     raise c.BuildError(f"{c.slot_label(slot)}: recovery изменился после RESET; повторная установка не начата")
                 chosen.append(line)
-                selected[slot]=dict(item['profile'], package_digest=recovery['digest'])
+                selected[slot]=dict(item['profile'],package_digest=recovery['digest'],_return_point=points[slot])
             # Every selected donor is explicit and already verified. Do not
             # re-resolve the historical native baseline from today's catalog.
-            built = c.build_plan([], chosen, selected, allow_legacy_prompt=False,
+            built = c.build_plan([], chosen, selected,
                                  preserve_baseline=True, exact_active=True)
             if not built:
-                return 0
+                # A reset alone does not establish a successful rollback.
+                return WriteResult.UNCERTAIN
             return asyncio.run(c.execute_plan(built, remember_original=True, operation='rollback-bindings', preserve_baseline=True))
 
     def _confirm_profiles(self,plan,word,**options):
@@ -1320,10 +1409,10 @@ class Engine:
                     c.require_profile_installable(donor, line)
                     c.require_profile_installable(selected[line['slot']], line)
             # Use original forward+rollback preparation, downgrade gate and receipt handling.
-            plan = c.build_plan(profiles, chosen, selected, allow_legacy_prompt=False)
+            plan = c.build_plan(profiles, chosen, selected)
             if not plan:
                 c.print('Отменено; телефон не изменён.' if plan is None else 'Все выбранные профили уже активны; установка не требуется.')
-                return 0
+                return WriteResult.CANCELLED if plan is None else WriteResult.UNCHANGED
             return self._confirm_profiles(plan, 'INSTALL', remember_original=True,
                                   operation='dual-line-carrier-install' if len(plan)==2 else 'carrier-install')
 
@@ -1343,11 +1432,11 @@ class Engine:
                     if not exact:
                         raise c.BuildError('В текущей сборке iPadOS нет точной версии исходного профиля. Устройство не изменено.')
                     c.require_profile_installable(exact, line)
-            plan, notes = c.build_restore_plan(profiles, chosen, allow_legacy_prompt=False)
+            plan, notes = c.build_restore_plan(profiles, chosen)
             for note in notes: c.print(note)
             if not plan:
                 c.print('Возврат не требуется; телефон не изменён.')
-                return 0
+                return WriteResult.UNCHANGED
             c.print('Возвращается сохранённый подписанный пакет; системная запись может остаться.')
             return self._confirm_profiles(plan, 'RESTORE', remember_original=False, operation='carrier-baseline-restore')
 
@@ -1374,9 +1463,9 @@ class Engine:
                     str((it.get('expected') or {}).get('bundle_version','')), '')
                 for it in items}
             try:
-                if c.input('Подтвердите выбранные линии: RESET') != 'RESET':
+                if not c.confirm_action('RESET'):
                     c.print('Отменено; телефон не изменён.')
-                    return 0
+                    return WriteResult.CANCELLED
             finally:
                 self.confirm_targets=None
             return asyncio.run(c.execute_reset(items))
@@ -1392,96 +1481,13 @@ class Engine:
                 'missing': values.count('Не загружен'), 'errors': values.count('Ошибка проверки')}
 
     def validate_target(self, target):
-        expected = dict(self.device_models()).get(target.get('product'))
-        if (not expected or str(target.get('hardware', '')).casefold() != expected.casefold()
-                or not re.fullmatch(r'\d+[A-Z]\d+[a-z]?', str(target.get('build', '')))
-                or not re.fullmatch(r'\d+(?:\.\d+)*', str(target.get('version', '')))):
+        from carrier_cdn.util import valid_release
+        product=target.get('product') if isinstance(target,dict) else None
+        expected=dict(self.device_models()).get(product) if isinstance(product,str) else None
+        if (not expected or not isinstance(board:=target.get('hardware'),str)
+                or not board.isascii() or board.lower()!=expected.lower()
+                or not valid_release(target.get('version'),target.get('build'))):
             raise self.core.BuildError('Недопустимая идентичность модели, платы или прошивки')
-
-    def cached_target_summary(self, target):
-        from carrier_cdn import integration
-        self.validate_target(target)
-        with self.core.device_operation_lock():
-            provider = integration.provider()
-            data = provider.index_for(target['product'], target['build'], target['hardware'])
-            if data is None:
-                return None
-            provider._check_index(data, target['product'], target['build'], target['hardware'], target['version'])
-            rows = provider.profiles(target)
-            return self.count_cache(self.cache_status(row) for row in rows)
-
-    def firmware_list(self, device):
-        if device not in dict(self.device_models()):
-            raise self.core.BuildError('Неизвестная модель устройства')
-        from carrier_cdn.discovery import Discovery
-        d=Discovery()
-        try: index=d.load()
-        except Exception: index=d.load(offline=True)
-        return d.records(index,device)
-
-    def download(self, target, canceled, progress):
-        from carrier_cdn import integration
-        from carrier_cdn.download_retry import firmware_download, ReadStopped, FirmwareUnavailable
-        from carrier_cdn.errors import NetworkError
-        c=self.core
-        # All dynamic rows, including ones hidden in the offer list. No USB writes.
-        self.validate_target(target)
-        with c.device_operation_lock(), firmware_download(canceled,self.emit) as session:
-            provider=integration.provider()
-            self.emit('Получение каталога выбранной прошивки…\n')
-            try:
-                rows=provider.profiles(target)
-            except ReadStopped:
-                self.emit('Загрузка отменена до получения каталога.\n')
-                return dict(done=0,total=0,ok=0,failed=0,canceled=True,cache_summary=None,target=dict(target))
-            except FirmwareUnavailable as exc:
-                raise c.BuildError(str(exc)) from exc
-            except NetworkError as exc:
-                raise c.BuildError('Не удалось получить каталог прошивки. Проверьте соединение и повторите загрузку.') from exc
-            session.index=False
-            interruption=''
-            if not rows: raise c.BuildError('Нет динамических пакетов для точной модели и сборки')
-            total=len(rows); ok=failed=done=0
-            progress(done,total,ok,failed)
-            with batch_bundle_fetcher(provider, target):
-                for row in rows:
-                    if canceled(): break
-                    try:
-                        self.emit(f"Получение и проверка пакета {row['label']}…\n")
-                        provider.materialize(row)
-                        ok+=1
-                    except ReadStopped:
-                        break
-                    except FirmwareUnavailable as exc:
-                        interruption=str(exc)
-                        failed+=1
-                        self.emit(f"Загрузка прервана. {interruption}\n")
-                    except Exception as exc:
-                        failed+=1
-                        self.emit(f"Ошибка {row['label']}: {c.scrub(exc)}\n")
-                    done+=1
-                    progress(done,total,ok,failed)
-                    if interruption:break
-            # The independent disk pass is visible even on a slow drive. Keep
-            # the original callable(done, total, ok, failed) contract intact.
-            review = getattr(progress,'review',None)
-            self.emit('Сверка файлов на диске…\n')
-            def checked_rows():
-                if review:review(0,total)
-                for n,row in enumerate(rows,1):
-                    yield self.cache_status(row)
-                    if review and (n==total or n%5==0):review(n,total)
-            summary = self.count_cache(checked_rows())
-            c.bundle_settings.cache_clear()
-            if done==total and not failed and summary['cached']!=total:
-                ok=summary['cached']
-                failed=total-ok
-                self.emit(f'Ошибка сверки кеша. Не удалось подтвердить пакетов: {failed}.\n')
-            stopped=done<total and not interruption
-            title='Загрузка прервана' if interruption else ('Загрузка отменена' if stopped else 'Загрузка завершена')
-            self.emit(f'{title} · проверено {ok}, ошибок {failed}, обработано {done}/{total}.\n')
-            return {'done':done,'total':total,'ok':ok,'failed':failed,'canceled':stopped, 'cache_summary':summary, 'target':dict(target),
-                    **({'interruption':interruption} if interruption else {})}
 
     def cache_inventory(self):
         from carrier_cdn.paths import cdn_cache_root, cdn_data_root
@@ -1492,10 +1498,10 @@ class Engine:
 
     def _remove_local_packages(self,root,listing,folder=None):
         from carrier_cdn import integration
-        from storage_safety import remove_selection,ManualStateError
+        from storage_safety import remove_selection,ManualStateError,RemovalInterrupted
         try:
             remove_selection(root,self.device_models(),listing,folder)
-        except ManualStateError as exc:
+        except (ManualStateError,RemovalInterrupted) as exc:
             return OperationOutcome('changed',str(exc))
         except OSError:
             return OperationOutcome('changed','Не все копии удалось удалить. Проверьте кеш и закройте программы, занявшие файлы.')
@@ -1526,7 +1532,8 @@ class Engine:
             listing=cache_selection(root,self.device_models(),path)
             if not listing:return OperationOutcome('unchanged','Пакетов для удаления нет.')
             notice=f'{model_name(product)} · {title}\n{selection_summary(listing)}'
-            if not self.ask('DELETE_CACHE',notice):
+            scope=dict(product=product,hardware=hardware,version=target.get('version',''),build=build)
+            if not self.ask('DELETE_CACHE',notice,cache_target=scope):
                 return OperationOutcome('cancelled','Удаление отменено. Кеш не изменён.')
             if not standard_cache_location() or cdn_cache_root()!=root:
                 raise c.BuildError('Путь кеша изменился. Удаление отменено.')

@@ -11,7 +11,7 @@ from datetime import datetime,timezone,timedelta
 from .errors import IntegrityError, NetworkError
 from .http import _bounded_response, _NoRedirect, USER_AGENT, require_network
 from .download_retry import check_read
-from .util import atomic_write_json,read_json,require
+from .util import atomic_write_json,read_json,require,plist_mapping
 
 CATALOG="https://itunes.apple.com/check/version"
 RESOLVED="https://itunes.apple.com/WebObjects/MZStore.woa/wa/com.apple.jingle.appserver.client.MZITunesClientCheck/version"
@@ -51,20 +51,9 @@ def valid(row,device):
                 and valid_ipsw_url(url,device,build))
 
 
-class _Unique(dict):
-    def __setitem__(self,key,value):
-        require(key not in self,"Duplicate property in Apple restore catalog")
-        super().__setitem__(key,value)
-
-
 def parse(data):
-    from xml.parsers.expat import ExpatError
-    require(len(data)<=LIMIT,"Apple catalog too large")
-    try:
-        obj=plistlib.loads(data,dict_type=_Unique)
-    except (ExpatError,plistlib.InvalidFileException,RecursionError,ValueError,TypeError,OverflowError) as exc:
-        raise IntegrityError("Malformed Apple restore catalog") from exc
-    levels=obj.get("MobileDeviceSoftwareVersionsByVersion") if isinstance(obj,dict) else None
+    obj=plist_mapping(data, LIMIT, "Malformed Apple restore catalog")
+    levels=obj.get("MobileDeviceSoftwareVersionsByVersion")
     require(isinstance(levels,dict) and len(levels)<=200,"Bad Apple restore catalog")
     results={}
     numeric=(key for key in levels if isinstance(key,str) and re.fullmatch(r"[1-9][0-9]{0,5}",key))
@@ -145,6 +134,11 @@ def lookup(discovery, *, force=False, offline=False):
     except (NetworkError,IntegrityError,plistlib.InvalidFileException,ValueError,OSError) as exc:
         from .download_retry import ReadStopped
         if isinstance(exc,ReadStopped):raise
+        # A concurrent session may have refreshed or removed the directory
+        # while this request was waiting for a connection.
+        check_read()
+        if discovery._revision(path)!=observed:
+            return (*cached(discovery),"offline")
         return rows,when,"offline"
     # A truncated but well-formed response must not erase the only known
     # iPadOS entry when iOS is available (or vice versa). Store at most one
@@ -168,8 +162,17 @@ def lookup(discovery, *, force=False, offline=False):
             return (*cached(discovery),"offline")
         def unchanged():
             check_read()
-            require(discovery._revision(path)==observed,"Apple release list changed")
-        atomic_write_json(path,value,before_replace=unchanged)
+            if discovery._revision(path)!=observed:
+                raise OSError("Apple release list changed")
+        try:
+            atomic_write_json(path,value,before_replace=unchanged,verify_moved=True)
+        except OSError:
+            # A removable drive may have become read-only. Keep the public
+            # menu useful for this run, without claiming a durable update.
+            check_read()
+            if discovery._revision(path)!=observed:
+                return (*cached(discovery),"offline")
+            return _PublicRows(current,_saved(saved,current,checked)),checked,"memory"
     return _PublicRows(current,_saved(saved,current,checked)),checked,"live"
 
 

@@ -9,6 +9,7 @@ build variants cannot silently share an entry.
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -134,36 +135,58 @@ def _recovery_records(base: Path, board: str, version: str) -> list[Path]:
 
 
 def inspect_entry(entry: Path, device: str, build: str, board: str, version: str) -> tuple[bool, int | None]:
+    identifier,size=inspect_record(entry,device,build,board,version)
+    return identifier is not None,size
+
+
+def inspect_record(entry: Path, device: str, build: str, board: str, version: str) -> tuple[str | None, int | None]:
     """Inventory only. Compare names to the receipt; never certify a signature
     or imply that deleting this entry would free the logical size on disk.
     """
+    from tools.read_phone_carrier_state import profile_name
     bundle=entry.name.removesuffix('.entry')
+    record=entry/'metadata.json'
+    base=entry/bundle
+    required={"carrier.plist","Info.plist",str(Path("signatures")/"common.plist")}
     files=set()
     size=0
+    payload=0
     complete=True
     try:
         for i,(path,length) in enumerate(_regular_files(entry)):
             if i>MAX_FILES:
-                return False,None
+                return None,None
             size+=length
-            if path==entry/'metadata.json':
+            if path==record:
                 continue
-            if not path.is_relative_to(entry/bundle) or length>MAX_FILE:
+            if length>MAX_FILE:
                 complete=False
                 continue
-            files.add(str(path.relative_to(entry/bundle)))
-        if not complete or not {"carrier.plist","Info.plist",str(Path("signatures")/"common.plist")}<=files:
-            return False,size
+            try:
+                name=str(path.relative_to(base))
+            except ValueError:
+                complete=False
+                continue
+            payload+=length
+            if name in required and length==0:
+                complete=False
+            files.add(name)
+        if not complete or not required<=files or payload>MAX_TOTAL:
+            return None,size
     except (OSError,ValueError):
-        return False,None
+        return None,None
     try:
-        data=_read_record(entry/"metadata.json")
+        data=_read_record(record)
         identity={"device":device,"build":build,"hardware":board,"version":version,"bundle":bundle}
         complete=(all(data.get(k)==v for k,v in identity.items()) and isinstance(data.get("files"),dict)
-                  and files==data["files"].keys())
+                  and files==data["files"].keys() and all(
+                      type(digest) is str and re.fullmatch('[0-9a-f]{64}',digest)
+                      for digest in data['files'].values()))
+        if complete and (identifier:=profile_name(data.get('identifier'))):
+            return identifier,size
     except (OSError,ValueError,RecursionError):
-        complete=False
-    return complete,size
+        pass
+    return None,size
 
 
 class BundleCache:
@@ -302,7 +325,7 @@ class BundleCache:
         validate_bundle(target, identifier, version, payload=payload)
         if display is not None:
             # Only top-level settings are needed for merging board overrides.
-            visible = {k: v for k, v in payload.items() if k in ('carrier.plist','supported_devices.plist')
+            visible = {k: v for k, v in payload.items() if k in ('carrier.plist','supported_devices.plist','carrier.ims')
                        or ('/' not in k and k.startswith('overrides_') and k.endswith('.plist'))}
             if sum(map(len, visible.values())) <= (256 << 10):
                 display.update(visible)

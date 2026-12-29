@@ -93,8 +93,21 @@ internal sealed partial class ShellWindow
         };
         body.Put(Divider(),0,2).VerticalAlignment=VerticalAlignment.Top;
         var page=Rows(0,-1);
-        page.Put(SupportBar().Pad(0,0,0,12));
+        var summary=page.Put(SupportBar().Pad(0,0,0,12));
         page.Put(Card(body),0,1);
+        // A new problem must not shrink a short viewport or move the event
+        // being read. Include room for a two-line operation in either state.
+        page.SizeChanged+=(_,e)=>{
+            bool shortView=e.NewSize.Height<370;
+            if(shortJournal==shortView)return;
+            shortJournal=shortView;
+            summary.MinHeight=shortView?72:0;
+            summary.Padding=shortView?new Thickness(11,5,11,5):new Thickness(16);
+            summary.Margin=new Thickness(0,0,0,shortView?6:12);
+            bar.Margin=shortView?new Thickness(12,5,13,5):new Thickness(14,14,16,12);
+            baseRow.Margin=shortView?new Thickness(14,2,12,2):new Thickness(18,8,15,8);
+            UpdateSupport();
+        };
         return page;
     }
     void ClearJournalCount()
@@ -263,7 +276,11 @@ internal sealed partial class ShellWindow
             EventFile.Save(dialog.FileName,text);
             if(!busy)strip.Idle("Журнал сохранён без текста сообщений","Good");
         }
-        catch(InvalidDataException){sheet.Explain("Выберите текстовый файл","Укажите обычный файл с расширением .txt. Ссылки и перенаправления не поддерживаются.");}
+        catch(EventFile.Changed){sheet.Explain("Файл изменился","Во время сохранения файл переместили или заменили. Сохраните журнал под другим именем.");}
+        catch(Exception ex)when(ex is InvalidDataException or AdapterFiles.RedirectedPath)
+        {
+            sheet.Explain("Выберите текстовый файл","Укажите обычный файл с расширением .txt в папке без перенаправлений. Ссылки не поддерживаются.");
+        }
         catch(Exception ex){ExplainProblem("Не удалось сохранить журнал",ExplainError(ex),RememberProblem(SupportReport.Failure("journal",null,ex)));}
     }
 }

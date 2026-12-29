@@ -13,6 +13,7 @@ import plistlib
 import re
 import ssl
 import time
+import urllib.error
 import urllib.request
 
 from . import reference
@@ -26,7 +27,9 @@ _CONTROL = ('ATT_US.bundle','TMobile_US.bundle','Verizon_LTE_US.bundle',
 _reports = {}
 _report_lock = Lock()
 _MAX_REPORTS = 12
-_UPDATE = 'https://api.github.com/repos/Joska123d/CarrierPrism/releases/latest'
+_RELEASES = 'https://api.github.com/repos/Joska123d/CarrierPrism/releases/'
+_PUBLIC = 'https://github.com/Joska123d/CarrierPrism/releases/'
+_UPDATE = _RELEASES+'latest'
 _last_update = None
 
 
@@ -37,6 +40,12 @@ def _unique_fields(pairs):
     return row
 
 
+def _project_object(row,kind=''):
+    key=row.get('id')
+    if type(key) is not int or key<=0 or row.get('url')!=_RELEASES+kind+str(key):
+        raise ValueError('Unexpected release identity')
+
+
 def _public_release(value):
     """A stable release is useful to Windows users once the portable ZIP is ready."""
     version = value.get('tag_name')
@@ -45,7 +54,11 @@ def _public_release(value):
             not isinstance(value.get('assets'),list) or
             not re.fullmatch(r'v(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){2}', version)):
         raise ValueError('Unexpected public release')
-    if datetime.fromisoformat(value['published_at']).tzinfo is None:
+    _project_object(value)
+    if 'html_url' in value and value['html_url'] not in (_PUBLIC+'tag/'+version,_PUBLIC+version):
+        raise ValueError('Unexpected project tag')
+    date=value['published_at']
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-5][0-9])',date) or datetime.fromisoformat(date).tzinfo is None:
         raise ValueError('Expected release date with time zone')
     stem = f'CarrierPrism-{version[1:]}-Portable-Windows-x64'
     matches={}
@@ -64,14 +77,49 @@ def _public_release(value):
         return result
     revision=max(matches)
     asset=matches[revision]
+    _project_object(asset,'assets/')
+    expected=_PUBLIC+'download/'+version+'/'+asset['name']
+    if 'browser_download_url' in asset and asset['browser_download_url']!=expected:
+        raise ValueError('Unexpected project file')
     size=asset.get('size')
     if asset.get('state')!='uploaded' or type(size) is not int or not 0<size<=2**31:
         return result
     result['state']='ready'
+    # A numbered replacement can exist before GitHub exposes the digest.
+    # Preserve the notice, without authorizing a ZIP link or a checksum.
+    if revision>1:
+        result['revision']=revision
     digest=asset.get('digest')
     if isinstance(digest,str) and re.fullmatch(r'sha256:[a-f0-9]{64}',digest):
         result.update(revision=revision,size=size,sha256=digest[7:])
     return result
+
+
+def _release_failure(status, headers):
+    unavailable=dict(state='unavailable',version='')
+    if status not in (403,429):return unavailable
+    fields=headers or {}
+    def seconds(name):
+        raw=fields.get(name)
+        return int(raw) if isinstance(raw,str) and re.fullmatch('[0-9]{1,11}',raw) else 0
+    primary=fields.get('X-RateLimit-Remaining')=='0'
+    delay=seconds('Retry-After')
+    now=int(time.time())
+    if not delay and isinstance(raw:=fields.get('Retry-After'),str) and len(raw)==29:
+        # RFC 9110 permits an absolute HTTP date as well as a delay in seconds.
+        # Limit the fallback to a canonical UTC response, independent of locale.
+        from email.utils import format_datetime, parsedate_to_datetime
+        try:
+            when=parsedate_to_datetime(raw)
+            if when.tzinfo is not None and format_datetime(when,usegmt=True)==raw:
+                delay=max(0,int(when.timestamp())-now)
+        except (ValueError,TypeError,OverflowError,OSError):
+            pass
+    if status==403 and not primary and not delay:return unavailable
+    reset=seconds('X-RateLimit-Reset') if primary else 0
+    # Never carry untrusted headers, response text or account details to WPF.
+    wait=max((n for n in (delay,reset-now) if 0<n<=86400),default=60)
+    return dict(state='limited',version='',retryAt=now+wait)
 
 
 def check_app_release(*, fresh=True):
@@ -80,8 +128,11 @@ def check_app_release(*, fresh=True):
     if os.environ.get('CARRIER_CDN_OFFLINE') == '1':
         return dict(state='offline', version='')
     now = time.monotonic()
-    if not fresh and _last_update and now - _last_update[0] < 3600:
-        return dict(_last_update[1])
+    if _last_update:
+        checked,previous=_last_update
+        if previous.get('state')=='limited':
+            if time.time()<previous['retryAt']:return dict(previous)
+        elif not fresh and now-checked<3600:return dict(previous)
     try:
         from .http import _NoRedirect, _bounded_response
         opener = urllib.request.build_opener(_NoRedirect(),
@@ -91,6 +142,9 @@ def check_app_release(*, fresh=True):
         with opener.open(req, timeout=6) as response:
             result = _public_release(json.loads(_bounded_response(response, 192 << 10, 'Release'),
                                                 object_pairs_hook=_unique_fields))
+    except urllib.error.HTTPError as error:
+        with error:
+            result=_release_failure(error.code,error.headers)
     except (OSError,ValueError,TypeError,AttributeError,RecursionError,KeyError,http.client.HTTPException):
         result = dict(state='unavailable', version='')
     _last_update = (now, dict(result))
@@ -305,6 +359,12 @@ def _catalog(image,data,result,samples):
             if result['state'] in ('ready','ota','adapted','rotated'):
                 index.record_device_scope(meta,files)
                 catalog_facts.collect(facts,name,meta,files,data['hardware'],value,data['device'])
+    check_read()
+    if facts and result['state'] in ('ready','adapted','rotated'):
+        system=catalog_facts.read_layers(image,data)
+        if system:
+            for _,_,_,(_,_,evidence) in facts.values():
+                evidence['systemBasis']=system
     check_read()
     catalog_facts.publish(data,facts)
     result.update(total=len(rows),verified=checked,allGroups=groups,fingerprint=full.hexdigest())

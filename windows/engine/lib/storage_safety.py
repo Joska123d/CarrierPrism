@@ -48,6 +48,11 @@ def session_mutex(name, timeout_ms=0):
 def data_lock(root: Path, scope: str, timeout_ms=1500):
     import hashlib
     name = os.path.normcase(os.path.realpath(root))
+    # Keep the canonical mutex used by existing installations. Stripping
+    # the explicit drive prefix is only for the lock name. Never rewrite a
+    # filesystem path or treat a different Windows device as a local drive.
+    if os.name=='nt' and name.startswith('\\\\?\\') and re.match(r'[a-z]:\\',name[4:]):
+        name=name[4:]
     key = hashlib.sha256(os.fsencode(name)).hexdigest()
     return session_mutex('Local\\CarrierPrism.'+scope+'.'+key, timeout_ms)
 
@@ -224,16 +229,37 @@ def json_object(raw: bytes) -> dict:
     return parsed
 
 
-def private_bytes(path: Path, limit: int) -> bytes:
-    if not private_file(path):
+def _file_stamp(info) -> tuple[int,int,int,int]:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+        raise OSError("Неверный тип файла данных.")
+    return info.st_size,info.st_mtime_ns,info.st_dev,info.st_ino
+
+
+def private_stamp(path: Path) -> tuple[int,int,int,int]:
+    """Local identity is transient. Never persist it in a portable record."""
+    if not local_tree(path):
         raise OSError("Не удалось проверить файл данных. Проверьте папку восстановления.")
-    with path.open("rb") as handle:
-        info=os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_size>limit:
-            raise OSError("Неверный тип или размер файла данных.")
-        raw=handle.read(info.st_size+1)
-        if len(raw)!=info.st_size:
-            raise OSError("Файл данных изменился во время чтения.")
+    return _file_stamp(path.stat(follow_symlinks=False))
+
+
+def private_bytes(path: Path, limit: int) -> bytes:
+    expected=private_stamp(path)
+    size=expected[0]
+    if not 0<=size<=limit:
+        raise OSError("Неверный размер файла данных.")
+    changed="Файл данных изменился во время чтения."
+    try:
+        with path.open("rb") as handle:
+            if _file_stamp(os.fstat(handle.fileno()))!=expected:
+                raise OSError(changed)
+            raw=handle.read(size+1)
+            if len(raw)!=size or _file_stamp(os.fstat(handle.fileno()))!=expected:
+                raise OSError(changed)
+        if private_stamp(path)!=expected:
+            raise OSError(changed)
+    except FileNotFoundError as exc:
+        # A disappearing receipt must not be interpreted as a first run.
+        raise OSError(changed) from exc
     return raw
 
 
@@ -260,6 +286,14 @@ def receipt(path: Path, limit: int = RECEIPT_LIMIT) -> dict:
     return obj
 
 
+def recovery_generation(record: dict | None) -> str:
+    """Transient snapshot of the active receipt. Absence is an explicit value."""
+    import hashlib
+    import json
+    raw=json.dumps(record,sort_keys=True,allow_nan=False,separators=(',',':')).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
+
+
 def archive_path(root: Path, relative: object) -> Path:
     """Only our own versioned subdirectories may participate in a repair."""
     if not isinstance(relative,str) or not re.fullmatch(
@@ -271,6 +305,15 @@ def archive_path(root: Path, relative: object) -> Path:
     return candidate
 
 
+def entry_exists(path: Path) -> bool:
+    """Only an absent name is missing. Do not recover through a read error."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def finish_save(root: Path, folder: str, checksum, validate_header):
     """Resume a local publish after a power cut. Does not interact with USB."""
     if folder not in ('bundle','pending'):
@@ -278,7 +321,7 @@ def finish_save(root: Path, folder: str, checksum, validate_header):
     stage=root/('.ready-'+folder)
     if redirected(stage):
         raise OSError("Каталог сохранения перенаправлен.")
-    if not stage.exists():
+    if not entry_exists(stage):
         return
     if not local_tree(stage) or not stage.is_dir():
         raise OSError("Не удалось проверить каталог сохранения.")
@@ -289,22 +332,40 @@ def finish_save(root: Path, folder: str, checksum, validate_header):
     # Recovery always moves data first and its record second. An orphaned
     # final record must never acquire a newly staged payload, even if equal.
     # The profile checksum already validates every file with size/count limits.
-    if (not local_tree(final) or not private_file(metadata)
-            or redirected(payload) or not private_file(info)
-            or any(p.name not in ('data','record.json') for p in stage.iterdir())
-            or payload.exists() and not info.exists()
-            or payload.exists()==final.exists() or info.exists()==metadata.exists()):
-        raise OSError("Конфликт копий восстановления. Файлы сохранены для проверки.")
-    source=payload if payload.is_dir() else final
-    details=receipt(info if info.exists() else metadata)
+    sibling=root/('.ready-bundle' if folder=='pending' else '.ready-pending')
+    conflict="Конфликт копий восстановления. Файлы сохранены для проверки."
+
+    def observe():
+        if (not local_tree(stage) or not local_tree(final) or not private_file(metadata)
+                or redirected(payload) or not private_file(info)
+                or entry_exists(sibling) or entry_exists(root/'commit-journal.json')
+                or any(p.name not in ('data','record.json') for p in stage.iterdir())):
+            raise OSError(conflict)
+        staged_data=entry_exists(payload)
+        staged_record=entry_exists(info)
+        if (staged_data and not staged_record or staged_data==entry_exists(final)
+                or staged_record==entry_exists(metadata)):
+            raise OSError(conflict)
+        owner=(payload if staged_data else final).lstat()
+        return (staged_data,staged_record,(owner.st_dev,owner.st_ino),
+                private_bytes(info if staged_record else metadata,RECEIPT_LIMIT))
+
+    observed=observe()
+    staged_data,staged_record,_,raw=observed
+    source=payload if staged_data else final
+    details=json_object(raw)
     if (details.get('selector_sha256')!=root.name
             or details.get('bundle')!='recovery/'+root.name+'/'+folder
             or not validate_header(details)
             or not source.is_dir() or details.get('digest')!=checksum(source)):
         raise OSError("Не удалось подтвердить содержимое резервной копии.")
+    # A slow checksum can span a sync or a second local transaction.
+    # An equal parsed dictionary (e.g. True versus 1) is insufficient.
+    if observe()!=observed:
+        raise OSError(conflict)
     if source==payload:
         payload.rename(final)
-    if info.exists():
+    if staged_record:
         info.rename(metadata)
     stage.rmdir()
 
@@ -451,6 +512,9 @@ def cache_selection(root, models, selected=None):
     return result
 
 
+DOWNLOAD_NOTICE="Повторная загрузка зависит от доступности файлов у Apple. Если нужна именно эта версия, сохраните копию до удаления."
+
+
 def selection_summary(entries, *, profiles=False):
     size=sum(item[0] for item in entries.values())
     amount=(f"{size/1e6:.1f} МБ" if size>=1e6 else
@@ -460,7 +524,7 @@ def selection_summary(entries, *, profiles=False):
         end=0 if 11<=n%100<=14 else n%10
         noun="профиль" if end==1 else "профиля" if 2<=end<=4 else "профилей"
         return f"{n} {noun} · {amount.replace('.',',')}"
-    return f"Папок пакетов — {len(entries)} · объём файлов {amount.replace('.',',')}\nУдалённые пакеты для тех же сборок можно будет скачать вручную."
+    return f"Папок пакетов — {len(entries)} · объём файлов {amount.replace('.',',')}\n{DOWNLOAD_NOTICE}"
 
 
 def remove_selection(root, models, approved, selected=None):
@@ -626,7 +690,10 @@ class ManualStateError(OSError):
     """Local download policy unavailable. Explicit transfers remain possible."""
 
 
-_MANUAL_LIMIT=16384
+# Keep the original format. Older releases already fail closed if they
+# encounter more entries than their reader supports.
+_MANUAL_LIMIT=65536
+_MANUAL_BYTES=3<<20
 
 
 def _manual_token(device,build,board,bundle):
@@ -642,7 +709,7 @@ def automatic_allowed(exclusions,cdn):
 def _manual_history(root):
     path=Path(root)/"metadata"/"manual-only.json"
     try:
-        data=json_object(private_bytes(path,1<<20))
+        data=json_object(private_bytes(path,_MANUAL_BYTES))
         rows=data.get("excluded")
         if (set(data)!={"format","excluded"} or type(data["format"]) is not int or data["format"]!=1
                 or not isinstance(rows,list) or len(rows)>_MANUAL_LIMIT or
@@ -656,7 +723,10 @@ def _manual_history(root):
 
 
 def manual_only(root):
-    return set(_manual_history(root))
+    rows=_manual_history(root)
+    if len(rows)>=_MANUAL_LIMIT:
+        raise ManualStateError("Достигнут предел исключений автозагрузки. Скачивайте профили вручную.")
+    return set(rows)
 
 
 def remember_manual(root,removed):
@@ -672,11 +742,30 @@ def remember_manual(root,removed):
     with data_lock(root,"AutoPackages") as lock:
         if lock not in ("ok","abandoned"):
             raise ManualStateError("Список автозагрузки занят.")
-        old=_manual_history(root)
-        recent=set(tokens)
-        keep=[x for x in old if x not in recent]
-        keep.extend(dict.fromkeys(tokens))
-        atomic_write_json(dest,dict(format=1,excluded=keep[-_MANUAL_LIMIT:]))
+        # A backup program need not share our mutex. Re-read just before
+        # replacement and merge independent choices. If the file keeps
+        # moving or can't be read, preserve it and report the conflict.
+        class Moved(Exception):pass
+        previous=[]
+        for _ in range(3):
+            old=_manual_history(root)
+            # A saturated list disables *all* automatic transfers. Never
+            # evict a prior choice to silently enable automatic downloads.
+            if len(old)>=_MANUAL_LIMIT:return
+            keep=list(dict.fromkeys([*old,*previous,*tokens]))[:_MANUAL_LIMIT]
+            if keep==old:return
+            def unchanged():
+                if _manual_history(root)!=old:raise Moved()
+            try:
+                atomic_write_json(dest,dict(format=1,excluded=keep),before_replace=unchanged)
+                return
+            except Moved:
+                previous=keep
+        raise ManualStateError("Список исключений автозагрузки изменяется в другой программе.")
+
+
+class RemovalInterrupted(OSError):
+    """Public outcome built only from counts, never private I/O errors."""
 
 
 def _remove_checked(root,approved):
@@ -689,11 +778,15 @@ def _remove_checked(root,approved):
             _remove_recorded(entry,stamp)
             removed.append(entry)
     except OSError as exc:
-        raise OSError(f'Очистка прервана. Удалено папок пакетов — {len(removed)}. Обновите хранилище.') from exc
+        raise RemovalInterrupted(
+            f'Полностью удалено с ПК · {len(removed)} из {len(approved)}. '
+            'Очистка прервана. Проверьте кеш и закройте программы, занявшие файлы.') from exc
     finally:
         # Never require additional free space to delete a large cache.
         if removed:
             try:remember_manual(root,removed)
             except (ValueError,OSError) as exc:
-                raise ManualStateError("Не удалось запомнить исключения автозагрузки. Проверьте кеш и отключите автозагрузку в настройках.") from exc
+                raise ManualStateError(
+                    f'Полностью удалено с ПК · {len(removed)} из {len(approved)}. '
+                    'Не удалось сохранить исключения. Проверьте кеш и отключите автозагрузку в настройках.') from exc
     return len(removed)

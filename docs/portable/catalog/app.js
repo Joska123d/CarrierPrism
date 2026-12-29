@@ -1,5 +1,5 @@
 "use strict";
-const [models, builds] = @DATA@;
+const [models, builds, variants] = @DATA@;
 const by = id => document.getElementById(id);
 const choice = by("model"), version = by("version"), search = by("find");
 const text = (id, value) => { by(id).textContent = value; };
@@ -26,8 +26,8 @@ function paint(){
   }
   const id = Number(version.value);
   const b = builds[id];
-  const count = rows.find(([key]) => key === id)[1];
-  picked.set(model[0],id);
+  const [,count,partial] = rows.find(([key]) => key === id);
+  // Filtering can temporarily hide the user’s selection. Only a change event commits it.
   const variants = rows.filter(([k]) => builds[k][0] === b[0]);
   if (variants.length > 1) {
     const ids = variants.map(([k]) => builds[k][2]).reverse();
@@ -38,7 +38,10 @@ function paint(){
   const when = b[4] ? b[4].split("-").reverse().join(".") : "";
   const channel = {stable:"Стабильный выпуск",beta:"Бета-версия",rc:"Кандидат в релиз"}[b[3]];
   text("date",[channel,when].filter(Boolean).join(" · "));
-  if (count > 0) {
+  if (partial) {
+    badge("Данные есть для части пакетов","fetch");
+    text("coverage","Встроено " + format(count) + " из 305 контрольных записей. MySIM исключён из этой выборки, поскольку подтвердить подпись не удалось. Остальные пакеты проверяются отдельно.");
+  } else if (count > 0) {
     badge("Есть контрольные данные","ok");
     text("coverage","Контрольных записей в каталоге этой сборки — " + format(count) + ". Для скачивания самих пакетов нужен интернет.");
   } else {
@@ -86,6 +89,7 @@ function pickModel(){
     "В каталоге есть серия iPhone 12, включая mini, iPhone SE 3 и более новые модели с iOS 18 или новее. Если важны звонки по Wi-Fi в роуминге, сравните настройки до смены профиля.");
   by("apple").href = "https://support.apple.com/ru-ru/" + (tablet ? "108787" : "108383");
   text("os","Версия " + osName());
+  search.placeholder="Например, " + label(builds[stable[0][0]]);
   search.value = "";
   filter();
 }
@@ -102,6 +106,49 @@ function show(isPad){
   choice.value = previous[Number(isPad)];
   pickModel();
 }
+const finder=by("identify"), code=by("number"), list=by("choices");
+let lookupGeneration = 0;
+function chooseNumber(){
+  const stamp=++lookupGeneration;
+  list.replaceChildren();
+  const raw=code.value.trim().toUpperCase().replace(/^А/,"A").replace(/^A\s+/,"A");
+  const valid=/^A?\d{4}$/.test(raw);
+  const rec=valid && variants.find(([n])=>n===("A"+raw.slice(-4)));
+  const source=by("datasheet");
+  source.hidden=true;
+  if (!rec){
+    text("interpretation",!raw ? "Номер начинается с A. Он есть в разделе «Об этом устройстве»." :
+        (valid ? "Номера нет в этой справке. Проверьте модель на устройстве. Текущий выбор сохранён." :
+        "Нужны буква A и четыре цифры. Не вводите серийный номер."));
+    return;
+  }
+  const [number,pids,name,market,bands,url]=rec;
+  source.href=url; source.hidden=false;
+  const title=name+" · "+number+" · "+market;
+  if(!pids.length){
+    text("interpretation",title+". Сотового модема нет. Эта модель не подходит для профилей. Выбор ниже сохранён.");
+    return;
+  }
+  const network=bands.length ? "Заявлены " + bands.map(n=>"n"+n).join(", ")+". " : "";
+  text("interpretation",title+". "+network+(pids.length>1 ? "Выберите объём памяти." : "Подтвердите модель."));
+  for (const id of pids){
+    const row=models.find(m=>m[0]===id);
+    const button=document.createElement("button");
+    button.type="button"; button.textContent=row[2];
+    button.addEventListener("click",()=>{
+      if(stamp!==lookupGeneration)return;
+      const isPad=id.startsWith("iPad");
+      previous[Number(isPad)]=id;
+      if(tablet!==isPad)show(isPad);
+      else if(choice.value!==id){choice.value=id;pickModel();}
+      finder.open=false;
+      choice.focus();
+    });
+    list.append(button);
+  }
+}
+code.addEventListener("input",chooseNumber);
+chooseNumber();
 function assess(){
   const value = by("wbuild").value.trim();
   const match = /^(?:10\.0\.)?(\d{5})(?:\.\d{1,7})?$/.exec(value);
@@ -120,7 +167,10 @@ by("pad").addEventListener("click",()=>show(true));
 by("reset").addEventListener("click",()=>{ search.value = "";filter();search.focus(); });
 choice.addEventListener("change",pickModel);
 search.addEventListener("input",filter);
-version.addEventListener("change",paint);
+version.addEventListener("change",()=>{
+  if (!version.disabled && version.selectedIndex>=0) picked.set(model[0],Number(version.value));
+  paint();
+});
 by("wbuild").addEventListener("input",assess);
 show(false);
 assess();

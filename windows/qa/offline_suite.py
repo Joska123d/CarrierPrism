@@ -12,13 +12,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CHECKS = ('release_info', 'architecture', 'guide82', 'ios_menu')
 UNITS = (
-    'wire_requests', 'edge81', 'privacy_checks', 'service_host', 'pipeline',
+    'wire_requests', 'edge81', 'privacy_checks', 'service_host', 'pipeline', 'pack_counts',
     'bundle_paths', 'package_io', 'catalog_inputs', 'reconnect', 'signatures',
-    'future_releases', 'reference_checks', 'reference_flow', 'companion',
+    'future_releases', 'field_sources', 'reference_checks', 'reference_flow', 'companion',
     'update_bindings', 'public_examples', 'guide_manifest_cases',
-    'guide_detail_cases', 'sample_checks', 'tablets', 'identities',
-    'session_state', 'versions_cache', 'ota_source', 'access_warnings',
-    'apn_masks', 'files_only', 'palette_checks', 'range_reader', 'source_check', 'lab_receipt',
+    'guide_detail_cases', 'guide_matches_cases', 'voice_examples_cases', 'sample_checks', 'tablets', 'identities',
+    'session_state', 'return_inventory', 'versions_cache', 'ota_source', 'access_warnings',
+    'apn_masks', 'files_only', 'palette_checks', 'range_reader', 'source_check', 'lab_receipt', 'component_checks',
 )
 # These tests use four *real* Apple bundles from a separate download.
 # Do not silently skip a broken or incomplete fixture when it is requested.

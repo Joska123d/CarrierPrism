@@ -42,6 +42,14 @@ internal sealed partial class ShellWindow
         Add("Esc","Очистить запрос или закрыть окно подсказки");
         if(railToggle.IsEnabled)Add("F6",pocket?"Открыть или закрыть меню":"Свернуть или развернуть меню");
         Add("F1","Показать эту памятку");
+        Add("F5",current switch{
+            Section.Library=>"Обновить список источников гида",
+            Section.Storage=>"Заново проверить хранилище",
+            Section.Releases=>"Проверить выпуски системы",
+            Section.Downloads=>"Обновить каталог выбранной сборки",
+            _ when filesOnly=>"Открыть каталог выбранной сборки",
+            _=>"Перечитать данные устройства по USB"
+        });
         Add("PgUp / PgDn","Листать описание с кнопки внизу окна");
         content.Put(Divider(13));
         Heading("Каталог профилей");
@@ -53,7 +61,7 @@ internal sealed partial class ShellWindow
         Heading("Переход между разделами");
         foreach(var route in Destinations)
             if(!NeedsDeviceWindow(route.Page))
-                Add(route.Page==Section.Journal?"Ctrl + J / 6":"Ctrl + "+route.Caption,Sections[route.Page].Label);
+                Add("Ctrl + "+route.Caption,Sections[route.Page].Label+(route.Page==Section.Journal?" (также Ctrl + 6)":""));
         var close=Btn("Закрыть",sheet.Dismiss,style:"Primary");
         sheet.ShowContent("Сочетания клавиш",content,[close],"keyboard",530,focus:close);
     }

@@ -69,6 +69,40 @@ def run(exe,interrupt=False):
             assert (elsewhere/'sentinel').read_bytes()==b'local'
         finally:link.rmdir()
         print('PASS no deletion of unrelated files or redirected staging folders')
+        # A known name alone does not establish that the object belongs
+        # to this interrupted extraction. Keep the entire stage on conflict.
+        original=elsewhere/'user-copy'
+        original.write_bytes(b'other data')
+        alias=stage/'python315.dll'
+        if alias.exists():alias.unlink()
+        os.link(original,alias)
+        pending=stage/'Adapter.zip'
+        try:
+            assert end(begin(),2)==b'CarrierPrism/redirect'
+            assert alias.samefile(original) and pending.read_bytes()==b'truncated'
+            assert not (host/'CarrierEngine').exists() and original.read_bytes()==b'other data'
+        finally:
+            alias.unlink(missing_ok=True)
+        print('PASS entire interrupted stage preserved on duplicate file name')
+        # A scanner or ongoing copy can keep just one entry busy. Test it
+        # last, with another cleanup candidate already visible to the app.
+        import stat
+        alias.write_bytes(b'copy in progress')
+        for case,expected in [('locked',b'file-busy'),('read-only',b'access')]:
+            if case=='locked':
+                with alias.open('rb') as current:
+                    actual=end(begin(),2)
+                    assert current.read()==b'copy in progress'
+            else:
+                try:
+                    alias.chmod(stat.S_IREAD)
+                    actual=end(begin(),2)
+                finally:alias.chmod(stat.S_IREAD|stat.S_IWRITE)
+            print('STAGE',case,actual.decode(),flush=True)
+            assert actual==b'CarrierPrism/'+expected
+            assert alias.read_bytes()==b'copy in progress' and pending.read_bytes()==b'truncated'
+            assert not (host/'CarrierEngine').exists() and original.read_bytes()==b'other data'
+        print('PASS locked and read-only stage retained without partial cleanup')
         tasks=[begin() for _ in range(4)]
         try:
             for task in tasks:end(task)

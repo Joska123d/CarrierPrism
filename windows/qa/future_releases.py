@@ -332,6 +332,82 @@ class Future(unittest.TestCase):
             with self.assertRaises(ReadStopped):
                 self.workspace.execute('changes',dict(target=now,baseline=old,history=True),self.req)
 
+    def test_auto_favorites_use_unique_case_insensitive_names_on_both_platforms(self):
+        import storage_safety as st
+        self.fixture()
+        for dev in (TARGETS[0],next(p for p in TARGETS if p.startswith('iPad'))):
+            with self.subTest(model=dev):
+                latest=self.images[dev].index()
+                def choose(*names):
+                    return cs_releases._suggest(self.p,None,latest,list(names))
+                expected=choose('ATT_US')
+                self.assertEqual(len(expected[0]),1)
+                self.assertEqual(choose('att_us','Att_us'),expected)
+                self.assertEqual(choose(' ATT_US','АТТ_US'),([],False))
+                other=choose('Verizon_LTE_US')
+                clone=dict(latest['profiles']['ATT_US.bundle'],identifier='com.apple.att_US',
+                           name='Alias',bundle='Alias.bundle')
+                latest['profiles']['Alias.bundle']=clone
+                self.assertEqual(choose('ATT_US','Verizon_lte_US'),other)
+                del latest['profiles']['Alias.bundle']
+                st.remember_manual(self.p.cache.root,[self.p.cache.root/dev/TEST_BUILD/
+                    self.images[dev].board/'85.1'/'ATT_US.bundle.entry'])
+                self.assertEqual(choose('att_us','ATT_US'),([],False))
+
+    def test_cancel_during_autoselection_never_becomes_a_download(self):
+        from carrier_cdn.download_retry import firmware_download
+        self.fixture()
+        for dev in TARGETS:
+            latest=self.images[dev].index()
+            for code in (TEST_BUILD,"24C69"):
+                row=self.p.cache.root/dev/code/self.images[dev].board/'85.1'/'ATT_US.bundle.entry'
+                row.mkdir(parents=True,exist_ok=True)
+            older=dict(latest,build="24C69")
+            for previous,stars in ((older,[]),(None,["ATT_US"])):
+                with self.subTest(model=dev,cache="prior" if previous else "current"):
+                    with patch.object(self.p.cache,"get",side_effect=ReadStopped("stopped")) as read:
+                        with self.assertRaises(ReadStopped):
+                            cs_releases._suggest(self.p,previous,latest,stars)
+                        self.assertEqual(read.call_count,1)
+                    stopped=[]
+                    def finish(*args,**kw):
+                        stopped.append(True)
+                        raise ValueError("unfinished")
+                    with firmware_download(lambda:bool(stopped),lambda text:None),\
+                         patch.object(self.p.cache,"get",side_effect=finish):
+                        with self.assertRaises(ReadStopped):
+                            cs_releases._suggest(self.p,previous,latest,stars)
+            with firmware_download(lambda:True,lambda text:None),patch.object(Path,"is_dir") as touched:
+                with self.assertRaises(ReadStopped):
+                    cs_releases._suggest(self.p,older,latest,[])
+                touched.assert_not_called()
+            with patch.object(self.p.cache,"get",side_effect=ValueError("unfinished")):
+                self.assertEqual(len(cs_releases._suggest(self.p,None,latest,["ATT_US"])[0]),1)
+
+    def test_automatic_routes_never_fall_back_to_manual_or_entire_catalog(self):
+        requests=cs_operations.Workspace(False,self.engine)
+        target=self.target(TARGETS[0])
+        key="0"*32
+        for op in ("download","originals"):
+            with patch.object(cs_operations if op=="download" else cs_packages,op,return_value=None) as save:
+                base=dict(target=target,keys=[key])
+                if op=="download":
+                    base["mode"]="selection"
+                for bad in [dict(base,automatic=value) for value in (0,1,"true",None,{},[])] + [
+                    dict(base,autoPackages=True),dict(base,automatic=True,mode="all",keys=[]),
+                    dict(base,automatic=True,keys=[f"{n:032x}" for n in range(13)]),
+                    dict(base,automatic=True,keys=[key,key])]:
+                    with self.subTest(operation=op,arguments=bad):
+                        with self.assertRaises(cs_packages.core.BuildError):
+                            self.workspace.execute(op,bad,self.req)
+                with self.assertRaises(cs_packages.core.BuildError):
+                    requests.execute(op,dict(base,automatic=True),self.req)
+                save.assert_not_called()
+                for w,params in ((requests,base),(self.workspace,dict(base,automatic=True)),
+                                 (self.workspace,dict(base,automatic=False))):
+                    w.execute(op,params,self.req)
+                self.assertEqual(save.call_count,3)
+
     def test_removed_favorite_stays_manual_across_sessions(self):
         import storage_safety as st
         self.fixture()
@@ -691,7 +767,10 @@ class Future(unittest.TestCase):
             args=dict(target=t,keys=diff['archiveKeys'],automatic=True)
             result=self.workspace.execute('originals',args,self.req)
             self.assertEqual(result['count'],2)
-            self.assertTrue(self.workspace.execute('originals',args,self.req)['reused'])
+            self.assertEqual((result['target'],result['keys']),(t,args['keys']))
+            again=self.workspace.execute('originals',args,self.req)
+            self.assertEqual((again['target'],again['keys'],again['reused'],again['filename']),
+                             (t,args['keys'],True,result['filename']))
             original=self.root/'Originals'/result['filename']
             self.assertTrue(original.is_file())
             self.assertFalse(list(self.root.rglob('*.entry')))

@@ -50,7 +50,7 @@ internal sealed partial class ShellWindow
             return band;
         }
         public static PanelLayout For(double body,double width,double height,bool pocket,bool contrast)=>
-            new(Band(body,[515,586,660,682,690,700,760,775,800,830,870,996]),
+            new(Band(body,[515,586,660,682,690,700,760,775,830,870,996]),
                 Band(height,[525,650,665,695,725,805]),pocket,width<970,contrast);
     }
 
@@ -61,6 +61,7 @@ internal sealed partial class ShellWindow
         bool showDetails=body>=870&&connected?.Restriction!="tablet-compatibility";
         if(orient!=choice||attachedDetails!=showDetails)
         {
+            bool redrawWizard=orient is not {} old||old.Pocket!=choice.Pocket||old.Contrast!=choice.Contrast;
             orient=choice;shortLayout=ActualHeight<725;
             attachedDetails=showDetails;
             if(body<586)
@@ -83,7 +84,7 @@ internal sealed partial class ShellWindow
             profiles.CompactHeight(ActualHeight<665);
             downloads.CompactHeight(ActualHeight<695);
             ArrangeDownloads(body);ArrangeTools(body);ArrangeReleases(body);
-            if(current==Section.Wizard)ShowSetup();
+            if(current==Section.Wizard&&redrawWizard)ReflowSetup();
         }
     }
     static Grid Fact(string title,string? value,string tone="Ink",double font=13.5,bool line=true)
@@ -155,7 +156,7 @@ internal sealed partial class ShellWindow
     {
         var sim=ActiveSim(p);
         if(sim==null)return null;
-        return p.Model.Rows.FirstOrDefault(r=>r.Name==sim.Profile && r.Version==sim.Version);
+        return p.Model.Rows.Where(r=>r.Name==sim.Profile&&r.Version==sim.Version).Take(2).ToArray() is [var match]?match:null;
     }
     void AcceptProfiles(CatalogData view)
     {
@@ -163,7 +164,7 @@ internal sealed partial class ShellWindow
         ArrangePage();
         bool fresh=profiles.Model.Target?.Same(view.Target)!=true;
         var line=view.Lines.GetValueOrDefault(slot);
-        var active=view.Rows.FirstOrDefault(r=>r.Recommended.Contains(slot))??view.Rows.FirstOrDefault(r=>r.Name==line?.Profile&&r.Version==line.Version);
+        var active=view.Rows.FirstOrDefault(r=>r.SuggestedFor(slot,line))??view.Rows.FirstOrDefault(r=>r.Name==line?.Profile&&r.Version==line.Version);
         if(view.Rows.Length==0)
         {
             if(view.Restriction=="tablet-compatibility")
@@ -321,13 +322,15 @@ internal sealed partial class ShellWindow
         bool inPlan=plan.GetValueOrDefault(slot)==row.Key;
         SetButton(primaryAction,ActionTitle(row),row.CanFetch?(row.Queued?"minus":CanQueue(profiles)?"queue":"download"):row.Current?"check":inPlan?"minus":"plus");
         primaryAction.IsEnabled=CanRequest(profiles,row)&&!(busy&&RequiresArchive(profiles,row))||readyForPlan;
-        primaryAction.Hint(RequiresArchive(profiles,row)?"Подпись не подтверждена. Доступна только сверка с Apple и сохранение ZIP.":row.CanFetch?row.ToolTipText:row.Current?"По данным USB этот профиль уже активен":
+        primaryAction.Hint(RequiresArchive(profiles,row)?"Подпись не подтверждена. Доступна только сверка с Apple и сохранение ZIP.":row.CanFetch?row.ToolTipText:
+            row.AmbiguousCurrent?"В каталоге совпали название и версия нескольких профилей. По данным SIM нельзя определить источник активного файла.":row.Current?"По данным USB этот профиль уже активен":
             readyForPlan?"Сначала вы сможете проверить план":"Проверьте устройство, линию и доступность пакета");
         secondaryAction.IsEnabled=!writing&&row.CanCompare;
     }
-    string ActionTitle(ProfileRow row)=>row.CanFetch?(row.Busy?"Загружается…":row.Queued?"Убрать из очереди":RequiresArchive(profiles,row)?"Сохранить ZIP":CanQueue(profiles)?"В очередь":"Скачать пакет"):row.Current?"Уже на "+Slot(slot):
+    string ActionTitle(ProfileRow row)=>row.CanFetch?(row.Busy?"Загружается…":row.Queued?"Убрать из очереди":RequiresArchive(profiles,row)?"Сохранить ZIP":CanQueue(profiles)?"В очередь":"Скачать пакет"):
+        row.AmbiguousCurrent?"Уточните профиль":row.Current?"Уже на "+Slot(slot):
         row.InPlan?"Убрать из плана":"В план для "+Slot(slot);
-    bool PlanPermitted(ProfileRow r)=>CanChange&&r.Data.Eligible&&r.Available&&!r.Current&&ActiveSim(profiles)?.Usable==true&&profiles.Model.Row(r.Key)==r;
+    bool PlanPermitted(ProfileRow r)=>CanChange&&r.Data.Eligible&&r.Available&&!r.Current&&!r.AmbiguousCurrent&&ActiveSim(profiles)?.Usable==true&&profiles.Model.Row(r.Key)==r;
     void PrimaryClick()
     {
         if(profiles.CommandRow() is not {} row)return;

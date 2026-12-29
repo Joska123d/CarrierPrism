@@ -11,7 +11,7 @@ internal sealed partial class Demo
     internal string reconnectResult="stop";
     internal bool startObservation;
     internal UsbObservation? followUp;
-    const string usbToken="simulated-one-use-ticket-123456";
+    const string usbToken="1234567890abcdef1234567890abcdef1234";
     internal async Task<DeviceResult> FakeReconnect(IProgress<Notification>? stream,CancellationToken cancel)
     {
         bindCount++;
@@ -21,7 +21,7 @@ internal sealed partial class Demo
         Emit("down","Ждём начала перезагрузки",60);
         await Task.Delay(55);
         Emit("locked","Разблокируйте устройство кодом и подтвердите доверие",93);
-        if(reconnectResult=="stop")
+        if(reconnectResult is "stop" or "closeRace")
         {
             for(int n=0;n<850&&!cancel.IsCancellationRequested;n++)await Task.Delay(16);
             if(!cancel.IsCancellationRequested)throw new TimeoutException("stop not received");
@@ -29,6 +29,8 @@ internal sealed partial class Demo
         }
         await Task.Delay(55);
         Emit("end","");
+        if(reconnectResult=="stale")
+            return new("unconfirmed","SIM 2 · по USB виден прежний профиль (74.5.1). Ожидалась версия 74.5. Сброс не подтверждён. Одно название профиля не доказывает снятие привязки. Нужны запись в журнале iPhone и проверка SIM после перезагрузки. Оставьте кабель подключённым. Нажмите «Прочитать по USB». До сверки не повторяйте сброс и не отправляйте другие пакеты.",ProfileMismatch:true);
         if(reconnectResult=="local")
             return new("unconfirmed","Устройство ответило. Для SIM 1 не удалось подтвердить сохранение всех данных на ПК. Проверьте доступ к папке Data и свободное место. Сохраните папку целиком. Нажмите «Прочитать по USB» и проверьте каждую SIM. Не отправляйте пакет повторно.",LocalIssue:true);
         if(reconnectResult=="denied")
@@ -37,6 +39,8 @@ internal sealed partial class Demo
             return new("unconfirmed",(reconnectResult=="stop"?"Вы остановили ожидание.":"Устройство не ответило вовремя.")+
                 " Команда уже отправлена. Изменения могли вступить в силу. Разблокируйте устройство кодом и при необходимости подтвердите доверие. Нажмите «Прочитать по USB». До сверки не отправляйте пакет повторно.");
         followUp=reconnectResult switch {
+            "missing"=>new(usbToken,false,"SIM 1  ·  нет точных данных  ·  ожидался MTN_cy 73.0","profile-unknown"),
+            "version"=>new(usbToken,false,"SIM 1  ·  Vodafone_tr 74.0  ·  ожидался MTS_ru 74.0","version"),
             "changed"=>new(usbToken,false,"SIM 1  ·  MobiCom_mn 73.0\nSIM 2  ·  вне плана  ·  изменился профиль · MegaFon_ru 73.0 → MegaFon_ru 73.1","companion-changed"),
             "unknown"=>new(usbToken,false,"SIM 1  ·  MobiCom_mn 73.0\nSIM 2  ·  вне плана  ·  недостаточно данных для сверки","companion-unknown"),
             "contradiction"=>new(usbToken,true,"Нужна сверка","identity"),
@@ -54,6 +58,181 @@ internal sealed partial class Demo
 
 internal sealed partial class ShellWindow
 {
+    // The following tests model the stage AFTER the modal interaction.
+    // Only the in-memory Demo can use this synthetic response.
+    DeviceIntent ObservedChoice(string op)
+    {
+        if(bridge is not Demo || connected is null)throw new InvalidOperationException();
+        var kind=op switch{"reset"=>"RESET","restore"=>"RESTORE",_=>"INSTALL"};
+        var intent=new DeviceIntent(connected,kind,new(){["kOne"]="MTN_cy 73.0"});
+        var msg=new Notification{Type="confirm",Id=1,Nonce=new string('a',36),KindName=kind,
+            Targets=new(){["kOne"]=["MTN_cy","73.0"]}};
+        Lab.Require(intent.Begin(op,connected,msg)&&intent.Resolve(op,connected,msg,true),"simulated consent "+op);
+        return intent;
+    }
+
+    async Task CancelPlan(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,bool recheck=false)
+    {
+        var old=connected!;
+        var main=old.Lines["kOne"] with{Usable=true,Identified=true,BaselineState="missing",Original=""};
+        var extra=old.Lines["kTwo"] with{Usable=true,Identified=true,BaselineState="missing",Original=""};
+        var oneSaved=main with{BaselineState="saved",Original=main.Now};
+        var twoSaved=extra with{BaselineState="saved",Original=extra.Now};
+        var device=old with{Lines=new(){{"kOne",main},{"kTwo",extra}},Handle=new string('b',36),
+            Context=new string('d',36),Session=new string('f',36)};
+        var refreshed=recheck?device:device with{Handle=new string('c',36)};
+        var paired=refreshed with{Lines=new(){{"kOne",oneSaved},{"kTwo",twoSaved}}};
+        var both=new Dictionary<string,string>{{"kOne","one"},{"kTwo","two"}};
+        foreach(string op in new[]{"bind","apply","reset","restore",""})
+            Lab.Require(DeclinedLinesMatch(device,paired,op,both)==(op=="bind"),"only installation may prepare a first snapshot · "+op);
+        foreach(var prior in new[]{main with{Identified=null},main with{HistoryState="pending"},
+            main with{BaselineState="unreadable"},main with{BaselineState="saved",Original="Other 73.0"},
+            main with{Profile="Unknown"},main with{Version=""},main with{Original="Other 73.0"}})
+        {
+            var start=device with{Lines=new(){{"kOne",prior},{"kTwo",extra}}};
+            var changed=paired with{Lines=new(){{"kOne",prior with{BaselineState="saved",Original=prior.Now}},{"kTwo",extra}}};
+            Lab.Require(!DeclinedLinesMatch(start,changed,"bind",both),"first backup must be an unambiguous exact match");
+        }
+        int tests=0,errors=0;
+        await RunOne("same",true);
+        await RunOne("permuted",true);
+        await RunOne("missing",false);
+        await RunOne("unavailable",false);
+        await RunOne("companion",false);
+        await RunOne("history",false);
+        await RunOne("snapshots",!recheck);
+        await RunOne("single-snapshot",!recheck);
+        await RunOne("wrong-original",false);
+        await RunOne("snapshot-and-history",false);
+        await RunOne("unreadable-snapshot",false);
+        await RunOne("unselected-snapshot",false);
+        await RunOne("source",false);
+        await RunOne("features",false);
+        if(!recheck)await RunOne("same-handle",false);
+        else
+        {
+            await RunOne("removed",false);
+            await RunOne("file-state",false);
+            await RunOne("other-name",false);
+            await RunOne("other-notes",false);
+            await RunOne("reverse",true);
+            await RunOne("clone",true);
+            await RunOne("new-handle",false);
+            await RunOne("new-pair",false);
+        }
+        await RunOne("unrelated",true);
+        await RunOne("another",false);
+        Lab.Log($"Plan after {(recheck?"repeated read":"cancellation")} · tests {tests}, stale or dropped {errors}");
+        Lab.Require(errors==0&&tests==(recheck?24:17)&&demo.answer==""&&demo.setupDownloads==0,"only a complete unchanged draft returns");
+        async Task RunOne(string scenario,bool keep)
+        {
+            plan.Clear();demo.overridePhone=device;
+            await ReadPhone(false);ChooseSim("kOne");
+            Lab.Require(CanChange&&slot=="kOne"&&!sheet.Active,recheck?"start simulated USB read":"start simulated cancellation");
+            var one=profiles.Model.Rows.First(x=>PlanPermitted(x));Place(one);ChooseSim("kTwo");
+            var two=profiles.Model.Rows.First(x=>x!=one&&PlanPermitted(x)&&(!recheck||x.State=="saved"));Place(two);
+            var unused=profiles.Model.Rows.First(x=>x!=one&&x!=two);
+            Lab.Require(plan.Count==2,"two staged entries");
+            var next=scenario switch
+            {
+                "permuted"=>refreshed with{Lines=new(){{"kTwo",extra},{"kOne",main}}},
+                "missing"=>refreshed with{Lines=new(){{"kOne",main}}},
+                "unavailable"=>refreshed with{Lines=new(){{"kOne",main},{"kTwo",extra with{Usable=false,Identified=false}}}},
+                "companion"=>refreshed with{Lines=new(){{"kOne",main with{Version="70.0"}},{"kTwo",extra}}},
+                "history"=>refreshed with{Lines=new(){{"kOne",main},{"kTwo",extra with{HistoryState="pending"}}}},
+                "snapshots"=>refreshed with{Lines=new(){{"kOne",oneSaved},{"kTwo",twoSaved}}},
+                "single-snapshot"=>refreshed with{Lines=new(){{"kOne",main},{"kTwo",twoSaved}}},
+                "wrong-original"=>refreshed with{Lines=new(){{"kOne",oneSaved},{"kTwo",twoSaved with{Original="Other_xy 73.0"}}}},
+                "snapshot-and-history"=>refreshed with{Lines=new(){{"kOne",oneSaved},{"kTwo",twoSaved with{HistoryState="pending"}}}},
+                "unreadable-snapshot"=>refreshed with{Lines=new(){{"kOne",oneSaved},{"kTwo",twoSaved with{BaselineState="unreadable"}}}},
+                "unselected-snapshot"=>refreshed with{Lines=new(){{"kOne",main},{"kTwo",twoSaved}}},
+                "source"=>refreshed with{Rows=refreshed.Rows.Select(x=>x.Key==two.Key?x with{Eligible=false}:x).ToArray()},
+                "another"=>refreshed with{Context=new string('e',36)},
+                "new-handle"=>refreshed with{Handle=new string('c',36)},
+                "new-pair"=>refreshed with{Session=new string('a',36)},
+                "removed"=>refreshed with{Rows=refreshed.Rows.Where(x=>x.Key!=one.Key).ToArray()},
+                "file-state"=>refreshed with{Rows=refreshed.Rows.Select(x=>x.Key!=two.Key?x:x.Rejected()).ToArray()},
+                "other-name"=>refreshed with{Rows=refreshed.Rows.Select(x=>x.Key!=one.Key?x:x with{Name="Another_xy"}).ToArray()},
+                "other-notes"=>refreshed with{Rows=refreshed.Rows.Select(x=>x.Key!=one.Key?x:
+                    x with{Notes=new Dictionary<string,string>(x.Notes){["kOne"]="Проверьте условия"}}).ToArray()},
+                "reverse"=>refreshed with{Rows=refreshed.Rows.Reverse().ToArray()},
+                "clone"=>refreshed with{Rows=refreshed.Rows.Select(x=>x with{Notes=new(x.Notes),
+                    Features=new(x.Features),Recommended=[..x.Recommended]}).ToArray(),Warning="Изменилось уведомление"},
+                _=>refreshed
+            };
+            if(scenario is "features" or "unrelated" or "same-handle")
+            {
+                var which=scenario=="unrelated"?unused:two;
+                next=next with{Rows=next.Rows.Select(x=>x.Key==which.Key?
+                    x with{Features=new Dictionary<string,string>(x.Features){["Приоритет звонков"]="Условие для теста"}}:x).ToArray()};
+                if(scenario=="same-handle")next=next with{Handle=device.Handle};
+            }
+            if(scenario=="file-state"&&next.Summary is {} stats)
+                next=next with{Summary=stats with{Cached=stats.Cached-1,Errors=stats.Errors+1}};
+            int calls=demo.readAttempts;
+            if(scenario=="unselected-snapshot")plan.Remove("kTwo");
+            var intent=new DeviceIntent(device,"INSTALL",new(){["kOne"]=one.Caption,["kTwo"]=two.Caption});
+            demo.overridePhone=next;Navigate(Section.Profiles);
+            if(recheck)await ReadPhone(true);
+            else await ExecuteDevice("bind","Отмена до отправки",new{},intent);
+            bool intact=slot=="kTwo"&&plan.Count==2&&plan.GetValueOrDefault("kOne")==one.Key&&plan.GetValueOrDefault("kTwo")==two.Key;
+            bool correct=CanChange&&!sheet.Active&&connected?.Context==next.Context&&demo.readAttempts==calls+1&&
+                (keep?intact:plan.Count==0);
+            if(scenario is "missing" or "unavailable")correct&=slot=="kOne";
+            if(scenario=="other-name")
+                correct=!Connected&&!CanChange&&plan.Count==0&&!sheet.Active&&demo.readAttempts==calls+1;
+            if(!correct)errors++;
+            tests++;Lab.Log($"Case {scenario} · plans {plan.Count} · {slot} · valid {correct}");
+            if(scenario=="features"){await wait(140);await shot("changed-file",1);}
+        }
+    }
+
+    async Task ResetAdvice(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        demo.startObservation=true;
+        Navigate(Section.Recovery);await wait(130);
+        string copy="";
+        publishToClipboard=text=>copy=text;
+        foreach(var (action,status) in new[]{("reset","stale"),("reset","version"),("restore","version"),("reset","wrong"),
+                                            ("reset","changed"),("reset","missing"),("reset","matched")})
+        {
+            string key=action+"-"+status;
+            bool show=status is "version" or "stale";
+            bool light=action=="reset";
+            theme(light?"light":"dark",true,false);resize(status=="stale"?494:light?635:513,590);
+            int calls=demo.bindCount;demo.reconnectResult=status;
+            Lab.Require(CanChange,"can begin "+key);
+            await ExecuteDevice(action,"Проверка возврата",new{},ObservedChoice(action));
+            await wait(180);
+            var texts=string.Join(" ",RenderedItems<TextBlock>(sheet).Select(x=>x.Text));
+            Lab.Require(sheet.Active&&demo.bindCount==calls+1,"single action "+key);
+            if(show)await shot(key,1);
+            Lab.Require(texts.Contains("Не удаляйте eSIM")==show,"advice scoped to confirmed mismatch "+key);
+            if(status=="missing")
+            {
+                click(RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle));
+                Lab.Require(texts.Contains("Дождитесь регистрации")&&copy.Contains("Недостаточно данных о профиле выбранной SIM")&&
+                    !copy.Contains("отличается")&&!copy.Contains("MTN_cy")&&!CanChange,"missing selected profile needs fresh read");
+                await shot(key,1);
+            }
+            Lab.Require((sheet.Title=="Возврат не подтверждён")==show&&(!show||!texts.Contains("Результат не подтверждён")),
+                "mismatch label is precise "+key);
+            Lab.Require(status=="stale" ? texts.Contains("SIM 2")&&texts.Contains("74.5.1") :
+                texts.Contains("Vodafone_tr 74.0")==show&&texts.Contains("MTS_ru 74.0")==show,
+                "expected and actual distinguished "+key);
+            if(show)
+            {
+                click(RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle));
+                Lab.Require(copy.Contains("профиля")&&!copy.Contains("MTS_ru")&&!copy.Contains("Vodafone")&&
+                    !copy.Contains("74.0")&&!copy.Contains("74.5")&&!copy.Contains("eSIM"),"no private details in report");
+            }
+            sheet.Dismiss();await wait(160);
+            if(!CanChange)await RefreshExplicit();
+            await wait(125);
+            Lab.Require(demo.bindCount==calls+1&&CanChange,"no auto repeat "+key);
+        }
+    }
     async Task ReconnectTests(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
         Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -77,7 +256,7 @@ internal sealed partial class ShellWindow
         var sizes=new[]{(1200,805,"light"),(540,575,"dark")};
         theme("light",true,false);resize(1200,805);
         plan["kOne"]="spent";
-        var run=ExecuteDevice("bind","Отправляем профиль",new{});
+        var run=ExecuteDevice("bind","Отправляем профиль",new{},ObservedChoice("bind"));
         await Until(()=>demo.bindCount==1,"simulated transfer started");
         CancelNow();
         Lab.Require(writing&&activeCancel==null&&!observingRestart&&
@@ -122,7 +301,7 @@ internal sealed partial class ShellWindow
         foreach(var result in new[]{"timeout","wrong","changed","unknown","contradiction","matched"})
         {
             demo.reconnectResult=result;
-            await ExecuteDevice("bind","Тестовая операция",new{});
+            await ExecuteDevice("bind","Тестовая операция",new{},ObservedChoice("bind"));
             await wait(190);
             bool ok=result=="matched";
             Lab.Require(sheet.Active&&sheet.Title==(ok?"Профили сверены по USB":"Проверка пока не завершена")&&
@@ -146,7 +325,7 @@ internal sealed partial class ShellWindow
         }
         Lab.Require(demo.bindCount==7&&demo.stopCount==1&&!observingRestart&&activeCancel==null,"no residual state");
         demo.reconnectResult="denied";previous=demo.readAttempts;
-        await ExecuteDevice("bind","Проверка отказа",new{});
+        await ExecuteDevice("bind","Проверка отказа",new{},ObservedChoice("bind"));
         await wait(190);
         Lab.Require(trustPaused&&adapterUncertain&&demo.readAttempts==previous&&!Connected&&!CanChange&&
             lastProblem?.Text.Contains("отклонён запрос доверия")==true&&sheet.Title=="Проверка пока не завершена",
@@ -160,7 +339,7 @@ internal sealed partial class ShellWindow
         demo.reconnectResult="local";
         theme("dark",true,false);resize(540,575);
         previous=demo.readAttempts;
-        await ExecuteDevice("bind","Проверка записи результата",new{});
+        await ExecuteDevice("bind","Проверка записи результата",new{},ObservedChoice("bind"));
         await wait(240);
         Lab.Require(adapterUncertain&&!CanChange&&sheet.Title=="Проверьте данные на ПК"&&
                     demo.readAttempts==previous&&demo.bindCount==9,"no unsolicited second read or write on local issue");
@@ -171,6 +350,32 @@ internal sealed partial class ShellWindow
         sheet.ChooseForLab();
         await Until(()=>CanChange&&!busy,"one manual read after receipt failure");
         Lab.Require(demo.readAttempts==previous+1&&!adapterUncertain&&demo.bindCount==9,"no repeat on local issue");
+
+        // The adapter already owns a final observation when Close wins on
+        // screen. A pending shutdown may not start a fresh read or dialog.
+        System.Windows.Application.Current.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
+        demo.reconnectResult="closeRace";
+        previous=demo.readAttempts;
+        // A dispatcher callback with higher priority than the queued Close
+        // must not reopen an idle gap for the follow-up read.
+        var savedContext=SynchronizationContext.Current;
+        Task ending;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(
+                Dispatcher,System.Windows.Threading.DispatcherPriority.Send));
+            ending=ExecuteDevice("bind","Проверка закрытия",new{},ObservedChoice("bind"));
+        }
+        finally{SynchronizationContext.SetSynchronizationContext(savedContext);}
+        await Until(()=>observingRestart&&strip.Message.StartsWith("Разблокируйте"),"wait before closing");
+        Close();
+        Lab.Require(waitingForClose&&observingRestart&&!closed,"window waits for command to unwind");
+        await ending.WaitAsync(TimeSpan.FromSeconds(5));
+        for(int i=0;i<100&&!closed;i++)await Task.Delay(30);
+        Lab.Log($"Close during observation closed={closed} attempts={demo.readAttempts-previous} sheet={sheet.Active} stops={demo.stopCount}");
+        Lab.Require(closed&&demo.readAttempts==previous&&demo.stopCount==2&&!sheet.Active&&
+                    !waitingForClose&&!busy&&!writing&&demo.bindCount==10,
+                    "no new read or modal after closing during a restart");
     }
 }
 #endif

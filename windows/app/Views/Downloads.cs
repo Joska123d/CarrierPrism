@@ -29,7 +29,15 @@ internal sealed partial class ShellWindow
     bool RequiresArchive(CatalogPane pane,ProfileRow row)
     {
         if(!row.CanFetch||pane.Model.Target is not {} target)return false;
-        if(HasIndex&&target.Same(downloads.Model.Target))return NeedsZip(row);
+        if(HasIndex&&target.Same(downloads.Model.Target))
+        {
+            if(NeedsZip(row))return true;
+            // Another pane can still hold an older snapshot for this build.
+            // A missing physical file there cannot clear a restriction here.
+            var peer=downloads.Model.Row(row.Key);
+            if(peer!=null&&peer.Name==row.Name&&peer.Version==row.Version&&
+               peer.Data.Source==row.Data.Source)return false;
+        }
         if(pane!=profiles||!target.Same(connected?.Target))return false;
         var check=connected?.Sigcheck;
         if((check is null or {State:"pending"})&&diff?.Target.Same(target)==true)check=diff.Sigcheck;
@@ -52,7 +60,7 @@ internal sealed partial class ShellWindow
     readonly TextBlock iphonePlaceholder=Text("iPhone или iPad",13.5,"Muted");
     readonly TextBlock iosPlaceholder=Text("Список сборок",13.5,"Muted");
     readonly Grid versionHeading=Cols(-1,0),phoneHeading=Cols(-1,0);
-    readonly TextBlock versionCount=Text("",12.2,"Muted");
+    readonly TextBlock versionCount=Natural("",12.2,"Muted");
     readonly TextBlock modelNumbers=Text("",12.2,"Muted"),markSummary=Text("",13,"Secondary");
     readonly TextBlock[] totals=new TextBlock[5];
     readonly Border firmwareCard=Card();
@@ -129,8 +137,8 @@ internal sealed partial class ShellWindow
             RememberBuild();
             FirmwarePicked();
         };
-        iphone.DropDownClosed+=(_,_)=>Dispatcher.InvokeAsync(ApplyOfferedChoices);
-        ios.DropDownClosed+=(_,_)=>Dispatcher.InvokeAsync(ApplyOfferedChoices);
+        iphone.DropDownClosed+=(_,_)=>Dispatcher.InvokeAsync(PickerClosed);
+        ios.DropDownClosed+=(_,_)=>Dispatcher.InvokeAsync(PickerClosed);
         loadVersions=picking.Put(Icon("refresh","Обновить список сборок",ToggleVersionLookup,18).Pad(7),3);
         ToolTipService.SetShowOnDisabled(loadVersions,true);
         verifyDisk=picking.Put(Btn("Проверить кеш",()=>_=OpenCatalog(true),"storage").Pad(6),4);
@@ -154,7 +162,19 @@ internal sealed partial class ShellWindow
             amount.SetValue(System.Windows.Documents.Typography.NumeralAlignmentProperty,FontNumeralAlignment.Tabular);
             section.Put(Stack(amount,Text(label,12.5,"Muted")),1);
             var f=i switch{1=>ProfileFilter.Cached,2=>ProfileFilter.Included,3=>ProfileFilter.Remote,4=>ProfileFilter.Problems,_=>ProfileFilter.All};
-            stat.Click+=(_,_)=>{downloads.QueryBox.Clear();downloads.Filter(f);};
+            stat.Tag=f;
+            stat.Click+=(_,_)=>{
+                if(!HasIndex||!stat.IsEnabled)return;
+                // Toggling a category off only relaxes the filter. Preserve any
+                // search the user typed inside that category, including pending input.
+                if(f!=ProfileFilter.All&&downloads.Model.Filter==f)
+                    downloads.Filter(ProfileFilter.All);
+                else
+                {
+                    downloads.QueryBox.Clear();
+                    downloads.Filter(f);
+                }
+            };
             bins.Put(stat,i);
         }
         root.Put(downloads,0,1);
@@ -303,7 +323,16 @@ internal sealed partial class ShellWindow
         ChangedFirmware();
     }
     Firmware? pendingCatalog,automaticCatalog;
-    // Only the background inspection of a previously opened folder may be
+    // Keep only identifiers, never rows or their verification status. A
+    // directory refresh may already have started when a catalog is opened.
+    readonly LinkedList<Firmware> recentCatalogs=new();
+    void RememberCatalog(Firmware target)
+    {
+        recentCatalogs.Remove(target);
+        recentCatalogs.AddFirst(target);
+        if(recentCatalogs.Count>32)recentCatalogs.RemoveLast();
+    }
+    // Only background inspection of a possible local catalog may be
     // superseded by the pickers. A transfer or phone operation keeps its lock.
     bool CanPickFirmware=>ready&&!closing&&!waitingForClose&&(!busy||operation=="disk"&&automaticCatalog!=null);
     void FirmwarePicked()
@@ -315,6 +344,21 @@ internal sealed partial class ShellWindow
         }
         ChangedFirmware();
         if(!busy&&!HasIndex)ShowPickedTarget();
+        QueueLocalInspection();
+    }
+    void PickerClosed()
+    {
+        ApplyOfferedChoices();
+        if(pendingCatalog!=null)_=OpenPendingCatalog();
+    }
+    void QueueLocalInspection()
+    {
+        pickerSettled.Stop();
+        if(!manualFirmware||HasIndex||closing||closed||SelectedTarget is not {} target||
+           !localIndexes.Contains(target)&&!recentCatalogs.Contains(target)&&!target.Same(connected?.Target)&&
+           !sets.Any(s=>s.Total>0&&target.Same(s.Target)))return;
+        pendingCatalog=target;
+        pickerSettled.Start();
     }
     void ShowPickedTarget()
     {
@@ -325,17 +369,18 @@ internal sealed partial class ShellWindow
         (modelNumbers.Text.Length>5?234:155));
     async Task OpenPendingCatalog()
     {
-        if(pendingCatalog==null||current!=Section.Downloads||!ready||busy||closing||closed)return;
+        if(pendingCatalog==null||current!=Section.Downloads||!ready||busy||closing||closed||waitingForClose||
+           pickerSettled.IsEnabled||sheet.Active||ios.IsDropDownOpen||iphone.IsDropDownOpen||automaticCatalog!=null)return;
         var target=pendingCatalog;
         pendingCatalog=null;
-        if(!Connected&&!manualFirmware&&!HasIndex&&target.Same(SelectedTarget))
+        if(!HasIndex&&target.Same(SelectedTarget)&&(manualFirmware||!Connected||target.Same(connected?.Target)))
         {
             automaticCatalog=target;
             try{await OpenCatalog(true,true);}
             finally
             {
                 automaticCatalog=null;
-                if(!closing&&!busy&&manualFirmware&&!HasIndex)ShowPickedTarget();
+                if(!closing&&!busy&&manualFirmware&&!HasIndex&&!target.Same(SelectedTarget))ShowPickedTarget();
             }
         }
     }
@@ -351,7 +396,7 @@ internal sealed partial class ShellWindow
     }
     void ChangedFirmware()
     {
-        if(manualFirmware||pendingCatalog?.Same(SelectedTarget)!=true)pendingCatalog=null;
+        if(pendingCatalog?.Same(SelectedTarget)!=true)pendingCatalog=null;
         var model=iphone.SelectedItem as PhoneModel;
         RefreshModelCaptions();
         modelNumbers.Text=model?.Numbers??"";
@@ -378,6 +423,7 @@ internal sealed partial class ShellWindow
         var model=models.FirstOrDefault(p=>Fits(p,t));
         if(model==null)return;
         loadingPickers=true;
+        pickerSettled.Stop();
         pendingCatalog=null;
         try{iphone.SelectedItem=model;manualFirmware=manual;}
         finally{loadingPickers=false;}
@@ -402,13 +448,21 @@ internal sealed partial class ShellWindow
     void CurrentPhone()
     {
         if(busy||connected?.Target is not {} target)return;
-        if(target.Tablet&&connected.Ready&&connected.Summary is {} stats&&
-           profiles.Model.Rows.Count(r=>r.Data.Source=="apple")!=stats.Total)
-        {OpenTabletCatalog();return;}
         UseTarget(target,false,picked:true);
-        if(connected.Ready&&profiles.Model.Total>0)
-            AcceptDownloads(connected with{Rows=profiles.Model.Rows.Select(r=>r.Data).ToArray()});
-        else _=OpenCatalog(false);
+        // A fresh file inspection can include more rows and newer signature
+        // restrictions than the last USB read. Re-selecting this device only
+        // changes the picker; do not revert the inventory to the older view.
+        if(!target.Same(SelectedTarget))
+        {
+            Say("Проверьте модель и версию подключённого устройства. Выбор не изменён.","Warning");
+            return;
+        }
+        if(HasIndex)return;
+        // After visiting another firmware, the last USB response may no
+        // longer describe newly fetched or removed files. An incomplete
+        // phone index is never an instruction to pair again or go online.
+        pendingCatalog=target;
+        _=OpenPendingCatalog();
     }
     void ShowOutline(CatalogData? outline)
     {
@@ -448,6 +502,7 @@ internal sealed partial class ShellWindow
             return false;
         }
         pendingCatalog=null;
+        pickerSettled.Stop();
         bool loadDetails=!local&&!silent&&(!HasIndex||downloads.Model.Rows.Any(x=>x.State=="cloud"&&!x.Preview));
         var data=await Run<CatalogData>(local?"disk":"catalog",local?"Проверяем файлы на компьютере":"Получаем каталог Apple",
                          new{target,previewRows=downloads.Model.Total==0,loadDetails},silent,target);
@@ -455,6 +510,7 @@ internal sealed partial class ShellWindow
         if(closing||data==null||!target.Same(SelectedTarget))return false;
         if(!data.Ready||data.Summary==null)
         {
+            if(local){recentCatalogs.Remove(target);localIndexes.Remove(target);}
             referenceHint=false;unsupported.Show(false);
             if(HasIndex)downloads.ClearCatalog(retry:true);
             if(LocalOnly)
@@ -463,11 +519,18 @@ internal sealed partial class ShellWindow
                 downloads.Empty("Каталога нет на этом ПК","В «Хранилище» можно выбрать сохранённую сборку. Для загрузки запустите программу без --offline.","Хранилище");
                 SetDownloadAccess();Say("Нет сохранённого каталога этой сборки.","Secondary");return false;
             }
-            downloads.Empty("Нет локального каталога","Получите перечень пакетов для этой сборки. Полная прошивка не скачивается.","Открыть каталог");
-            RememberProblem(SupportReport.Issue(local?"disk":"catalog",target,"catalog"),silent);
-            SetDownloadAccess();Say(data.Warning,"Warning");return false;
+            downloads.Empty(local?"На компьютере нет каталога":"Каталог недоступен",
+                local?"Откройте каталог через интернет. Полная прошивка не скачивается.":"Повторите запрос или выберите другую сборку.",
+                local?"Открыть каталог":"Повторить");
+            // A file can disappear between the directory scan and selection.
+            // Do not turn a background cache miss into a support incident.
+            if(!local||!silent)RememberProblem(SupportReport.Issue(local?"disk":"catalog",target,"catalog"),silent);
+            var message=string.IsNullOrWhiteSpace(data.Warning)?
+                (local?"На компьютере нет каталога этой сборки.":"Не удалось получить каталог. Повторите запрос."):data.Warning;
+            SetDownloadAccess();Say(message,local&&silent?"Muted":"Warning");return false;
         }
         if(!AcceptDownloads(data))return false;
+        RememberCatalog(target);
         missingLocalCatalog=false;
         // A disk inspection must never retry pairing or request a fresh phone
         // catalogue. Only an explicit online request can fill this gap.
@@ -500,6 +563,7 @@ internal sealed partial class ShellWindow
     }
     bool AcceptDownloads(CatalogData data)
     {
+        data=data.ForDownloads();
         if(!data.Ready||data.Summary==null||data.Target?.Same(SelectedTarget)!=true)return false;
         if(data.Summary is {} stats&&data.Rows.Count(d=>d.Source=="apple")!=stats.Total)
         {
@@ -592,6 +656,11 @@ internal sealed partial class ShellWindow
     {
         if(getMarked==null)return;
         var model=downloads.Model;var picked=model.Marked;
+        foreach(ActionButton stat in bins.Children)
+        {
+            bool selected=HasIndex&&stat.Tag is ProfileFilter category&&category==model.Filter;
+            if(selected!=stat.ChoiceIndicator)OnOff(stat,selected);
+        }
         int n=picked.Count,hidden=model.HiddenMarks(picked);
         bool can=HasIndex&&ready&&!busy&&!closing;
         getDetails.IsEnabled=!outlineVisible&&downloads.Selected!=null&&!writing;
@@ -608,6 +677,26 @@ internal sealed partial class ShellWindow
             SetButton(getAll,compactTransfer?"Доступные":"Скачать доступные","cloud");
             getAll.IsEnabled=can&&model.Rows.Any(row=>row.CanFetch&&!NeedsZip(row));
             getAll.Hint("Скачать в кеш только пакеты с подтверждёнными подписями");
+        }
+        // Keep multi-file and details targets still while travelling between
+        // included, stored and remote items with the arrow keys.
+        bool single=HasIndex&&n==0&&!downloads.SelectingCached&&!LocalOnly&&!CanQueue(downloads);
+        actionRow.ColumnDefinitions[4].MinWidth=single?(compactTransfer?156:166):0;
+        bool smallGroup=n>0&&downloadPanelWidth<515&&!downloads.SelectingCached;
+        if(smallGroup)
+        {
+            // Give the hidden selection count room beside the longest resume label.
+            string all=ArchiveOnly?"Весь ZIP":unverifiable.Count>0?"Доступные":"Все";
+            if(all=="Все")SetButton(getAll,all);
+            else getAll.Content=Glyph("cloud",17);
+            getAll.NameAs(System.Windows.Automation.AutomationProperties.GetHelpText(getAll));
+            getAll.Padding=new Thickness(9,8,9,8);
+            getMarked.Padding=new Thickness(9,8,9,8);
+        }
+        else
+        {
+            getAll.ClearValue(PaddingProperty);
+            getMarked.ClearValue(PaddingProperty);
         }
         if(ShowRemovalActions(n,can))return;
         if(LocalOnly)
@@ -632,12 +721,19 @@ internal sealed partial class ShellWindow
         if(split)label=$"Разделить ({n})";
         if(saveZip)label=n>0?$"В ZIP ({n})":"Сохранить ZIP";
         SetButton(getMarked,label,remove?"minus":queue?"queue":"download");
-        getMarked.Hint(remove?"Убрать из очереди":one?(queue?"Добавить в очередь · ":"Скачать только ")+downloads.Selected!.Caption:
+        getMarked.Hint(resume?$"Скачать оставшиеся пакеты ({n}) · вне фильтра {hidden}":remove?"Убрать из очереди":one?(queue?"Добавить в очередь · ":"Скачать только ")+downloads.Selected!.Caption:
             n>0?$"Отмечено {n} · вне фильтра {hidden}":"Отметьте пакеты флажками");
         markSummary.Text=outlineVisible?"Сверяем файлы. Уже можно искать профили.":queue&&hidden>0?"Сбросьте фильтр, чтобы добавить отмеченные в очередь":!HasIndex?"Файлы сохраняются на компьютере":n>0?$"Выбрано {n}"+(hidden>0?$" · вне фильтра {hidden}":""):
             one?downloads.Selected!.Caption:pocket?queue?"Облако добавит в очередь":"Выберите пакеты":queue?"Добавьте ещё пакеты в очередь кнопкой в строке":"Скачайте один пакет или отметьте несколько строк";
         if(split)getMarked.Hint("Отдельно выбрать загрузку в кеш или сохранение оригиналов в ZIP");
         if(saveZip)getMarked.Hint("Сохранить выбранные оригиналы Apple отдельно от проверенного кеша");
+        if(single&&downloads.Selected is {Bundled:true} included)
+        {
+            SetButton(getMarked,"В комплекте","package");
+            getMarked.IsEnabled=false;
+            markSummary.Text=included.Caption;
+            getMarked.Hint("Этот профиль входит в комплект. Скачивать его не нужно.");
+        }
         if(resume)
         {
             markSummary.Text=hidden==0?"Остались отмечены незавершённые пакеты":$"Осталось {n} · вне фильтра {hidden}";
@@ -651,7 +747,11 @@ internal sealed partial class ShellWindow
         if(showPicks)
         {
             string caption=markedView?"Назад":compactTransfer?$"Выбор · {n}":hidden>0?$"Показать выбор · {n}  ({hidden} скрыто)":$"Показать выбор · {n}";
-            SetButton(seeMarks,caption,markedView?"back":"filter");
+            if(!markedView&&hidden>0&&compactTransfer)caption=$"Скрыто {hidden}";
+            seeMarks.Padding=new Thickness(smallGroup?4:7,6,smallGroup?4:7,6);
+            SetButton(seeMarks,caption,smallGroup?"":markedView?"back":"filter");
+            if(!markedView&&hidden>0)seeMarks.NameAs($"Показать выбор · {n}, скрыто {hidden}");
+            seeMarks.Ink(!markedView&&hidden>0?"Warning":"Secondary");
             seeMarks.Hint(markedView?"Вернуться к исходному списку и поиску":$"Показать выбранные пакеты · {n}. Вне текущего фильтра — {hidden}.");
         }
         markSummary.Hint(markSummary.Text);

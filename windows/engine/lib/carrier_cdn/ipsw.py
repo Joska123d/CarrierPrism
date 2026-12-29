@@ -14,7 +14,6 @@ import http.client
 import io
 import json
 import operator
-import plistlib
 import re
 import stat
 import struct
@@ -37,15 +36,15 @@ except ImportError:  # fail closed only when an AEA image is actually opened
     AEADId = CipherSuite = KDFId = KEMId = KEMKey = None
 
 from storage_safety import local_tree, PROFILE_FILE, PROFILE_COUNT, PROFILE_DEPTH, PROFILE_TOTAL
-from .tablets import TABLETS
+from .tablets import TABLETS, PHONE_BOARDS, supported_product
 from . import catalog_attempt, partial_index
 from .discovery import Discovery, valid_ipsw_url, valid_ota_url
 from .errors import (DynamicError, IntegrityError, PackageReadError, PackageStorageError, UnsupportedImage,
                      TransferLimit, storage_problem)
-from .download_retry import check_read, read_firmware, ReadStopped, FirmwareUnavailable, ShortRange
+from .download_retry import check_read, read_firmware, ReadProgress, ReadStopped, FirmwareUnavailable, ShortRange
 from .http import _validate, apple_open, apple_read
 from .lzfse import decode as lzfse_decode
-from .util import require, safe_child
+from .util import require, safe_child, plist_mapping, board_component, build_component
 
 BASE_PATH = "/System/Library/Carrier Bundles/iPhone"
 MAX_RANGE = 4 << 20
@@ -227,6 +226,7 @@ class RemoteRange(io.RawIOBase):
                     window.forget()
                 resumable = strong and response.headers.get("Content-Length") is not None
                 reader = getattr(response,"read1",None) or response.read
+                progress = ReadProgress(len(data))
                 try:
                     check_read(network=True)
                     while len(data) <= size:
@@ -235,7 +235,7 @@ class RemoteRange(io.RawIOBase):
                         if not chunk:
                             break
                         data.extend(chunk)
-                        now = time.monotonic()
+                        now = progress.observe(len(data), size)
                         if now >= due and len(data) < size:
                             observer = _range_observer.get()
                             if observer is not None and observer[1] is not None:
@@ -267,28 +267,39 @@ class RemoteRange(io.RawIOBase):
 
 def _identities(manifest: dict) -> list[dict]:
     result = []
-    for identity in manifest.get("BuildIdentities", []):
-        if not isinstance(identity, dict):
-            continue
-        info = identity.get("Info", {})
-        os_info = identity.get("Manifest", {}).get("OS", {}).get("Info", {})
-        if not isinstance(info, dict) or not isinstance(os_info, dict):
-            continue
+    identities = manifest.get("BuildIdentities")
+    require(isinstance(identities, list) and 1 <= len(identities) <= 512,
+            "Invalid IPSW identities")
+    for identity in identities:
+        require(isinstance(identity, dict) and isinstance(identity.get("Info"), dict)
+                and isinstance(identity.get("Manifest"), dict), "Incomplete IPSW identity")
+        info = identity["Info"]
+        os_record = identity["Manifest"].get("OS", {})
+        require(isinstance(os_record, dict) and isinstance(os_record.get("Info", {}), dict),
+                "Invalid IPSW image metadata")
+        os_info = os_record.get("Info", {})
+        require(all(isinstance(info.get(k,""), str) for k in ("DeviceClass", "Variant", "RestoreBehavior"))
+                and isinstance(os_info.get("Path",""), str), "Invalid IPSW image fields")
         result.append({
-            "board": str(info.get("DeviceClass", "")),
-            "variant": str(info.get("Variant", "")),
-            "restore_behavior": str(info.get("RestoreBehavior", "")),
-            "os_path": str(os_info.get("Path", "")),
+            "board": info.get("DeviceClass", ""),
+            "variant": info.get("Variant", ""),
+            "restore_behavior": info.get("RestoreBehavior", ""),
+            "os_path": os_info.get("Path", ""),
+            "build": info.get("BuildNumber", manifest.get("ProductBuildVersion")),
         })
     return result
 
 
 def select_image(manifest: dict, product: str, hardware: str, build: str) -> dict:
-    require(manifest.get("ProductBuildVersion") == build, "BuildVersion mismatch")
-    require(product in (manifest.get("SupportedProductTypes") or []),
+    require(manifest.get("ProductBuildVersion") == build_component(build), "BuildVersion mismatch")
+    models = manifest.get("SupportedProductTypes")
+    require(supported_product(product) and isinstance(models,list) and 1<=len(models)<=128
+            and all(isinstance(m,str) and re.fullmatch(r"i(?:Pad|Phone)[0-9]{1,3},[0-9]{1,3}",m)
+                    for m in models) and len(set(models)) == len(models) and product in models,
             "ProductType mismatch")
-    board = re.sub(r"AP$", "", str(hardware), flags=re.IGNORECASE).casefold()
-    require(re.fullmatch(r"[a-z][a-z0-9]{1,31}", board), "Invalid HardwareModel")
+    board = board_component(hardware)
+    if product in PHONE_BOARDS:
+        require(board == board_component(PHONE_BOARDS[product]), "Mismatched iPhone board")
     if product.startswith("iPad"):
         require(product in TABLETS and board == TABLETS[product][0].casefold().removesuffix("ap"),
                 "Unsupported or mismatched iPad board")
@@ -303,8 +314,9 @@ def select_image(manifest: dict, product: str, hardware: str, build: str) -> dic
             continue
         if behavior not in {"erase", "update"} or "install" not in variant:
             continue
-        require(not path.startswith("/") and ".." not in path.split("/")
-                and "\\" not in path and ":" not in path and "\x00" not in path,
+        require(item["build"] == build, "IPSW target build mismatch")
+        require(len(path)<=1024 and all(s.strip()==s and s not in ("",".","..") for s in path.split("/"))
+                and "\\" not in path and ":" not in path and path.isprintable(),
                 "Unsafe OS image path")
         require(path.lower().endswith((".dmg", ".dmg.aea")), "Unexpected OS image")
         candidates.append(item)
@@ -511,25 +523,42 @@ class AEAImage:
             def __init__(self):
                 self.pos = 0
 
-            def readable(self): return True
-            def seekable(self): return True
-            def tell(self): return self.pos
+            def readable(self):
+                self._checkClosed()
+                return True
 
-            def seek(self, value, whence=0):
-                self.pos = (0, self.pos, size)[whence] + value
-                require(self.pos >= 0, "Negative APFS offset")
+            def seekable(self):
+                self._checkClosed()
+                return True
+
+            def tell(self):
+                self._checkClosed()
                 return self.pos
 
+            def seek(self, value, whence=0):
+                self._checkClosed()
+                whence = operator.index(whence)
+                if whence not in (io.SEEK_SET, io.SEEK_CUR, io.SEEK_END):
+                    raise ValueError("Invalid seek origin")
+                position = (0, self.pos, size)[whence] + operator.index(value)
+                require(position >= 0, "Negative APFS offset")
+                self.pos = position
+                return position
+
             def get_size(self):
+                self._checkClosed()
                 return size
 
             def read(self, value=-1):
-                value = min(value if value >= 0 else size, max(0, size - self.pos))
-                require(value <= 16 << 20, "APFS read limit")
-                if not value:
+                self._checkClosed()
+                value = -1 if value is None else operator.index(value)
+                count = min(value if value >= 0 else size, max(0, size - self.pos))
+                require(count <= 16 << 20, "APFS read limit")
+                if not count:
                     return b""
-                data = status.read(outer.read_plain, offset + self.pos, value)
-                self.pos += len(data)
+                data = status.read(outer.read_plain, offset + self.pos, count)
+                require(len(data) == count, "Incomplete APFS read")
+                self.pos += count
                 return data
 
         return Reader()
@@ -571,9 +600,7 @@ class AEAImage:
         require(0 < size <= 1 << 20, "Plist too large")
         data = entry.read_buffer(size)
         require(len(data) == size, "Short plist")
-        value = plistlib.loads(data)
-        require(isinstance(value, dict), "Invalid plist")
-        return value
+        return plist_mapping(data, 1 << 20, "Invalid IPSW plist")
 
     def index(self) -> dict:
         with catalog_attempt.ReadStatus() as status:
@@ -680,6 +707,7 @@ class AEAImage:
             return self._copy_bundle(bundle, destination, status)
 
     def _copy_bundle(self, bundle, destination, status) -> dict[str, bytes]:
+        check_read(network=True)
         require(re.fullmatch(r"[A-Za-z0-9_.+-]+\.bundle", bundle), "Invalid bundle name")
         container, directory = self.carrier_directory(status)
         entry = self._volume.get_file_entry_by_path(self.carrier_path + "/" + bundle)
@@ -697,6 +725,7 @@ class AEAImage:
         # not have the same spelling as TEMP (or a relative staging root).
         def copy(item, target: Path | None, parts: tuple[str, ...] = ()):
             nonlocal files, total
+            check_read(network=True)
             require(len(parts) <= PROFILE_DEPTH, "Bundle tree too deep")
             mode = item.get_file_mode()
             if stat.S_ISDIR(mode):
@@ -728,6 +757,7 @@ class AEAImage:
                 raise DynamicError("Unsupported bundle file type")
 
         copy(entry, destination)
+        check_read(network=True)
         return memory
 
 
@@ -768,20 +798,35 @@ def open_image(url, device, hardware, build, version):
             remote.close()
 
 
+def _restore_member(archive, name: str):
+    """Look up one exact ZIP entry. A dict lookup silently takes the last copy."""
+    folded = name.casefold()
+    matches = [z for z in archive.infolist() if z.filename.casefold() == folded]
+    require(len(matches) == 1 and matches[0].filename == name and matches[0].orig_filename == name,
+            "Missing or ambiguous IPSW member")
+    item = matches[0]
+    require(not item.is_dir() and not item.flag_bits & 1 and item.file_size>0 and item.compress_size>0,
+            "Invalid IPSW member")
+    return item
+
+
 def _remote_and_manifest(url: str, device: str, hardware: str, build: str, version: str):
     remote = RemoteRange(url, expected_device=device, expected_build=build)
     try:
         with checked_zip(remote) as archive:
-            require(0<archive.getinfo("BuildManifest.plist").file_size<=32<<20, "Invalid IPSW manifest size")
-            raw = archive.read("BuildManifest.plist")
-            manifest = plistlib.loads(raw)
+            entry = _restore_member(archive, "BuildManifest.plist")
+            require(entry.file_size<=32<<20 and entry.compress_size<=32<<20
+                    and entry.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED),
+                    "Invalid IPSW manifest size or format")
+            raw = archive.read(entry)
+            require(len(raw)==entry.file_size, "Incomplete IPSW manifest")
+            manifest = plist_mapping(raw, 32 << 20, "Invalid IPSW manifest")
             require(manifest.get("ProductBuildVersion") == build, "BuildVersion mismatch")
             require(manifest.get("ProductVersion") == version, "ProductVersion mismatch")
-            require(device in (manifest.get("SupportedProductTypes") or []),
-                    "ProductType mismatch")
             image_path = select_image(manifest, device, hardware, build)
-            info = archive.getinfo(image_path["os_path"])
-            require(info.compress_type == zipfile.ZIP_STORED, "Compressed AEA image")
+            info = _restore_member(archive, image_path["os_path"])
+            require(info.compress_type == zipfile.ZIP_STORED and info.compress_size == info.file_size,
+                    "Compressed or incomplete AEA image")
         manifest = dict(manifest, device=device, build=build, version=version, url=url, hardware=image_path["hardware"])
         return remote, manifest, info
     except BaseException:

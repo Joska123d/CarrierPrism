@@ -5,6 +5,15 @@ namespace CarrierSelector;
 
 internal static class EventFile
 {
+    internal sealed class Changed():IOException;
+
+    static FileStream Existing(string path)
+    {
+        var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+        try { AdapterFiles.RequirePrivate(file);return file; }
+        catch {file.Dispose();throw;}
+    }
+
     internal static void Save(string path,string digest)
     {
         Publish(path,file=>
@@ -21,9 +30,10 @@ internal static class EventFile
         var full=Path.GetFullPath(path);
         if(!string.Equals(Path.GetExtension(full),".txt",StringComparison.OrdinalIgnoreCase)||
             Path.GetFileName(full).Contains(':'))throw new InvalidDataException("Выберите текстовый файл с расширением .txt.");
-        bool exists=File.Exists(full);
-        if(exists&&File.GetAttributes(full).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("Выберите обычный текстовый файл без перенаправления.");
+        AdapterFiles.RequireLocal(full,false);
+        // Keep the destination closed to other writers until Replace. A user
+        // can still rename it, so compare the actual file again after flushing.
+        using var original=File.Exists(full)?Existing(full):null;
         string pending=Path.Combine(Path.GetDirectoryName(full)!,Guid.NewGuid().ToString("N")+".part");
         bool owned=false;
         try
@@ -34,8 +44,15 @@ internal static class EventFile
                 write(output);
                 output.Flush(true);
             }
-            if(exists)File.Replace(pending,full,null);
-            else File.Move(pending,full);
+            AdapterFiles.RequireLocal(full,false);
+            if(original==null)File.Move(pending,full);
+            else
+            {
+                if(!File.Exists(full))throw new Changed();
+                using var current=Existing(full);
+                if(!AdapterFiles.SameExecutable(original,current))throw new Changed();
+                File.Replace(pending,full,null);
+            }
             owned=false;
         }
         finally

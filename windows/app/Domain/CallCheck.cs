@@ -79,6 +79,35 @@ internal readonly record struct VoiceObservation
     }
 }
 
+// Optional second call. Returning to an access point and moving an ongoing
+// voice call back to that network are different observations.
+internal enum ExitObservation { Unknown, Continued, Dropped }
+internal enum ReturnObservation { Unknown, MarkDuringCall, MarkAfterCall, NoMark, Dropped }
+internal readonly record struct WifiWalk
+{
+    internal ExitObservation Leaving {get;private init;}
+    internal ReturnObservation Back {get;private init;}
+    internal bool CanReturn=>Leaving==ExitObservation.Continued;
+
+    internal WifiWalk WithExit(int index)=>index is <0 or >2||(int)Leaving==index?this:
+        new(){Leaving=(ExitObservation)index};
+    internal WifiWalk WithReturn(int index)=>!CanReturn||index is <0 or >4?this:
+        this with{Back=(ReturnObservation)index};
+    internal string Advice=>Leaving switch
+    {
+        ExitObservation.Dropped=>"Разговор оборвался при выходе. Проверьте VoLTE на этой SIM и качество сотовой связи в том же месте.",
+        ExitObservation.Continued=>Back switch
+        {
+            ReturnObservation.MarkDuringCall=>"По пометке Wi-Fi нельзя установить маршрут текущего звонка. После отбоя повторите вызов на этой SIM.",
+            ReturnObservation.MarkAfterCall=>"Пометка появилась после отбоя. Это не говорит о переключении во время разговора. Проверьте следующий звонок.",
+            ReturnObservation.NoMark=>"Дождитесь пометки Wi-Fi у оператора. Если она появилась, сделайте новый звонок. Одного значка сети Wi-Fi недостаточно.",
+            ReturnObservation.Dropped=>"Повторите вызов на месте. Если обрыв происходит только при возвращении, сравните с другой сетью Wi-Fi.",
+            _=>"При возвращении посмотрите в Пункте управления, появилась ли пометка Wi-Fi у оператора на этой SIM."
+        },
+        _=>"Для отдельной проверки начните разговор по Wi-Fi и отметьте, что произошло при смене сети. В роуминге проверьте стоимость сотовых звонков."
+    };
+}
+
 internal readonly record struct CallCheck
 {
     internal WifiIndicator Mark {get;private init;}
@@ -89,6 +118,7 @@ internal readonly record struct CallCheck
     internal static bool Connected(CallDirection direction)=>direction is
         CallDirection.Both or CallDirection.IncomingOnly or CallDirection.OutgoingOnly;
     internal bool CanLocalize=>Mark==WifiIndicator.Lost||WirelessAudio is CallSound.Intermittent or CallSound.Dropped;
+    internal bool CanWalk=>Mark==WifiIndicator.Present&&Connected(Wireless);
     internal string NextCheck(WifiSituation situation)=>!CanLocalize?"":situation switch
     {
         WifiSituation.Nearby=>"Повторите звонок на этой SIM в другой сети Wi-Fi. Профиль пока оставьте прежним.",

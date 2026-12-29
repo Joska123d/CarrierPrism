@@ -98,6 +98,7 @@ internal sealed partial class ShellWindow
         var decline=RemoveSet(null);
         await Until(()=>sheet.Critical,"full cache confirmation");
         Lab.Require(Has("всех сборок")&&Has("Папок пакетов — 4"),"all builds and count announced");
+        Lab.Require(Has("доступности")&&!Has("можно будет скачать"),"full cache recovery availability not assumed");
         await shot("full-decline",1);
         sheet.Dismiss();await decline;
         Lab.Require(releaseSaved.Text.Length>0,"decline keeps notice");
@@ -109,6 +110,7 @@ internal sealed partial class ShellWindow
             var pending=RemoveSet(sets[0]);
             await Until(()=>sheet.Critical,"single set confirmation");
             Lab.Require(Has("пакеты сборки")&&Has("24B156"),"exact build visible");
+            Lab.Require(Has("доступности")&&!Has("можно будет скачать"),"single release recovery availability not assumed");
             await shot("set-confirm",1);
             sheet.ChooseForLab();
             await pending;
@@ -197,11 +199,32 @@ internal sealed partial class ShellWindow
         Lab.Require(m.Saved==4&&m.Included==2&&!bundled.CanRemove&&!other.CanRemove,"four files plus two protected built-ins");
         var target=m.Target!;
         ShowCacheNoticeForLab(target);
-        var release=new ProfileRemovalResult(target,"verified","",[first.Data with{State="cloud",Original=false}]);
+        var release=new ProfileRemovalResult(target,"verified","Удалено",[first.Data with{State="cloud",Original=false,FileNotes=null}]);
         Lab.Require(MatchesRemoval(target,[first.Data],release)&&!MatchesRemoval(target,[second.Data],release)&&
             !MatchesRemoval(target,[first.Data,second.Data],release)&&!MatchesRemoval(target,[first.Data],release with{Items=[..release.Items,..release.Items]})&&
             !MatchesRemoval(target,[first.Data],release with{Target=target with{Build="12A999"}})&&
             !MatchesRemoval(target,[first.Data],release with{Items=[first.Data]}),"receipt matches selection, identity, status and build");
+        var removed=release.Items.Single();
+        var invalid=new PackageData[]{removed with{Notes=null!},removed with{Features=null!},
+            removed with{FileNotes=new(){{"kOne","stale"}}},removed with{Recommended=[null!]},
+            removed with{Key=null!},null!};
+        foreach(var entry in invalid)
+        {
+            var message=release with{Items=[entry]};
+            Lab.Require(!MatchesRemoval(target,[first.Data],message)&&
+                !MatchesRemoval(target,[first.Data],message with{Status="changed"}),
+                "broken removal row must be rejected before the first view");
+        }
+        var cancelled=release with{Status="cancelled",Items=[],Message="Отменено"};
+        Lab.Require(MatchesRemoval(target,[first.Data],cancelled)&&
+            !MatchesRemoval(target,[first.Data],cancelled with{Items=[removed]})&&
+            !MatchesRemoval(target,[first.Data],cancelled with{Target=null!})&&
+            !MatchesRemoval(target,[first.Data],release with{Message=null!}),
+            "cancellation cannot contain edits or refer to another selection");
+        Lab.Require(MatchesRemoval(target,[first.Data,second.Data],release with{Status="changed"})&&
+            !MatchesRemoval(target,[first.Data,second.Data],release with{Status="changed",Items=[removed,
+                second.Data with{State="error",Original=false,FileNotes=null,PreviewFacts=true}]}),
+            "partial removal still requires a complete valid row for every reported key");
         downloads.Select(bundled);await wait(65);
         Lab.Require(!eraseDownloaded.IsVisible,"no button for built-in");
         downloads.Select(first);await wait(85);
@@ -210,6 +233,7 @@ internal sealed partial class ShellWindow
         click(eraseDownloaded);
         await Until(()=>sheet.Critical,"delete confirmation");
         Lab.Require(Has(first.Name)&&Has("27.2.1")&&Has("1 профиль ·")&&!Has(second.Name),"one precise label and release");
+        Lab.Require(Has("доступности")&&!Has("можно будет скачать"),"no unconditional download promise");
         await shot("cancel-review",1);
         sheet.Dismiss();await Until(()=>!busy&&removal==null,"cancel completed");
         Lab.Require(m.Saved==4&&first.CanRemove&&first==downloads.Selected,"cancel preserved profile, total and selection");
@@ -230,7 +254,8 @@ internal sealed partial class ShellWindow
         Lab.Require(!first.RemoveMarked&&m.Marked.Single()==other,"scope change cannot reuse deletion marks");
         Navigate(Section.Storage);await Until(()=>!busy&&sets.Length==1,"storage summary");
         await wait(80);
-        click(statefulStorage.First(b=>AutomationProperties.GetName(b)=="Профили"));
+        click(statefulStorage.Single(b=>AutomationProperties.GetName(b).StartsWith("Профили · ")&&
+            AutomationProperties.GetName(b).Contains(sets[0].Build)));
         await Until(()=>!busy&&downloads.SelectingCached&&current==Section.Downloads,"browse downloaded profiles from storage");
         var pair=new[]{first,second};
         foreach(var item in pair)item.RemoveMarked=true;

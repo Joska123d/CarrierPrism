@@ -11,7 +11,79 @@ def line(key=1,name="hello",args=None):
     return json.dumps(dict(id=key,method=name,args=args or {}),ensure_ascii=False).encode()+b'\n'
 
 
+class StartupCost(unittest.TestCase):
+    def test_local_greeting_defers_firmware_reader(self):
+        # A separate interpreter avoids test-order dependence in sys.modules.
+        code="""import sys, tempfile
+from pathlib import Path
+sys.path[:0]=['engine','engine/lib']
+with tempfile.TemporaryDirectory() as tmp:
+    sys._carrier_home=str(Path(tmp)/'Data')
+    import cs_service, cs_operations
+    from cs_packages import observe_ranges
+    from types import SimpleNamespace
+    models=SimpleNamespace(device_models=lambda:[('iPhone18,1','V53AP')])
+    view=cs_operations.Workspace(files_only=True,engine=models).intro(True,True)
+    assert view['models'] and isinstance(view['versionLists'],dict)
+    assert 'carrier_cdn.ipsw' not in sys.modules, 'firmware reader initialized in local view'
+    assert 'pyfsapfs' not in sys.modules
+    with observe_ranges(lambda *args:None):
+        assert 'carrier_cdn.ipsw' in sys.modules
+    import carrier_cdn.ipsw as reader
+    assert callable(reader.fetch_bundle)
+"""
+        subprocess.run([sys.executable,'-I','-B','-c',code],check=True,cwd=ROOT,timeout=60)
+
+
+class FileRoutes(unittest.TestCase):
+    def test_file_requests_use_current_handlers_in_both_sessions(self):
+        from unittest.mock import patch,Mock,sentinel
+        import cs_operations as op
+        for offline in (False,True):
+            with (
+                self.subTest(files_only=offline),
+                patch.object(op,'target',return_value=sentinel.firmware) as choose,
+                patch.object(op,'catalog',return_value=sentinel.rows) as catalog,
+                patch.object(op,'bulletin',return_value={'versions':sentinel.versions}) as bulletin,
+                patch.object(op,'download',return_value=sentinel.checked) as transfer,
+            ):
+                engine=Mock(spec_set=['cache_inventory'])
+                session=op.Workspace(files_only=offline,engine=engine)
+                self.assertIs(session.execute('inventory',{},None),engine.cache_inventory.return_value)
+                engine.cache_inventory.assert_called_once_with()
+                versions={'product':'iPhone18,1'}
+                self.assertIs(session.execute('versions',versions,None),sentinel.versions)
+                bulletin.assert_called_once_with(engine,dict(versions,force=True),None)
+                for method,local in [('disk',True),('catalog',False)]:
+                    args={'target':{},'previewRows':True,'loadDetails':True}
+                    self.assertIs(session.execute(method,args,None),sentinel.rows)
+                    choose.assert_called_with(engine,args,local=local)
+                    catalog.assert_called_with(engine,sentinel.firmware,None,local,preview=True,details=not local)
+                session.pending=sentinel.pending
+                args={'target':{},'mode':'selection','keys':['a'*32]}
+                self.assertIs(session.execute('download',args,sentinel.request),sentinel.checked)
+                choose.assert_called_with(engine,args)
+                transfer.assert_called_once_with(engine,sentinel.firmware,args,sentinel.request)
+                self.assertIsNone(session.pending)
+
+    def test_no_second_catalog_or_transfer_on_usb_engine(self):
+        from gui_backend import Engine
+        self.assertFalse({'cached_target_summary','firmware_list','download'} & vars(Engine).keys())
+
+
 class Presentation(unittest.TestCase):
+    def test_text_or_numeric_success_cannot_assert_a_device_outcome(self):
+        from gui_backend import operation_outcome
+        transcripts=(['После перезагрузки подтверждены:\nГотово.\n'],
+                     ['  SIM 1: журнал iPhone сообщил об удалении привязки; \nГотово.\n'],
+                     ['Отменено; телефон не изменён.\n'],
+                     ['Возврат не требуется; телефон не изменён.\n'])
+        for action in ('INSTALL','UPDATE','ROLLBACK','RESTORE','RESET'):
+            for code in (False,0,0.0,2,None,3):
+                for lines in transcripts:
+                    with self.subTest(action=action,code=code,text=lines):
+                        self.assertEqual('unconfirmed',operation_outcome(action,code,lines).status)
+
     def test_only_the_display_copy_is_translated(self):
         from gui_polish import display_text
         from gui_backend import operation_outcome
@@ -20,8 +92,16 @@ class Presentation(unittest.TestCase):
         pretty=display_text(''.join(raw))
         self.assertNotIn('INSTALL',pretty)
         self.assertIn('Устройство не изменено',pretty)
-        self.assertEqual('cancelled',operation_outcome('INSTALL',0,raw).status)
-        self.assertEqual('unconfirmed',operation_outcome('INSTALL',0,[pretty]).status)
+        from operation_result import WriteResult as Result
+        for log in (raw,[pretty],[]):
+            for op in ('INSTALL','UPDATE','RESTORE','ROLLBACK','RESET'):
+                good = Result.RESET_REPORTED if op=='RESET' else Result.PROFILE_REPORTED
+                other = Result.PROFILE_REPORTED if op=='RESET' else Result.RESET_REPORTED
+                for code,expected in ((Result.CANCELLED,'cancelled'),(Result.UNCHANGED,'unchanged'),
+                                      (Result.REJECTED,'failed'),(Result.UNCERTAIN,'unconfirmed'),
+                                      (good,'reported'),(other,'unconfirmed')):
+                    self.assertEqual(expected,operation_outcome(op,code,log).status)
+        self.assertEqual('unconfirmed',operation_outcome('INSTALL',0,raw).status)
         self.assertEqual(pretty,display_text(pretty))
 
     def test_meaningful_warnings_and_labels_stay_intact(self):
@@ -76,8 +156,33 @@ class Framing(unittest.TestCase):
             with self.assertRaises(ValueError):next(values)
 
     def test_answers_do_not_consume_request_ids(self):
-        data=line(9,'read')+line(9,'answer',dict(approved=False))+line(9,'stop')+line(10,'hello')+line(9,'stop')+line(11,'journal')
+        data=line(9,'read')+line(9,'answer',dict(nonce='f'*36,approved=False))+line(9,'stop')+line(10,'hello')+line(9,'stop')+line(11,'journal')
         self.assertEqual([x[0] for x in requests(io.BytesIO(data))],[9,9,9,10,9,11])
+
+    def test_control_frames_cannot_include_conflicting_instructions(self):
+        approval=dict(nonce='a'*36,approved=True)
+        normal=line(1,'hello')+line(1,'answer',approval)
+        self.assertEqual(list(requests(io.BytesIO(normal)))[-1],(1,'answer',approval))
+        for value in (dict(approval,approved=1),dict(approval,approved=None),
+                      dict(approval,decision='stop'),dict(approval,Approved=False),
+                      dict(approved=True),dict(nonce='b'*36),
+                      *(dict(approval,nonce=v) for v in (1,[],None,'F'*36,'f'*35,'f'*37,'Ж'*36))):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                list(requests(io.BytesIO(line(1,'answer',value))))
+        with self.assertRaises(ValueError):list(requests(io.BytesIO(line(1,'stop',approval))))
+
+    def test_scalar_values_and_max_depth_agree_with_writer(self):
+        def nest(depth):
+            item=0
+            for _ in range(depth):item=[item]
+            return line(args={'x':item})
+        valid=r'{"key":["\ud83d\udcf1","ёж"]}'.encode()
+        self.assertEqual(list(requests(io.BytesIO(line().replace(b'{}',valid))))[0][2],{'key':['📱','ёж']})
+        self.assertEqual(len(list(requests(io.BytesIO(nest(38))))),1)
+        for row in (nest(39),line(name=''),line(name='answer\n'),line(name='Read'),*(line().replace(b'{}',x) for x in (
+                br'{"x":[["\ud800"]]}',br'{"\udc01":1}',br'{"s":"a\u0000b"}'))):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                list(requests(io.BytesIO(row)))
 
 
 def isolated_fixture():
@@ -89,6 +194,9 @@ def isolated_fixture():
         if args.get('result')=='fail':raise OSError('PRIVATE_PATH')
         return dict(success=True,data=dict(ok=True))
     with patch.object(service,'Workspace'),patch.object(service.Request,'execute',fake):
+        # Test-only handshake. The production protocol has no extra line.
+        sys.stdout.buffer.write(b"fixture-ready\n")
+        sys.stdout.buffer.flush()
         service.run()
 
 
@@ -160,25 +268,44 @@ class SessionWorker(unittest.TestCase):
 
 
 class FinalResponse(unittest.TestCase):
+    def exchange(self, request):
+        # A cold import under load once exhausted the entire operation
+        # deadline. Bound boot and service independently, and reap a stalled
+        # worker explicitly instead of waiting for Popen.__exit__ forever.
+        import threading
+        with subprocess.Popen([sys.executable, "-B", __file__, "--fixture"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              creationflags=subprocess.CREATE_NO_WINDOW) as child:
+            ready = []
+            def receive_banner():
+                ready.append(child.stdout.readline(32) == b"fixture-ready\n")
+            reader = threading.Thread(target=receive_banner, daemon=True)
+            reader.start()
+            try:
+                reader.join(40)
+                self.assertFalse(reader.is_alive(), "fixture startup timed out")
+                self.assertEqual(ready, [True], "fixture failed before serving")
+                try:
+                    answer, errors = child.communicate(request, timeout=10)
+                except subprocess.TimeoutExpired:
+                    self.fail("worker did not finish in 10 s after startup")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    reader.join(5)
+                    child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 0)
+            self.assertNotIn(b'PRIVATE_PATH', answer + errors)
+            self.assertEqual(len(answer.splitlines()), 1)
+            return json.loads(answer)
+
     def test_failed_result_must_not_stick(self):
-        with subprocess.Popen([sys.executable,'-B',__file__,'--fixture'],stdin=subprocess.PIPE,
-                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW) as child:
-            answer,errors=child.communicate(line(2,'read',dict(result='fail')),timeout=10)
-            self.assertEqual(child.returncode,0)
-            self.assertNotIn(b'PRIVATE_PATH',answer+errors)
-            self.assertEqual(len(answer.splitlines()),1)
-            self.assertFalse(json.loads(answer)['success'])
+        self.assertFalse(self.exchange(line(2, 'read', dict(result='fail')))['success'])
 
     def test_lost_receipt_must_be_unknown(self):
         for result in ('fail','format'):
-            with self.subTest(result=result), subprocess.Popen(
-                    [sys.executable,'-B',__file__,'--fixture'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,creationflags=subprocess.CREATE_NO_WINDOW) as child:
-                answer,errors=child.communicate(line(1,'apply',dict(result=result)),timeout=10)
-                self.assertEqual(child.returncode,0)
-                self.assertNotIn(b'PRIVATE_PATH',answer+errors)
-                self.assertEqual(len(answer.splitlines()),1)
-                obj=json.loads(answer)
+            with self.subTest(result=result):
+                obj=self.exchange(line(1, 'apply', dict(result=result)))
                 self.assertEqual(obj['code'],'unknown')
                 self.assertTrue(obj['renew'])
                 self.assertFalse(obj['success'])

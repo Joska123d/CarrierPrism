@@ -1,21 +1,43 @@
 """Permit only checked operations with explicit, single-use selections."""
-import json,os
+import json,os,re
 import carrier_app as core
 from carrier_cdn.tablets import supported_product
 from gui_backend import Engine,identity,operation_outcome
-from gui_polish import read_usb_ids,read_settings,write_settings,migrate_settings,SETTINGS_SCHEMA
+from gui_polish import read_usb_ids,settings_bytes,decode_settings,write_settings,migrate_settings,SETTINGS_SCHEMA
 from privacy import export_text,journal_rows
 from device_art import model_name
-from cs_packages import require,public_id,device_view,download,catalog,target
-from cs_verification import FollowUp,histories,device_session,protect_selection
+from cs_packages import require,public_id,device_view,download,catalog,target,observe_ranges
+from cs_verification import FollowUp,histories,device_session,protect_selection,unreadable_profile,offer_labels
 from cs_releases import bulletin,changes,cached_versions
-from carrier_cdn.download_retry import firmware_download,ReadStopped
-from carrier_cdn.ipsw import observe_ranges
+from cs_recovery import inventory as return_files
+from carrier_cdn.download_retry import firmware_download,ReadStopped,check_read
 
-WRITES=frozenset({'bind','restore','reset','apply'})
-DEVICE=WRITES|{'read','updates','rollback'}
+WRITE_FIELDS={
+    'bind':{'handle','choices'}, 'restore':{'handle','slots'},
+    'reset':{'handle','slots'}, 'apply':{'handle','ticket','slots'},
+}
+WRITES=frozenset(WRITE_FIELDS)
+PREVIEWS=frozenset({'updates','rollback','return_files'})
+DEVICE=WRITES|PREVIEWS|{'read'}
 SLOTS=('kOne','kTwo')
 def ticket():return os.urandom(18).hex()
+
+def transfer_intent(method,args,files_only):
+    """Check the route before opening a provider, even for an empty catalog."""
+    required={'target','keys'}
+    if method=='download':
+        required.add('mode')
+    auto=args.get('automatic',False)
+    require(set(args)-{'automatic'}==required and type(auto) is bool,
+            'Параметры загрузки изменились. Повторите выбор профилей.')
+    if auto:
+        keys=args['keys']
+        require(files_only and args.get('mode','selection')=='selection' and
+                type(keys) is list and 1<=len(keys)<=12 and
+                all(type(k) is str and re.fullmatch('[a-f0-9]{32}',k) for k in keys) and
+                len(set(keys))==len(keys),
+                'Проверьте выбор профилей для автозагрузки.')
+
 
 def slots(args):
     chosen=args.get('slots')
@@ -38,16 +60,20 @@ class USBReadError(core.BuildError):
 class SettingsUnreadable(ValueError):
     """Report a safe recovery action without exposing parser errors or overwriting data."""
 
-def preferences():
-    p=core.state_root()/'gui-settings.json'
+
+class SettingsConflict(SettingsUnreadable):
+    """Do not resolve this by retrying the pending write on exit."""
+
+def _settings_snapshot(p):
     # exists() returns False for permission and other I/O errors, too.
     # Only a genuinely missing file permits first-run automatic checks.
     try:
         p.stat(follow_symlinks=False)
     except FileNotFoundError:
-        return {},p
+        return {},None
     try:
-        saved=read_settings(p)
+        raw=settings_bytes(p)
+        saved=decode_settings(raw)
         if not isinstance(saved,dict):
             raise ValueError('settings root')
         # json.loads accepts non-finite numbers and lone UTF-16 surrogates.
@@ -63,21 +89,45 @@ def preferences():
         raise SettingsUnreadable(
             'Не удаётся прочитать gui-settings.json. Файл оставлен без изменений. '
             'Как восстановить настройки, описано в README.txt.') from exc
-    return data,p
+    return data,raw
+
+
+def preferences():
+    p=core.state_root()/'gui-settings.json'
+    return _settings_snapshot(p)[0],p
 
 def _favorite(name):
     return type(name) is str and 0<len(name)<=160 and name.isprintable()
 
 
+def _star_key(name):
+    # Apple identifiers are ASCII. Avoid expanding a legacy display name
+    # into another entry (e.g. sharp s into two characters).
+    return name.upper() if name.isascii() else ''.join(
+        u if len(u:=c.upper())==1 and c!='ı' else c for c in name)
+
+
+def _stars(words,limit=None):
+    found={}
+    if isinstance(words,list):
+        for s in words:
+            if not _favorite(s):continue
+            found.setdefault(_star_key(s),s)
+            if len(found)==limit:break
+    return found
+
+
 def options(data):
     theme=data.get('theme')
     saved=data.get('starred_profiles') or []
-    return dict(autoCheck=data.get('ios_auto') is not False,preview=data.get('ios_rc') is True,betas=data.get('ios_betas') is True,
-                autoPackages=data.get('ios_packages') is not False,
+    # Missing fields retain first-run defaults. A malformed stored preference
+    # cannot opt in and is preserved until the user actually changes it.
+    return dict(autoCheck=data.get('ios_auto',True) is True,preview=data.get('ios_rc') is True,betas=data.get('ios_betas') is True,
+                autoPackages=data.get('ios_packages',True) is True,
                 watchProduct=data.get('ios_model','') if supported_product(data.get('ios_model')) else '',
                 theme=theme if theme in ('light','dark','system') else 'system',
                 compact=data.get('compact_rows') is True,conserve=data.get('memory_saver') is True,animations=data.get('motion_enabled') is not False,
-                favorites=[x for x in saved if _favorite(x)][:2000] if type(saved) is list else [])
+                favorites=list(_stars(saved,2000).values()))
 
 _BOOL_OPTIONS = {'compact':'compact_rows','animations':'motion_enabled','conserve':'memory_saver',
                  'autoCheck':'ios_auto','preview':'ios_rc','betas':'ios_betas','autoPackages':'ios_packages'}
@@ -96,6 +146,8 @@ def _validate_options(args):
 
 def _apply_options(old,args):
     _validate_options(args)
+    retry=args.get('retryPreferenceSave',False)
+    require(type(retry) is bool,'Не удалось подтвердить повторное сохранение настроек.')
     original=args.get('original')
     if original is not None:
         _validate_options(original)
@@ -103,9 +155,14 @@ def _apply_options(old,args):
         original={}
     fields=_BOOL_OPTIONS | {'watchProduct':'ios_model','theme':'theme'}
     changes = {field:args[k] for k,field in fields.items() if k in args and args[k]!=original.get(k)}
-    by_name=lambda words:{s.casefold():s for s in words}
-    added=by_name(args['favorites'])
-    base=by_name(original.get('favorites',()))
+    if original and not retry:
+        # Multi-value choices can diverge in two open windows. Boolean
+        # changes can only agree. Stars are merged as independent deltas.
+        for key,label in (('theme','тема оформления'),('watchProduct','модель для проверки выпусков')):
+            if fields[key] in changes and key in original and options(old)[key] not in (original[key],args[key]):
+                raise SettingsConflict(f'В файле уже изменена {label}. Сохранённые настройки не затронуты.')
+    added=_stars(args['favorites'])
+    base=_stars(original.get('favorites'))
     result=dict(old,settings_schema=SETTINGS_SCHEMA,**changes)
     if original and base.keys()==added.keys():
         # A theme or auto-check change has no authority to rewrite stars.
@@ -113,19 +170,24 @@ def _apply_options(old,args):
     stored=old.get('starred_profiles',[])
     if original and type(stored) is not list:
         raise SettingsUnreadable('Неизвестный формат избранного. Сохраните копию gui-settings.json и проверьте список профилей.')
-    saved=by_name(x for x in stored if _favorite(x)) if type(stored) is list else {}
+    saved=_stars(stored)
     too_many='Избранное заполнено. Уберите один из профилей и повторите.'
     if original:
         # Never construct a replacement from the first 2000 visible items.
         # A longer legacy list may shrink, but may not grow further.
         adding=added.keys()-base.keys()-saved.keys()
-        for key in base.keys()-added.keys():
+        removing=base.keys()-added.keys()
+        for key in removing:
             saved.pop(key,None)
         for key in adding:
             saved[key]=added[key]
         require(not adding or len(saved)<=2000,too_many)
-        extra=[x for x in stored if not _favorite(x)]
-        result['starred_profiles']=sorted(saved.values())+extra
+        retained,extra=[],[]
+        for x in stored:
+            if not _favorite(x):extra.append(x)
+            elif _star_key(x) not in removing:retained.append(x)
+        retained.extend(added[k] for k in adding)
+        result['starred_profiles']=sorted(retained)+extra
     else:
         require(len(saved)<=2000,too_many)
         result['starred_profiles']=sorted(added.values())
@@ -138,15 +200,31 @@ def save_options(args):
             raise SettingsUnreadable('Файл настроек занят. Дождитесь сохранения в другом окне и повторите.')
         # Always reread inside the lock. After a crash only the last atomic
         # replacement is visible, and the same strict validation still applies.
-        old,p=preferences()
+        p=core.state_root()/'gui-settings.json'
+        old,revision=_settings_snapshot(p)
         data=_apply_options(old,args)
-        if data!=old:
-            _publish_options(p,data)
+        # A JSON number 1 compares equal to True in Python. A deliberate
+        # repair from a number to a real switch still needs publishing.
+        if data!=old or any(type(data.get(k)) is not type(old.get(k)) for k in _BOOL_OPTIONS.values()):
+            _publish_options(p,data,revision)
         return options(data)
 
-def _publish_options(p,data):
+def _publish_options(p,data,revision):
+    def unchanged():
+        # The mutex serializes other CarrierPrism windows. A backup utility
+        # or editor can still restore a different file while we write.
+        try:
+            current=settings_bytes(p)
+        except FileNotFoundError:
+            current=None
+        except (OSError,ValueError) as exc:
+            raise SettingsConflict('Файл настроек стал недоступен. Проверьте папку Data.') from exc
+        if current!=revision:
+            raise SettingsConflict('Файл настроек изменился во время сохранения.')
     try:
-        write_settings(p,data)
+        write_settings(p,data,before_replace=unchanged)
+    except SettingsUnreadable:
+        raise
     except (ValueError,TypeError,RecursionError) as exc:
         raise SettingsUnreadable('Файл настроек слишком большой или содержит неподдерживаемые значения. '
                                  'Предыдущие настройки сохранены. Проверьте gui-settings.json в папке Data.') from exc
@@ -238,8 +316,17 @@ class Workspace:
         data=device_view(self.engine,view)
         histories(self.engine,data['lines'])
         if observation:data['observation']=observation.verify(self.engine,data['ready'])
-        owner=FollowUp.before(self.engine) if data['ready'] else None
-        allowed=owner[1] if owner else {}
+        # A USB observation is useful even without the firmware catalog or a
+        # recovery package. It must never confer a write ticket on its own.
+        observed=FollowUp.before(self.engine)
+        seen=observed[1] if observed else ()
+        if not data['ready'] and self.engine.snapshot is None:
+            seen=view.get('observed_slots',())
+        for slot,info in data['lines'].items():
+            info['identified']=slot in seen
+        owner=observed if data['ready'] else None
+        problem=unreadable_profile(owner)
+        allowed=owner[1] if owner and not problem else {}
         self.eligible_slots=frozenset(
             slot for slot,info in data['lines'].items() if slot in allowed and info.get('usable') is True)
         if not self.eligible_slots:
@@ -247,7 +334,7 @@ class Workspace:
             if data['ready']:
                 for info in data['lines'].values():
                     if info.get('usable'):
-                        info.update(usable=False,status='Состав SIM не подтверждён. Проверьте линии и обновите данные.')
+                        info.update(usable=False,status=problem or 'Состав SIM не подтверждён. Проверьте линии и обновите данные.')
             self.view_stamp=None
             self.view_key=''
             data.update(handle='',session=self.connection,context='')
@@ -275,8 +362,7 @@ class Workspace:
                     'Данные SIM в плане не совпали. Обновите сведения об устройстве.')
             seen.add(slot)
             profile=item.get('profile') or {}
-            current=(str(line.get('bundle_identifier','')).removeprefix('com.apple.')+' '+str(line.get('bundle_version',''))).strip()
-            proposed=(str(profile.get('identifier','')).removeprefix('com.apple.')+' '+str(profile.get('version',''))).strip()
+            current,proposed=offer_labels(core,action,line,profile,item.get('resume_reset'))
             supplied=item.get('changes') or []
             offered.append(dict(slot=slot,current=current,proposed=proposed,resume=bool(item.get('resume_reset')),
                                 changes=[export_text(v)[:320] for v in supplied][:45]))
@@ -326,13 +412,12 @@ class Workspace:
             code=eng.update_binding_apply(subset) if which=='updates' else eng.rollback_binding_apply(subset)
         else:raise core.BuildError('Команда не поддерживается.')
         outcome=operation_outcome(name,code,eng.transcript)
-        if outcome.status=='verified':
-            # A completion string alone never determines the final UI status.
+        if outcome.status=='reported':
+            # This is still only an intermediate result. Require fresh evidence.
             if not req.confirmed or not req.targets or not owner:
                 return dict(status='unconfirmed',message='Недостаточно данных для сверки. Проверьте каждую SIM на устройстве.')
             self.observation=FollowUp(owner,ticket(),method=='reset',dict(req.targets))
-            return dict(status='reported',token=self.observation.token,
-                        message='Получен ответ устройства. Сверяем профили по USB.')
+            return dict(status='reported',token=self.observation.token,message=outcome.message)
         from gui_polish import display_text
         return dict(status=outcome.status,message=export_text(display_text(outcome.message)))
 
@@ -344,7 +429,12 @@ class Workspace:
 
     def _execute(self,method,args,req):
         eng=self.engine
-        if method=='hello':return self.intro(args.get('includeVersions') is True,args.get('onlyStored') is True)
+        if method=='hello':
+            if args.get('includeVersions') is not True:return self.intro()
+            with firmware_download(req.stopped,req.log):
+                result=self.intro(True,args.get('onlyStored') is True)
+                check_read()
+                return result
         if method=='app_release':
             from carrier_cdn.probe import check_app_release
             return check_app_release()
@@ -388,12 +478,15 @@ class Workspace:
             if method=='archive_import':
                 self.pending=None
             return check_archive(eng,args,req,publish=method=='archive_import')
-        if method=='originals':
-            from cs_packages import originals
-            return originals(eng,target(eng,args),args,req)
-        if method=='download':
-            self.pending=None
-            return download(eng,target(eng,args),args,req)
+        if method in ('download','originals'):
+            if method=='download':
+                self.pending=None
+            chosen=target(eng,args)
+            transfer_intent(method,args,self.files_only)
+            if method=='originals':
+                from cs_packages import originals
+                return originals(eng,chosen,args,req)
+            return download(eng,chosen,args,req)
         if method=='delete_profiles':
             from cs_packages import delete_profiles
             self.pending=None
@@ -406,7 +499,7 @@ class Workspace:
                     'Укажите один вариант очистки. Весь кеш или одна сборка.')
             self.pending=None
             if everything:
-                req.local_intent=('CLEAR',())
+                req.local_intent=('CLEAR',(),None)
                 result=eng.clear_cache()
             else:
                 require(isinstance(selection,dict) and set(selection)<={'product','hardware','version','build'},
@@ -417,8 +510,10 @@ class Workspace:
                 require(len(matches)==1 and ('version' not in selection or selection['version']==matches[0].get('ios')),
                         'Комплект уже изменился. Обновите хранилище.')
                 row=matches[0]
-                req.local_intent=('DELETE_CACHE',())
-                result=eng.delete_cache_set({**identify,'version':row.get('ios','')})
+                record={**identify,'version':row.get('ios','')}
+                require(all(isinstance(x,str) and x for x in record.values()),'Не удалось определить сборку. Обновите список.')
+                req.local_intent=('DELETE_CACHE',(),frozenset(record.items()))
+                result=eng.delete_cache_set(record)
             if result.status in ('verified','changed'):self.forget()
             return dict(status=result.status,message=export_text(result.message))
         require(method in DEVICE and not self.files_only,'Управление устройством в этом сеансе отключено.')
@@ -426,10 +521,33 @@ class Workspace:
         require(self.handle and args.get('handle')==self.handle and self.verified,'Сначала обновите данные устройства.')
         require(self.check_connected(),'Устройство отключено или заменено. Обновите подключение.')
         if str((getattr(eng, 'snapshot', None) or {}).get('product','')).startswith('iPad'):
-            require(method in ('bind','restore'), 'Для iPad доступны выбор подписанного пакета и возврат точной исходной версии.')
-        if method in ('updates','rollback'):return self.prepare(method)
+            require(method in ('bind','restore','return_files'), 'Для iPad доступны выбор подписанного пакета и возврат точной исходной версии.')
+        if method in PREVIEWS:
+            self.pending=None
+            require(set(args)=={'handle'}, 'Параметры проверки изменились. Составьте новый план.')
+            # Only discovery is interruptible. The independent apply command
+            # revalidates the choice and must never inherit this policy.
+            with firmware_download(req.stopped,req.log), observe_ranges(req.received,req.fragment):
+                check_read()
+                try:
+                    plan=(return_files(eng,self.eligible_slots) if method=='return_files'
+                          else self.prepare(method))
+                    # The last SIM read can precede a long download. Do not
+                    # publish a ticket after USB removal, substitution or loss.
+                    check_read()
+                    require(self.check_connected(),'Подключение изменилось. Повторите чтение по USB.')
+                    check_read()
+                    return plan
+                except ReadStopped:
+                    self.pending=None
+                    raise
+                except BaseException:
+                    self.forget()
+                    raise
         preserve=False
         try:
+            require(set(args)==WRITE_FIELDS[method],
+                    'Команда содержит неоднозначный выбор SIM. Обновите данные и составьте план заново.')
             chosen = args.get('choices') if method=='bind' else slots(args)
             require(type(chosen) is (dict if method=='bind' else list)
                     and chosen and set(chosen) <= self.eligible_slots,

@@ -82,7 +82,7 @@ def dynamic_native_profile(line: dict) -> dict | None:
         return None
     try:
         return provider().native_profile(line)
-    except (IntegrityError, CDNIndexError):
+    except (ReadStopped, IntegrityError, CDNIndexError):
         raise
     except Exception:
         return None
@@ -93,7 +93,7 @@ def dynamic_native_version(state: dict, identifier: str) -> str | None:
         return None
     try:
         return provider().native_version(state, identifier)
-    except (IntegrityError, CDNIndexError):
+    except (ReadStopped, IntegrityError, CDNIndexError):
         raise
     except Exception:
         return None

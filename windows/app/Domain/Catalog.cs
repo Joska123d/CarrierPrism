@@ -2,7 +2,6 @@ using System.IO;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -91,7 +90,10 @@ internal sealed record DownloadFailure(string Title,string Advice)
 
 public sealed class ProfileRow:Observable
 {
+    // This small stamp never points back to the catalog or another row.
+    internal CatalogTotalsStamp? TotalsStamp {get;init;}
     public PackageData Data {get;private set;}
+    internal Firmware? Family {get;init;}
     public Location Region {get;private set;}
     public string Key=>Data.Key;
     public string Name=>Data.Name;
@@ -148,6 +150,8 @@ public sealed class ProfileRow:Observable
     bool showingLines;
     public bool OtherLine {get;private set=>Store(ref field,value);}
     public bool Current {get;private set=>Store(ref field,value);}
+    bool multipleOrigins;
+    internal bool AmbiguousCurrent {get;private set=>Store(ref field,value);}
     public bool Recommended {get;private set=>Store(ref field,value);}
     public bool InPlan {get;private set=>Store(ref field,value);}
     void TransferChanged()
@@ -161,11 +165,11 @@ public sealed class ProfileRow:Observable
     public string Explanation {get;private set=>Store(ref field,value);}="";
     public string Index {get;private set;}
     public string FavoriteKey=>Name;
-    public string Sortable {get;private set;}
+    public string Sortable {get;}
     public string Country=>Region.Name;
-    public string Marker=>InPlan?"В плане":showingLines&&onLine.Length>0?onLine:Recommended?"Выбор":"";
+    public string Marker=>AmbiguousCurrent?"Уточнить":InPlan?"В плане":showingLines&&onLine.Length>0?onLine:Recommended?"Выбор":"";
     public string Description=>$"{Caption}, {Region.Name}, {Badge}"+
-        (Current?", активен на выбранной SIM":OtherLine?", активен на другой SIM":"")+
+        (AmbiguousCurrent?", название и версия совпадают у нескольких файлов":Current?", активен на выбранной SIM":OtherLine?", активен на другой SIM":"")+
         (InPlan?", в плане":"")+(Recommended?", рекомендован":"")+(Favorite?", в избранном":"");
     static readonly Dictionary<string,string> aliases=new(StringComparer.OrdinalIgnoreCase)
     {
@@ -178,83 +182,139 @@ public sealed class ProfileRow:Observable
     };
     public static string SearchName(string name)=>Normalize(name+" "+aliases.GetValueOrDefault(name,""));
     static string VersionKey(string version)=>string.Join(".",version.Split('.').Select(n=>n.PadLeft(8,'0')));
+    // Search may only reveal the server shown by a current file or a live preview.
+    static string VisibleServer(PackageData data)=>
+        (data.State is "saved" or "included"||data.State=="cloud"&&data.PreviewFacts)
+            ?data.Features.GetValueOrDefault(Handbook.Server,""):"";
     static string SearchIndex(PackageData data,Location location)=>Normalize(string.Join(' ',data.Name,data.Version,location.Code,
            location.Name,location.Also,aliases.GetValueOrDefault(data.Name,""),location.International?"global worldwide международный":"",
-           ServerIndex(data.Features.GetValueOrDefault(Handbook.Server,""))));
+           ServerIndex(VisibleServer(data))));
     public static string ServerIndex(string value)=>Handbook.HasServer(value)?"сервер "+value:"";
     public static string Normalize(string s)
     {
-        var b=new StringBuilder(s.Length);
-        foreach(var c in s.ToLowerInvariant())if(char.IsLetterOrDigit(c))b.Append(c=='ё'?'е':c);
-        return b.ToString();
+        if(s.Length==0)return string.Empty;
+        // Keep the original invariant Unicode casing semantics. Typical
+        // names fit on the stack, pasted input must never grow the stack.
+        Span<char> buffer=s.Length<=256?stackalloc char[s.Length]:new char[s.Length];
+        int length=s.AsSpan().ToLowerInvariant(buffer);
+        if(length<0){buffer=s.ToLowerInvariant().ToCharArray();length=buffer.Length;}
+        int count=0;
+        foreach(char c in buffer[..length])if(char.IsLetterOrDigit(c))buffer[count++]=c=='ё'?'е':c;
+        return count==s.Length&&buffer.SequenceEqual(s.AsSpan())?s:new string(buffer[..count]);
     }
-    public ProfileRow(PackageData data,bool offline=false)
+    public ProfileRow(PackageData data,bool offline=false):this(data,offline,null){}
+    internal ProfileRow(PackageData data,bool offline,Dictionary<string,string>? orderKeys)
     {
         this.offline=offline;
         Data=data;
         Region=Location.Lookup(data);
         Index=SearchIndex(data,Region);
-        Sortable=VersionKey(data.Version);
+        if(orderKeys!=null&&orderKeys.TryGetValue(data.Version,out var key))Sortable=key;
+        else
+        {
+            Sortable=VersionKey(data.Version);
+            orderKeys?.Add(data.Version,Sortable);
+        }
     }
     public bool Replace(PackageData d,bool merge=false)
     {
         if(d.Key!=Key || d.Name!=Name || d.Version!=Version)throw new InvalidOperationException("Пакет изменился.");
         if(TransferCause!=null){TransferCause=null;Changed(nameof(ToolTipText));}
-        bool changed=State!=d.State||Data.GlobalFlag!=d.GlobalFlag||Data.Original!=d.Original||Data.PreviewFacts!=d.PreviewFacts||
-            !Data.SameDetails(d)||Data.Features.GetValueOrDefault(Handbook.Server)!=d.Features.GetValueOrDefault(Handbook.Server);
+        bool stateChanged=State!=d.State;
+        bool regionChanged=Data.GlobalFlag!=d.GlobalFlag;
+        bool serverChanged=VisibleServer(Data)!=VisibleServer(d);
+        bool changed=stateChanged||regionChanged||serverChanged||Data.Original!=d.Original||Data.PreviewFacts!=d.PreviewFacts||
+            !Data.SameDetails(d)||!PackageData.EqualMap(Data.Features,d.Features);
         // Cache replies replace file facts, including an absent GlobalMVNO.
         // Recommendations and eligibility are specific to this SIM view.
         Data=merge?Data with{State=d.State,Original=d.Original,PreviewFacts=d.PreviewFacts,GlobalFlag=d.GlobalFlag,
-            Features=d.Features,DeviceEvidence=d.DeviceEvidence,VoiceModes=d.VoiceModes}:d;
+            FileNotes=changed?null:Data.FileNotes,
+            Features=d.Features,DeviceEvidence=d.DeviceEvidence,VoiceModes=d.VoiceModes,
+            FieldBasis=d.FieldBasis,SystemBasis=d.SystemBasis,
+            AirplaneCalls=d.AirplaneCalls,BeelineIncomingRisk=d.BeelineIncomingRisk}:d;
+        if(stateChanged)TotalsStamp?.Invalidate();
         if(!CanRemove)RemoveMarked=false;
         if(changed)
         {
-            Region=Location.Lookup(Data);
-            Index=SearchIndex(Data,Region);
+            if(regionChanged)Region=Location.Lookup(Data);
+            if(regionChanged||serverChanged)Index=SearchIndex(Data,Region);
             Changed(string.Empty);
         }
         return changed;
     }
-    public bool Rank(CatalogData feed)
+    public bool Rank(CatalogData feed,bool? ambiguous=null)
     {
+        if(ambiguous.HasValue)multipleOrigins=ambiguous.Value;
         var before=Priority;
         var old=onLine;
         string? active=null;
         foreach(var (id,line) in feed.Lines)
         {
-            if(line.Profile!=Name||line.Version!=Version)continue;
+            if(multipleOrigins||line.Profile!=Name||line.Version!=Version)continue;
             if(active!=null){active="Обе SIM";break;}
             active=Ui.Slot(id);
         }
         onLine=active??"";
-        Priority=Data.Recommended.Contains(rankSlot)?0:onLine==Ui.Slot(rankSlot)||onLine=="Обе SIM"?1:onLine!=""?2:3;
+        Priority=Data.SuggestedFor(rankSlot,feed.Lines.GetValueOrDefault(rankSlot))?0:onLine==Ui.Slot(rankSlot)||onLine=="Обе SIM"?1:onLine!=""?2:3;
         if(old!=onLine)Changed(nameof(Marker));
         return before!=Priority;
     }
     public void ForSlot(string slot,SimLine? sim,string? planned,bool favorite)
     {
         string previous=Marker;
-        var old=(Current,OtherLine,InPlan,Recommended);
-        Current=sim is not null && sim.Profile==Name && sim.Version==Version;
+        var old=(Current,OtherLine,InPlan,Recommended,AmbiguousCurrent);
+        bool matches=sim is not null && sim.Profile==Name && sim.Version==Version;
+        AmbiguousCurrent=matches&&multipleOrigins;
+        Current=matches&&!multipleOrigins;
         showingLines=sim!=null;
         OtherLine=showingLines&&!Current&&onLine!="";
         InPlan=planned==Key;
-        Recommended=showingLines&&Data.Recommended.Contains(slot);
+        Recommended=!AmbiguousCurrent&&Data.SuggestedFor(slot,sim);
         rankSlot=slot;
         Priority=Recommended?0:Current?1:onLine!=""?2:3;
         // Most rows have no note. A params char[] for each row and each
         // SIM switch generated more allocations than the actual changes.
         string note=showingLines?Data.Notes.GetValueOrDefault(slot,""):"";
+        if(showingLines&&Available&&Data.FileNotes?.GetValueOrDefault(slot) is {Length:>0} details)
+            note=note.Length==0?details:note+" · "+details;
         var text=note.AsSpan().TrimStart("★ ");
         if(!text.SequenceEqual(Explanation))
             Explanation=text.Length==note.Length?note:text.ToString();
         Favorite=favorite;
         if(previous!=Marker)Changed(nameof(Marker));
-        if(old!=(Current,OtherLine,InPlan,Recommended))Changed(nameof(Description));
+        if(old!=(Current,OtherLine,InPlan,Recommended,AmbiguousCurrent))Changed(nameof(Description));
     }
 }
 public enum ProfileFilter { All, Suggested, Saved, Starred, Global, Pending, Included, Problems, Cached, Remote, Marked }
 public enum OrderByProfile { Name, Region, Version, Status, Smart }
+internal sealed class CatalogTotalsStamp
+{
+    int counted=-1;
+    (int Saved,int Included,int Cloud,int Errors) counts;
+    internal void Invalidate()=>counted=-1;
+#if QA
+    internal int Scans {get;private set;}
+#endif
+    internal (int Saved,int Included,int Cloud,int Errors) Read(List<ProfileRow> rows)
+    {
+        if(counted==rows.Count)return counts;
+#if QA
+        Scans++;
+#endif
+        counts=default;
+        foreach(var row in rows)
+            switch(row.State)
+            {
+                case "saved":counts.Saved++;break;
+                case "included":counts.Included++;break;
+                case "cloud":counts.Cloud++;break;
+                case "error":counts.Errors++;break;
+            }
+        counted=rows.Count;
+        return counts;
+    }
+}
+
 public sealed class CatalogModel
 {
     readonly List<ProfileRow> rows=[];
@@ -299,11 +359,15 @@ public sealed class CatalogModel
     }
     public List<ProfileRow> RemovalSelection=>Filter==ProfileFilter.Cached
         ?View.Cast<ProfileRow>().Where(r=>r.RemoveMarked&&r.CanRemove).ToList():[];
-    public int Included=>rows.Count(x=>x.Bundled);
-    public int Available=>rows.Count(x=>x.Available);
-    public int Saved=>rows.Count(x=>x.State=="saved");
-    public int Cloud=>rows.Count(x=>x.State=="cloud");
-    public int Errors=>rows.Count(x=>x.State=="error");
+    readonly CatalogTotalsStamp totals=new();
+#if QA
+    internal int TotalScans=>totals.Scans;
+#endif
+    public int Included=>totals.Read(rows).Included;
+    public int Available=>Saved+Included;
+    public int Saved=>totals.Read(rows).Saved;
+    public int Cloud=>totals.Read(rows).Cloud;
+    public int Errors=>totals.Read(rows).Errors;
     public int Total=>rows.Count;
     public int Dynamic=>rows.Count-Included;
 
@@ -356,13 +420,7 @@ public sealed class CatalogModel
     {
         if(Target?.Same(next.Target)!=true||rows.Count!=next.Rows.Length)return false;
         for(int i=0;i<rows.Count;i++)
-        {
-            var a=rows[i].Data;var b=next.Rows[i];
-            if(a.Key!=b.Key||a.Name!=b.Name||a.Version!=b.Version||a.Source!=b.Source||a.State!=b.State||
-               a.Original!=b.Original||a.PreviewFacts!=b.PreviewFacts||a.Eligible!=b.Eligible||a.GlobalFlag!=b.GlobalFlag||a.Compatibility!=b.Compatibility||
-               !a.Recommended.AsSpan().SequenceEqual(b.Recommended)||
-               !a.SameDetails(b)||!PackageData.EqualMap(a.Notes,b.Notes)||!PackageData.EqualMap(a.Features,b.Features))return false;
-        }
+            if(!rows[i].Data.SameEntry(next.Rows[i]))return false;
         return true;
     }
     // Validate the entire batch before touching Target, row objects, marks
@@ -370,19 +428,31 @@ public sealed class CatalogModel
     void ValidateRows(PackageData[] source,bool reuse)
     {
         if(source==null)throw new InvalidDataException("Пустой ответ каталога.");
-        var keys=new HashSet<string>(source.Length,StringComparer.Ordinal);
-        foreach(var d in source)
+        // A matching prefix already has unique keys by construction. Check
+        // every field as usual but build a temporary set only on the first
+        // change of order or membership. Include the whole prefix in it.
+        HashSet<string>? keys=null;
+        for(int i=0;i<source.Length;i++)
         {
-            if(d is null||string.IsNullOrWhiteSpace(d.Key)||string.IsNullOrWhiteSpace(d.Name)||
-               string.IsNullOrWhiteSpace(d.Version)||d.Source is not ("apple" or "app")||
-               d.State is not ("saved" or "checking" or "cloud" or "error" or "included")||
-               d.State!="checking"&&((d.State=="included")!=(d.Source=="app"))||
-               d.Recommended==null||d.Notes==null||d.Features==null||
-               d.Notes.ContainsValue(null!)||d.Features.ContainsValue(null!)||
-               d.VoiceModes is {Length:>8}||d.VoiceModes?.Any(v=>v==null)==true)
+            var d=source[i];
+            if(d?.ValidEntry()!=true)
                 throw new InvalidDataException("Неполные сведения о профиле. Обновите каталог.");
-            if(!keys.Add(d.Key))throw new InvalidDataException("Профили дублируются в каталоге.");
-            if(reuse&&byKey.TryGetValue(d.Key,out var old)&&
+            ProfileRow? old=null;
+            if(keys==null&&reuse&&i<rows.Count&&d.Key==rows[i].Key)old=rows[i];
+            else
+            {
+                if(source.Length>1)
+                {
+                    if(keys==null)
+                    {
+                        keys=new(source.Length,StringComparer.Ordinal);
+                        for(int j=0;j<i;j++)keys.Add(source[j].Key);
+                    }
+                    if(!keys.Add(d.Key))throw new InvalidDataException("Профили дублируются в каталоге.");
+                }
+                if(reuse)byKey.TryGetValue(d.Key,out old);
+            }
+            if(old!=null&&
                (old.Name!=d.Name||old.Version!=d.Version||old.Data.Source!=d.Source))
                 throw new InvalidDataException("Состав профиля изменился. Обновите каталог.");
         }
@@ -391,12 +461,20 @@ public sealed class CatalogModel
     {
         if(feed.Lines==null||feed.Lines.ContainsValue(null!)||feed.Excluded==null)
             throw new InvalidDataException("Неполные данные о линиях. Обновите устройство.");
-        ValidateRows(feed.Rows,Target?.Same(feed.Target)==true);
+        ValidateRows(feed.ForDownloads().Rows,Target?.Same(feed.Target)==true);
     }
     // Phone views may be filtered by compatibility. A finished disk or online
     // inventory must account for each remotely sourced row exactly once.
     internal static void ValidateInventory(CatalogData feed,bool filtered=false)
     {
+        if(feed.DownloadOnly is not {Length:0})
+        {
+            var combined=feed.ForDownloads();
+            if(!filtered||feed.DownloadOnly==null||ReferenceEquals(feed,combined))
+                throw new InvalidDataException("Дополнения к каталогу не совпали с данными устройства.");
+            feed=combined;
+            filtered=false;
+        }
         if(!feed.Ready&&feed.Summary==null&&(feed.Rows.Length==0||
             filtered&&feed.Rows.All(x=>x.State=="included")))return;
         int cached=0,missing=0,errors=0;
@@ -434,19 +512,39 @@ public sealed class CatalogModel
         bool same=Target!=null&&Target.Same(feed.Target);
         Target=feed.Target;
         var source=feed.Rows;
-        bool changed=same && (rows.Count!=source.Length || source.Any(r=>!byKey.ContainsKey(r.Key)));
+        // HasSameRows compares wire order. Reconcile a permutation once, so
+        // subsequent identical reads do not invalidate wizard actions forever.
+        bool changed=rows.Count!=source.Length;
+        if(same&&!changed)
+            for(int i=0;i<source.Length;i++)
+                if(rows[i].Key!=source[i].Key){changed=true;break;}
         bool refresh=false;
         if(!same||changed)
         {
             var old=same?new Dictionary<string,ProfileRow>(byKey):[];
+            totals.Invalidate();
             rows.Clear();byKey.Clear();
+            // A device reports a name/version but no local source or row key.
+            // Keys cannot change identity in-place. Rebuild only on inventory changes.
+            var seen=new HashSet<(string,string)>(source.Length);
+            var duplicates=new HashSet<(string,string)>();
+            // Most rows in a firmware share one version. This index lives
+            // only while building the current table, never across sessions.
+            Dictionary<string,string> orderKeys=new(StringComparer.Ordinal);
+            foreach(var item in source)
+                if(!seen.Add((item.Name,item.Version)))duplicates.Add((item.Name,item.Version));
             foreach(var data in source)
             {
-                if(!old.TryGetValue(data.Key,out var row))row=new ProfileRow(data,offline);
-                else row.Replace(data);
+                if(!old.TryGetValue(data.Key,out var row))
+                    row=new ProfileRow(data,offline,orderKeys){TotalsStamp=totals,Family=Target};
+                else
+                {
+                    row.Replace(data);
+                    orderKeys.TryAdd(data.Version,row.Sortable);
+                }
                 if(!row.CanFetch)row.Marked=false;
                 KeepVisibleRemoval(row);
-                row.Rank(feed);
+                row.Rank(feed,duplicates.Contains((data.Name,data.Version)));
                 row.Favorite=favorites.Contains(row.Name);
                 byKey.Add(data.Key,row);
                 rows.Add(row);
@@ -455,9 +553,10 @@ public sealed class CatalogModel
         }
         else
         {
-            foreach(var d in source)
+            for(int i=0;i<source.Length;i++)
             {
-                var row=byKey[d.Key];
+                var d=source[i];
+                var row=rows[i];
                 bool eligible=Match(row);
                 string country=row.Country;
                 bool updated=row.Replace(d);

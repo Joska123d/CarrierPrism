@@ -22,7 +22,7 @@ internal sealed partial class ShellWindow
             "es-tr.vodafone.com.tr","сотовая связь","Кипр","Международный","ьщишсщь","Telia_dk 68.0","теле2","Россия 73.0",
             "Беларусь","Европа","set-absent-search","МТС","комплект","сервер","мегафон","Tele2_ru","Мегафон 73.0"};
         var requests=samples.Select(q=>new ProfileSearch(q)).ToArray();
-        int reads=0,matches=0;
+        int reads=0,matches=0,labelMatches=0;
         var initial=bookActive;
         foreach(var set in all)
         {
@@ -34,17 +34,21 @@ internal sealed partial class ShellWindow
                 var place=f.Region;
                 string normal=ProfileRow.SearchName(f.Name)+ProfileRow.Normalize(" "+f.Version+" "+place.Name+" "+place.Also+
                     " "+(f.Bundled?"комплект":"")+" "+Handbook.Manual.ByNative(f.Name)?.Aliases+" "+ProfileRow.ServerIndex(f.Field(Handbook.Server)));
+                string label=ProfileRow.Normalize(f.OperatorMark.Text+" "+f.KnownIdentifier);
+                string expected=normal+" "+label;
                 foreach(var q in requests)
                 {
                     bool found=BookTextMatches(f,q);
-                    if(found!=q.Match(normal))throw new Exception("text match changed for "+f.Caption);
+                    if(found!=q.Match(expected))throw new Exception("text match changed for "+f.Caption);
+                    if(found&&!q.Match(normal))labelMatches++;
                     reads++;
                     if(found)matches++;
                 }
             }
         }
         bookSource.SelectedItem=initial;await wait(120);
-        Lab.Log($"Guide scan {all.Length} sets {reads} comparisons {matches} matches");
+        Lab.Log($"Guide scan {all.Length} sets {reads} comparisons {matches} matches, {labelMatches} through labels");
+        Lab.Require(labelMatches>0,"network labels contribute matches, including queries absent from the old index");
         var files=BookSet.Files;
         long Scan()
         {
@@ -85,20 +89,26 @@ internal sealed partial class ShellWindow
     {
         int reads=demo.reads,updates=demo.newsCalls;var old=plan.ToArray();
         Navigate(Section.Library);await wait(180);
-        int right=0,missed=0,wrong=0;
+        int right=0,missed=0,wrong=0,total=0;
         string BodyText()=>string.Join(" ",BookVisual<TextBlock>(bookCanvas).Select(t=>t.Text));
         foreach(var (id,prior,query,part) in new[]{
             ("mts","Vodafone_tr","МТС Norlys","Надпись Norlys"),
+            ("mts","Vodafone_tr","МТС Катар","детализац"),
+            ("beeline","MobiCom_mn","билайн TMN_pt","в авиарежиме"),
+            ("beeline","MobiCom_mn","билайн 27.3.1","iPhone 16 Pro"),
             ("mts","Vodafone_tr","МТС 27.3.1","Vodafone_tr 74.0"),
             ("mts","Vodafone_tr","МТС технологическая метка","Мобильный интернет"),
             ("t2","MTN_cy","т2 3g.ge","Указана точка доступа 3g.ge"),
             ("t2","MTN_cy","т2 MobiCom_mn","Точка доступа internet отличается"),
             ("t2","MTN_cy","т2 Владимир","Владимир"),
+            ("t2","MTN_cy","т2 Подмосковье","примерно через месяц"),
+            ("t2","MTN_cy","т2 Vodafone_hu IMS","принудительный приоритет"),
             ("mega","MTN_cy","мегафон 27.2.1","Vodafone_hu 73.0"),
             ("tm","","Тинькофф 13 Pro","13 Pro"),
             ("rt","","Ростелеком 2025","2025")})
         {
             BookForOperator(id,prior);
+            total++;
             bookQuery.Text=query;await wait(75);
             bool match=bookRows.Any(x=>x.Id==id)&&bookId==id;
             if(!match)missed++;
@@ -106,13 +116,18 @@ internal sealed partial class ShellWindow
             else right++;
             Lab.Log($"Search {query} · match {match} · visible {BodyText().Contains(part)}");
             if(query=="МТС Norlys")await shot("norlys",1);
+            if(query=="билайн TMN_pt"&&match&&BodyText().Contains("в авиарежиме"))
+            {
+                BookVisual<TextBlock>(bookCanvas).First(t=>t.Text.Contains("в авиарежиме")).BringIntoView();
+                await wait(180);await shot("beeline-test",1);
+            }
             bookQuery.Clear();
             Lab.Require(bookChoices.GetValueOrDefault(id)==prior,"typing does not rewrite manual preference");
         }
         bookQuery.Text="т2 MobiCom_mn 3g.ge";await wait(75);
         int mixed=bookRows.Count;
         Lab.Log($"Guide results · useful {right}, missing {missed}, unrelated option {wrong}, mixed {mixed}");
-        Lab.Require(right==9&&missed+wrong+mixed==0,"find evidence under the right choice");
+        Lab.Require(total>=10&&right==total&&missed+wrong+mixed==0,"find evidence under the right choice");
         BookForOperator("mts","Vodafone_tr");
         bookQuery.Text="МТС Norlys";
         Lab.Require(BookChoice(Handbook.Manual.ById("mts")!).Key=="Telia_dk@68.0","preview exact version");
@@ -156,6 +171,10 @@ internal sealed partial class ShellWindow
         }
         bookQuery.Clear();
         bookSource.SelectedItem=pad;theme("dark",true,false);resize(820,622);await wait(140);
+        Lab.Require(BookTight,"tablet index uses separate narrow pages");
+        if(!bookIndex.IsVisible)bookBack.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        await wait(100);
+        Lab.Require(bookIndex.IsVisible&&bookQuery.IsVisible,"tablet search is visible");
         foreach(var op in Handbook.Manual.Entries)
         {
             bookQuery.Text=op.Name+" "+op.Country;
@@ -163,13 +182,33 @@ internal sealed partial class ShellWindow
         }
         bookQuery.Text="мтс беларусь";await wait(90);
         Lab.Require(bookRows.Count==1&&bookId=="mtsby"&&BodyText().Contains("Мобильные данные на iPad"),"Belarus on iPad");
+        bookRows.Single().Button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        await wait(120);
+        Lab.Require(!bookIndex.IsVisible&&bookBack.IsVisible,"explicit tablet selection hides the list");
         await shot("belarus",1);
+        // A delayed change and a queued click from the hidden page must
+        // not select a different item. Return to the list before searching.
         bookQuery.Text="MobiCom_mn";await wait(120);
         var find=BookVisual<ActionButton>(bookIndex).FirstOrDefault(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Искать в профилях");
         Lab.Require(find!=null&&bookRows.Count==0&&bookId=="","find a package separately");
         find!.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Lab.Require(!bookPackages&&!find.IsVisible,"hidden shortcut cannot change the active tab");
+        bookBack.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));await wait(120);
+        Lab.Require(bookIndex.IsVisible&&bookQuery.IsVisible,"returned to visible list");
+        bookQuery.Clear();bookQuery.Text="MobiCom_mn";await wait(110);
+        find.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Lab.Require(!bookPackages,"detached shortcut still ignored after returning");
+        var currentSearch=BookVisual<ActionButton>(bookIndex).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Искать в профилях");
+        Lab.Require(currentSearch.IsVisible&&currentSearch.IsEnabled,"visible shortcut enabled");
+        await shot("pad-search",1);
+        currentSearch.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         await wait(140);
         Lab.Require(bookPackages&&BookSet.Target.Tablet&&bookQuery.Text=="MobiCom_mn"&&bookRows.Count==1&&bookKey.StartsWith("MobiCom_mn"),"real iPad package still discoverable");
+        Lab.Require(bookRows.Single().Button.IsVisible,"visible result after jump");
+        bookRows.Single().Button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));await wait(110);
+        Lab.Require(bookBack.IsVisible&&BodyText().Contains("MobiCom_mn"),"visible iPad profile opens");
+        await shot("pad-mobicom",1);
+        bookBack.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));await wait(100);
         BookTab(false);
         var target=BookSet.Find("MobiCom_mn")!;
         foreach(var criterion in new[]{tabletCriteria.First(c=>c.Accept(target)),tabletCriteria.First(c=>!c.Accept(target))})
@@ -406,7 +445,8 @@ internal sealed partial class ShellWindow
                 new[]{"wifiSteps","conferenceApple","rotationTr","calls68"}.All(k=>mts.Refs.Contains(k)&&m.Sources[k].Allowed),
                 "MTS distinguishes voice registration, country conditions and conference results");
             Lab.Require(HasTerms(bookCanvas)&&content.Contains("iOS 27.3.1 (24C101)")&&content.Contains("Vodafone_tr 74.0")&&
-                new[]{"mtsWifi","f7872"}.All(k=>mts.Refs.Contains(k)&&m.Sources[k].Allowed),"operator terms and a separate MTS report");
+                content.Contains("Катар")&&content.Contains("детализац")&&content.Contains("VoLTE")&&
+                new[]{"mtsWifi","f7872","mtsTravel","wifiToLte","torQatar"}.All(k=>mts.Refs.Contains(k)&&m.Sources[k].Allowed),"operator terms and separate MTS reports");
             await shot("mts-summary",1);
             BookVisual<TextBlock>(bookCanvas).First(t=>t.Text.Contains("оператора не указал")).BringIntoView();
             await wait(240);
@@ -433,12 +473,22 @@ internal sealed partial class ShellWindow
              Handbook.Exact(ipad.Target)==ipad&&Handbook.Exact(examples.Snapshots[1].Target)!=ipad,"distinct iPad and iPhone 24C69 reference catalogs");
         var all=examples.Snapshots.Where(s=>!s.Target.Tablet).SelectMany(s=>s.Files).ToArray();
         var names=new HashSet<string>(all.Select(f=>f.Name));
-        Lab.Require(examples.Fields.Length==31&&all.Length==9519&&names.Count==715&&all.All(f=>f.Values.Length==31),"9,519 complete rows, 715 names");
+        Lab.Require(examples.Fields.Length==31&&all.Length==11560&&names.Count==715&&all.All(f=>f.Values.Length==31),"11,560 complete rows, 715 names");
         Lab.Require(Handbook.Groups.SelectMany(x=>x.Index).Order().SequenceEqual(Enumerable.Range(0,31)),"31 rows in 7 groups, no duplicates");
         var a=examples.Snapshots[0];
         Lab.Require(a.Files.Length==681&&a.Find("Telia_dk@68.0")?.Version=="68.0"&&examples.Snapshots[2].Find("Telia_dk@68.0")==null,"exact versions without fallback");
-        Lab.Require(BookDifferences(a.Find("Tele2_ru")!,a.Find("MTN_cy")!)==12&&BookDifferences(a.Find("MegaFon_ru")!,a.Find("MTN_cy")!)==19,"t2 12 and MegaFon 19 differences out of 34");
-        GuideFile Legacy(string label)=>a.Find(label)! with{DeviceEvidence=null,VoiceModes=null};
+        var cy=a.Find("MTN_cy")!;
+        foreach(var (name,oldTotal,raw) in new[]{("Tele2_ru",12,9),("MegaFon_ru",19,16)})
+        {
+            var homeCarrier=a.Find(name)!;
+            var mmsPair=new ProfileComparison(homeCarrier,cy);
+            var center=mmsPair.Groups.SelectMany(g=>g.Items).Single(f=>f.Name=="Адрес центра MMS");
+            Lab.Require(mmsPair.Total==34&&!center.Changed&&mmsPair.VisibleChange(center)&&
+                mmsPair.Differences==oldTotal+1&&BookDifferences(homeCarrier with{FieldBasis=null},cy with{FieldBasis=null})==oldTotal&&
+                homeCarrier.Values.Zip(cy.Values).Count(t=>t.First!=t.Second)==raw,
+                name+" MMSC differs despite matching presence, digits validated separately from legacy views");
+        }
+        GuideFile Legacy(string label)=>a.Find(label)! with{DeviceEvidence=null,VoiceModes=null,FieldBasis=null};
         Lab.Require(BookDifferences(Legacy("Tele2_ru"),Legacy("MTN_cy"))==9&&BookDifferences(Legacy("MegaFon_ru"),Legacy("MTN_cy"))==16,"31 original fields preserved");
         Navigate(Section.Library);await wait(180);
         Lab.Require(bookRows.Count==14&&BookSet==a,"opens with exact matching example");
@@ -460,9 +510,12 @@ internal sealed partial class ShellWindow
         BookFile("MTN_cy@73.0");await wait(80);
         var mtn=a.Find("MTN_cy@73.0")!;
         var versions=BookHistory(mtn);
-        Lab.Require(versions.Length==3&&versions.All(x=>!x.File.Bundled&&x.Source?.Set.Target.Product=="iPhone18,1")&&
+        Lab.Require(versions.Select(x=>x.Source!.Set.Target.Build).SequenceEqual(
+            new[]{"24B156","24C69","24C101","24D5036h","24D5036l"})&&
+            versions.All(x=>!x.File.Bundled&&x.Source?.Set.Target.Product=="iPhone18,1"&&x.Source.Set.Target.Hardware=="V53AP")&&
+            versions[2].Source!.Set.Match?.Source.Build=="24C69"&&versions[4].Source!.Set.Match?.Source.Build=="24D5036h"&&
             versions[0].File.Field(Handbook.Server)=="Не указан"&&versions[1].File.Field(Handbook.Server)=="es.epic.com.cy",
-            "history stays on this board and never substitutes an included bundle");
+            "history includes five builds for this board, including verified matches only once");
         Lab.Require(BookHistory(a.Find("MTN_cy@72.0")!).Length==0,"included packages are not releases");
         BookCompareVersions(mtn);await wait(120);
         var pair=BookVisual<ComboBox>(sheet).ToArray();
@@ -472,8 +525,13 @@ internal sealed partial class ShellWindow
         resize(542,635);await wait(120);
         Lab.Require(Grid.GetRow(pair[1])==1,"version pickers stack on narrow screen");
         await shot("version-narrow",1);
-        pair[1].SelectedIndex=2;await wait(50);
+        pair[1].SelectedIndex=3;await wait(50);
         Lab.Require(pair[1].SelectedItem is BookRevision picked&&picked.Title.Contains("iOS 27.4 beta 1 (24D5036h)"),"beta build code visible with label");
+        pair[0].SelectedIndex=3;pair[1].SelectedIndex=4;await wait(75);
+        Lab.Require(pair[1].SelectedItem is BookRevision later&&later.Title.Contains("iOS 27.4 beta 1 (24D5036l)")&&
+            BookVisual<TextBlock>(sheet).Any(t=>t.IsVisible&&t.Text.Contains("совпадение всех файлов с iOS 27.4 beta 1 (24D5036h)"))&&
+            BookSet==a,"same beta label, distinct builds and visible provenance without changing source");
+        await shot("version-betas",1);
         sheet.Dismiss();resize(1390,870);await wait(100);
         theme("dark",false,false);
         BookCompareVersions(mtn);await shot("version-dark",1);sheet.Dismiss();
@@ -505,6 +563,30 @@ internal sealed partial class ShellWindow
         BookFilterDialog();await wait(30);
         var filters=BookVisual<CheckBox>(sheet).ToArray();
         Lab.Require(filters.Length==16,"16 file filters");
+        var roaming=bookCriteria.Single(c=>c.Field=="Приоритет в роуминге");
+        int checks=0,unexpected=0,permitted=0;
+        foreach(var sample in Handbook.Examples.Snapshots.Where(s=>!s.Target.Tablet))
+            foreach(var f in sample.Files)
+            {
+                checks++;
+                bool both=f.Field("Приоритет в роуминге")=="Wi-Fi"&&f.Field("VoWiFi в роуминге")=="Включено";
+                if(both)permitted++;
+                if(roaming.Accept(f)!=both)unexpected++;
+            }
+        Lab.Log($"Travel checkbox · {checks} files, permitted Wi-Fi {permitted}, wrong {unexpected}");
+        Lab.Require(checks>9000&&permitted>0&&unexpected==0,"roaming Wi-Fi preference also requires permission");
+        filters[1].IsChecked=true;
+        Lab.Require(System.Windows.Automation.AutomationProperties.GetHelpText(filters[1]).Contains("разрешены")&&
+            BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("и разрешение звонков, и приоритет Wi-Fi"))&&
+            BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("89 из 681")),"travel condition explained and counted");
+        await shot("roaming-filter",1);
+        click(BookVisual<ActionButton>(sheet).First(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Показать"));
+        await wait(120);
+        Lab.Require(bookSelected.SetEquals(new[]{roaming})&&BookSet.Files.Count(BookMatches)==89&&
+            !BookMatches(BookSet.Find("Bell_ca")!)&&!BookMatches(BookSet.Find("Comcel_co")!)&&
+            BookMatches(BookSet.Find("MegaFon_ru")!),"travel match excludes disabled and missing permissions");
+        BookClearFilter();BookFilterDialog();await wait(60);
+        filters=BookVisual<CheckBox>(sheet).ToArray();
         filters[^2].IsChecked=true;filters[^1].IsChecked=true;
         Lab.Require(filters[^2].IsChecked==false&&filters[^1].IsChecked==true,"one address criterion at a time");
         filters[^1].IsChecked=false;

@@ -192,6 +192,16 @@ def profile_name(value: object) -> str:
     return ""
 
 
+def generic_profile(value: object) -> bool:
+    """A real file such as com.apple.Unknown is not a carrier-specific target.
+
+    Keep it readable in a catalog, USB response or historical receipt. Never
+    assume a specific carrier from this name alone.
+    """
+    return isinstance(value, str) and value.removeprefix('com.apple.').casefold() in {
+        'unknown', 'none', 'null', 'carrier'}
+
+
 def profile_version(value: object) -> str:
     if (isinstance(value, str) and re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){0,6}", value)
             and value.strip("0.")):
@@ -201,6 +211,14 @@ def profile_version(value: object) -> str:
 
 class DeviceAbsent(RuntimeError):
     """No USB device found, distinct from a wrong or ambiguous device."""
+
+
+class DifferentDevice(RuntimeError):
+    """The selected device is no longer the sole device on the cable."""
+
+
+class MultipleDevices(RuntimeError):
+    """The caller cannot choose which device to open."""
 
 
 CLOSE_TIMEOUT = 2.0
@@ -239,14 +257,14 @@ async def read_states() -> dict[str, object]:
             "и подтвердите «Доверять этому компьютеру»"
         )
     if len(usb) > 1:
-        raise RuntimeError("Подключено несколько устройств по USB. Оставьте одно.")
+        raise MultipleDevices("Подключено несколько устройств по USB. Оставьте одно.")
     # During a post-restart observation do not even start pairing a different
     # device. The complete firmware and SIM identity are checked again later.
     from device_reconnect import expected_device
     expected = expected_device()
     serial = usb_serial(usb[0])
     if expected and serial != expected:
-        raise RuntimeError("Подключено другое устройство.")
+        raise DifferentDevice("Подключено другое устройство.")
     device = await asyncio.wait_for(
         create_using_usbmux(
             serial=serial,

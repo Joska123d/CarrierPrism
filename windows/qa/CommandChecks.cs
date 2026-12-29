@@ -5,6 +5,64 @@ using System.Windows.Input;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task AboutPaths(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<System.Windows.Controls.Primitives.ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var old=plan.ToArray();
+        Navigate(Section.About);await wait(150);
+        var scroll=(System.Windows.Controls.ScrollViewer)pages[Section.About];
+        var expected=new[]{("Совместимость",Section.About),("Подбор для SIM",Section.Wizard),
+            ("Сравнение профилей",Section.Library),("Перед обновлением ОС",Section.Recovery),
+            ("После перезагрузки",Section.Profiles),("Помощь на 4PDA",Section.Journal)};
+        var actions=BookVisual<ActionButton>(scroll).Where(b=>expected.Any(x=>x.Item1==
+            System.Windows.Automation.AutomationProperties.GetName(b))).ToArray();
+        int failures=0;
+        foreach(var (w,h,dark) in new[]{(1440,962,false),(975,814,true),(430,572,false)})
+        {
+            theme(dark?"dark":"light",false,false);resize(w,h);await wait(200);
+            scroll.ScrollToHome();await wait(85);scroll.ScrollToVerticalOffset(w<600?310:220);await wait(110);
+            int columns=actions.Select(a=>Math.Round(a.TranslatePoint(new Point(),scroll).X)).Distinct().Count();
+            Lab.Log($"About {w} link count {actions.Length}, columns {columns}, extent {scroll.ExtentHeight}");
+            await shot("about-"+w,1);
+            if(columns!=(w==1440?3:w==975?2:1)||actions.Length!=6||actions.Any(b=>!b.IsVisible||!b.Focusable))failures++;
+        }
+        Lab.Require(failures==0,"active about links fit 3 2 1 columns");
+        foreach(var (name,where) in expected)
+        {
+            var button=actions.Single(a=>System.Windows.Automation.AutomationProperties.GetName(a)==name);
+            button.BringIntoView();await wait(70);click(button);await wait(95);
+            Lab.Require(current==where&&sheet.Active==(where==Section.About),"route "+name);
+            if(sheet.Active)sheet.Dismiss();else Navigate(Section.About);await wait(115);
+        }
+        Lab.Require(fake.readAttempts==reads&&plan.SequenceEqual(old),"routes are informational");
+    }
+
+    async Task AboutKeys(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<System.Windows.Controls.Primitives.ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        resize(620,764);Activate();Navigate(Section.About);await wait(160);
+        string[] Help()=>BookVisual<System.Windows.Controls.TextBlock>(sheet).Select(t=>t.Text).Where(s=>s.Length>0).ToArray();
+        Press(this,Key.F1);await wait(155);
+        var direct=Help();
+        Lab.Log("F1 covers F5 "+direct.Contains("F5")+", Ctrl + J "+direct.Contains("Ctrl + J"));
+        Press(sheet,Key.Escape);await wait(135);
+        var shortcut=BookVisual<ActionButton>(pages[Section.About]).FirstOrDefault(b=>
+            System.Windows.Automation.AutomationProperties.GetName(b).Contains("Сочетания клавиш"));
+        if(shortcut!=null)shortcut.BringIntoView();
+        else if(pages[Section.About] is System.Windows.Controls.ScrollViewer scroll)scroll.ScrollToEnd();
+        await wait(120);await shot("keys",1);
+        Lab.Require(shortcut!=null,"shortcuts button on About");
+        click(shortcut!);await wait(140);
+        Lab.Require(sheet.Active&&sheet.Title=="Сочетания клавиш"&&Help().SequenceEqual(direct)&&
+            direct.Contains("F5")&&direct.Contains("Ctrl + J")&&direct.Contains("Ctrl + M")&&
+            !direct.Contains("Ctrl + J / 6")&&direct.Any(s=>s.Contains("Ctrl + 6")),"shared, current key help");
+        await shot("sheet",1);
+        Press(sheet,Key.Escape);await wait(110);
+        Lab.Require(!sheet.Active&&current==Section.About&&reads==fake.readAttempts,"closing help keeps About");
+    }
+
     async Task PageGuide(Func<int,Task> wait,Action<string,bool,bool> theme,Action<double,double> resize,
                           Action<System.Windows.Controls.Primitives.ButtonBase> click)
     {

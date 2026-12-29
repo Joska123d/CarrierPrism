@@ -81,8 +81,9 @@ internal sealed partial class SupportReport
         "news"=>"Проверка выпусков ОС", "changes"=>"Сравнение каталогов",
         "bind"=>"Установка профилей", "restore"=>"Возврат исходного профиля",
         "reset"=>"Сброс привязки", "updates"=>"Проверка обновлений профилей",
+        "return_files"=>"Проверка файлов для возврата",
         "rollback"=>"Откат обновления", "apply"=>"Изменение привязок",
-        "journal"=>"Журнал", "settings"=>"Настройки",
+        "journal"=>"Журнал", "settings"=>"Настройки", "app_release"=>"Проверка обновлений CarrierPrism",
         ""=>"Сведения о программе", _=>"Работа программы"
     };
     static string? Reason(string? code)=>code switch
@@ -101,9 +102,12 @@ internal sealed partial class SupportReport
     {
         "space"=>"Недостаточно места на диске",
         "file-busy"=>"Файл программы занят",
+        "SettingsConflict"=>"Файл настроек изменился или стал недоступен при сохранении",
+        "SettingsUnreadable"=>"Не удалось обработать файл настроек",
         "path"=>"Слишком длинный путь",
+        "temp-path"=>"Не удалось использовать временную папку Windows",
         "access" or "PermissionError"=>"Нет доступа для записи",
-        "redirect"=>"Перенаправление папки",
+        "redirect"=>"Ссылка в пути или несколько имён файла",
         "folder" or "FileNotFoundError"=>"Папка или файл недоступны",
         "disk" or "OSError"=>"Ошибка диска",
         "extract"=>"Извлечение профиля",
@@ -248,6 +252,7 @@ internal sealed partial class SupportReport
         {
             "locked" or "other" or "multiple" or "absent" or "denied"=>Category(phase),
             "version"=>"Версия или имя профиля отличается от выбранного",
+            "profile-unknown"=>"Недостаточно данных о профиле выбранной SIM",
             "companion-changed"=>"Изменился профиль SIM вне плана",
             "companion-unknown"=>"Недостаточно данных о профиле SIM вне плана",
             "local-receipt"=>"Не удалось подтвердить сохранение данных на ПК",

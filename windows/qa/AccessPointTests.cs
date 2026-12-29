@@ -6,6 +6,330 @@ using System.Windows.Controls.Primitives;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task IncomingPlan(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        int reads=fake.readAttempts,tests=0,failures=0;
+        var source=connected!;
+        Navigate(Section.Profiles);
+        profiles.Filter(ProfileFilter.All);
+        foreach(string bee in Slots)
+        foreach(bool? danger in new bool?[]{true,false,null})
+        {
+            double width=bee=="kOne"?1170:485;
+            resize(width,width<500?645:882);theme(width<500?"dark":"light",false,false);
+            plan.Clear();setupWishes.Clear();
+            var data=source with{Lines=source.Lines.ToDictionary(pair=>pair.Key,pair=>pair.Key==bee?
+                    pair.Value with{Mcc="250",Mnc="99",Operator="Билайн",Profile="VimpelCom_ru"}:
+                    pair.Value with{Mcc="250",Mnc="20",Operator="T2",Profile="Tele2_ru"}),
+                Rows=source.Rows.Select(x=>x.Name=="MobiCom_mn"?
+                    x with{BeelineIncomingRisk=danger,Recommended=["kOne","kTwo"]}:x).ToArray()};
+            connected=data;AcceptProfiles(data);
+            var candidate=profiles.Model.Rows.Single(x=>x.Name=="MobiCom_mn"&&x.Version=="73.0");
+            foreach(var key in Slots)
+            {
+                ChooseSim(key);profiles.Select(candidate);
+                var context=SetupSession.Capture(data,key)!;
+                bool wish=GuidedSetup.Options(context,SetupGoal.Wifi,profiles.Model.Rows).Any(x=>x.Row.Key==candidate.Key);
+                bool allow=danger!=true||key!=bee;
+                bool ok=candidate.Recommended==allow&&wish==allow&&
+                    (candidate.Priority==0)==allow&&candidate.Data.Eligible&&candidate.Available;
+                if(!ok){failures++;Lab.Log($"pick {key} {bee} {danger} {candidate.Recommended} {wish} {candidate.Priority}");}
+                Place(candidate);tests++;
+            }
+            await wait(97);ReviewPlan();await wait(180);
+            var list=BookVisual<TextBlock>(sheet).Where(x=>x.IsVisible&&x.Text.Contains("пропадали входящие")).ToArray();
+            if(!(sheet.Active&&plan.Count==2&&list.Length==(danger==true?1:0)&&
+                list.All(x=>x.Text.StartsWith(Ui.Slot(bee)+" · "))))
+            {failures++;Lab.Log("plan "+bee+" "+list.Length+" "+danger);}
+            if(danger==true)await shot("incoming-"+bee,1);
+            sheet.Dismiss();await wait(102);tests++;
+        }
+        bool tablet=source.Rows.All(r=>(r with{BeelineIncomingRisk=true}).IncomingNotice("beeline",true)==null);
+        Lab.Log("beeline checks "+tests+" errors "+failures);
+        Lab.Require(tablet&&tests==18&&failures==0&&reads==fake.readAttempts,"line-specific plan, manual override and guided alternatives");
+    }
+
+    async Task PlanAccessView(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        int reads=fake.readAttempts;
+        var source=connected!;
+        Navigate(Section.Profiles);
+        profiles.Filter(ProfileFilter.All);
+        int failed=0,rounds=0;
+        async Task View(string tag,string value,bool wish=false,bool missing=false,bool split=false)
+        {
+            double width=rounds++%2==0?480:1190;
+            resize(width,width<500?650:830);theme(width<500?"light":"dark",false,false);
+            plan.Clear();setupWishes.Clear();
+            var data=source with{Rows=source.Rows.Select(x=>x.Name switch{
+                "MobiCom_mn"=>x with{Features=new(x.Features){["Режим модема"]=value,
+                    ["APN интернета"]=split?"cell · редактируется":value}},
+                "Tele2_ru" when missing=>x with{State="error",Features=[]},
+                _=>x}).ToArray()};
+            connected=data;AcceptProfiles(data);
+            var candidate=profiles.Model.Rows.Single(x=>x.Name=="MobiCom_mn"&&x.Version=="73.0");
+            foreach(var key in new[]{"kOne","kTwo"})
+            {
+                ChooseSim(key);profiles.Select(candidate);Place(candidate);
+                if(wish)setupWishes[key]=(SetupSession.Capture(data,key)!,LineWish.Tether);
+            }
+            await wait(95);ReviewPlan();await wait(162);
+            var blocks=BookVisual<TextBlock>(sheet).Where(x=>x.IsVisible).Select(x=>x.Text).ToArray();
+            string one=string.Join(" ",blocks.Where(x=>x.StartsWith("SIM 1 · t2 · ")));
+            string two=string.Join(" ",blocks.Where(x=>x.StartsWith("SIM 2 · МегаФон · ")));
+            string all=string.Join(" ",blocks);
+            bool good=sheet.Active&&plan.Count==2&&two.Contains("SMS")&&!two.Contains("internet.tele2.ru")&&
+                (tag switch{
+                "paired"=>one.Contains("internet.tele2.ru → internet")&&two.Contains("совпадает (internet)")&&
+                    one.Contains("не указано, можно ли менять")&&two.Contains("не указано, можно ли менять")&&
+                    !all.Contains("фиксирован")&&!all.Contains("указан APN"),
+                "locked"=>one.Contains("запрещает менять APN")&&two.Contains("запрещает менять APN")&&
+                    !all.Contains("не указано, можно ли менять"),
+                "wishes"=>all.Split("internet.tele2.ru").Length==2&&all.Contains("в файлах разные APN")&&
+                    !all.Contains("указан APN")&&one.Contains("не указано, можно ли менять"),
+                "unknown"=>one.Contains("не удалось")&&!one.Contains("internet.tele2.ru")&&!one.Contains("совпадает"),
+                "split"=>one.Contains("интернета")&&one.Contains("раздачи")&&one.Contains("→ cell")&&
+                    one.Contains("→ share")&&!two.Contains("совпадает"),
+                "invalid"=>!all.Contains("unexpected:field")&&!all.Contains("совпадает")&&one.Contains("Сверьте APN"),
+                _=>false});
+            Lab.Log($"Plan APN {tag} {good} · {one} / {two}");
+            if(!good)failed++;
+            if(tag is "paired" or "locked" or "wishes" or "split")await shot(tag,1);
+            sheet.Dismiss();await wait(93);
+        }
+        const string noflag="internet · нет флага правки";
+        await View("paired",noflag);
+        await View("locked","internet · фиксирован");
+        await View("wishes",noflag,wish:true);
+        await View("unknown",noflag,missing:true);
+        await View("split","share · редактируется",split:true);
+        await View("invalid","unexpected:field · редактируется");
+        Lab.Log($"Plan APN rounds {rounds} failed {failed}");
+        Lab.Require(failed==0&&rounds==6&&reads==fake.readAttempts,"data and tethering evidence per SIM in review only");
+    }
+
+    async Task VisibleNetworks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var sent=new List<string>();publishToClipboard=sent.Add;
+        resize(1240,882);Navigate(Section.Guide);await wait(190);
+        var ru=operators.Single(x=>x.Id=="mts").Button;
+        var by=operators.Single(x=>x.Id=="mtsby").Button;
+        searchApn.Text="мтс Беларусь";await wait(130);
+        click(ru);await wait(115);
+        bool hidden=guideSelection=="mtsby"&&by.IsVisible&&!ru.IsVisible;
+        await shot("belarus",1);
+        searchApn.Clear();OpenOperator("mtsby",true);await wait(100);
+        var copy=BookVisual<ActionButton>(guideDetails).Single(b=>AutomationProperties.GetName(b).StartsWith("Скопировать настройки"));
+        sheet.Explain("Справка","Тест поверх окна");await wait(110);
+        if(copy.IsEnabled)click(copy);
+        if(ru.IsEnabled)click(ru);
+        bool overlay=sent.Count==0&&guideSelection=="mtsby";
+        sheet.Dismiss();await wait(150);
+        OpenOperator("mtsby",true);Navigate(Section.Journal);await wait(100);click(ru);
+        bool other=guideSelection=="mtsby"&&current==Section.Journal;
+        Navigate(Section.Guide);await wait(120);click(ru);await wait(100);
+        bool live=guideSelection=="mts";
+        Lab.Log($"APN visible hidden {hidden}, overlay {overlay}, off {other}, active {live}");
+        Lab.Require(hidden&&overlay&&other&&live&&reads==fake.readAttempts,"visible APN entries own navigation and copy");
+    }
+
+    async Task AccessToGuide(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        resize(1240,880);
+        var old=connected!;int reads=fake.readAttempts;
+        var tablet=Handbook.Examples.Snapshots.First(s=>s.Target.Tablet);
+        Navigate(Section.Library);await wait(140);
+        bookSource.SelectedItem=bookSource.Items.OfType<BookSource>().First(s=>s.Set==tablet);
+        int failures=0;
+        async Task Follow(string tag,Firmware target)
+        {
+            connected=old with{Target=target};PaintConnection();
+            OpenAccessHelp("mega");await wait(115);
+            var link=BookVisual<ActionButton>(guideDetails).Single(b=>AutomationProperties.GetName(b)=="Гид по профилям");
+            click(link);await wait(145);
+            bool exact=current==Section.Library&&bookId=="mega"&&BookSet.Target.Same(target);
+            Lab.Log($"Access route {tag} exact {exact}, source {bookActive.Label}");
+            await shot(tag,1);
+            if(!exact)failures++;
+        }
+        await Follow("phone",old.Target!);
+        bookSource.SelectedItem=bookSource.Items.OfType<BookSource>().First(s=>s.Pane==profiles);
+        await Follow("tablet",tablet.Target);
+        Lab.Require(failures==0&&reads==fake.readAttempts&&plan.Count==0,"APN follows its own device into the guide");
+        connected=old with{Target=tablet.Target with{Build="99Z999",Version="99.0"}};PaintConnection();
+        OpenAccessHelp("mega");await wait(115);
+        click(BookVisual<ActionButton>(guideDetails).Single(b=>AutomationProperties.GetName(b)=="Гид по профилям"));
+        await wait(135);await shot("missing",1);
+        Lab.Require(sheet.Active&&current==Section.Guide&&bookId=="mega","missing guide asks to load an exact catalog");
+    }
+
+    async Task SearchReturn(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        resize(505,600);Navigate(Section.Guide);await wait(190);
+        searchApn.Text="мтс";
+        var foreign=operators.Single(x=>x.Id=="mtsby");
+        click(foreign.Button);await wait(170);
+        Press(guideBack,System.Windows.Input.Key.F,true);await wait(140);
+        bool list=countries.IsVisible&&searchApn.IsKeyboardFocused&&searchApn.SelectedText=="мтс"&&guideSelection=="mtsby";
+        Lab.Log("APN search returned to selected country "+list);await shot("apn",1);
+        Press(searchApn,System.Windows.Input.Key.Enter);await wait(150);
+        Lab.Require(guideDetails.IsVisible&&guideSelection=="mtsby","APN selection retained");
+        Navigate(Section.Library);await wait(160);BookTab(false);bookQuery.Text="мтс";await wait(130);
+        var item=bookRows.Single(x=>x.Id=="mtsby");
+        Lab.Require(bookRows.Count>1&&bookRows[0].Id!="mtsby","same name across country borders");
+        click(item.Button);await wait(150);
+        Press(bookBack,System.Windows.Input.Key.F,true);await wait(130);
+        Lab.Require(bookId=="mtsby"&&bookQuery.IsKeyboardFocused&&bookQuery.SelectedText=="мтс","guide keeps active query");
+        Press(bookQuery,System.Windows.Input.Key.Down);await wait(140);
+        bool down=item.Button.IsKeyboardFocused;
+        bookQuery.Focus();Press(bookQuery,System.Windows.Input.Key.Enter);await wait(180);
+        Lab.Log($"Selected by Down {down}, Enter chose {bookId}");await shot("operator",1);
+        Lab.Require(list&&down&&bookId=="mtsby"&&bookHasDetails&&fake.readAttempts==reads,
+            "Ctrl+F and Enter retain Belarus in both views");
+        BookFocus();bookQuery.Text="МегаФон";await wait(110);
+        Press(bookQuery,System.Windows.Input.Key.Enter);await wait(130);
+        Lab.Require(bookId=="mega","new search can replace older selection");
+    }
+
+    async Task DetachedPhoneHelp(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var saved=connected!;
+        var sent=new List<string>();publishToClipboard=sent.Add;
+        connected=saved with{Target=Handbook.Examples.Snapshots.First(x=>x.Target.Tablet).Target};
+        Navigate(Section.Library);resize(1130,836);await wait(140);
+        var phone=bookSource.Items.OfType<BookSource>().First(x=>x.Pane==null&&!x.Set.Target.Tablet);
+        bookSource.SelectedItem=phone;BookForOperator("t2");await wait(125);
+        ActionButton Link()=>BookVisual<ActionButton>(bookCanvas).Single(b=>AutomationProperties.GetName(b)=="APN и MMS");
+        var link=Link();
+        click(link);await wait(145);await shot("phone",1);
+        Lab.Require(current==Section.Library&&sheet.Active&&BookSet==phone.Set,"phone example retained with tablet connected");
+        ActionButton Copy()=>BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b).StartsWith("Скопировать настройки"));
+        var copy=Copy();click(copy);
+        Lab.Require(sent.Count==1&&sent[0].Contains("iPhone")&&sent[0].Contains("MMS")&&
+            sent[0].Split("Если интернет и раздача работают").Length==2&&
+            sent[0].Contains(SystemTitle(phone.Set.Target))&&!sent[0].Contains("iPad"),"copy describes selected phone only");
+        click(BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)=="Из справочника"));
+        click(copy);
+        Lab.Require(sent.Count==2&&sent[1].Contains("internet.tele2.ru")&&!sent[1].Contains("iPad"),"source switch within modal");
+        sheet.Dismiss();await wait(120);
+        BookForOperator("mtsby");await wait(100);
+        link.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,link));
+        copy.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,copy));
+        Lab.Require(!sheet.Active&&current==Section.Library&&bookId=="mtsby"&&sent.Count==2,"stale phone help rejected");
+        click(Link());await wait(145);click(Copy());
+        Lab.Require(sent.Count==3&&sent[2].Contains("Беларусь")&&!sent[2].Contains("internet.mts.ru")&&
+            fake.readAttempts==reads&&plan.Count==0,"Belarus reference and no USB");
+    }
+
+    async Task ApnSources(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var sent=new List<string>();publishToClipboard=sent.Add;
+        Navigate(Section.Library);resize(1120,920);await wait(130);
+        BookForOperator("t2");await wait(150);
+        string TextIn(DependencyObject source)=>string.Join(" ",BookVisual<TextBlock>(source).Select(t=>t.Text));
+        var info=BookVisual<TextBlock>(bookCanvas).First(t=>t.Text.Contains("Справочный APN")||t.Text.Contains("APN в инструкции"));
+        info.BringIntoView();await wait(115);await shot("guide",1);
+        Lab.Require(TextIn(bookCanvas).Contains("APN в инструкции")&&TextIn(bookCanvas).Contains("internet.tele2.ru")&&
+            TextIn(bookCanvas).Contains("в справочнике"),"guide exposes split between manual and old reference");
+        BookForOperator("mts");await wait(125);
+        Lab.Require(!TextIn(bookCanvas).Contains("APN в инструкции")&&!TextIn(bookCanvas).Contains("tele2.ru"),"no invented difference");
+        OpenAccessHelp("t2");await wait(155);
+        ActionButton Find(string name)=>BookVisual<ActionButton>(guideDetails).Single(b=>
+            b.IsVisible&&AutomationProperties.GetName(b).StartsWith(name));
+        click(Find("Скопировать настройки"));
+        Lab.Require(TextIn(guideDetails).Contains("различаются")&&!TextIn(guideDetails).Contains("tele2.ru")&&
+            sent.Single().Contains("различаются")&&!sent[0].Contains("tele2.ru"),"operator source alone on manual");
+        click(Find("Из справочника"));click(Find("Скопировать настройки"));
+        Lab.Require(TextIn(guideDetails).Contains("различаются")&&sent[1].Contains("различаются")&&
+            sent[1].Contains("internet.tele2.ru")&&!sent[1].Contains("APN — internet\r"),"legacy values never merged");
+        await shot("reference",1);
+        Lab.Require(fake.readAttempts==reads&&plan.Count==0,"read-only advice");
+    }
+
+    async Task ApnCopies(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts;
+        var sent=new List<string>();publishToClipboard=sent.Add;
+        var first=SetupSession.Capture(connected,"kOne")!;
+        setupConditions[slot]=(first,new(UseArea.Belarus,true));
+        resize(1240,839);Navigate(Section.Guide);await wait(140);
+        OpenOperator("t2",true);await wait(130);
+        ActionButton Find(string name)=>BookVisual<ActionButton>(guideDetails).Single(b=>
+            b.IsVisible&&AutomationProperties.GetName(b).StartsWith(name));
+        string Screen()=>string.Join(" ",BookVisual<TextBlock>(guideDetails).Select(t=>t.Text));
+        var firstCopy=Find("Скопировать настройки");
+        click(firstCopy);await shot("roaming",1);
+        Lab.Require(sent.Count==1&&sent[0].Contains("домашнего оператора")&&Screen().Contains("домашнего оператора")&&
+            !sent[0].Contains("Беларусь")&&!sent[0].Contains("перенос")&&!sent[0].Contains("tele2.ru"),
+            "scope visible in manual and copy, travel place and MNP private");
+        click(Find("Из справочника"));click(firstCopy);
+        Lab.Require(sent.Count==2&&sent[1].Contains("internet.tele2.ru")&&sent[1].Contains("справочник")&&
+            !sent[1].Contains("домашнего оператора")&&!sent[1].Contains("раздачи указан"),"reference separated");
+        click(Find("По инструкции"));setupConditions.Remove(slot);click(firstCopy);
+        Lab.Require(sent.Count==2,"stale manual does not copy");
+        SuggestOperator();await wait(85);var next=Find("Скопировать настройки");
+        click(next);click(firstCopy);
+        Lab.Require(next!=firstCopy&&sent.Count==3&&!sent[2].Contains("домашнего оператора"),"refresh same SIM after conditions changed");
+        OpenOperator("mega",true);await wait(125);click(Find("Скопировать настройки"));
+        Lab.Require(sent.Last().Contains("для другой модели",StringComparison.OrdinalIgnoreCase)&&
+            sent.Last().Split("iPhone 14").Length==2&&reads==fake.readAttempts,"model limitation exactly once on copy");
+        await shot("limited",1);
+    }
+
+    async Task ApnConditions(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot)
+    {
+        int reads=fake.readAttempts;
+        Navigate(Section.Wizard);await wait(128);
+        StartSetup(SetupGoal.Tether);
+        string Screen()=>string.Join(" ",BookVisual<TextBlock>(setupPage).Select(t=>t.Text));
+        void Set(UseArea area)
+        {
+            setupConditions[slot]=(setupIdentity!,new(area,false));
+            ShowSetup();UpdateLayout();
+        }
+        var target=connected!.Target!;
+        var t2=Handbook.Manual.ById("t2")!;
+        var mega=Handbook.Manual.ById("mega")!;
+        int samples=0;
+        foreach(var variant in Handbook.Variants.Where(v=>!v.Tablet))
+        {
+            var sample=target with{Product=variant.Product};
+            var young=!(variant.Name.StartsWith("iPhone 12")||variant.Name.StartsWith("iPhone 13")||variant.Name=="iPhone SE 3");
+            if((Handbook.Manual.Advice("t2")!.Limitation(t2,sample,default)=="")!=young||
+               (Handbook.Manual.Advice("mega")!.Limitation(mega,sample,default)=="")!=(variant.Name is "iPhone 14" or "iPhone 14 Pro"))
+                throw new InvalidOperationException("APN device "+variant.Name);
+            samples++;
+        }
+        Lab.Require(samples>=90&&Handbook.Manual.Advice("t2")!.Limitation(t2,target with{Product="iPhone99,1"},default)!="",
+            "checked known hardware variants and unknown product "+samples);
+        Set(UseArea.Moscow);
+        Lab.Require(Screen().Contains("интернета и раздачи указан другой APN"),"Moscow t2 scope");
+        Set(UseArea.Belarus);await wait(130);await shot("away",1);
+        Lab.Require(!Screen().Contains("указан другой APN")&&Screen().Contains("домашнего оператора")&&
+            Screen().Contains("в поездке"),"no local APN replacement for roaming");
+        Set(UseArea.RussiaElsewhere);
+        Lab.Require(!Screen().Contains("совпадает с инструкцией")&&!Screen().Contains("указан другой APN")&&
+            Screen().Contains("своего региона"),"Moscow advice kept local");
+        SetupLine("kTwo");StartSetup(SetupGoal.Tether);await wait(105);
+        Lab.Require(Screen().Contains("iPhone 14 и 14 Pro")&&Screen().Contains("другой модели")&&
+            !Screen().Contains("указан другой APN")&&!Screen().Contains("совпадает с инструкцией"),
+            "MegaFon guidance not projected to a 17 Pro");
+        await shot("other-model",1);
+        Lab.Require(plan.Count==0&&fake.readAttempts==reads&&Wishes(setupIdentity!)==LineWish.None,"no changes to preferences or phone");
+    }
+
     async Task BookAccessChecks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
         Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -17,7 +341,9 @@ internal sealed partial class ShellWindow
         resize(1050,760);Navigate(Section.Library);await wait(190);
         ActionButton? Entry()=>BookVisual<ActionButton>(bookCanvas).SingleOrDefault(b=>AutomationProperties.GetName(b)=="APN для iPad");
         var src=bookSource.Items.OfType<BookSource>().Where(x=>x.Pane==null).ToArray();
-        foreach(var example in src.Where(x=>x.Set.Target.Tablet))
+        var tablets=src.Where(x=>x.Set.Target.Tablet).ToArray();
+        Lab.Require(tablets.Length==4&&tablets.Count(x=>x.Set.Match!=null)==2,"all independent and matched tablet guides");
+        foreach(var example in tablets)
         {
             bookSource.SelectedItem=example;
             foreach(var id in new[]{"mts","mega","beeline","t2"})
@@ -34,6 +360,12 @@ internal sealed partial class ShellWindow
                     !sent.Last().Contains("iPhone")&&!sent.Last().Contains("MMS")&&
                     (id=="t2"?sent.Last().Contains("Инструкция t2 для iPad"):sent.Last().Contains("Из штатного пакета")),
                     "model and source are exact");
+                if(id!="t2")
+                {
+                    var proof=example.Set.Match;
+                    Lab.Require(proof==null?!sent.Last().Contains("файлы совпадают"):
+                        sent.Last().Contains("файлы совпадают с "+proof.SourceLabel),"exact equivalence citation");
+                }
                 if(id=="mts")await shot("book-apn-"+example.Set.Target.Build,1);
                 sheet.Dismiss();await wait(80);
                 copy.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,copy));
@@ -43,7 +375,7 @@ internal sealed partial class ShellWindow
             Lab.Require(Entry()==null,"no Russian APN for Belarus");
         }
         bookSource.SelectedItem=src.First(x=>!x.Set.Target.Tablet);BookForOperator("t2");await wait(96);
-        Lab.Require(Entry()==null&&sent.Count==8&&reads==fake.readAttempts&&old.SequenceEqual(plan),"no stale tablet or USB writes");
+        Lab.Require(Entry()==null&&sent.Count==16&&reads==fake.readAttempts&&old.SequenceEqual(plan),"no stale tablet or USB writes");
     }
 
     async Task SearchAccess(Func<int,Task> wait,Func<string,double,Task> shot,Action<double,double> resize)
@@ -153,6 +485,19 @@ internal sealed partial class ShellWindow
     {
         var data=Handbook.Manual.TabletApn;
         Lab.Require(data?.Boards.Count==26&&data.Profiles.Count==8,"tablet data");
+        int singles=0;
+        foreach(var group in Handbook.Examples.Snapshots.Concat(Handbook.Matches).Where(x=>x.Target.Tablet))
+            foreach(var file in group.Files.Where(f=>!f.Bundled))
+            {
+                bool emptyA=FieldReading.Empty(file.Values[14]),emptyB=FieldReading.Empty(file.Values[15]);
+                if(emptyA==emptyB)continue;
+                var partial=TabletApnPair.Read(group.Target,file.Name);
+                if(partial==null||FieldReading.Empty(partial.Cellular)||FieldReading.Empty(partial.Modem)||
+                    !emptyA&&partial.Cellular!=file.Values[14]||!emptyB&&partial.Modem!=file.Values[15]||
+                    partial.Cellular==partial.Modem)throw new Exception("Partial iPad APN roles were combined");
+                singles++;
+            }
+        Lab.Require(singles>0,"all single-role iPad profiles have a separate explanation");
         var first=Handbook.Exact(new("iPad17,2","J818AP","27.3","24C69"))!;
         foreach(var (product,board) in data!.Boards)
         {
@@ -170,6 +515,18 @@ internal sealed partial class ShellWindow
         Lab.Require(TabletApnPair.Read(new("iPhone18,1","V53AP","27.3","24C69"),"MTS_ru")==null&&
             TabletApnPair.Read(new("iPad13,2","J308AP","27.4","24D5036h"),"MTS_ru") is {Cellular:"internet.mts.ru · редактируется"},
             "independent iPadOS build");
+        foreach(var same in Handbook.Matches.Where(g=>g.Target.Tablet))
+        {
+            foreach(var name in new[]{"MTS_ru","MegaFon_ru","VimpelCom_ru"})
+            {
+                var target=same.Target;
+                var file=Handbook.Exact(same.Match!.Source)!.Find(name)!;
+                Lab.Require(TabletApnPair.Read(target,name)==new TabletApnPair(name,file.Version,file.Values[14],file.Values[15])&&
+                    TabletApnPair.Read(target with{Hardware="J000AP"},name)==null&&
+                    TabletApnPair.Read(target with{Version=target.Version+".9"},name)==null&&
+                    TabletApnPair.Read(target with{Build="24C200"},name)==null,"verified tablet reference only "+target.Build+" / "+name);
+            }
+        }
     }
 
     async Task TabletHelp(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
@@ -259,11 +616,11 @@ internal sealed partial class ShellWindow
         foreach(string second in new[]{"internet · нет флага правки","different · редактируется","Неизвестно"})
         {
             var sample=known with{Values=known.Values.ToArray()};sample.Values[14]=first;sample.Values[15]=second;
-            string text=GuidedSetup.ModemCheck(t2,sample,false);
+            string text=GuidedSetup.ModemCheck(t2,sample,setupIdentity!.Firmware);
             if((text.Contains("совпадает")!=(first.StartsWith("INTERNET")||second.StartsWith("internet")))||
                (text.Contains("другой APN")!=(first.StartsWith("third")||second.StartsWith("different")))||
                (text.Contains("не удалось")!=(first.StartsWith("Нет")||second.StartsWith("Неиз")))||
-               GuidedSetup.ModemCheck(t2,sample,true)!="")throw new InvalidOperationException("ambiguous section or tablet");
+               GuidedSetup.ModemCheck(t2,sample,Handbook.Examples.Snapshots.First(s=>s.Target.Tablet).Target)!="")throw new InvalidOperationException("ambiguous section or tablet");
             checks+=2;
         }
         Lab.Log("Address cases "+checks);
@@ -271,7 +628,7 @@ internal sealed partial class ShellWindow
             "internet / data · редактируется","Несколько APN · нет флага правки"})
         {
             var sample=known with{Values=known.Values.ToArray()};sample.Values[14]=sample.Values[15]=label;
-            string text=GuidedSetup.ModemCheck(t2,sample,false);
+            string text=GuidedSetup.ModemCheck(t2,sample,setupIdentity!.Firmware);
             Lab.Require(text.Contains("не удалось")&&!text.Contains("другой APN")&&!text.Contains("совпадает"),"multiple APNs not a single address");
         }
         var stale=setupActions["apn"];

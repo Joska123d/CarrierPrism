@@ -46,6 +46,30 @@ class References(unittest.TestCase):
             values.update(items.values())
         self.assertEqual(values,set(binary))
 
+    def test_reissued_beta_has_its_own_scope_even_when_package_hashes_match(self):
+        copies = {}
+        for key, (url, product, board, code, version) in roster():
+            if code not in ("24D5036h", "24D5036l"):
+                continue
+            self.assertEqual(version, "27.4")
+            group = copies.setdefault((product, board), {})
+            self.assertNotIn(code, group)
+            group[code] = (url, snapshot.catalog(product, code, board))
+        self.assertEqual(len(copies), 57)
+        self.assertEqual(sum(p.startswith("iPad") for p, _ in copies), 26)
+        count = 0
+        for identity, pair in copies.items():
+            with self.subTest(identity=identity):
+                old_url, old = pair["24D5036h"]
+                revised_url, revised = pair["24D5036l"]
+                self.assertNotEqual(old_url, revised_url)
+                self.assertTrue(revised)
+                self.assertEqual(old, revised)
+                count += len(revised)
+        self.assertEqual(count, 29163)
+        self.assertEqual(len(copies["iPhone18,4", "d23"]["24D5036l"][1]), 680)
+        self.assertIsNone(snapshot.catalog("iPhone18,4", "24D5036I", "D23AP"))
+
     def test_surveyed_addresses_require_a_matching_device_board_version_and_ipsw(self):
         for _,(url,device,board,code,version) in roster():
             with self.subTest(model=device,build=code):

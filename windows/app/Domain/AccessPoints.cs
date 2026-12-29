@@ -12,7 +12,9 @@ internal sealed record TabletApnPair(string Name,string Version,string Cellular,
     internal static TabletApnPair? Read(Firmware? target,string name)
     {
         if(target is not {Tablet:true}||string.IsNullOrWhiteSpace(name)||name.Contains('@'))return null;
-        var set=Handbook.Exact(target);
+        // A matching package on the same board is also a measured example.
+        // Firmware.Same checks model, board, version and build before any reuse.
+        var set=Handbook.Reference(target);
         if(set==null&&Handbook.Manual.TabletApn is {} sample&&target.Build==sample.Build&&target.Version==sample.Version&&
             sample.Boards.TryGetValue(target.Product,out var board)&&StringComparer.OrdinalIgnoreCase.Equals(target.Hardware,board)&&
             sample.Profiles.TryGetValue(name,out var version))
@@ -23,7 +25,16 @@ internal sealed record TabletApnPair(string Name,string Version,string Cellular,
         }
         if(set?.Find(name) is not {Bundled:false} file)return null;
         string line=file.Field("APN интернета"),share=file.Field("Режим модема");
-        return line=="Нет данных"&&share=="Нет данных"?null:new(file.Name,file.Version,line,share);
+        if(FieldReading.Empty(line)&&FieldReading.Empty(share))return null;
+        // A missing second role is never the first APN under another name.
+        // An alternative determined by network type is not a copyable APN.
+        static string Checked(GuideFile f,string field,string raw)
+        {
+            if(!FieldReading.Empty(raw))return raw;
+            var read=FieldReading.For(f,field,raw);
+            return read.Kind==ReadingSource.Conditional?"Выбор APN зависит от сети":read.Short;
+        }
+        return new(file.Name,file.Version,Checked(file,"APN интернета",line),Checked(file,"Режим модема",share));
     }
 }
 internal sealed record AccessPointAdvice(string Network,string Scope,string[] Refs,
@@ -44,6 +55,29 @@ internal sealed record AccessPointAdvice(string Network,string Scope,string[] Re
             !item.Url.StartsWith("https://4pda.to/",StringComparison.Ordinal)&&
             !item.Url.StartsWith("https://github.com/",StringComparison.Ordinal))&&
         (Other==null||Other.Length<=8&&Other.All(x=>x!=null&&Clean(x.Label,64)&&Clean(x.Value,190)));
+
+    // Narrow the comparison, not the user's access to the original instructions.
+    // ProductType is not the marketed generation (e.g. iPhone14,6 is SE 3).
+    internal string Limitation(GuideOperator owner,Firmware? target,LineConditions where)
+    {
+        if(target is not {Tablet:false}||owner.Id!=Network)return "";
+        if(where.Away(owner))
+            return "Для этой SIM сверьте APN у домашнего оператора. В поездке не подставляйте адрес местной сети по её названию.";
+        if(Network is "t2" or "beeline"&&where.Area==UseArea.RussiaElsewhere)
+            return "Памятка относится к Москве. Сверьте настройки для своего региона у оператора.";
+        if(Network=="mega"&&target.Product is not ("iPhone14,7" or "iPhone15,2"))
+            return Scope;
+        if(Network=="t2"&&(NetworkGuide.For(target.Product)!=RadioClass.FiveG||
+            target.Product is "iPhone13,1" or "iPhone13,2" or "iPhone13,3" or "iPhone13,4" or
+                "iPhone14,2" or "iPhone14,3" or "iPhone14,4" or "iPhone14,5" or "iPhone14,6"))
+            return "Отдельная инструкция t2 о раздаче относится к iPhone 14 и новее. Для этой модели сверьтесь с общей памяткой по iOS.";
+        return "";
+    }
+
+    internal bool Diverges(GuideOperator? owner)=>owner!=null&&owner.Id==Network&&
+        !string.IsNullOrEmpty(owner.Apn)&&Cellular!=null&&!StringComparer.OrdinalIgnoreCase.Equals(Cellular,owner.Apn);
+
+    internal const string Difference="Адреса в инструкции и справочнике различаются. Используйте поля из одного источника.";
 
     internal IEnumerable<AccessField> Fields()
     {

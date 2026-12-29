@@ -28,6 +28,25 @@ _BUSY = 'Сервер Apple временно недоступен.'
 _LIMIT = 'Сервер Apple временно ограничил число запросов.'
 
 
+class ReadProgress:
+    """Bound a trickling response. Each fresh GET gets its own window."""
+    __slots__ = ('at', 'offset')
+
+    def __init__(self, offset=0):
+        self.at = time.monotonic()
+        self.offset = offset
+
+    def observe(self, size, expected):
+        # A regular socket timeout resets on every single byte. As long as
+        # there is meaningful progress, don't set a total download deadline.
+        now = time.monotonic()
+        if size - self.offset >= 4096:
+            self.at, self.offset = now, size
+        elif now - self.at >= 45 and (expected is None or size < expected):
+            raise TimeoutError("Response stalled")
+        return now
+
+
 class ReadStopped(DynamicError):
     """Cancellation during index creation or between two reads of a failed range."""
 
@@ -77,7 +96,8 @@ class _Policy:
         self.resumes = 16
         self.index = True
         # A file-only download can stop while remote bytes are still private
-        # to a reader. Do not interrupt cache commits or final disk checks.
+        # to a reader or its staging folder. Do not interrupt cache commits
+        # or final disk checks.
         self.interrupt_network = False
 
 

@@ -46,6 +46,27 @@ internal sealed partial class ShellWindow
         resize(510,640);ViewProfile(profiles,row);await wait(200);
         Lab.Require(All(sheet).Contains("Модели нет в списке"),"sheet contains board");
         await shot("narrow",1);sheet.Dismiss();
+        await wait(180);
+        var source=fake.PhoneRead();
+        var unknown=new PackageData{Key=new string('a',32),Name="Unknown",Version="74.5.1",
+            State="saved",Original=true,Eligible=true,Features=new(){["5G по умолчанию"]="Выключено"}};
+        profiles.Model.Update(source with{Rows=[..source.Rows,unknown]});
+        var generic=profiles.Model.Row(unknown.Key)!;
+        profiles.Select(generic);
+        ViewProfile(profiles,generic);await wait(180);
+        await shot("neutral",1);
+        Lab.Require(generic.Available&&generic.CanCompare&&!generic.Data.Eligible&&!PlanPermitted(generic)&&
+            All(sheet).Contains("название файла")&&All(sheet).Contains("профиль оператора"),
+            "Apple Unknown remains readable without a transfer action");
+        foreach(var name in new[]{"Unknown","UNKNOWN","None","null","Carrier"})
+        {
+            var veto=new Notification {Id=5,Nonce=new string('b',36),KindName="INSTALL",
+                Targets=new(){["kOne"]=[name,"74.5.1"]}};
+            Lab.Require(ConfirmationCheck.ValidPackageLabel(name+" 74.5.1")&&!ConfirmationCheck.Complete(veto)&&
+                !(unknown with{Name=name}).Eligible,"generic is a file label, never a target "+name);
+        }
+        Lab.Require((unknown with{Name="UnknownMobile_mn"}).Eligible,"operator with a similar name");
+        sheet.Dismiss();
     }
     void SpeechView(Demo fake)
     {
@@ -70,9 +91,35 @@ internal sealed partial class ShellWindow
         }
         Lab.Log($"Speech failed {failed}");
         Lab.Require(failed==0,"voice settings, bounded labels");
+        string result=EvsChoices.Possible(new("nb-swb","5.9-24.4",null));
+        Lab.Require(result.Split('\n').Length==3&&
+            result.Contains("NB · 5,9 / 7,2 / 8 / 9,6 / 13,2 / 16,4 / 24,4 кбит/с")&&
+            result.EndsWith("SWB · 9,6 / 13,2 / 16,4 / 24,4 кбит/с")&&!result.Contains("FB")&&
+            EvsChoices.Possible(new("fb","13.2",null))==EvsChoices.Unusual&&
+            EvsChoices.Possible(new("nb","32",null))==EvsChoices.Unusual&&
+            EvsChoices.Possible(new("swb","3.2","2"))==EvsChoices.Unusual&&
+            EvsChoices.Possible(new("nb","24.4-5.9",null))==EvsChoices.Unusual&&
+            EvsChoices.Possible(new("wb","13.2-13.2",null))==EvsChoices.Unusual&&
+            EvsChoices.Possible(new("wb","13.2",null))=="WB · 13,2 кбит/с"&&
+            EvsChoices.Possible(new("fb","16.4-128","-1"))=="FB · 16,4 / 24,4 / 32 / 48 / 64 / 96 / 128 кбит/с"&&
+            EvsChoices.Possible(new("wb","8-13.2-24.4",null))==""&&
+            EvsChoices.Explain([new("wb","999999999999999999998","unsafe")])==""&&
+            EvsChoices.Explain([new("swb","13.2","2"),new("nb-swb","3.2","2")]).Contains("Режим 2\n"+EvsChoices.Unusual),
+            "derive only compatible rates for each record, distinguish unusual raw values");
+        var hidden=new VoiceMode("nb-swb","5.9-24.4",null);
+        Lab.Require(EvsChoices.Explain([hidden]).Contains(EvsChoices.ReceiveNote)&&
+            !EvsChoices.Explain([hidden with{Receive="-1"}]).Contains(EvsChoices.ReceiveNote)&&
+            EvsChoices.Fallback(hidden with{Band=null}).Contains("bw-recv")&&
+            EvsChoices.Fallback(hidden with{Rate=null}).Contains("br-send")&&
+            EvsChoices.Fallback(hidden with{Rate=null,Band=null}).Contains("сочетания")&&
+            EvsChoices.Explain(Enumerable.Repeat(hidden,9).ToArray())==""&&
+            EvsChoices.Explain([hidden,null!])=="","file omissions do not dictate SDP");
+        var ev=target with{VoiceModes=[hidden,new("swb","13.2","2")]};
+        var extra=FieldReading.For(ev,"Режим EVS 2",ev.VoiceModes[1].Description);
+        Lab.Require(extra.Detail.Contains("SWB · 13,2 кбит/с")&&!extra.Detail.Contains("NB · 5,9")&&
+            !extra.Detail.Contains(EvsChoices.ReceiveNote),"keep a comparison cell scoped to one EVS record");
         var tablet=Stack();
-        typeof(ShellWindow).GetMethod("BookFacts",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!
-            .Invoke(null,[tablet,target with{VoiceModes=[new("wb","13.2","7")]},false,true]);
+        BookFacts(tablet,target with{VoiceModes=[new("wb","13.2","7")]},tablet:true);
         Lab.Require(!All(tablet).Contains("Режимы речи EVS"),"data only on iPad");
     }
     void BookShare()
@@ -93,16 +140,42 @@ internal sealed partial class ShellWindow
         bool voice=text.Split("13,2 кбит/с").Length==2&&text.Contains("зависят от обоих");
         Lab.Log($"Copy fields sanitized {clean}, model {model}, voice {voice}");
         Lab.Require(clean&&model&&voice,"book copy reflects file");
+        var cy=samples.First(s=>s.Target.Product=="iPhone18,1"&&s.Target.Build=="24C69");
+        bookActive=new BookSource(cy,null,cy.Title);
+        var kit=cy.Find("MTN_cy@72.0@kit")!;
+        var reply=SetupFacts.Voice(kit);
+        Lab.Require(reply.Contains("В общих настройках ОС указан IMS")&&
+            !reply.Contains("В приоритете")&&reply.Contains("не задаёт приоритет Wi-Fi"),
+            "system IMS distinguished from a network choice");
+        var raw=kit.Values.ToArray();
+        raw[3]="Wi-Fi";
+        Lab.Require(SetupFacts.Voice(kit with{Values=raw}).StartsWith("В приоритете Wi-Fi.")&&
+            !SetupFacts.Voice(kit with{Values=[]}).Contains("указан IMS"),
+            "direct choice stays direct and unread file has no attributed IMS choice");
+        BookCopy(kit);
+        Lab.Require(text.Contains("iOS 27.3 (24C69)")&&text.Split("iOS 27.0 (24A437)").Length==2&&
+            text.Contains("файлы совпали"),"source appears once, separate from the selected build");
+        BookCopy(cy.Find("MTN_cy")!);
+        Lab.Require(!text.Contains("файлы совпали"),"release receipt is not copied onto the native package");
         var pad=samples.First(s=>s.Target.Tablet);
         bookActive=new BookSource(pad,null,pad.Title);
-        BookCopy(sample with{Values=["synthetic"]});
-        Lab.Require(text.Contains("synthetic")&&text.Contains("Нет данных")&&text.Contains(pad.Title)&&
+        BookCopy(kit);
+        Lab.Require(!text.Contains("файлы совпали"),"stale release receipt on a new selection is not copied");
+        // Include one voice field and the first data field from an incomplete record.
+        // The data field must survive and unsupported phone-only values must stay out.
+        BookCopy(sample with{Values=["phone-flag","","","","","","","synthetic"]});
+        Lab.Require(text.Contains("5G по умолчанию — synthetic")&&text.Contains("APN интернета — Нужна проверка файла")&&!text.Contains("Нет данных")&&
+            text.Contains(pad.Title)&&!text.Contains("phone-flag")&&!text.Contains("VoLTE")&&
             !text.Contains("Режимы речи EVS"),"short array safe, iPad no phone advice");
         BookCopy(pad.Files[0] with{DeviceEvidence=null,VoiceModes=null});
         Lab.Require(!text.Contains("Список моделей")&&!text.Contains("synthetic"),"no old details");
     }
     void BoardPair()
     {
+        var callTip=Handbook.Tip("Кнопка голосовой почты");
+        var mailTip=Handbook.Tip("Визуальная почта · настройки IMAP");
+        Lab.Require(callTip!=mailTip&&callTip.Contains("номер")&&mailTip.Contains("новое сообщение"),
+            "voicemail pilot button does not establish mailbox delivery");
         var plain=Handbook.Examples.Snapshots.First(s=>!s.Target.Tablet).Find("Tele2_ru")! with{DeviceEvidence=null,VoiceModes=null};
         var a=plain with{DeviceEvidence=new("listed","board",true,false)};
         var b=plain with{DeviceEvidence=new("outside","other",true,true)};
@@ -154,10 +227,10 @@ internal sealed partial class ShellWindow
         var files=catalog.SelectMany(s=>s.Files).ToArray();
         int present=files.Count(f=>f.DeviceEvidence!=null);
         Lab.Log($"Structured records {present} of {files.Length}");
-        Lab.Require(present==10142&&files.Sum(f=>f.VoiceModes?.Length??0)==4186,"all example records");
-        Lab.Require(files.Count(f=>f.DeviceEvidence?.List=="listed")==495&&
-            files.Count(f=>f.DeviceEvidence?.List=="outside")==413&&
-            files.Count(f=>f.DeviceEvidence?.Scope=="board")==9357,"model evidence coverage");
+        Lab.Require(present==12183&&files.Sum(f=>f.VoiceModes?.Length??0)==5095,"all example records");
+        Lab.Require(files.Count(f=>f.DeviceEvidence?.List=="listed")==594&&
+            files.Count(f=>f.DeviceEvidence?.List=="outside")==499&&
+            files.Count(f=>f.DeviceEvidence?.Scope=="board")==11280,"model evidence coverage");
         Lab.Require(!files.Any(f=>f.Preview)&&!catalog.Where(c=>c.Target.Tablet).SelectMany(c=>c.Files).Any(f=>f.VoiceModes!=null),
             "examples have no session or iPad voice signal");
         var set=catalog.Single(s=>s.Target.Product=="iPhone18,1"&&s.Target.Build=="24C69");

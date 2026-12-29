@@ -125,6 +125,57 @@ class BundlePaths(unittest.TestCase):
 
 
 class FailureHandling(unittest.TestCase):
+    def test_interrupted_private_extract_never_becomes_a_receipt(self):
+        from carrier_cdn import origin,ota,download_retry as retry
+        from gui_backend import BatchBundleFetcher
+        import shutil
+        target=dict(product='iPhone17,2',build='24D5036h',version='27.4',hardware='D94AP')
+        metadata=dict(device=target['product'],build=target['build'],hardware='d94')
+        args=dict(metadata,version='27.4',hardware=target['hardware'],identifier='com.apple.Example',bundle=BUNDLE)
+        for kind in ('ota','restore'):
+            for batch in (False,True):
+                for count,allow in ((1,True),(5,True),(5,False)):
+                    with (self.subTest(kind=kind,batch=batch,count=count,allow=allow),
+                          tempfile.TemporaryDirectory(dir=ROOT/'tmp')as parent):
+                        saved=Path(parent)/'unrelated'
+                        saved.write_bytes(b'owner')
+                        files={f'part{i}':b'data' for i in range(count)}
+                        if kind=='ota':
+                            reader=ota.OTAImage(metadata,{BUNDLE:files})
+                        else:
+                            reader=image(*(Node(k,v)for k,v in files.items()))
+                            reader.manifest=metadata
+                        fetch=BatchBundleFetcher(target) if batch else ipsw.fetch_bundle
+                        stopped=lambda:any(Path(parent).glob('cs-cdn-*/*/part0'))
+                        with (patch.object(ipsw.tempfile,'gettempdir',return_value=parent),
+                              patch.object(ipsw.Discovery,'find',return_value={'urls':['a','b']}),
+                              patch.object(origin,'apple_image',side_effect=lambda *_:contextlib.nullcontext((reader,None)))as opened,
+                              patch.object(origin,'witness')as received,
+                              retry.firmware_download(stopped,self.fail)as policy):
+                            policy.index=False
+                            policy.interrupt_network=allow
+                            if allow:
+                                with self.assertRaises(retry.ReadStopped):fetch(**args)
+                                received.assert_not_called()
+                                if batch:self.assertIsNone(fetch.image)
+                            else:
+                                result=fetch(**args)
+                                received.assert_called_once()
+                                self.assertEqual(len(list(result.path.iterdir())),count)
+                                self.assertEqual(Path(parent)/result.path.parent.name,result.path.parent)
+                                shutil.rmtree(result.path.parent)
+                            self.assertEqual(opened.call_count,1)
+                        if batch:fetch.close()
+                        self.assertEqual(list(Path(parent).iterdir()),[saved])
+                        self.assertEqual(saved.read_bytes(),b'owner')
+        reader=ota.OTAImage(metadata,{BUNDLE:files})
+        with tempfile.TemporaryDirectory(dir=ROOT/'tmp')as temp:
+            dest=Path(temp)/BUNDLE
+            with patch('storage_safety.redirected',side_effect=lambda p:p==dest.parent),self.assertRaises(DynamicError):
+                reader.extract_bundle(BUNDLE,dest)
+            self.assertFalse(dest.exists())
+
+
     def test_local_errors_are_actionable_and_private(self):
         from carrier_cdn.errors import storage_problem
         from urllib.error import URLError

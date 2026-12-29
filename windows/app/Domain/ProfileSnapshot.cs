@@ -87,19 +87,19 @@ internal sealed partial record ProfileSnapshot(string Format,DateTimeOffset Take
         var lines=new List<WatchedProfile>();
         foreach(string key in new[]{"kOne","kTwo"})
         {
-            if(data.Lines.GetValueOrDefault(key) is not {Usable:true} line)continue;
+            if(data.Lines.GetValueOrDefault(key) is not {} line||!(line.Identified??line.Usable))continue;
             var network=OperatorIdentity.Line(line);
             lines.Add(new(key=="kOne"?1:2,network,Name(line.Profile),Numeric(line.Version)?line.Version:""));
         }
         if(lines.Count==0||target.Tablet&&lines.Count!=1)return null;
         var build=Find(target.Product,target.Version,target.Build)?.Build??"";
-        return new(Schema,DateTimeOffset.UtcNow,target.Product,target.Version,build,build!=""&&Handbook.Exact(target)!=null,[..lines]);
+        return new(Schema,DateTimeOffset.UtcNow,target.Product,target.Version,build,build!=""&&Handbook.Reference(target)!=null,[..lines]);
     }
 
     public GuideSet? ReferenceSet()
     {
         if(!HasReference||Build=="")return null;
-        var possible=Handbook.Examples.Snapshots.Where(g=>
+        var possible=Handbook.Examples.Snapshots.Concat(Handbook.Matches).Where(g=>
             g.Target.Product==Product&&g.Target.Version==Version&&g.Target.Build==Build).Take(2).ToArray();
         return possible.Length==1?possible[0]:null;
     }

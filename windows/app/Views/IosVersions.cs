@@ -10,10 +10,11 @@ internal sealed partial class ShellWindow
     // model pickers, even if the user switches models before the reply arrives.
     readonly Dictionary<string,IosChoice[]> releases=new(StringComparer.Ordinal);
     readonly Dictionary<string,IosChoice> pickedBuilds=new(StringComparer.Ordinal);
+    readonly HashSet<Firmware> localIndexes=[];
     // A background refresh can merge tomorrow's build for every model before
     // its Releases tab opens. Preserve that event across both pickers.
     readonly HashSet<(string Model,string Build)> newlyFound=[];
-    DateTime nextVersionCheck=DateTime.MinValue;
+    TimeSpan nextVersionCheck;
     CancellationTokenSource? versionRequest;
     IAdapter? versionWorker;
     bool automaticVersions,pendingChoices,readingFeed;
@@ -25,8 +26,10 @@ internal sealed partial class ShellWindow
         // A new portable copy has never downloaded an index. Ship only public
         // menu text, never URLs, claims of availability or device state.
         releases.Clear();
+        localIndexes.Clear();
+        recentCatalogs.Clear();
         StoreVersionLists(BuiltInReleases.All,false);
-        if(cached!=null)StoreVersionLists(cached,!LocalOnly);
+        if(cached!=null)StoreVersionLists(cached,!LocalOnly,withIndexes:true);
         if(LocalOnly)
             foreach(var key in releases.Keys.ToArray())
                 if(cached==null||!cached.TryGetValue(key,out var rows)||rows.Length==0||!ValidChoices(rows))
@@ -37,11 +40,20 @@ internal sealed partial class ShellWindow
         .ToDictionary(pair=>pair.Key,pair=>pair.Value.Length);
 
     void StoreVersionLists(Dictionary<string,IosChoice[]> lists,bool retain,bool validated=false,
-                            string[]? incomplete=null)
+                            string[]? incomplete=null,bool withIndexes=false)
     {
+        if(withIndexes)localIndexes.Clear();
         foreach(var model in models)
         {
             if(!lists.TryGetValue(model.Product,out var rows)||!validated&&!ValidChoices(rows)||rows.Length==0)continue;
+            // Separate metadata from the file inventory before merging older
+            // labels. A startup seed or a quick Apple reply is not a new scan.
+            if(rows.Any(row=>row.InspectLocal))
+            {
+                if(withIndexes)foreach(var row in rows.Where(row=>row.InspectLocal))
+                    localIndexes.Add(new(model.Product,model.Hardware,row.Version,row.Build));
+                rows=rows.Select(row=>row.Description()).ToArray();
+            }
             // A partial local index has only the numeric version. Do not lose a
             // known beta or RC name when this cache is the only source left.
             IEnumerable<IosChoice> choices=rows;
@@ -141,7 +153,8 @@ internal sealed partial class ShellWindow
         return target.SystemName+" "+version+(compact?"":suffix);
     }
 
-    string PickerText(IosChoice pick)=>pick.Describe((iphone.SelectedItem as PhoneModel)?.SystemName??"iOS");
+    string PickerText(IosChoice pick)=>pick.Describe((iphone.SelectedItem as PhoneModel)?.SystemName??"iOS")+
+        (pick.ReleaseDay is {Length:>0} day?" · "+day:"");
 
     void RememberBuild()
     {
@@ -162,10 +175,28 @@ internal sealed partial class ShellWindow
         if(target!=null&&(previous==null||previous.Build!=target.Build||previous.Version!=target.Version))
             previous=new IosChoice(target.Version,target.Version,target.Build,"local");
         var selected=previous==null?null:list.FirstOrDefault(x=>x.Build==previous.Build&&x.Version==previous.Version);
+        bool conflict=false;
         if(selected==null&&previous!=null)
         {
+            // A refreshed directory can disagree with the phone or the exact
+            // selection. Never silently change that target or list the same
+            // build under two versions. Do not edit the shared history.
             selected=previous;
-            list=[previous,..list];
+            conflict=list.Any(choice=>choice.Build==previous.Build);
+            list=conflict?[previous,..list.Where(choice=>choice.Build!=previous.Build)]:[previous,..list];
+        }
+        // The user has never chosen a build for this model. Prefer a public
+        // release with matching files, not a random newer RC or an empty index.
+        // A stored package is still verified from disk after this selection.
+        if(selected==null&&sets.Length!=0&&iphone.SelectedItem is PhoneModel device)
+        {
+            foreach(var set in sets)
+            {
+                if(set.Matched is not >0||!Fits(device,set.Target))continue;
+                selected=list.FirstOrDefault(v=>v.Build==set.Build&&v.Version==set.Ios&&
+                    v.Channel is "release" or "stable" or "public");
+                if(selected!=null)break;
+            }
         }
         selected??=list.FirstOrDefault(v=>v.Channel is "release" or "stable" or "public")??list.FirstOrDefault();
         loadingPickers=true;
@@ -187,9 +218,11 @@ internal sealed partial class ShellWindow
         var other=list.Length-stable-rc-beta;
         int n=list.Length;
         var units=n%100 is >=11 and <=14?"сборок":(n%10) switch{1=>"сборка",2 or 3 or 4=>"сборки",_=>"сборок"};
-        versionCount.Text=n==0?"":$"{n} {units}";
+        versionCount.Text=conflict?"Сверьте ОС":n==0?"":$"{n} {units}";
+        versionCount.Ink(conflict?"Warning":"Muted");
         versionHint=list.Length==0?"":$"Релизы — {stable}\nКандидаты в релиз (RC) — {rc}\nБета-версии — {beta}"+
             (other>0?$"\nДругие сборки на устройстве или в кеше — {other}":"");
+        if(conflict)versionHint="В каталоге для этой сборки указана другая версия ОС. Сохранили ваш выбор. Сверьте его с устройством и обновите список.\n"+versionHint;
         ios.Hint(selected==null?"Список сборок":PickerText(selected)+"\n"+versionHint);
         versionCount.Hint(versionHint);versionLabel.Hint(versionHint);
         ShowVersionCount();
@@ -224,10 +257,19 @@ internal sealed partial class ShellWindow
     void OfferVersions(ReleaseFeed response)
     {
         var tables=response.VersionLists??new Dictionary<string,IosChoice[]>{{response.Product,response.Versions}};
-        // Validate the entire reply before changing the first picker or its badges.
-        if(!ValidChoices(response.Versions)||tables.Values.Any(rows=>!ValidChoices(rows))||
-           response.Latest is {} latest&&(!response.Versions.Contains(latest)||
-               !tables.TryGetValue(response.Product,out var listed)||!listed.Contains(latest)))
+        // The per-model list and the shared directory are one response. A
+        // locally retained build may appear only in the latter. Never publish
+        // an announcement based on two incompatible descriptions of a build.
+        var supported=models.Select(m=>m.Product).ToHashSet(StringComparer.Ordinal);
+        var partial=response.IncompleteModels??[];
+        if(!response.SourcesConsistent||!supported.Contains(response.Product)||tables.Count>supported.Count||
+           tables.Any(pair=>!supported.Contains(pair.Key)||!ValidChoices(pair.Value))||
+           partial.Length>supported.Count||partial.Distinct(StringComparer.Ordinal).Count()!=partial.Length||
+           partial.Any(id=>!supported.Contains(id))||!ValidChoices(response.Versions)||
+           response.Latest is {} latest&&!response.Versions.Contains(latest))
+            throw new VersionListException();
+        if(response.Versions.Length>0&&(!tables.TryGetValue(response.Product,out var listed)||
+           !listed.Select(row=>row.Description()).ToHashSet().IsSupersetOf(response.Versions.Select(row=>row.Description()))))
             throw new VersionListException();
         if(response.Archive!="offline"||response.Apple=="live")
         {
@@ -238,9 +280,14 @@ internal sealed partial class ShellWindow
                     if(!known.Contains(row.Build)&&row.Channel!="local")newlyFound.Add((product,row.Build));
             }
         }
-        StoreVersionLists(tables,response.Archive=="offline",validated:true,incomplete:response.IncompleteModels);
-        if(response.Archive=="live"&&response.IncompleteModels is not {Length:>0})
-            nextVersionCheck=DateTime.UtcNow.AddHours(1);
+        var target=SelectedTarget;
+        bool alreadyListed=target!=null&&localIndexes.Contains(target);
+        StoreVersionLists(tables,response.Unsaved||response.Archive=="offline",validated:true,incomplete:response.IncompleteModels,
+            withIndexes:response.VersionLists!=null);
+        if(!alreadyListed&&target!=null&&localIndexes.Contains(target)&&!target.Same(automaticCatalog)&&
+           !busy&&current==Section.Downloads)QueueLocalInspection();
+        if(!response.Unsaved&&response.Archive=="live"&&response.IncompleteModels is not {Length:>0})
+            nextVersionCheck=Uptime+TimeSpan.FromHours(1);
         pendingChoices=true;
         ApplyOfferedChoices();
     }
@@ -255,7 +302,7 @@ internal sealed partial class ShellWindow
         // Always snapshot the selection at commit time, never at request time.
         var prior=SelectedTarget;
         LoadReleaseChoices(prior);
-        if(prior==null)ChangedFirmware();
+        if(prior==null){ChangedFirmware();QueueLocalInspection();}
         else SetVersionAccess();
     }
 
@@ -272,10 +319,18 @@ internal sealed partial class ShellWindow
         if(versionRequest.IsCancellationRequested)return;
         // Stop the separate file reader only. The cached choices, user
         // selection and any independent package operation remain intact.
-        nextVersionCheck=DateTime.UtcNow.AddHours(1);
+        PauseDirectoryRefresh();
         CancelVersions();
         if(!busy&&!sheet.Active&&current==Section.Downloads)
             Say("Обновление списка остановлено. Можно выбрать сборку или повторить проверку.","Muted");
+    }
+
+    // Both pages read the same remote directory. Neither timer should
+    // immediately reopen it after an explicit stop on the other page.
+    // A user-initiated check or a new selection still takes precedence.
+    void PauseDirectoryRefresh()
+    {
+        nextRelease=nextVersionCheck=Uptime+TimeSpan.FromHours(1);
     }
 
     void SetVersionAccess()
@@ -296,7 +351,7 @@ internal sealed partial class ShellWindow
 
     void TryRefreshVersions(bool background=false)
     {
-        if(LocalOnly||(!background&&current!=Section.Downloads)||!preferences.AutoCheck||DateTime.UtcNow<nextVersionCheck||
+        if(LocalOnly||(!background&&current!=Section.Downloads)||!preferences.AutoCheck||Uptime<nextVersionCheck||
            !ready||closing||closed||waitingForClose||busy||checking!=null||versionRequest!=null||
            models.Length==0)return;
 #if QA
@@ -337,7 +392,7 @@ internal sealed partial class ShellWindow
             else if(manual||warning)Record(message,warning?"warn":"info");
         }
         SetVersionAccess();SetReleaseAccess();
-        nextVersionCheck=DateTime.UtcNow.AddMinutes(2);
+        nextVersionCheck=Uptime+TimeSpan.FromMinutes(2);
         bool sharedDirectory=false,acceptEarly=true;
         try
         {
@@ -357,10 +412,17 @@ internal sealed partial class ShellWindow
             // from those files; a partial or offline result still needs a retry.
             bool incomplete=response.IncompleteModels is {Length:>0};
             sharedDirectory=response is {Apple:"live",Archive:"live"}&&!incomplete;
-            if(incomplete)
+            if(response.Unsaved)Notice(response.Notice,true);
+            else if(incomplete)
                 Notice("Для части моделей получена неполная история. Прежние сборки остались в списке.",true);
-            else if(response.Archive=="offline")
-                Notice("Не удалось обновить историю выпусков. Показаны сохранённые сборки.",true);
+            else if(response.Apple=="live"&&response.Archive!="live")
+                Notice("Список Apple получен. История выпусков показана по сохранённым данным.",true);
+            else if(response.Archive=="live"&&response.Apple!="live")
+                Notice("История обновлена из AppleDB. Свежего ответа Apple для выбранной модели нет.",true);
+            else if(response.Archive!="live")
+                Notice("Показаны сохранённые сборки. В этом запросе новых данных из сети нет.",true);
+            else if(!string.IsNullOrWhiteSpace(response.Warning))
+                Notice(response.Warning,true);
             else if(manual)
                 Notice("Список сборок обновлён для всех доступных моделей.",false);
         }

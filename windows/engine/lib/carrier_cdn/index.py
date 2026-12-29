@@ -15,13 +15,18 @@ from tools.read_phone_carrier_state import home_plmn, virtual_network, profile_n
 
 from .tablets import supported_product, TABLETS
 from .errors import IndexError
-from .util import board_component, build_component, bundle_component, require
+from .util import board_component, build_component, bundle_component, require, valid_release
 
 FORMAT = 1
 EXACT = 400
 COMMON = 300
 ADVISORY_MISS = 150
 OTHER_BOARD = 50
+
+
+def exact_score(value: object) -> bool:
+    """The recommendation and update paths require an explicit board match."""
+    return type(value) is int and value == EXACT
 
 
 def supported_score(value: object, *, tablet=False) -> bool:
@@ -136,26 +141,40 @@ def compatibility(row: dict, overview: dict | None) -> tuple[int, str]:
     return COMMON, "универсальные общие настройки"
 
 
+_ALIAS_TABLES = ("aliases", "resolved_aliases", "numeric_aliases", "unresolved_aliases")
+
+
+def _raw_alias(aliases: dict, profiles: dict, key: str) -> str | None:
+    # Same bound as the IPSW and OTA readers. Never follow a filesystem path.
+    for _ in range(16):
+        if key in profiles:
+            return key
+        value = aliases.get(key)
+        if not isinstance(value, str) or not 0 < len(value) <= 1024:
+            break
+        key = value.rsplit("/", 1)[-1]
+    return None
+
+
 def _alias_for(data: dict, code: str) -> str | None:
-    """Resolve just one network without cloning the entire alias index."""
-    aliases = data.get("resolved_aliases")
-    if not isinstance(aliases, dict):
-        aliases = data.get("aliases")
-    numeric = data.get("numeric_aliases")
-    result=None
-    for source in (aliases,numeric):
-        if not isinstance(source,dict) or code not in source:
+    """Resolve one network. Never choose between contradictory alias tables."""
+    profiles = data.get("profiles")
+    if not isinstance(profiles, dict) or any(
+            name in data and not isinstance(data[name], dict) for name in _ALIAS_TABLES):
+        return None
+    if code in data.get("unresolved_aliases", {}):
+        return None
+    result = None
+    for name in _ALIAS_TABLES[:3]:
+        source = data.get(name)
+        if not source or code not in source:
             continue
-        raw=source[code]
-        if not isinstance(raw,str):
+        target = _raw_alias(source, profiles, code) if name == "aliases" else source[code]
+        if not isinstance(target, str) or not target.endswith(".bundle") or (result and target != result):
             return None
-        target=raw.rsplit("/",1)[-1]
-        if not target.endswith(".bundle") or (result and target!=result):
-            return None
-        result=target
-    profiles=data.get("profiles")
-    row=profiles.get(result) if result and isinstance(profiles,dict) else None
-    if not isinstance(row,dict) or row.get("bundle",result)!=result:
+        result = target
+    row = profiles.get(result) if result else None
+    if not isinstance(row, dict) or row.get("bundle", result) != result:
         return None
     return result
 
@@ -165,6 +184,17 @@ def load_index(path: Path, *, header_only=False) -> dict:
 
     data = read_json(Path(path), max_bytes=16 << 20)
     return validate_index(data,header_only=header_only)
+
+
+def parse_index(raw: bytes) -> dict:
+    """Parse the same bounded byte sequence used to validate an in-memory hit."""
+    from storage_safety import json_document
+    from .errors import IntegrityError
+    try:
+        data = json_document(raw)
+    except (ValueError, RecursionError, OverflowError) as exc:
+        raise IntegrityError("Не удалось прочитать данные каталога. Обновите список через интернет.") from exc
+    return validate_index(data)
 
 
 def validate_index(data, *, header_only=False):
@@ -177,7 +207,7 @@ def validate_index(data, *, header_only=False):
     require(isinstance(hardware,str) and re.fullmatch(r'[a-z][0-9][a-z0-9]{0,30}',hardware)
             and board_component(hardware)==hardware, "Invalid index hardware")
     require(type(data.get("ios")) in (str,int,float)
-            and re.fullmatch(r"[1-9][0-9]{0,2}(?:\.[0-9]{1,4}){0,3}",str(data["ios"])), "Invalid index iOS")
+            and valid_release(str(data["ios"]),data.get("build")), "Invalid index iOS")
     profiles = data.get("profiles")
     require(isinstance(profiles, dict) and profiles, "Empty dynamic index")
     require(len(profiles) <= 5000, "Dynamic index is too large")
@@ -233,6 +263,32 @@ def _virtual_path(data: dict, bundle: str, version: str) -> str:
     return f"cdn/{data['device']}/{data['build']}/{board_component(data['hardware'])}/{version}/{bundle}"
 
 
+def _selection_key(relative: str) -> str:
+    return "cdn-" + hashlib.sha256(relative.encode()).hexdigest()[:12]
+
+
+def selected_row(row: dict, requested=None) -> bool:
+    """Return whether this is an indexed row. Reject mixed display/origin data."""
+    origin = row.get("cdn")
+    key = row.get("key")
+    # Raw fetch descriptors do not have a list selection. They still go
+    # through the ordinary cache, identity and signature validators.
+    indexed = (isinstance(origin, dict) and "index_path" in origin
+               or isinstance(key, str) and key.startswith("cdn-")
+               or isinstance(requested, str) and requested.count("/") == 5)
+    if not indexed:
+        return False
+    message = "Строка не соответствует выбранному пакету. Откройте каталог заново."
+    require(isinstance(origin, dict) and all(isinstance(origin.get(k), str) and origin[k]
+            for k in ("device", "hardware", "build", "index_ios", "bundle", "version")), message)
+    path = _virtual_path(origin, origin["bundle"], origin["version"])
+    require(row.get("path") == path and (requested is None or requested == path)
+            and key == _selection_key(path) and profile_name(row.get("identifier"))
+            and row.get("version") == origin["version"] and row.get("ios") == origin["index_ios"]
+            and row.get("build") == origin["build"], message)
+    return True
+
+
 def make_profile(data: dict, bundle: str, row: dict, overview: dict | None) -> dict:
     version = str(row["version"])
     identifier = str(row["identifier"])
@@ -241,10 +297,9 @@ def make_profile(data: dict, bundle: str, row: dict, overview: dict | None) -> d
     suffix = f" · {public}" if isinstance(public, str) and public and public.casefold() not in name.casefold() else ""
     score, reason = compatibility(row, overview)
     relative = _virtual_path(data, bundle, version)
-    key_hash = hashlib.sha256(relative.encode()).hexdigest()[:12]
     files = row.get("files") if isinstance(row.get("files"), list) else []
     return {
-        "key": "cdn-" + key_hash,
+        "key": _selection_key(relative),
         "path": relative,
         "identifier": identifier,
         "version": version,
@@ -280,8 +335,11 @@ def native_bundle(data: dict, line: dict) -> str | None:
     if not code:
         return None
     special = virtual_network(line, code)
-    if special and _alias_for(data, special.key) == special.bundle:
-        return special.bundle
+    if special and any(isinstance(data.get(name), dict) and special.key in data[name]
+                       for name in _ALIAS_TABLES):
+        # Older images sometimes contain only the host. A present but
+        # conflicting MVNO mapping is not equivalent to an absent one.
+        return special.bundle if _alias_for(data, special.key) == special.bundle else None
     return _alias_for(data, code)
 
 
@@ -296,6 +354,20 @@ def native_profile(data: dict, line: dict, overview: dict | None = None) -> dict
 
 
 def native_version(data: dict, identifier: str) -> str | None:
-    versions = [str(row["version"]) for _, row in entries(data)
-                if str(row.get("identifier")) == identifier]
-    return max(versions, key=_as_version) if versions else None
+    """A baseline is local to one identity. Directory order is irrelevant."""
+    if not profile_name(identifier):
+        return None
+    version = None
+    for folder, row in data["profiles"].items():
+        if not isinstance(row, dict) or row.get("identifier") != identifier:
+            continue
+        current = row.get("version")
+        if (row.get("bundle", folder) != folder or not folder.endswith(".bundle")
+                or folder.startswith("._") or not _as_version(current)):
+            raise IndexError("В каталоге повреждены сведения об исходном профиле. Обновите каталог.")
+        if version is not None and current != version:
+            # Returning None here could permit an unrelated offline fallback.
+            raise IndexError("У исходного профиля несколько версий в одной сборке. "
+                             "Проверьте модель и обновите каталог перед повтором.")
+        version = current
+    return version

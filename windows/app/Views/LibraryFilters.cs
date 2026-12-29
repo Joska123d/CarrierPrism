@@ -7,13 +7,18 @@ namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
     // Match only explicit file values. "No flag" is never interpreted as an enabled service.
-    sealed record BookCriterion(string Label,string Field,Func<string,bool> Test)
+    sealed record BookCriterion(string Label,string Field,Func<string,bool> Test,
+        Func<GuideFile,bool>? Requires=null,string? Explanation=null)
     {
-        public bool Accept(GuideFile file)=>file.Values.Length>0&&Test(file.Field(Field));
+        public bool Accept(GuideFile file)=>file.Values.Length>0&&Test(file.Field(Field))&&
+            (Requires==null||Requires(file));
+        internal string Help=>Explanation??Handbook.Tip(Field);
     }
     static readonly BookCriterion[] bookCriteria=[
         new("Приоритет Wi-Fi дома","Приоритет звонков",v=>v=="Wi-Fi"),
-        new("Приоритет Wi-Fi в роуминге","Приоритет в роуминге",v=>v=="Wi-Fi"),
+        new("Приоритет Wi-Fi в роуминге","Приоритет в роуминге",v=>v=="Wi-Fi",
+            f=>f.Field("VoWiFi в роуминге")=="Включено",
+            "В профиле звонки по Wi-Fi в роуминге явно разрешены и для них выбран приоритет Wi-Fi. Условия и стоимость уточните у оператора."),
         new("VoWiFi в роуминге","VoWiFi в роуминге",v=>v=="Включено"),
         new("VoLTE по умолчанию","VoLTE по умолчанию",v=>v=="Включено"),
         new("Переключатель VoLTE","Переключатель VoLTE",v=>v=="Включено"),
@@ -57,7 +62,20 @@ internal sealed partial class ShellWindow
     }
     void BookClearFilter()
     {
-        bookSelected.Clear();BookList(true);
+        bookSelected.Clear();BookRefilter();
+    }
+    void BookRefilter()
+    {
+        if(bookPackages&&bookUnavailable!="")
+        {
+            if(BookSet.Selected(bookUnavailable) is {} f&&BookMatches(f)&&BookTextMatches(f,new(bookQuery.Text)))
+            {
+                bookKey=f.Id;bookUnavailable="";
+            }
+            BookList(false);BookDraw(false);BookReveal();
+            return;
+        }
+        BookList(true);
     }
     void BookFilterDialog()
     {
@@ -82,7 +100,7 @@ internal sealed partial class ShellWindow
                 return;
             }
             if(clearSearch)BookResetQuery();
-            bookSelected.Clear();bookSelected.UnionWith(active);BookList(true);
+            bookSelected.Clear();bookSelected.UnionWith(active);BookRefilter();
         },style:"Primary");
         void Recount()
         {
@@ -105,12 +123,10 @@ internal sealed partial class ShellWindow
         var items=body.Put(Cols(-1,-1));
         foreach(var c in criteria)
         {
-            var g=Cols(0,-1);
-            var check=g.Put(new CheckBox{IsChecked=active.Contains(c),VerticalAlignment=VerticalAlignment.Center}.NameAs(c.Label));
+            var check=new CheckBox{IsChecked=active.Contains(c),MinHeight=32,
+                Content=Text(c.Label,13.6,"Ink",false,true).Pad(8,3,0,3)}.NameAs(c.Label);
             checks.Add(check);
-            var label=g.Put(Text(c.Label,13.6,"Ink",false,true).Pad(10,4,0,4),1);
-            label.Cursor=System.Windows.Input.Cursors.Hand;
-            label.MouseLeftButtonUp+=(_,_)=>check.IsChecked=check.IsChecked!=true;
+            System.Windows.Automation.AutomationProperties.SetHelpText(check,c.Help);
             check.Checked+=(_,_)=>{
                 // A fixed APN cannot also be editable. An operator server
                 // cannot be both present and absent.
@@ -119,8 +135,8 @@ internal sealed partial class ShellWindow
                 active.Add(c);Recount();
             };
             check.Unchecked+=(_,_)=>{active.Remove(c);Recount();};
-            var cell=Card(g,8,"Field",9,null).Pad(0,0,6,6);
-            cell.Hint(Handbook.Tip(c.Field));items.Put(cell);
+            var cell=Card(check,6,"Field",9,null).Pad(0,0,6,6);
+            cell.Hint(c.Help);items.Put(cell);
         }
         void Layout(bool small)
         {
@@ -140,7 +156,7 @@ internal sealed partial class ShellWindow
             Layout(narrowFilters);
         };
         body.Put(Body(criteria==lteCriteria?"Модель поддерживает связь до LTE. Здесь доступны фильтры по APN, раздаче и серверу проверки услуг.":
-            BookSet.Target.Tablet?"Фильтры ищут явные параметры пакета iPadOS. Возможность подключения к 5G и раздачи интернета зависит от модели, сети и тарифа.":"«Приоритет Wi-Fi дома» относится к домашней сети оператора, где SIM вне роуминга. Для звонков по Wi-Fi нужны поддержка оператора и регистрация в сети.",12.9).Pad(0,6));
+            BookSet.Target.Tablet?"Фильтры ищут явные параметры пакета iPadOS. Возможность подключения к 5G и раздачи интернета зависит от модели, сети и тарифа.":"«Дома» означает в сети своего оператора. Для приоритета Wi-Fi в роуминге ищем в файле и разрешение звонков, и приоритет Wi-Fi. Услугу уточните у оператора.",12.9).Pad(0,6));
         Recount();
         sheet.ShowContent("Подбор по параметрам",body,[Btn("Сбросить",()=>{foreach(var c in checks)c.IsChecked=false;}),Btn("Отмена",sheet.Dismiss),confirm],"sliders",698);
     }

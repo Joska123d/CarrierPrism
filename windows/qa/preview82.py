@@ -29,13 +29,15 @@ with sync_playwright() as pw:
   fits()
   if w in (1280,390,320):page.screenshot(path=test/f'preview-{w}.png',full_page=False)
   assert page.locator('#jump option').count()==7
-  for i,name in enumerate(['Для чего нужна программа','Как проверить архив','Совместимость','Первый запуск и обновление','История','Контрольные суммы']):
+  headings=re.findall(r'^\[spoiler=([^\]]+)\]',post,re.M)
+  assert len(headings)==len(set(headings))==6
+  for i,name in enumerate(headings):
    page.locator('#jump').select_option(str(i))
    det=page.locator('details').nth(i)
    assert det.evaluate("d=>d.open")
-   assert det.locator('summary').inner_text().startswith(name)
+   assert det.locator('summary').inner_text()==name
    assert det.locator('summary').bounding_box()['y']>page.locator('.top').bounding_box()['height']-1
-   if i==2 and w==1280:page.screenshot(path=test/'jump-compatibility.png')
+   if name.startswith('Какие iPhone') and w==1280:page.screenshot(path=test/'jump-compatibility.png')
    det.locator('summary').click()
    assert not det.evaluate("d=>d.open")
   page.evaluate("window.scrollTo(0,0)")
@@ -62,6 +64,16 @@ with sync_playwright() as pw:
    e.click()
    assert page.locator('#viewer').is_visible()
    page.wait_for_function('document.querySelector("#full").naturalWidth>0')
+   assert page.locator('#viewer').evaluate("""d=>{
+     const rect=d.getBoundingClientRect();
+     const figure=d.querySelector('figure');
+     const box=figure.getBoundingClientRect();
+     const img=d.querySelector('img').getBoundingClientRect();
+     return rect.left>=0 && rect.right<=document.documentElement.clientWidth+1 &&
+       rect.bottom<=window.innerHeight+1 && d.scrollWidth<=d.clientWidth+1 &&
+       figure.scrollWidth<=figure.clientWidth+1 && img.left>=box.left-1 &&
+       img.right<=box.right+1 && img.width>0 && img.height>0;
+   }"""),(w,name)
    fits()
    page.keyboard.press('Escape')
    assert not page.locator('#viewer').is_visible()

@@ -2,6 +2,8 @@
 import hashlib
 from pathlib import Path
 import re
+import stat
+import zipfile
 
 
 MANIFEST = 'Source.sha256'
@@ -33,8 +35,32 @@ def local_files(root):
     return files
 
 
-def verify(root):
+def compare_archive(archive, files):
+    """Compare the release ZIP with a clean checkout. Never extract its contents."""
+    pending = dict(files)
+    with zipfile.ZipFile(archive) as source:
+        if source.comment or len(source.infolist()) != len(pending):
+            raise ValueError('Unexpected archive contents')
+        for item in source.infolist():
+            path = pending.pop(item.filename, None)
+            kind = stat.S_IFMT(item.external_attr >> 16)
+            if (path is None or item.orig_filename != item.filename or item.is_dir()
+                    or item.external_attr & 0x410 or kind not in (0, stat.S_IFREG)
+                    or item.flag_bits & 1 or item.comment or item.extra
+                    or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                    or item.file_size != path.stat().st_size):
+                raise ValueError(f'Unexpected archive member: {item.filename!r}')
+            with source.open(item) as packed, path.open('rb') as local:
+                if hashlib.file_digest(packed, 'sha256').digest() != hashlib.file_digest(local, 'sha256').digest():
+                    raise ValueError(f'Archive differs: {item.filename!r}')
+    if pending:
+        raise ValueError('Incomplete release archive')
+
+
+def verify(root, archive=None):
     files = local_files(root)
+    if archive is not None:
+        compare_archive(archive, files)
     manifest = files.pop(MANIFEST, None)
     if manifest is None or not files:
         raise ValueError('Missing source or manifest')
@@ -58,4 +84,9 @@ def verify(root):
 
 
 if __name__ == '__main__':
-    print('PASS CarrierPrism source files:', verify(Path(__file__).resolve().parents[1]))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--archive', type=Path, help='Also compare the separate source-and-tests.zip')
+    args = parser.parse_args()
+    count = verify(Path(__file__).resolve().parents[1], args.archive)
+    print('PASS CarrierPrism source files:', count, 'and release ZIP' if args.archive else '')

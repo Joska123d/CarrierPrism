@@ -51,9 +51,16 @@ internal sealed partial class ShellWindow
         await shot("offline-badge",1);
         AcceptDownloads(bad with{Sigcheck=new SignatureCheck("format",0,0,0)});
         Require(ArchiveOnly&&!referenceHint&&unsupported.Text.Contains("ZIP"),"archive has priority");
+        var old=m.Row(badSet[0].Key)!.Data;
+        CurrentPhone();
+        Require(ArchiveOnly&&ReferenceEquals(old,m.Row(old.Key)!.Data)&&m.Errors==3,
+            "same target cannot erase archive restrictions or file state");
         AcceptDownloads(bad with{Sigcheck=new SignatureCheck("ready",1,1,1,Unverified:[badSet[0].Name])});
         Require(!ArchiveOnly&&!referenceHint&&unsupported.Text.Contains(badSet[0].Name)&&
             RequiresArchive(downloads,m.Row(badSet[0].Key)!),"per-profile notice retained");
+        CurrentPhone();
+        Require(!ArchiveOnly&&unverifiable.Count==1&&m.Errors==3&&
+            RequiresArchive(downloads,m.Row(badSet[0].Key)!),"same target keeps partial restriction");
         AcceptDownloads(bad with{Excluded=["unsupported.bundle"]});
         Require(referenceHint,"pending notice before exclusions");
         ReferenceNotice(false);

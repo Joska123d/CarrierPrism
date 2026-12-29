@@ -34,20 +34,50 @@ internal sealed class AdapterFiles:IDisposable
         get
         {
             // In a split development build Assembly.Location is available.
-            // A single-file host places its extraction directory FIRST in the
-            // native probing list. Never try the working directory, PATH, Data,
+            // This self-contained WPF build has one native directory in its
+            // probe list. Never try the working directory, PATH, Data,
             // or another fallback. LockComponents pins the entire tree.
 #pragma warning disable IL3000
             string location=typeof(AdapterFiles).Assembly.Location;
 #pragma warning restore IL3000
-            string? folder=location.Length>0?Path.GetDirectoryName(location):
-                (AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string)?.Split(Path.PathSeparator,2)[0];
+            string? folder=location.Length>0?Path.GetDirectoryName(location):BundleDirectory();
             if(string.IsNullOrEmpty(folder)||!Path.IsPathFullyQualified(folder)||
                (location.Length==0&&string.Equals(Path.TrimEndingDirectorySeparator(folder),
                     Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),StringComparison.OrdinalIgnoreCase)))
                 throw new FileNotFoundException("No extraction directory");
             return Path.Combine(Path.GetFullPath(folder),"CarrierEngine");
         }
+    }
+
+    internal static string? BundleDirectory()
+    {
+#pragma warning disable IL3000
+        if(typeof(AdapterFiles).Assembly.Location.Length!=0)return null;
+#pragma warning restore IL3000
+        return ExtractionDirectory(AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES") as string);
+    }
+
+    // On Windows a semicolon in a folder name is legal. Splitting at
+    // the first one can select a completely unrelated sibling folder.
+    // Consume only the terminator. Refuse ambiguous multi-root lists.
+    internal static string ExtractionDirectory(string? native)
+    {
+        if(string.IsNullOrEmpty(native))throw new DirectoryNotFoundException();
+        var path=native.EndsWith(Path.PathSeparator)?native[..^1]:native;
+        if(!path.Contains(Path.PathSeparator))return Path.TrimEndingDirectorySeparator(path);
+        if(path.Length<4||!char.IsAsciiLetter(path[0])||path[1]!=':'||path[2]!='\\'||
+           path.AsSpan(3).Contains(':')||!Path.IsPathFullyQualified(path))
+            throw new RedirectedPath();
+        // A second absolute drive root would contain a colon. Reject
+        // network and device roots too, including mixed separators.
+        // A single slash next to ';' is legal at a folder boundary.
+        foreach(var part in path.AsSpan().Split(Path.PathSeparator))
+        {
+            var segment=path.AsSpan(part).TrimStart();
+            if(segment.Length>=2 && segment[0] is '\\' or '/' && segment[1] is '\\' or '/')
+                throw new RedirectedPath();
+        }
+        return Path.TrimEndingDirectorySeparator(path);
     }
 
     internal static void RequireLocal(string path, bool directory)
@@ -77,9 +107,10 @@ internal sealed class AdapterFiles:IDisposable
 
     // Test the opened object. A second name for the same file does not
     // cause FileInfo.LinkTarget to be set on Windows.
-    internal static void RequirePrivate(FileStream file)
+    internal static void RequirePrivate(FileStream file)=>RequirePrivate(file.SafeFileHandle);
+    static void RequirePrivate(SafeFileHandle file)
     {
-        if(!GetFileInformationByHandle(file.SafeFileHandle,out var info))throw new IOException();
+        if(!GetFileInformationByHandle(file,out var info))throw new IOException();
         if(info.Links!=1||(info.Attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
             throw new RedirectedPath();
     }
@@ -128,6 +159,48 @@ internal sealed class AdapterFiles:IDisposable
         return dirs;
     }
 
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)]
+    static extern SafeFileHandle CreateFileW(string path,uint access,FileShare share,IntPtr security,
+                                              FileMode mode,uint flags,IntPtr template);
+    [DllImport("kernel32.dll",ExactSpelling=true,SetLastError=true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle file,int kind,ref byte disposition,uint size);
+
+    static IOException StagingFailure()=>new("Не удалось открыть или очистить временные файлы.",
+        unchecked((int)0x80070000)|(Marshal.GetLastPInvokeError()&0xffff));
+
+    // Validate the entire interrupted set before marking any item for
+    // deletion. Pin the opened objects so a moved or busy file can't
+    // cause a different object to be deleted by its former path.
+    static void RemoveStageFiles(List<FileInfo> files)
+    {
+        const uint Delete=0x10000,ReadAttributes=0x80,OpenReparsePoint=0x200000;
+        const int DispositionInfo=4;
+        var locks=new List<SafeFileHandle>(files.Count);
+        try
+        {
+            foreach(var file in files)
+            {
+                string path=file.FullName;
+                RequireLocal(path,false);
+                if(path.Length>=260&&char.IsAsciiLetter(path[0])&&path[1]==':'&&path[2]=='\\')
+                    path=@"\\?\"+path;
+                var handle=CreateFileW(path,Delete|ReadAttributes,FileShare.Read,IntPtr.Zero,
+                                       FileMode.Open,OpenReparsePoint,IntPtr.Zero);
+                locks.Add(handle);
+                if(handle.IsInvalid)throw StagingFailure();
+                RequirePrivate(handle);
+                if((file.Attributes&FileAttributes.ReadOnly)!=0)throw new UnauthorizedAccessException();
+            }
+            byte remove=1;
+            foreach(var handle in locks)
+            {
+                RequirePrivate(handle);
+                if(!SetFileInformationByHandle(handle,DispositionInfo,ref remove,1))throw StagingFailure();
+            }
+        }
+        finally{foreach(var handle in locks)handle.Dispose();}
+    }
+
     // Only the staging directory can be incomplete after a crash. Never
     // repair or delete anything from the active runtime. No wildcard cleanup.
     static void ClearStage(string stage,Dictionary<string,string> pinned)
@@ -152,7 +225,7 @@ internal sealed class AdapterFiles:IDisposable
                 files.Add((FileInfo)item);
             }
         }
-        foreach(var file in files)file.Delete();
+        RemoveStageFiles(files);
         foreach(var path in dirs.OrderByDescending(x=>x.Length))
             if(Directory.Exists(path))Directory.Delete(path);
     }
@@ -249,6 +322,14 @@ internal sealed class AdapterFiles:IDisposable
             }
         }
         if(seen.Count!=pinned.Count)throw new InvalidDataException("Неполный комплект библиотек.");
+        // CPython and native dependencies also use semicolon-delimited
+        // search lists. GetFullPath expands the validated .NET alias, so
+        // obtain an equivalent spelling again after locking the files.
+        if(folder.Contains(Path.PathSeparator))
+        {
+            NativeRoot=PortablePath.UsableDirectory(folder);
+            return;
+        }
         NativeRoot = extended && Path.IsPathFullyQualified(folder) &&
                      char.IsAsciiLetter(folder[0]) && folder[1] == ':' && folder[2] == '\\'
             ? @"\\?\" + folder : folder;

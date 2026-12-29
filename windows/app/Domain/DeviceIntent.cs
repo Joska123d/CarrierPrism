@@ -13,6 +13,25 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
     bool confirmed,foreignAccepted,declined;
     internal bool Mismatch {get;private set;}
 
+    // A worker can report a completed transfer only after the user accepted
+    // this exact operation. It still needs an independent read of the phone.
+    internal bool Accepts(DeviceResult result)
+    {
+        if(Mismatch||string.IsNullOrWhiteSpace(result.Message))return false;
+        if(result.ProfileMismatch)
+            return result is {Status:"unconfirmed",Token:"",TrustDenied:false,LocalIssue:false,ReturnIssue:false}
+                && action=="RESET" && confirmed && !declined && pending==null;
+        if(result.Status=="unconfirmed")
+            return result.Token==""&&!(result.TrustDenied&&(result.LocalIssue||result.ReturnIssue));
+        if(result.TrustDenied||result.ReturnIssue||result.LocalIssue)return false;
+        return result.Status switch
+        {
+            "reported"=>confirmed&&!declined&&pending==null&&ConfirmationCheck.Identifier(result.Token,36),
+            "failed" or "unchanged" or "cancelled"=>result.Token=="",
+            _=>false
+        };
+    }
+
     internal string RollbackNotice()
     {
         var reset=chosen.Keys.Where(k=>!resume.Contains(k)).Order(StringComparer.Ordinal).ToArray();

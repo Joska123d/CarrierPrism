@@ -10,7 +10,7 @@ namespace CarrierSelector;
 // Interruptions start at the actual displayed value, even on a quick reversal.
 public static partial class Motion
 {
-    internal const int Hover=135, Leave=175, Press=82, Release=160, Switch=190, Travel=232;
+    internal const int Hover=148, Leave=184, Press=86, Release=178, Switch=204, Travel=244;
     static readonly IEasingFunction Ease=Curve(new QuadraticEase{EasingMode=EasingMode.EaseOut});
     static readonly IEasingFunction Soft=Curve(new SineEase{EasingMode=EasingMode.EaseInOut});
     static readonly IEasingFunction Glide=Curve(new CubicEase{EasingMode=EasingMode.EaseOut});
@@ -166,13 +166,15 @@ public static partial class Motion
     {
         var key=new Key(view,UIElement.OpacityProperty);
         // Rapid changes of a selection must not repeatedly blank its details.
-        var start=enter?0d:.64;
+        // A surface should be legible from the first frame. Avoid a full
+        // blank flash when stepping through pages with the keyboard.
+        var start=enter?.26:.79;
         if(active.ContainsKey(key))start=Math.Max(start,view.Opacity);
         To(view,UIElement.OpacityProperty,1,ms,start);
         if(!move)return;
         var slide=Offset(view);
-        To(slide,TranslateTransform.YProperty,0,ms+36,
-            active.ContainsKey(new(slide,TranslateTransform.YProperty))?slide.Y:enter?8:4);
+        To(slide,TranslateTransform.YProperty,0,ms+40,
+            active.ContainsKey(new(slide,TranslateTransform.YProperty))?slide.Y:enter?6:2.5);
     }
     internal static void Pan(FrameworkElement view,double offset)
     {
@@ -194,11 +196,29 @@ public static partial class Motion
         To(glyph,UIElement.OpacityProperty,1,Release,.38);
     }
 
+    // Detaching an infinite animation alone may leave the time manager
+    // scheduling frames until the next GC. Stop the root clock explicitly.
+    internal static void Repeat(Animatable target,DependencyProperty property,
+        ref AnimationClock? loop,DoubleAnimation? animation=null)
+    {
+        if(loop is {} old)
+        {
+            loop=null;
+            old.Controller?.Remove();
+            target.ApplyAnimationClock(property,null);
+        }
+        if(animation==null)return;
+        animation.RepeatBehavior=RepeatBehavior.Forever;
+        loop=animation.CreateClock();
+        target.ApplyAnimationClock(property,loop,HandoffBehavior.SnapshotAndReplace);
+    }
+
     // A repeating clock only exists while its icon is on screen and active.
     sealed class Spinner
     {
         readonly UIElement icon;
         readonly RotateTransform rotation=new();
+        AnimationClock? loop;
         bool spinning;
         internal bool Requested;
         internal Spinner(UIElement icon)
@@ -214,7 +234,7 @@ public static partial class Motion
             if(!run)
             {
                 var old=rotation.Angle%360;
-                rotation.BeginAnimation(RotateTransform.AngleProperty,null);
+                Repeat(rotation,RotateTransform.AngleProperty,ref loop);
                 if(Palette.Animate&&icon.IsVisible&&old>1)
                     To(rotation,RotateTransform.AngleProperty,0,Release,old>180?old-360:old,
                         ()=>{if(!spinning)icon.RenderTransform=Transform.Identity;});
@@ -225,8 +245,8 @@ public static partial class Motion
             Clear(new(rotation,RotateTransform.AngleProperty));
             icon.RenderTransformOrigin=new Point(.5,.5);
             icon.RenderTransform=rotation;
-            rotation.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(start,start+360,TimeSpan.FromMilliseconds(1120))
-                {RepeatBehavior=RepeatBehavior.Forever});
+            Repeat(rotation,RotateTransform.AngleProperty,ref loop,
+                new DoubleAnimation(start,start+360,TimeSpan.FromMilliseconds(1120)));
         }
     }
     static readonly ConditionalWeakTable<UIElement,Spinner> spinners=[];

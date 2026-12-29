@@ -6,6 +6,206 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    async Task MarkSummary(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<System.Windows.Controls.Primitives.ButtonBase> click)
+    {
+        MinWidth=430;MinHeight=425;
+        var m=downloads.Model;
+        Navigate(Section.Downloads);downloads.Reset();await wait(128);
+        m.MarkAll(true);
+        var marked=m.Marked;
+        downloads.QueryBox.Text=marked.First().Name;
+        downloads.Filter(ProfileFilter.Pending);
+        int hidden=m.HiddenMarks(marked),failures=0;
+        Lab.Require(hidden>500&&hidden<marked.Count,"real subset with hundreds of hidden choices");
+        foreach(int width in new[]{430,480,555,795,1200})
+        {
+            resize(width,width<650?552:765);theme(width is 430 or 795?"dark":"light",false,false);await wait(120);
+            foreach(bool resume in new[]{false,true})
+            {
+                remainingSelection.Clear();
+                if(resume)foreach(var row in marked)remainingSelection.Add(row.Key);
+                SelectedCount();await wait(86);
+                var button=AtStage(seeMarks);
+                string text=System.Windows.Automation.AutomationProperties.GetName(seeMarks);
+                bool present=text.Contains(hidden.ToString())&&text.Contains("скры",StringComparison.OrdinalIgnoreCase);
+                present&=BookVisual<TextBlock>(seeMarks).Any(t=>t.IsVisible&&t.Text.Contains(hidden.ToString())&&
+                    AtStage(t).Width>=t.ActualWidth-1&&AtStage(t).Right<=button.Right+1);
+                bool fits=button.Width>=seeMarks.DesiredSize.Width-seeMarks.Margin.Right-1&&
+                    button.Width>=60&&!button.IntersectsWith(AtStage(uncheck))&&
+                    AtStage(getMarked).Right<=stage.ActualWidth+1&&AtStage(getAll).Right<AtStage(getMarked).Left;
+                if(!present||!fits)failures++;
+                Lab.Log($"selection {width} {resume} {text} button={button.Width:F1} need={seeMarks.DesiredSize.Width:F1} fits={fits}");
+                if(resume&&width is 430 or 795)await shot($"hidden-{width}",1);
+            }
+        }
+        click(seeMarks);await wait(120);
+        Lab.Require(m.View.Count==marked.Count&&m.Filter==ProfileFilter.Marked,"show all picks");
+        click(seeMarks);await wait(120);
+        Lab.Require(m.HiddenMarks(m.Marked)==hidden&&m.Filter==ProfileFilter.Pending&&
+            m.Search==marked.First().Name&&failures==0,"hidden choices visible at rest while retaining query");
+    }
+
+    async Task FilterLabel(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        MinWidth=430;MinHeight=425;
+        int failures=0;
+        foreach(var pane in new[]{profiles,downloads})
+        {
+            bool device=pane==profiles;
+            Navigate(device?Section.Profiles:Section.Downloads);
+            foreach(int width in new[]{430,480,539})
+            {
+                resize(width,552);theme(width==480?"dark":"light",false,false);
+                pane.Reset();await wait(140);
+                double x=AtStage(pane.QueryBox).Left,top=AtStage(pane.List).Top;
+                foreach(var (filter,title) in new[]{(ProfileFilter.Global,"Международные"),
+                    (ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Included,"В комплекте")})
+                {
+                    if(filter==ProfileFilter.Included)pane.QueryBox.Text="MTN_cy";
+                    pane.Filter(filter);await wait(82);
+                    var texts=BookVisual<TextBlock>(pane).Where(b=>b.IsVisible&&AtStage(b).Top<top).ToArray();
+                    var count=texts.FirstOrDefault(b=>b.Text==pane.LabCounter);
+                    bool label=texts.Any(b=>b.Text==title&&AtStage(b).Right<=x&&AtStage(b).Width>=b.ActualWidth-1);
+                    bool still=Math.Abs(x-AtStage(pane.QueryBox).Left)<=1&&Math.Abs(top-AtStage(pane.List).Top)<=1;
+                    if(!label||count==null||!still||pane.QueryBox.ActualWidth<121)failures++;
+                    Lab.Log($"Filter {width} {title} shown {label}, count {count!=null}, still {still}, search {pane.QueryBox.ActualWidth:F1}");
+                    if(width==(device?480:430)&&filter!=ProfileFilter.Cached)await shot($"label-{width}-{filter}",1);
+                }
+            }
+        }
+        Lab.Require(failures==0,"compact filter context and count readable without search or viewport shift");
+    }
+
+    async Task DownloadStats(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<System.Windows.Controls.Primitives.ButtonBase> click)
+    {
+        MinWidth=430;MinHeight=425;
+        var m=downloads.Model;
+        Navigate(Section.Downloads);downloads.Reset();await wait(120);
+        var saved=m.Rows.First(r=>r.CanRemove);
+        var chosen=m.Rows.First(r=>r.CanFetch);
+        chosen.Marked=true;downloads.Touch();SelectedCount();
+        int failures=0;
+        ActionButton[] buttons=bins.Children.Cast<ActionButton>().ToArray();
+        var count=new[]{m.Total,m.Saved,m.Rows.Count(r=>r.Bundled),m.Cloud,m.Errors};
+        bool Active(int index)=>buttons.Select((b,i)=>b.ChoiceIndicator==(i==index)&&
+            (System.Windows.Automation.AutomationProperties.GetItemStatus(b)=="Выбрано")==b.ChoiceIndicator).All(a=>a);
+        for(int i=1;i<5;i++)
+        {
+            bool tiny=i%2==0;
+            resize(tiny?430:1210,tiny?552:795);theme(tiny?"dark":"light",false,false);await wait(110);
+            click(buttons[i]);await wait(110);
+            bool filtered=m.View.Count==count[i]&&Active(i);
+            if(i==1){saved.RemoveMarked=true;downloads.Touch();SelectedCount();}
+            if(i==2)downloads.QueryBox.Text="MTN_cy";
+            if(i<=2)await shot($"stat-{i}",1);
+            click(buttons[i]);await wait(130);
+            bool reset=m.Filter==ProfileFilter.All&&m.View.Count==(i==2?m.Rows.Count(r=>r.Name=="MTN_cy"):m.Total)&&
+                Active(0)&&chosen.Marked&&!saved.RemoveMarked&&!downloads.SelectingCached;
+            if(!filtered||!reset)failures++;
+            Lab.Log($"counter {i} selected {filtered}, toggle {reset}");
+            click(buttons[0]);
+        }
+        downloads.Filter(ProfileFilter.Starred);await wait(90);
+        bool noFalseIndicator=Active(-1);
+        downloads.Filter(ProfileFilter.Remote);await wait(90);
+        Lab.Require(failures==0&&noFalseIndicator&&Active(3)&&m.Marked.Single()==chosen&&plan.Count==0,
+            "counter toggle, search, separate selection and filters");
+    }
+
+    async Task DownloadStable(Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        MinWidth=430;MinHeight=425;
+        var m=downloads.Model;
+        Navigate(Section.Downloads);downloads.Reset();await wait(140);
+        var local=m.Rows.First(r=>r.CanRemove);
+        var cloud=m.Rows.First(r=>r.CanFetch);
+        var kit=m.Rows.First(r=>r.Bundled);
+        int failures=0;
+        foreach(var w in new[]{430,480,600,786,978,1230})
+        {
+            resize(w,w<700?552:795);theme(w is 430 or 600 or 978?"light":"dark",false,false);await wait(135);
+            List<double> positions=[];
+            bool fits=true;
+            foreach(var r in new[]{local,cloud,kit})
+            {
+                downloads.Select(r);await wait(85);
+                var button=r==local?eraseDownloaded:getMarked;
+                var first=AtStage(getAll);var last=AtStage(button);
+                positions.Add(first.Left);
+                fits&=first.Width>=getAll.ActualWidth-1&&last.Width>=button.ActualWidth-1&&
+                    AtStage(getDetails).Width>=26&&!first.IntersectsWith(last)&&button.IsEnabled==(r!=kit);
+                if(w is 430 or 1230)await shot($"action-{w}-{r.State}",1);
+            }
+            double drift=positions.Max()-positions.Min();
+            if(!fits||drift>1)failures++;
+            Lab.Log($"Download footer width {w}, drift {drift:F2}, fit {fits}");
+        }
+        Lab.Require(failures==0&&m.Marked.Count==0&&m.RemovalSelection.Count==0,"stable target while changing rows");
+    }
+
+    async Task DownloadMixed(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize)
+    {
+        Navigate(Section.Downloads);downloads.Reset();await wait(140);
+        var m=downloads.Model;
+        var rows=m.Rows.Where(r=>r.CanFetch).ToArray();
+        var allowed=rows.GroupBy(x=>x.Name).Where(g=>g.Count()==1).Take(3).Select(g=>g.Single()).ToArray();
+        var blocked=rows.Except(allowed).ToArray();
+        bool Includes(string label)=>BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains(label));
+        foreach(var r in blocked)unverifiable.Add(r.Name);
+        SelectedCount();
+        var request=Fetch(downloads,[],true);await wait(160);
+        Lab.Require(sheet.Active&&demo.saveAttempts==0&&Includes("Доступно для кеша 3")&&
+            Includes("Только в ZIP "+blocked.Length),"small subset of full catalog also reviewed");
+        await shot("subset",1);
+        unverifiable.Add(allowed[1].Name);
+        sheet.ChooseForLab();await request;await wait(125);
+        Lab.Require(demo.saveAttempts==0&&demo.attempts.Count==0,"changed eligibility blocks previous approval");
+        unverifiable.Clear();
+        originalsOnly=m.Target;
+        downloads.QueryBox.Text=allowed[0].Name;
+        theme("dark",false,false);resize(510,690);
+        request=Fetch(downloads,[],true);await wait(150);
+        int hidden=m.OutsideView(rows);
+        Lab.Require(sheet.Active&&hidden>0&&Includes($"Вне текущего фильтра — {hidden} из {rows.Length}")&&
+            Includes("отдельно от рабочего кеша"),"ZIP explains hidden rows and storage");
+        await shot("archive",1);
+        sheet.Dismiss();await request;
+        Lab.Require(demo.saveAttempts==0&&plan.Count==0,"no implicit action");
+    }
+
+    async Task DownloadScope(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<System.Windows.Controls.Primitives.ButtonBase> click)
+    {
+        MinWidth=430;MinHeight=425;
+        var m=downloads.Model;
+        Navigate(Section.Downloads);downloads.Reset();await wait(140);
+        var all=m.Rows.Where(r=>r.CanFetch).ToArray();
+        int dirty=0;
+        foreach(var (w,term) in new[]{(1300,"AIS_th"),(490,"Tele2_ru"),(920,"")})
+        {
+            theme(w<700?"dark":"light",false,false);resize(w,w<700?670:820);await wait(155);
+            downloads.QueryBox.Text=term;
+            click(getAll);await wait(155);
+            string text=string.Join(" ",BookVisual<TextBlock>(sheet).Where(t=>t.IsVisible).Select(t=>t.Text));
+            int hidden=m.OutsideView(all);
+            bool valid=sheet.Active&&m.Search==term&&text.Contains($"В каталоге {m.Total}")&&
+                text.Contains($"В комплекте {m.Included}")&&text.Contains($"На компьютере {m.Saved}")&&
+                text.Contains($"Нужно скачать {all.Length}")&&
+                (hidden==0?!text.Contains("Вне текущего фильтра"):text.Contains($"Вне текущего фильтра — {hidden} из {all.Length}"));
+            Lab.Log($"Downloads total {m.Total} saved {m.Saved} kit {m.Included} missing {all.Length} hidden {hidden} filter {m.Search} valid {valid}");
+            if(!valid)dirty++;
+            await shot("all-"+w,1);
+            sheet.Dismiss();await wait(125);
+            Lab.Require(!busy&&demo.saveAttempts==0,"decline never starts a transfer");
+        }
+        Lab.Require(dirty==0&&all.Length+m.Saved+m.Included==m.Total,"full and partial scopes shown before confirmation");
+    }
+
     async Task QuickQueryActions(Demo demo,Func<int,Task> wait,
                                  Action<System.Windows.Controls.Primitives.ButtonBase> click)
     {
@@ -304,6 +504,9 @@ internal sealed partial class ShellWindow
         Refuse(()=>m.Apply([change,second with{Version="70.9"}]),"no partial patch");
         Refuse(()=>m.Apply([change,first]),"duplicate patch rejected");
         Refuse(()=>m.Apply([change,second with{Features=null!}]),"null map rejected");
+        Refuse(()=>m.Apply([change,second with{Recommended=[null!]}]),"null recommendation rejected");
+        Refuse(()=>m.Apply([change,second with{State="saved",PreviewFacts=true}]),"cloud preview is not a verified file");
+        Refuse(()=>m.Apply([change,second with{State="cloud",Original=true}]),"cloud entry cannot be confirmed on disk");
         Refuse(()=>m.Update(feed with{Target=other,Rows=[null!]}),"missing item rejected");
         Refuse(()=>m.Update(feed with{Target=other,Rows=[second with{State="unknown"}]}),"invalid state rejected");
         m.Apply([change]);

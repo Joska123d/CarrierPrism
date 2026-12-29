@@ -12,6 +12,7 @@ from storage_safety import data_lock
 from . import discovery as db
 from .download_retry import check_read, ReadStopped
 from .errors import NetworkError
+from .os_labels import device_title
 from .tablets import TABLETS, PHONE_BOARDS
 from .util import atomic_write_json, read_json
 
@@ -98,8 +99,7 @@ def _pick(rows, device, build, version):
 def lookup(directory, device, build, version, *, local=False, offline=False):
     if (not isinstance(build, str) or not re.fullmatch(r'[1-9][0-9]{1,2}[A-Z][0-9]{1,6}[a-z]?', build)
             or not isinstance(device, str) or device not in TABLETS and device not in PHONE_BOARDS
-            or not isinstance(version, str) or not db._DEVICE_RELEASE.fullmatch(version)
-            or db._version_tuple(version) < (18,)):
+            or not device_title(version)):
         return None
     os_name = 'iPadOS' if device in TABLETS else 'iOS'
     key = os_name + ';' + build
@@ -117,13 +117,31 @@ def lookup(directory, device, build, version, *, local=False, offline=False):
         def generation():
             return directory._generation(), directory._revision(path)
         observed = generation()
-        docs = _documents(key, build)
+        def published_elsewhere():
+            check_read()
+            if generation() == observed:
+                return None
+            try:
+                # Only a complete, unambiguous exact match is useful here.
+                # Never turn a network outage into another remote request.
+                return directory.find(device, build, version, offline=True)
+            except ReadStopped:
+                raise
+            except (OSError, ValueError, TypeError):
+                return None
+        try:
+            docs = _documents(key, build)
+        except NetworkError:
+            posted = published_elsewhere()
+            if posted:
+                return posted
+            raise
         if not docs:
-            return None
+            return published_elsewhere()
         rows = _trim(docs, os_name)
         current = _pick(rows, device, build, version)
         if not current:
-            return None
+            return published_elsewhere()
         item = dict(source=_LIST, key=key, at=datetime.now(timezone.utc).isoformat(), rows=rows)
         if len(json.dumps(item, ensure_ascii=False).encode()) > _MAX_CARD:
             return None
@@ -132,8 +150,18 @@ def lookup(directory, device, build, version, *, local=False, offline=False):
             if lock not in ('ok', 'abandoned'):
                 return None
             if generation() == observed and not directory.index_path.exists():
-                atomic_write_json(path, item, before_replace=check_read)
-                return current
+                def unchanged():
+                    check_read()
+                    if generation() != observed:
+                        raise OSError('Release card or directory changed')
+                try:
+                    atomic_write_json(path, item, before_replace=unchanged, verify_moved=True)
+                except OSError:
+                    if generation() == observed:
+                        raise
+                else:
+                    if directory._generation() == observed[0]:
+                        return current
         # A concurrent reader has published a card or a full directory.
         # Release the lock before parsing that copy. Never restart network
         # discovery from here, and never overwrite it with our late reply.

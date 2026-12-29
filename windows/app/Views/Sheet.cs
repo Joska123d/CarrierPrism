@@ -28,6 +28,7 @@ internal sealed class Sheet:Grid
     long generation;
     public bool Active {get;private set;}
     internal bool Owns(UIElement content)=>Active&&IsEnabled&&ReferenceEquals(main.Child,content);
+    internal bool OwnsCommand(ActionButton button)=>Active&&IsEnabled&&footer.Children.Contains(button);
     public string Title=>heading.Text;
     public bool Critical {get;private set;}
     public Sheet(Grid root)
@@ -146,6 +147,7 @@ internal sealed class Sheet:Grid
         footer.Children.Clear();
         foreach(var b in buttons)
         {
+            b.Retired=false;
             b.Margin=new Thickness(footer.Children.Count>0?9:0,6,0,0);
             footer.Children.Add(b);
         }
@@ -169,6 +171,7 @@ internal sealed class Sheet:Grid
         if(!Active)return;
         var version=++generation;
         Active=false;
+        foreach(ActionButton button in footer.Children)button.Retired=true;
         SmoothScroll.Cancel(viewport);
         bool fade=Palette.Animate&&IsVisible&&!Critical;
         var action=closed;closed=null;
@@ -192,6 +195,14 @@ internal sealed class Sheet:Grid
     }
     public void Dismiss()=>Hide(true);
 #if QA
+    internal void TrackLabContent(List<WeakReference> bodies,List<WeakReference> actions)
+    {
+        if(!Active||main.Child==null||footer.Children.Count==0)
+            throw new InvalidOperationException("No visible detail content");
+        bodies.Add(new WeakReference(main.Child));
+        foreach(UIElement item in footer.Children)actions.Add(new WeakReference(item));
+    }
+
     internal void ChooseForLab()
     {
         if(!Active||footer.Children[^1] is not ActionButton b||!b.IsEnabled)throw new InvalidOperationException("No action");

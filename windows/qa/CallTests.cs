@@ -172,6 +172,62 @@ internal sealed partial class ShellWindow
         Lab.Require(tests==1440&&counts.Count==14&&unique.Count==16&&counts[VoiceEvidence.LteWithData]==24,
             $"voice observations {tests} / {unique.Count} states / {counts.Count} outcomes");
     }
+    async Task CallWalk(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        var sent=new List<string>();publishToClipboard=sent.Add;
+        int reads=fake.readAttempts;var old=plan.ToArray();
+        MinWidth=430;MinHeight=425;
+        ShowCallCheck();await wait(150);
+        ActionButton Button(string name)=>BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==name);
+        ComboBox? Find(string key)=>BookVisual<ComboBox>(sheet).SingleOrDefault(c=>AutomationProperties.GetName(c)==key);
+        var mark=Find("Пометка Wi-Fi у оператора")!;var wifi=Find("Звонок по Wi-Fi · вызовы")!;
+        var send=Button("Скопировать");var exit=Find("При выходе из зоны Wi-Fi");var back=Find("После возвращения в зону Wi-Fi");
+        Lab.Require(exit!=null&&back!=null,"missing separate observations for leaving and returning");
+        var leave=exit!;var again=back!;
+        Lab.Require(!leave.IsVisible&&!again.IsVisible,"not tested");
+        mark.SelectedIndex=4;wifi.SelectedIndex=4;
+        Lab.Require(!leave.IsVisible,"failed calls do not move");
+        wifi.SelectedIndex=2;click(send);
+        Lab.Require(leave.IsVisible&&!again.IsVisible&&!sent[^1].Contains("Выход из зоны"),"optional until observed");
+        int count=0;
+        var scroll=Ui.Parent<ScrollViewer>(leave)!;
+        foreach(var (w,h) in new[]{(430,425),(520,610),(880,780),(1390,920)})
+        foreach(var style in new[]{"light","dark"})
+        {
+            resize(w,h);theme(style,true,false);await wait(140);
+            leave.SelectedIndex=1;sheet.UpdateLayout();double original=scroll.ViewportHeight;
+            Lab.Require(again.IsVisible&&again.Items.Count==5,"ask about the same call");
+            string[] phrases=["маршрут","после отбоя","новый звонок","возвращении"];
+            for(int i=1;i<=4;i++)
+            {
+                again.SelectedIndex=i;sheet.UpdateLayout();scroll.ScrollToEnd();sheet.UpdateLayout();
+                var advice=BookVisual<TextBlock>(sheet).Single(t=>t.IsVisible&&t.Text.Contains(phrases[i-1])&&AtStage(t).Top>=AtStage(again).Bottom-1);
+                Lab.Require(Math.Abs(scroll.ViewportHeight-original)<1&&FitsText(advice)&&AtStage(advice).Right<=ActualWidth&&
+                    AtStage(advice).Bottom<=AtStage(scroll).Bottom+1&&AtStage(advice).Top>=AtStage(scroll).Top-1,"walk note visible "+w+" / "+i);
+                click(send);count++;
+                Lab.Require(sent[^1].Contains("SIM 1")&&sent[^1].Contains("Выход из зоны Wi-Fi — "+leave.SelectedItem)&&
+                    sent[^1].EndsWith("Возврат в зону Wi-Fi — "+again.SelectedItem)&&!sent[^1].Contains(advice.Text),"only direct observations");
+                if(i==3&&((w==430&&style=="dark")||(w==880&&style=="light")))await shot("walk-"+w,1);
+            }
+            leave.SelectedIndex=2;sheet.UpdateLayout();click(send);
+            Lab.Require(!again.IsVisible&&again.SelectedIndex==0&&!sent[^1].Contains("Возврат")&&sent[^1].Contains("оборвался"),"exit interrupts return");
+        }
+        leave.SelectedIndex=1;again.SelectedIndex=3;
+        click(Button("Проверить VoLTE"));Lab.Require(!leave.IsVisible&&!send.IsEnabled,"LTE isolation");
+        click(Button("Проверить SMS"));Lab.Require(!leave.IsVisible&&!send.IsEnabled,"SMS isolation");
+        click(Button("Wi-Fi и сотовая сеть"));click(Button("SIM 2"));
+        mark.SelectedIndex=4;wifi.SelectedIndex=1;click(send);
+        Lab.Require(leave.SelectedIndex==0&&!again.IsVisible&&sent[^1].Contains("SIM 2")&&!sent[^1].Contains("Выход из зоны"),"isolated SIM");
+        click(Button("SIM 1"));Lab.Require(leave.SelectedIndex==1&&again.SelectedIndex==3,"return to first line");
+        wifi.SelectedIndex=3;Lab.Require(leave.SelectedIndex==0&&!again.IsVisible,"new call clears prior route");
+        leave.SelectedIndex=1;again.SelectedIndex=1;mark.SelectedIndex=2;mark.SelectedIndex=4;wifi.SelectedIndex=1;click(send);
+        Lab.Require(!again.IsVisible&&!sent[^1].Contains("Выход из зоны"),"missing mark clears route");
+        leave.SelectedIndex=2;click(Button("Сбросить ответы"));click(Button("SIM 2"));click(Button("SIM 1"));
+        Lab.Require(leave.SelectedIndex==0&&!leave.IsVisible&&!send.IsEnabled&&fake.readAttempts==reads&&old.SequenceEqual(plan),"no persistent state or USB effects");
+        Lab.Log($"Wi-Fi walks {count}, reports {sent.Count}, opposite direction, tabs, line isolation and reset");
+    }
+
     async Task CallRoute(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
         Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -240,7 +296,7 @@ internal sealed partial class ShellWindow
         ActionButton Button(string name)=>BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==name);
         string TextIn()=>string.Join(" ",BookVisual<TextBlock>(sheet).Select(t=>t.Text));
         ComboBox Box(string name)=>BookVisual<ComboBox>(sheet).Single(b=>AutomationProperties.GetName(b)==name);
-        var entry=BookVisual<ActionButton>(bookCanvas).SingleOrDefault(b=>AutomationProperties.GetName(b)=="Проверка звонков");
+        var entry=BookVisual<ActionButton>(bookCanvas).SingleOrDefault(b=>AutomationProperties.GetName(b)=="Звонки и SMS");
         Lab.Require(entry!=null,"entry from guide");
         int calls=fake.readAttempts;
         var old=plan.ToArray();
@@ -293,7 +349,40 @@ internal sealed partial class ShellWindow
         click(Button("SIM 2"));
         Lab.Require(Box("Пометка Wi-Fi у оператора").SelectedIndex==0&&calls==fake.readAttempts&&old.SequenceEqual(plan),"no stored answers, no USB or plan changes");
         sheet.Dismiss();
-        Lab.Require(!BookVisual<ActionButton>(ServiceCheck(true)).Any(b=>AutomationProperties.GetName(b)=="Проверка звонков"),"no voice tool for iPad");
+        Lab.Require(!BookVisual<ActionButton>(ServiceCheck(true)).Any(b=>AutomationProperties.GetName(b) is "Звонки и SMS" or "Проверка звонков"),"no voice tool for iPad");
+        var saved=connected!;
+        string prior=slot;
+        try
+        {
+            connected=saved with{Lines=new(saved.Lines){
+                ["kOne"]=saved.Lines["kOne"] with{Operator="t2",Mcc="250",Mnc="20",Profile="MTN_cy"},
+                ["kTwo"]=saved.Lines["kTwo"] with{Operator="МегаФон",Mcc="250",Mnc="02",Profile="MTN_cy"}}};
+            slot="kOne";
+            async Task Open(string network,int line)
+            {
+                var previous=slot;
+                BookForOperator(network);await wait(95);
+                var go=BookVisual<ActionButton>(bookCanvas).Single(b=>AutomationProperties.GetName(b)==CallCheckTitle);
+                click(go);await wait(120);
+                Lab.Require(sheet.Active&&Button("SIM "+line).ChoiceIndicator&&!Button("SIM "+(3-line)).ChoiceIndicator&&
+                    TextIn().Contains("SIM "+line+"   ·")&&slot==previous,"guide opens correct SIM "+network+" "+line);
+                click(Button("Проверить SMS"));await wait(80);
+                Lab.Require(TextIn().Contains("SIM "+line+"   ·")&&!Button("Скопировать").IsEnabled,
+                    "empty SMS tab still points at correct SIM");
+                click(Button("Готово"));await wait(110);
+            }
+            await Open("mega",2);
+            slot="kTwo";await Open("t2",1);
+            connected=connected with{Lines=new(connected.Lines){["kOne"]=connected.Lines["kTwo"]}};
+            await Open("mega",2);
+            slot="kOne";await Open("mega",1);
+            connected=connected with{Lines=new(connected.Lines){["kOne"]=connected.Lines["kOne"] with{Usable=false}}};
+            await Open("mega",2);
+            await Open("other",1);
+            connected=null;await Open("mega",1);
+            Lab.Require(calls==fake.readAttempts&&old.SequenceEqual(plan),"no plan or phone action from guide");
+        }
+        finally{connected=saved;slot=prior;}
     }
     async Task CallViewports(Func<int,Task> wait,Func<string,double,Task> shot,
         Action<string,bool,bool> theme,Action<double,double> resize)
@@ -477,6 +566,31 @@ internal sealed partial class ShellWindow
             if(s.Set(CallField.Mark,0).WirelessAudio!=default||s.Set(CallField.Cellular,0).CellularAudio!=default)
                 throw new Exception("stale sound");
         }
+        int checks=0,returned=0;
+        foreach(var state in states)
+        foreach(var exit in Enum.GetValues<ExitObservation>())
+        foreach(var back in Enum.GetValues<ReturnObservation>())
+        {
+            var walk=new WifiWalk().WithExit((int)exit).WithReturn((int)back);
+            bool eligible=state.Mark==WifiIndicator.Present&&state.Wireless is CallDirection.Both or CallDirection.IncomingOnly or CallDirection.OutgoingOnly;
+            bool outside=eligible&&exit!=ExitObservation.Unknown;
+            bool returning=eligible&&exit==ExitObservation.Continued&&back!=ReturnObservation.Unknown;
+            if((exit!=ExitObservation.Continued&&walk.Back!=ReturnObservation.Unknown)||walk.WithExit(0).Back!=ReturnObservation.Unknown||
+                walk.WithReturn(int.MaxValue)!=walk||walk.WithExit(-1)!=walk||walk.Advice.Length<30)throw new Exception("ineligible walk");
+            foreach(int line in new[]{0,1,2,3})
+            {
+                string text=CallReport(line,state,WifiSituation.BetweenRooms,walk);
+                bool allowed=line==1||line==2;
+                if(text.Contains("Выход из зоны Wi-Fi — ")!=(allowed&&outside)||
+                    text.Contains("Возврат в зону Wi-Fi — ")!=(allowed&&returning)||
+                    text.Contains("Условия — ")!=(allowed&&state.CanLocalize)||text.Contains(walk.Advice)||
+                    text.Contains("SIM "+(3-line))||!allowed&&text!="")throw new Exception("cross-line Wi-Fi walk");
+                if(returning&&allowed)returned++;
+                checks++;
+            }
+        }
+        Lab.Log($"Wi-Fi walks · {checks} facts checked, {returned} included both parts");
+        Lab.Require(checks>10000&&returned>0,"closed observation set across all calls and line numbers");
         int gaps=0,hiddenGaps=0,unrated=0,comparisons=0;
         foreach(var sample in states)
         {

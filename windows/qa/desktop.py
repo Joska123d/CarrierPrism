@@ -1,5 +1,6 @@
 """Launch QA on another invisible desktop owned solely by this test, never switching to it."""
 from client import *
+from desktop_matrix import NETWORK, USB_SIMULATOR, VARIANTS, validate
 import uuid,shutil
 import win32service as svc,win32con as wc,win32process as process,win32event as evt
 def run(args,cwd,env,seconds=300):
@@ -20,10 +21,61 @@ def run(args,cwd,env,seconds=300):
         finally:proc.Close()
     finally:desk.CloseDesktop()
 def require_result(folder, mode):
-    lines = (folder/'lab.log').read_text('utf-8-sig').splitlines()
-    markers = [row for row in lines if row.startswith(('START ', 'PASS ', 'Unhandled ', 'Dispatcher error '))]
-    if markers != ['START '+mode, 'PASS '+mode] or lines[0] != markers[0] or lines[-1] != markers[-1]:
-        raise RuntimeError(f'No complete result for desktop test {mode}')
+    validate((folder/'lab.log').read_text('utf-8-sig').splitlines(),mode)
+
+
+def _wire_capture(tmp,name,expected):
+    """Pin one fresh, complete simulator capture before starting the desktop."""
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,90}\.ndjson',name):
+        raise ValueError('Expected a local simulator capture in tmp')
+    source=tmp/name
+    limit=8*1024*1024
+    if source.resolve(strict=True)!=source.absolute() or not source.is_file() or source.stat().st_size>limit:
+        raise ValueError('Unexpected simulator capture')
+    with source.open('rb') as f:
+        raw=f.read(limit+1)
+    if len(raw)>limit or not raw.strip():
+        raise ValueError('Missing or oversized simulator data')
+    rows=raw.decode('utf-8-sig').splitlines()
+    if expected is not None and (not re.fullmatch('[1-9][0-9]{0,5}',expected) or len(rows)!=int(expected)):
+        raise ValueError('Unexpected simulator message count')
+    return raw,[json.loads(line) for line in rows]
+
+
+def prompt_fixture(tmp,name,expected=None):
+    raw,rows=_wire_capture(tmp,name,expected)
+    for event in rows:
+        if not isinstance(event,dict) or event.get('type')!='confirm':
+            raise ValueError('Expected a confirmation from the simulator')
+    return raw,len(rows)
+
+
+def return_fixture(tmp,name,expected=None):
+    raw,rows=_wire_capture(tmp,name,expected)
+    for event in rows:
+        lines=event.get('lines') if isinstance(event,dict) else None
+        if (not isinstance(lines,dict) or not lines or set(event)!={'lines'} or
+                not set(lines)<={'kOne','kTwo'} or not all(isinstance(item,dict) for item in lines.values())):
+            raise ValueError('Expected return facts from the simulator')
+    return raw,len(rows)
+
+
+def capture(folder,env,key,filename,raw,count):
+    with (folder/filename).open('xb') as f:
+        f.write(raw)
+    digest=hashlib.sha256(raw).hexdigest()
+    print(key.title(),'fixture',count,digest,flush=True)
+    prefix='CS_QA_'+key+'_'
+    env.update({prefix+'COUNT':str(count),prefix+'HASH':digest})
+
+
+def stage_wire(folder,env,mode):
+    check,key,source,filename=(
+        (prompt_fixture,'PROMPT','CS_QA_PROMPTS','prompts.ndjson') if mode=='confirmwire' else
+        (return_fixture,'RETURN','CS_QA_RETURNS','return-inventory.ndjson'))
+    prefix='CS_QA_'+key+'_'
+    raw,count=check(ROOT/'tmp',os.environ.get(source,filename),os.environ.get(prefix+'COUNT'))
+    capture(folder,env,key,filename,raw,count)
 
 
 def main(tag,mode='screens'):
@@ -33,27 +85,44 @@ def main(tag,mode='screens'):
     folder.mkdir(exist_ok=False)
     print(tag,mode,flush=True)
     env=isolate(folder/'home')
-    if mode in ('virtual','reference','speedold'):
+    if mode in VARIANTS:
         env.update({k:v for k,v in os.environ.items() if k.startswith(('PYTHON','CS_')) or k=='PATH'})
         cmd=[sys.executable,'-B','-u',ROOT/('qa/virtual.py' if mode=='virtual' else 'qa/reference.py'),folder, *(['speed'] if mode=='speedold' else [])]
     else:
         env['TEST_MODE']=mode
+        if mode in ('confirmwire','returnwire'):
+            stage_wire(folder,env,mode)
+        if mode=='transferwire':
+            subprocess.run([sys.executable,'-B',ROOT/'qa/transfer_stream.py',
+                            os.environ.get('CS_FULL_SET','full81m'),tag],
+                           cwd=ROOT,env=env,check=True,timeout=240)
+            for name in ('transfer.ndjson','expected-keys.json'):
+                print('Transfer input',name,sha(folder/name),flush=True)
+        if mode.startswith('perftrace') and os.environ.get('CS_QA_TRACE_UI')=='1':
+            env['CS_QA_TRACE_UI']='1'
         if mode=='soak':
             minutes=int(os.environ.get('CS_QA_SOAK_MINUTES','0'))
             if not 0<=minutes<=120:
                 raise ValueError('CS_QA_SOAK_MINUTES must be 0..120')
             env['CS_QA_SOAK_MINUTES']=str(minutes)
-        if not mode.startswith('actual') and mode not in ('usbbench','usbguard','usbupdate','adapterlife','usbpad','usbpadx','usbpad5'):
+        if not mode.startswith('actual') and mode not in USB_SIMULATOR and mode!='adapterlife':
             from sample_views import populate
             env['CS_FIXTURE']=str(populate(folder,partial=mode=='compareprofiles'))
         if os.environ.get('CS_QA_WINDOWS_BUILD'):
             env['CS_QA_WINDOWS_BUILD']=os.environ['CS_QA_WINDOWS_BUILD']
-        if mode=='projectcheck' and os.environ.get('CS_QA_ARCHIVES')=='1':
+        if mode in ('archivehistory','archivestory') or (mode=='projectcheck' and os.environ.get('CS_QA_ARCHIVES')=='1'):
+            from archive_history import history,prism,validate_set
             src=ROOT/'tmp/archive-real'
-            assert src.resolve()==src.absolute() and (src/'reference.json').is_file()
+            rows=prism() if mode=='projectcheck' else history()
+            assert src.resolve()==src.absolute()
+            # WPF reads and hashes every archive. The expected values come
+            # from an independent release history, never from that folder.
+            count=validate_set(src,rows,hashes=False)
+            raw=b''.join(json.dumps(row).encode()+b'\n' for row in rows)
+            capture(folder,env,'ARCHIVE','archives.ndjson',raw,count)
             # Digest tests open the selected release files read-only.
             env['CS_ARCHIVE_REF']=str(src)
-        if mode in ('usbbench','usbguard','usbupdate','usbpad','usbpadx','usbpad5'):
+        if mode in USB_SIMULATOR:
             env['LAB_PYTHON']=sys.executable
             env['LAB_DIR']=str(ROOT)
             env['LAB_PATH']=os.environ['PATH']
@@ -82,10 +151,8 @@ def main(tag,mode='screens'):
             prefs.write_bytes(b'{"theme":"dark",' if mode=='actualprefbad' else b'{"settings_schema":9,"ios_auto":false}')
         elif mode in ('actualprojectweb','actualprojectoffline'):
             assert not (folder/'home/Data').exists() and env['USBMUXD_SOCKET_ADDRESS']=='127.0.0.1:0'
-            if mode=='actualprojectweb':env.pop('CARRIER_CDN_OFFLINE')
-        elif mode in ('actualcompat','actualdesktop','actualfirstlaunch','actualclean','actualstopweb','actualcleanweb','actualdiscovery','actualreleaseweb','actualreleaseoffline','actualprefs','actualprefretry','actualmodelpicker','actualpadpicker','actualmodelsize'):
+        elif mode in ('actualwizardwelcome','actualcompat','actualarchiverows','actualarchiveall','actualarchiveviews','actualdesktop','actualfirstlaunch','actualclean','actualstopweb','actualcleanweb','actualdiscovery','actualreleaseweb','actualreleaseoffline','actualprefs','actualprefretry','actualmodelpicker','actualpadpicker','actualmodelsize'):
             assert not (folder/'home/Data').exists()
-            if mode in ('actualstopweb','actualcleanweb','actualdiscovery','actualreleaseweb'):env.pop('CARRIER_CDN_OFFLINE',None)
         elif mode in ('actualhistory','actualofflinepair'):
             src=ROOT/'tmp/history-pair/Data/cdn/indexes'
             dest=folder/'home/Data/cdn/indexes'
@@ -93,7 +160,6 @@ def main(tag,mode='screens'):
             for name in ('iPad13,2_22A5282m_j308.json','iPad13,2_22A5297f_j308.json'):
                 shutil.copyfile(src/name,dest/name)
             assert env['CARRIER_CDN_OFFLINE']=='1'
-            if mode=='actualofflinepair':env.pop('CARRIER_CDN_OFFLINE')
         elif mode=='actualtablet':
             source=ROOT/'tmp/ipad/ios83/Data/cdn'
             dest=folder/'home/Data/cdn'
@@ -107,13 +173,19 @@ def main(tag,mode='screens'):
             assert {p.name for p in dest.rglob('*.bundle.entry')}=={
                 'MegaFon_ru.bundle.entry','Tele2_ru.bundle.entry','MobiCom_mn.bundle.entry'}
             assert env['USBMUXD_SOCKET_ADDRESS']=='127.0.0.1:0'
-            env.pop('CARRIER_CDN_OFFLINE')
+        elif mode=='actualcachebank':
+            dest=folder/'home/Data/cdn'
+            for name in ('removal-fixture','tablet-catalog-m1-signed','tablet-catalog-m1x-signed'):
+                source=ROOT/'tmp'/name/'Data/cdn'
+                shutil.copytree(source,dest,dirs_exist_ok=True)
+            assert len(list((dest/'indexes').glob('*.json')))==3
+            assert len(list(dest.rglob('*.bundle.entry')))==20
+            assert env['CARRIER_CDN_OFFLINE']=='1'
         elif mode in ('actualremove','actualclear','actualoffline'):
             source=ROOT/'tmp/removal-fixture/Data/cdn'
             assert source.is_dir() and len(list(source.rglob('*.bundle.entry')))==4
             shutil.copytree(source,folder/'home/Data/cdn')
             assert env['CARRIER_CDN_OFFLINE']=='1'
-            if mode=='actualoffline':env.pop('CARRIER_CDN_OFFLINE')
         elif mode in ('actualcounts','actualversions'):
             source=ROOT/'tmp/virtual2/fs/cdn'
             dest=folder/'home/Data/cdn'
@@ -135,6 +207,10 @@ def main(tag,mode='screens'):
             source=ROOT/'tmp/select1/CarrierSelector/cdn'
             assert source.is_dir()
             shutil.copytree(source,folder/'home/Data/cdn')
+        # Network access is restricted to the same cases advertised by the matrix.
+        if mode in NETWORK:
+            assert mode not in USB_SIMULATOR and env['USBMUXD_SOCKET_ADDRESS']=='127.0.0.1:0'
+            env.pop('CARRIER_CDN_OFFLINE')
         lab=os.environ.get('CS_LAB','modern')
         assert re.fullmatch('[a-z0-9_]+',lab)
         cmd=[ROOT/'tmp'/lab/'CarrierPrism.exe','--lab',folder]
@@ -142,7 +218,8 @@ def main(tag,mode='screens'):
         # An occluded desktop may advance directly to the final WPF keyframe.
         # This is opt-in and limited to the lab window with the demo adapter.
         assert env['CARRIER_CDN_OFFLINE']=='1' and env['USBMUXD_SOCKET_ADDRESS']=='127.0.0.1:0'
-        rc=subprocess.run(cmd,cwd=folder,env=env,creationflags=subprocess.CREATE_NO_WINDOW,timeout=100).returncode
+        rc=subprocess.run(cmd,cwd=folder,env=env,creationflags=subprocess.CREATE_NO_WINDOW,
+                          timeout=1800 if mode=='actualarchiveall' else 100).returncode
     else:
         # Inner watchdogs fail a transfer without progress much sooner.
         # These wall limits include opening a fresh isolated session.
@@ -152,7 +229,7 @@ def main(tag,mode='screens'):
         rc=run(cmd,folder,env,seconds=limit)
     print('result',rc)
     if (folder/'lab.log').is_file():print((folder/'lab.log').read_text('utf-8')[-2700:])
-    if rc == 0 and mode not in ('virtual', 'reference', 'speedold'):
+    if rc == 0 and mode not in VARIANTS:
         require_result(folder, mode)
     if mode.startswith('usbpad') and rc==0:
         assert (folder/'transfers.txt').read_text('ascii').strip()=='0 0'
