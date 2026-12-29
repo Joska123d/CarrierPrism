@@ -43,7 +43,7 @@ CarrierPrism продолжает независимую ветку для Windo
 
 ## 8.11.0 · Сравнение профилей и проверка каждой SIM
 
-[Файлы выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.11.0) · [Снимки и первый запуск](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/README.md) · [Как обновиться](README.md#upgrade) · [Результаты и ограничения 8.11.0](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/docs/portable/VERIFICATION.md)
+[Файлы выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.11.0) · [Описание версии 8.11.0](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/README.md) · [Как обновиться](README.md#upgrade) · [Результаты и ограничения 8.11.0](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/docs/portable/VERIFICATION.md)
 
 ### Перед заменой профиля
 
@@ -124,7 +124,7 @@ CarrierPrism продолжает независимую ветку для Windo
 
 ## 8.8.0 · Сравнение и загрузка профилей
 
-**20 декабря 2026 года** · [Все файлы](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.8.0) · [Пример сравнения](docs/portable/36-Calls.png) · [Результаты тестов](docs/portable/VERIFICATION.md)
+**20 декабря 2026 года** · [Все файлы](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.8.0) · [Сравнение профилей в 8.12.0 по запросу VoWiFi](docs/portable/screens812/Calls.png) · [Результаты тестов](docs/portable/VERIFICATION.md)
 
 - **Сравнение.** Нажмите Ctrl + F, чтобы найти параметр по названию, значению или синониму. Поиск «раздача» найдёт «Режим модема». Стрелки меняют колонки местами. Можно скопировать видимые строки в сообщение или таблицу. Счётчик остаётся над кнопками при прокрутке.
 - **Загрузки.** «Показать выбор» выводит все отмеченные пакеты. Кнопка «Назад» восстанавливает поиск. После остановки можно продолжить с оставшихся пакетов в текущем сеансе. Исправлен подсчёт неполных загрузок. Если при подтверждении каталог изменился, программа предложит проверить выбор заново.
@@ -183,7 +183,7 @@ CarrierPrism продолжает независимую ветку для Windo
 
 ## 8.6.2 · Рамки кнопок при масштабировании Windows
 
-**18 декабря 2026 года** · [Скачать ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip) · [Светлая тема](docs/portable/24-Settings.png) · [Тёмная тема](docs/portable/25-Settings-Dark.png)
+**18 декабря 2026 года** · [Скачать ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip) · Кнопка «Проверить ZIP» в версии 8.12.0 — в [светлой](docs/portable/screens812/ZipLight.png) и [тёмной](docs/portable/screens812/ZipDark.png) теме
 
 - При масштабе 125 % внизу настроек могла пропадать нижняя линия кнопки «Проверить ZIP». Теперь отступы в карточках округляются с учётом масштаба текущего экрана. Менять настройки дисплея не нужно.
 - Добавлена автоматическая проверка всех четырёх сторон рамки, в том числе при переходах между разными значениями масштаба.
@@ -230,7 +230,7 @@ CarrierPrism продолжает независимую ветку для Windo
 2. Распакуйте новый архив отдельно. Перенесите из него только **CarrierPrism.exe** и **README.txt** в рабочую папку рядом с прежней **Data**.
 3. Запускайте **CarrierPrism.exe**. Если пользовались ярлыком, измените его. Переустанавливать профили на устройстве не нужно.
 
-[Описание и файлы 8.5.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.5.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.5.0/docs/portable/VERIFICATION.md) · [Снимок нового раздела](https://github.com/Joska123d/CarrierPrism/blob/v8.5.0/docs/portable/12-iPhone.png)
+[Описание и файлы 8.5.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.5.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.5.0/docs/portable/VERIFICATION.md) · [Раздел «Совместимость» в 8.12.0](docs/portable/screens812/iPhone.png)
 
 ## 8.4.2 · Плавный интерфейс и настройки первого запуска
 

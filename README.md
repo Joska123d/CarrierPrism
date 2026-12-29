@@ -14,6 +14,8 @@
   &nbsp; · &nbsp; <a href="https://4pda.to/forum/index.php?showtopic=1131653">4PDA</a>
 </p>
 
+**Перед скачиванием** проверьте, что процессор и Windows поддерживают x64. В ZIP уже есть .NET 10 и Python. С версии 8.10.0 поддержка SSE4.2 для встроенной .NET не обязательна. [Если программа не открылась](docs/portable/Windows.md#если-окно-программы-не-открывается)
+
 **Хотите звонить по Wi-Fi и сохранить раздачу интернета?** CarrierPrism сравнит настройки текущего профиля и двух альтернатив. Откройте строку и посмотрите, откуда взялось значение. Например, одну настройку задаёт оператор, другую — iOS для конкретной модели или региона. Сравнение работает без подключения телефона.
 
 [Подойдёт ли моё устройство?](docs/portable/Compatibility.md) · [Моя сеть](docs/portable/Operators.md) · [Инструкция для Windows](docs/portable/Windows.md) · [Если окно не открывается](docs/portable/Windows.md#если-окно-программы-не-открывается)
@@ -63,30 +65,30 @@
 <details>
 <summary><b>Как сравнить настройки без подключения iPhone или iPad</b></summary>
 
-Нажмите **Ctrl + G**. В **Гиде по профилям** откройте **Все модели**, укажите устройство и выпуск системы. В архиве можно искать по 751 каталогу Apple для 65 аппаратных вариантов. Примеры ниже сняты в 8.11.0. Выбор в «Загрузках» и план установки останутся прежними.
+Нажмите **Ctrl + G**. В **Гиде по профилям** откройте **Все модели**, укажите устройство и выпуск системы. В архиве можно искать по 751 каталогу Apple для 65 аппаратных вариантов. Примеры ниже сняты в CarrierPrism 8.12.0. Выбор в «Загрузках» и план установки останутся прежними.
 
-[![Окно выбора устройства и выпуска системы](docs/portable/55-Archive.png)](docs/portable/55-Archive.png)
+[![Окно выбора устройства и выпуска системы](docs/portable/screens812/Archive.png)](docs/portable/screens812/Archive.png)
 
 В карточке перейдите в **Пояснения → Найти в архиве**. На примере ниже у МегаФона для SMS через IMS по Wi-Fi отдельного правила нет. Программа показывает, в каких других профилях этой сборки есть запись. Она не гарантирует доставку сообщений на вашей SIM.
 
-[![Поиск профилей с настройкой SMS через IMS в Wi-Fi](docs/portable/56-Search.png)](docs/portable/56-Search.png)
+[![Поиск профилей с настройкой SMS через IMS в Wi-Fi](docs/portable/screens812/Search.png)](docs/portable/screens812/Search.png)
 
-[Как проверить ограничения модели на примере iPad Air 4](docs/portable/57-Tablet.png)
+[Как проверить ограничения модели на примере iPad Air 4](docs/portable/screens812/Tablet.png)
 
 </details>
 
 <details>
 <summary><b>Посмотреть перенос номера, проверку SMS и файлы для возврата</b></summary>
 
-**На снимках из 8.11.0 показаны демонстрационные данные.** Надпись «Подключено» и результаты проверок относятся к примерам.
+**Снимки CarrierPrism 8.12.0 сделаны на тестовых данных.** Надпись «Подключено» и результаты проверок относятся к примерам.
 
-[![Что проверить на временной SIM при переходе к t2](docs/portable/47-Port.png)](docs/portable/47-Port.png)
+[![Что проверить на временной SIM при переходе к t2](docs/portable/screens812/Port.png)](docs/portable/screens812/Port.png)
 
-[![Исходящее SMS не отправилось. Входящее доставлено только после возврата сети](docs/portable/48-SMS.png)](docs/portable/48-SMS.png)
+[![Исходящее SMS не отправилось. Входящее доставлено только после возврата сети](docs/portable/screens812/SMS.png)](docs/portable/screens812/SMS.png)
 
-[![Пакет возврата и точка отката могут быть доступны на разных линиях](docs/portable/49-Return.png)](docs/portable/49-Return.png)
+[![Пакет возврата и точка отката могут быть доступны на разных линиях](docs/portable/screens812/Return.png)](docs/portable/screens812/Return.png)
 
-[Тёмная тема в узком окне](docs/portable/50-Compact.png) · [Гид на примере t2](docs/portable/51-Guide.png) · [Три профиля рядом](docs/portable/53-T2.png) · [Источник настройки](docs/portable/54-Source.png)
+[Тёмная тема в узком окне](docs/portable/screens812/Compact.png) · [Гид на примере t2](docs/portable/screens812/Guide.png) · [Три профиля рядом](docs/portable/screens812/T2.png) · [Источник настройки](docs/portable/screens812/Source.png)
 
 </details>
 
@@ -118,10 +120,10 @@
 |---|---|
 | Windows 10 x64 | 22H2 (19045) или Enterprise LTSC 2021 (19044). Режимы интерфейса проверены на Windows 11 |
 | Windows 11 x64 | Оформление Windows 11 включается с 21H2 (22000). Выбирайте обслуживаемую версию ОС |
-| iPhone | Линейка 12, включая 12 mini, SE 3 и более новые поддерживаемые модели с iOS 18.0 или новее. Для некоторых моделей минимальная версия выше |
-| iPad Wi-Fi + Cellular | Экспериментально с iPadOS 18.0. Начиная с iPad 7, mini 5, Air 3, Pro 11″ (2018), Pro 12,9″ (2018) или Pro 13″ (M4) |
+| iPhone | Линейка 12 (A14 Bionic), SE 3 (A15 Bionic) и более новые поддерживаемые модели с iOS 18.0 или новее. Для некоторых моделей минимальная версия выше |
+| iPad Wi-Fi + Cellular | Экспериментально с iPadOS 18.0. От iPad 7 (A10 Fusion), mini 5 и Air 3 (A12 Bionic), Pro 11″ и 12,9″ 2018 года (A12X Bionic), Pro 13″ (M4) |
 
-[Модели и первые версии ОС](docs/portable/Compatibility.md) · [Ограничения iPad](docs/portable/iPad.md) · [Скачать справку по 65 аппаратным вариантам](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Compatibility.html) · [Скачать гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Guide.html)
+[Модели и первые версии ОС](docs/portable/Compatibility.md) · [Модели iPad](docs/portable/iPad.md) · [Есть ли смысл менять профиль для 5G в России?](docs/portable/5G-iPad.md) · [Скачать справку по 65 аппаратным вариантам](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Compatibility.html) · [Скачать гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Guide.html)
 
 Обе страницы HTML работают в браузере без интернета. В разделе «Операторы» есть подсказки для 13 сетей России и Беларуси. В разделе «Все профили» доступен 41 каталог из архива приложения, в том числе 37 для iPhone и 4 для iPad. Для поиска по всему архиву из 751 каталога откройте гид в программе для Windows.
 
