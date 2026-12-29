@@ -14,6 +14,20 @@
       "source": "Assignments.png",
       "width": 1100
     },
+    "AssignmentsEN.png": {
+      "height": 738,
+      "mode": "assignments",
+      "sha256": "220cb4899de37c7237299cf6f3c311bbc56430bd2406d89eefea5e348b2e318b",
+      "source": "Assignments.png",
+      "width": 950
+    },
+    "BuildsEN.png": {
+      "height": 910,
+      "mode": "locale",
+      "sha256": "bed5fc03ec501a70645b03c7a9135d01bc8b6f29d874e982ca37ca3c00f391e9",
+      "source": "choose-os.png",
+      "width": 1260
+    },
     "Calls.png": {
       "height": 780,
       "mode": "compareprofiles",
@@ -42,12 +56,40 @@
       "source": "support-ipad.png",
       "width": 970
     },
+    "DevicesEN.png": {
+      "height": 910,
+      "mode": "locale",
+      "sha256": "f6b43093e558ffbb323df37337021694a27b9a090e97f4725ae8be2b6cd0f698",
+      "source": "choose-model.png",
+      "width": 1260
+    },
+    "ExamplesEN.png": {
+      "height": 910,
+      "mode": "locale",
+      "sha256": "e6818ead636683ead0eb337a20a41dd28fb34864e1a1515dbf07741455e4e945",
+      "source": "choose-sample.png",
+      "width": 1260
+    },
+    "GlossaryEN.png": {
+      "height": 830,
+      "mode": "locale",
+      "sha256": "594efb1cfba0fc08953da4cbf3bc715b18438c716065c5f7947cebc406b28461",
+      "source": "glossary-call.png",
+      "width": 1248
+    },
     "Guide.png": {
       "height": 870,
       "mode": "handbook",
       "sha256": "3e7b410adda23325b788f3a63e463eb3a739342d67b0d476ca648a10a24bb1ca",
       "source": "guide.png",
       "width": 1390
+    },
+    "GuideEN.png": {
+      "height": 830,
+      "mode": "locale",
+      "sha256": "9d2092fe3f0e787e8486f73aa8bb4164c8b8c623656cd4a25b4b9e26d78042b2",
+      "source": "locale-en-Library.png",
+      "width": 1248
     },
     "LanguageEN.png": {
       "height": 830,
@@ -76,6 +118,20 @@
       "sha256": "84748db302591738fb969ee9d87f6f8f34160cbc27754e5a43458b7a11ca675d",
       "source": "NetworkAuto.png",
       "width": 1240
+    },
+    "NetworkAutoDarkEN.png": {
+      "height": 685,
+      "mode": "locale",
+      "sha256": "d18c698244743719b80cd4eb30b0961feeded1b26d9147e5a5632b4e3806ed73",
+      "source": "network-auto-dark.png",
+      "width": 1248
+    },
+    "NetworkAutoEN.png": {
+      "height": 685,
+      "mode": "locale",
+      "sha256": "c88e5d04660f3f1d374d41b23cdd01eca47bdc4270e4024a365444b7df3cfcd9",
+      "source": "network-auto-compact.png",
+      "width": 1248
     },
     "NetworkLost.png": {
       "height": 820,
@@ -125,6 +181,13 @@
       "sha256": "d05ec7413a97af383ece98e723a3adf834b01c36f278c362291cfbe17ce52981",
       "source": "restart-dark.png",
       "width": 540
+    },
+    "RecoveryEN.png": {
+      "height": 830,
+      "mode": "locale",
+      "sha256": "832d5fbc8bf852f0b0753c34ead3191ba42cfa132075907e40797f56106e11ac",
+      "source": "locale-en-Recovery.png",
+      "width": 1248
     },
     "Releases.png": {
       "height": 870,
@@ -237,6 +300,20 @@
       "sha256": "1cdfac77c6de543d57b6d6406e74c2106523899039a84ba7392892cf00fadabb",
       "source": "wishes.png",
       "width": 1220
+    },
+    "WizardDarkEN.png": {
+      "height": 830,
+      "mode": "locale",
+      "sha256": "1d43479049fec88b4457d90cd8f1a29139d9c9eff3173197c58a518a0f8adeb4",
+      "source": "wizard-dark.png",
+      "width": 1248
+    },
+    "WizardEN.png": {
+      "height": 830,
+      "mode": "locale",
+      "sha256": "dbc49a4e5fe672e53588703512dffb078c2f84c37fdcc61d3027065761203c7e",
+      "source": "locale-en-Wizard.png",
+      "width": 1248
     },
     "ZipDark.png": {
       "height": 688,
