@@ -180,9 +180,9 @@ def generate(out):
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Профили и услуги для iPhone и iPad · CarrierPrism 8.12.0</title>
+<title>Профили и услуги для iPhone и iPad · CarrierPrism 8.13.0</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.12.0</b></div><div class="day">{checked} г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.13.0</b></div><div class="day">{checked} г.</div></div></header>
 <main class="wrap">
 <nav class="cpmod" aria-label="Раздел гида">
 <button type="button" id="ops" aria-pressed="true" aria-controls="opsView">Операторы</button>
@@ -236,7 +236,7 @@ def generate(out):
 <div class="foot">
 <p><b>Как читать таблицу.</b> В таблице 31 параметр. Цвет выделяет отличия от штатного профиля. Чтобы добавить третий столбец, откройте оператора с двумя доступными вариантами. Число отличий не показывает качество связи. Для каждого значения можно открыть источник. Если параметр отсутствует, в строке указано, что именно проверено. Это не означает, что услуга отключена. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
 <p><b>Где взять APN.</b> Под штатным пакетом указан адрес из файла. Для четырёх сетей без своего пакета в примерах приведён справочный адрес. Уточните его у оператора. В карточках есть инструкции для ручного ввода, когда их удалось подтвердить. Перед изменениями сохраните настройки интернета и раздачи для нужной SIM.</p>
-<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Профили сверены с данными CarrierPrism 8.12.0. Справочник на {checked} года. Ссылки на отзывы и инструкции находятся в карточках. Таблица работает без интернета.</p>
+<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Профили сверены с данными CarrierPrism 8.13.0. Справочник на {checked} года. Ссылки на отзывы и инструкции находятся в карточках. Таблица работает без интернета.</p>
 </div></section></main>
 <dialog id="research" aria-labelledby="researchTitle">
 <div class="research-head"><h2 id="researchTitle"></h2><button type="button" class="shut" id="endResearch" autofocus>Закрыть</button></div>

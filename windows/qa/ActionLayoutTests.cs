@@ -106,7 +106,8 @@ internal sealed partial class ShellWindow
         MinWidth=430;MinHeight=425;
         Navigate(Section.Settings);resize(430,584);theme("light",false,false);await wait(140);
         var all=BookVisual<SlideSwitch>(stage).Where(c=>c.IsVisible).ToArray();
-        Lab.Require(all.Length==8&&all.Contains(forceOffline),"eight preferences with offline switch");
+        Lab.Require(all.Length==10&&all.Contains(forceOffline)&&all.Contains(autoProgramCheck)&&all.Contains(notifyProgramUpdate),
+            "ten preferences including separate program and system update switches");
         int failures=0;
         foreach(var c in all)
         {

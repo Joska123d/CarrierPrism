@@ -91,6 +91,12 @@ def previous_entry(previous, cache, phone):
 def exercise(home, test_cache, profiles, phone, mode, target_version, previous=None, wire_frames=None):
     cache = home / "cdn"
     shutil.copytree(test_cache, cache)
+    if mode in ('resetNoRecord','resetSameId'):
+        # A pre-existing assignment is represented only inside the fake phone.
+        # The reader must not infer the creator or the existence of an assignment.
+        phone.sims[0].user_active=True
+        if mode=='resetNoRecord':
+            phone.sims[0].bundle='com.apple.MobiCom_mn'
     if mode.startswith('update'):
         assert previous and previous.is_dir()
         entry=previous_entry(previous,cache,phone)
@@ -198,6 +204,25 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
         phone.absent_after_restart = 2
         pre = call("read")
         assert pre["ready"] and len(pre["lines"]) == 2, pre.get("warning")
+        if mode in ('resetNoRecord','resetSameId'):
+            selected=pre['lines']['kOne']
+            sibling=pre['lines']['kTwo']
+            assert selected['catalogSource']=='firmware' and selected['catalogIdentifier']=='com.apple.Tele2_ru'
+            assert selected['catalogVersion']==phone.sims[0].system[1]
+            assert selected['catalogMatch']==('different' if mode=='resetNoRecord' else 'same')
+            assert sibling['catalogMatch']=='same' and sibling['catalogIdentifier']=='com.apple.MegaFon_ru'
+            assert all(not line.get('historyState') and line['baselineState']=='missing'
+                       for line in (selected,sibling))
+            assert not phone.sent_selectors and not phone.restarts and not decisions
+            answer=call("reset",handle=pre['handle'],slots=['kOne'])
+            fresh=call("read")
+            assert answer['status']=='reported' and fresh['observation']['matched']
+            assert decisions==['RESET'] and phone.sent_selectors==[phone.sims[0].selector] and phone.restarts==1
+            assert fresh['lines']['kOne']['catalogMatch']=='same'
+            assert fresh['lines']['kOne']['historyState']=='unbound'
+            assert fresh['lines']['kTwo']==sibling
+            print('PASS',mode,'catalog observation, no prior receipt, one approved reset, unchanged companion',flush=True)
+            return
         if mode=='catalogBoards':
             for name in ('Tele2_ru','MegaFon_ru','MobiCom_mn','MTN_cy'):
                 row=next(row for row in pre['rows'] if row['name']==name and row['state']=='saved')
@@ -1083,7 +1108,7 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
             assert core.load_binding(sibling)['status']==core.BINDING_BOUND
             lines=[json.loads(line).get('message','') for log in (home/'logs').glob('*.log')
                    for line in log.read_text('utf-8-sig').splitlines() if line.strip()]
-            begin='нужен встроенный' if mode=='resetOld' else 'привязка может остаться'
+            begin='по каталогу ожидается' if mode=='resetOld' else 'привязка может остаться'
             start=next(i for i,s in enumerate(lines) if begin in s)
             end=' '.join(lines[start:])
             assert 'безопасен' not in end and 'старым способом' not in end,'unsafe retry hint'
@@ -1302,7 +1327,7 @@ UPDATE_MODES = tuple("""
 """.split())
 
 MODES = DEFAULT_MODES + UPDATE_MODES + tuple("""
-    resetTrustLog resetTrustRead resetOld resetGeneric legacyRollback
+    resetTrustLog resetTrustRead resetOld resetGeneric resetNoRecord resetSameId legacyRollback
     rollbackGapRecord rollbackGapFile rollbackGapBaseline rollbackGapPending rollbackGapLate rollbackGapResume
     rollbackPairOK rollbackPairSpace rollbackPairFile
     afterAttempt afterProof afterMissing afterEvidence afterCheck

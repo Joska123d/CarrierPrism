@@ -30,10 +30,15 @@ def ratio(a,b):
 
 
 def text_pairs():
-    base="Page Rail Surface Raised Field Subtle Tint Hint NavPick NavHover Hover RailMiddle RailBase NavPlate NavEdge NavHot".split()
+    base="Page Rail Surface Raised Field Subtle Tint Hint NavPick NavHover Hover RailMiddle RailBase".split()
     for ink in ["Ink","Secondary","Muted","AccentInk"]:
         for background in base:
             yield ink,background
+    # Navigation now has dedicated active and idle ink. NavEdge is a 1 DIP outline.
+    for surface in ["NavPlate","NavHot"]:
+        yield "NavText",surface
+    for surface in ["Rail","RailMiddle","RailBase","NavHover"]:
+        yield "NavInk",surface
     # Search hints and captions on cosmetic and functional controls.
     for ink in ["Tertiary","Icon","Accent"]:
         for background in ["Surface","Field","Page","Tint"]:

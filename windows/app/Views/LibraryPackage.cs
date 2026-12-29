@@ -147,7 +147,8 @@ internal sealed partial class ShellWindow
         if(!tablet&&file.VoiceModes is { Length:>0 and <=8 } modes&&modes.All(m=>m is not null))
         {
             var speech=parent.Put(Stack().Pad(0,0,0,17));
-            speech.Put(Text("Режимы речи EVS",16,"Ink",true,true));
+            speech.Put(GlossaryField(ProfileAttribute.SpeechGroup,out var voiceHelp,15.5));
+            if(voiceHelp!=null)speech.Put(voiceHelp);
             foreach(var value in modes.Select(m=>m.Description).Distinct())
                 speech.Put(Body(value,13.7,"Secondary").Pad(0,6));
             speech.Put(Body(VoiceMode.Limit,12.9).Pad(0,5));
@@ -171,9 +172,13 @@ internal sealed partial class ShellWindow
         header.Put(Text("Параметры файла",17.5,"Ink",true,true));
         var counter=header.Put(Pill($"{all.Count} из {all.Count}").Pad(9),1);
         counter.Hint("Сколько строк сейчас видно");
-        var description=parent.Put(Body($"В профиле задано {direct} из {all.Count}."+
-            (context==0?"":$" Для {context} строк найдены дополнительные правила.")+
-            " Нажмите «Пояснения», чтобы узнать источник и способ проверки.",13,"Secondary").Pad(0,5,0,9));
+        string Overview()=>Locale.Choose(
+            $"В профиле задано {direct} из {all.Count}."+(context==0?"":$" Для {context} строк найдены дополнительные правила.")+
+            " Нажмите на название параметра, чтобы узнать его смысл. В «Пояснениях» указаны источники.",
+            $"The profile sets {direct} of {all.Count} values."+(context==0?"":$" Additional rules apply to {context} fields.")+
+            " Select a field name for a definition. Explanations include the sources.");
+        var description=parent.Put(Body(Overview(),13,"Secondary").Pad(0,5,0,9));
+        description.IsVisibleChanged+=(_,_)=>{if(description.IsVisible)description.Text=Overview();};
         description.Hint("Показаны настройки файла для выбранной модели. Они не гарантируют доступность услуг на SIM.");
         var controls=parent.Put(new WrapPanel());
         bool limited=false,notes=full,archive=false;
@@ -193,7 +198,7 @@ internal sealed partial class ShellWindow
                 var cell=all[index];
                 var section=grid.Put(Stack());
                 var row=section.Put(Cols(-1.02,-1.15).Pad(0,9,0,9));
-                row.Put(Text(cell.Label,13.8,"Secondary",false,true).Pad(0,0,13));
+                row.Put(GlossaryField(cell.Label,out var glossary).Pad(0,0,13));
                 var value=row.Put(Stack(),1);
                 var tone=cell.Direct?FeatureTone(cell.Value):cell.Indirect?"AccentInk":"Secondary";
                 value.Put(Text(cell.Value,13.8,tone,cell.Direct||cell.Indirect,true)).TextAlignment=TextAlignment.Right;
@@ -202,6 +207,7 @@ internal sealed partial class ShellWindow
                 if(provenance!="")
                     value.Put(Text(provenance,12,"Muted",false,true).Pad(0,2)).TextAlignment=TextAlignment.Right;
                 row.Hint(cell.Help).NameAs(cell.Label+" · "+cell.Display+(cell.Indirect?"":" · "+cell.Source));
+                if(glossary!=null)section.Put(glossary);
                 previews[index]=section.Put(Stack().Show(false));
                 var note=section.Put(Stack().Show(false));
                 if(cell.Kind==ReadingSource.Omitted&&!file.Bundled)
@@ -209,7 +215,8 @@ internal sealed partial class ShellWindow
                 if(cell.Indirect||cell.Kind==ReadingSource.Omitted)
                     alternatives[index]=section.Put(Stack().Show(false));
                 section.Put(Divider());
-                records.Add((index,ProfileRow.Normalize(group.Title)+" "+cell.Search,cell,section,note));
+                string english=ProfileRow.Normalize(ProfileGlossary.Label(cell.Label,true));
+                records.Add((index,ProfileRow.Normalize(group.Title)+" "+cell.Search+" "+english,cell,section,note));
             }
         }
         var empty=parent.Put(Body("Здесь нет подходящих параметров. Измените запрос или снимите фильтр.",13.5).Pad(0,14,0,5));
@@ -330,7 +337,8 @@ internal sealed partial class ShellWindow
             {
                 var targetPanel=value.Explicit||value.Context?host:rest;
                 var block=targetPanel.Put(Stack().Pad(2,9,2,6));
-                block.Put(Text(value.Title,13.2,"Ink",true,true));
+                block.Put(GlossaryField(value.Title,out var glossary,13.2));
+                if(glossary!=null)block.Put(glossary);
                 block.Put(Body(value.Value,13.2,value.Explicit?"AccentInk":"Secondary").Pad(0,3));
                 block.Put(Body(value.Source+"  ·  "+value.Path,12.3,"Muted").Pad(0,2));
                 if(value.Note!="")block.Put(Body(value.Note,12.5,"Secondary").Pad(0,3));
@@ -482,6 +490,7 @@ internal sealed partial class ShellWindow
             }
             BookCommand(buttons,"Скопировать",()=>BookCopy(f),"copy");
         }
+        buttons.Put(GlossaryButton().Pad(0,6,6,0));
         if((note?.Refs??own?.Refs) is {} refs)BookCommand(buttons,"Источники",()=>BookReferences(refs),"external");
         if(bookActive.Pane is {} pane)
         {

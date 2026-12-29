@@ -107,6 +107,7 @@ internal sealed partial class ShellWindow
     void ProgramCheckAccess()
     {
         if(appCheck==null||checkProgramZip==null)return;
+        RenderProgramNotice();
         if(updateSteps!=null&&updateSteps.TryGetTarget(out var page)&&sheet.Owns(page))RefreshArchiveHelp(page);
         appCheck.Show(!LocalOnly);
         appCheck.IsEnabled=!LocalOnly&&ready&&!busy&&!closing&&zipReading==null&&programLookup==null&&publicRelease?.RetryTime==null;
@@ -139,11 +140,10 @@ internal sealed partial class ShellWindow
         string filename;
         try
         {
-            var picker=new Microsoft.Win32.OpenFileDialog{
-                Title=archive==null?"Выберите ZIP с программой":"Выберите ZIP с программой CarrierPrism "+archive.Title,
-                Multiselect=false,CheckFileExists=true,AddToRecent=false,RestoreDirectory=true,
-                DereferenceLinks=false,Filter="Архив программы (*.zip)|*.zip"};
-            if(picker.ShowDialog(this)!=true)return;
+            var picker=NativeDialogs.ProgramZip(archive);
+            programFileDialog=true;
+            try{if(picker.ShowDialog(this)!=true)return;}
+            finally{programFileDialog=false;}
             filename=picker.FileName;
         }
         catch(Exception ex)when(ex is System.IO.IOException or UnauthorizedAccessException or

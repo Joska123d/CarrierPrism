@@ -39,13 +39,16 @@ internal sealed partial class ShellWindow : Window
     bool LocalOnly=>LockedOffline||Network.Local;
     bool LockedOffline=>bridge is AdapterClient{LockedOffline:true};
     readonly Border windowEdge=new();
-    readonly Grid stage=new(), frame=Rows(48,-1), region=Cols(234,-1), main=Rows(0,-1,0), host=new();
+    readonly Grid stage=new(), frame=Rows(48,-1), region=Cols(234,-1), main=Rows(0,0,-1,0), host=new();
     readonly Dictionary<Section,UIElement> pages=[];
     readonly Dictionary<Section,ActionButton> nav=[];
     readonly Dictionary<Section,TextBlock> navLabels=[];
     readonly StackPanel primaryNav=Stack(),secondaryNav=Stack(),commands=Line();
     readonly Border dim=new(){Background=new SolidColorBrush(Color.FromArgb(78,10,17,36))};
-    readonly Border rail=new(),indicator=Card(null,0,"Accent",2,null);
+    readonly Border rail=new();
+    readonly ActionButton glossaryCommand;
+    readonly Border sectionIcon=Box("wizard","AccentInk","Tint",39,21);
+    readonly Border commandGroup;
     readonly TranslateTransform drawerShift=new();
     bool drawerClosing;
     readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Natural("CarrierPrism",17,"Ink",true);
@@ -144,26 +147,32 @@ internal sealed partial class ShellWindow : Window
         region.Put(dim.Show(false),0,0,2);Panel.SetZIndex(dim,2);
         dim.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;HideDrawer();};
         region.Put(rail);Panel.SetZIndex(rail,3);
-        Panel.SetZIndex(indicator,4);
         var back=Card(main,0,"Page",0,null);
         back.BorderThickness=new Thickness(1,1,0,0);back.Paint(Border.BorderBrushProperty,"Stroke");
-        back.CornerRadius=new CornerRadius(20,0,0,0);
+        back.CornerRadius=new CornerRadius(19,0,0,0);
         region.Put(back,1);
         main.Margin=new Thickness(26,0,26,0);
         main.Put(headingGrid.Pad(0,13,0,15));
         headingGrid.MinHeight=42;
-        headingGrid.Put(pageHeading);
-        headingGrid.Put(commands,1);
+        // The title retains the flexible column. Commands must never steal the
+        // small window's last few characters or change focus as it resizes.
+        var titleLine=headingGrid.Put(Cols(0,-1));
+        titleLine.Put(sectionIcon.Pad(0,0,12));
+        titleLine.Put(pageHeading,1);
+        commandGroup=headingGrid.Put(Card(commands,0,"Clear",12,null),1);
+        commandGroup.HorizontalAlignment=HorizontalAlignment.Right;
         refresh=Icon("refresh","Обновить устройство   ·   F5",()=>_ = RefreshExplicit(),18);
         menu=Btn("Обновить",()=>_ = RefreshExplicit(),"refresh","Basic").Hint("Обновить устройство   ·   F5");
-        main.Put(host,0,1);
-        main.Put(strip,0,2);
+        glossaryCommand=GlossaryIcon().Pad(0,0,7);
+        main.Put(ProgramNotice(),0,1);
+        main.Put(host,0,2);
+        main.Put(strip,0,3);
         strip.Cancel+=CancelNow;
         strip.Details+=()=>Navigate(Section.Journal);
 
         sidebar.Put(deviceBox.Pad(13,10,13,17));
         deviceBox.Content=deviceLine;
-        deviceBox.Radius=new CornerRadius(14);
+        deviceBox.Radius=new CornerRadius(16);
         deviceBox.HorizontalContentAlignment=HorizontalAlignment.Stretch;
         deviceBox.FontWeight=FontWeights.Normal;
         deviceBox.Padding=new Thickness(10,9,10,9);
@@ -189,7 +198,7 @@ internal sealed partial class ShellWindow : Window
             if(page==Section.Library)primaryNav.Put(navTools.Pad(14,21,0,7));
             var area=page is Section.Settings or Section.About?bottom:primaryNav;
             var button=Btn(label,()=>Navigate(page),style:"Navigation").Pad(0,1,0,2);
-            var pair=Cols(24,-1);
+            var pair=Cols(23,-1);
             pair.Put(Glyph(icon,20.5).Center());
             navLabels[page]=pair.Put(Text(label,14).Pad(11),1);
             navLabels[page].ClearValue(TextBlock.ForegroundProperty);
@@ -205,15 +214,6 @@ internal sealed partial class ShellWindow : Window
             nav[page]=area.Put(button);
             button.Show(!NeedsDeviceWindow(page));
         }
-        indicator.Width=3.5;indicator.Height=23;
-        indicator.VerticalAlignment=VerticalAlignment.Top;
-        indicator.HorizontalAlignment=HorizontalAlignment.Left;
-        indicator.IsHitTestVisible=false;
-        indicator.RenderTransform=new TranslateTransform();
-        // The indicator and its target now share a coordinate system, including
-        // while the whole menu is moving or the user resizes the window.
-        indicator.Show(false);sidebar.Put(indicator,0,0,1,3);
-        scroll.ScrollChanged+=(_,_)=>AlignIndicator(false);
         sidebar.SizeChanged+=(_,_)=>FitNavigation();
         deviceBox.SizeChanged+=(_,_)=>FitNavigation();
         navTitle.SizeChanged+=(_,_)=>FitNavigation();
@@ -360,7 +360,7 @@ internal sealed partial class ShellWindow : Window
             Motion.Fade(rail,false,false,170);
         }
     }
-    readonly record struct RailLayout(bool Hidden,bool Narrow,bool ShortTitle,bool SlimMargin,
+    readonly record struct RailLayout(bool Hidden,bool Narrow,bool ShortTitle,bool SlimMargin,bool Spacious,
         bool Small,bool ToggleEnabled,bool Open,bool Closing);
     RailLayout? railLayout;
     bool alignmentPending;
@@ -368,6 +368,9 @@ internal sealed partial class ShellWindow : Window
     {
         var w=ActualWidth;var h=ActualHeight;
         narrow=w<1170;pocket=w<720;
+        // The tinted category badge is decorative and only occupies space on
+        // wide windows where all toolbar text already fits.
+        sectionIcon.Show(w>=1200&&h>=725&&!Palette.Contrast);
         networkName.Show(w>=656);
         networkGlyph.Show(w<656);
         brand.Show(w>=455);
@@ -375,19 +378,24 @@ internal sealed partial class ShellWindow : Window
         bool overlay=drawer||drawerClosing;
         bool small=h<725;
         collapsed=!overlay&&(narrow!=manualRail || w<946);
-        var next=new RailLayout(pocket,collapsed,w<610,w<940,small,w>=946||pocket,drawer,drawerClosing);
+        var next=new RailLayout(pocket,collapsed,w<610,w<940,w>=1350,small,w>=946||pocket,drawer,drawerClosing);
         if(railLayout!=next)
         {
             ArrangeFrame(w,small,overlay);
             railLayout=next;
         }
+        // A resize should not remove and re-insert a focused toolbar action.
+        bool wantGlossary=w>=820, wantText=w>=970;
+        if(commands.Children.Contains(glossaryCommand)!=wantGlossary||
+           (!filesOnly&&current is (Section.Wizard or Section.Profiles or Section.Recovery)&&commands.Children.Contains(menu)!=wantText))
+            UpdateCommands();
         ArrangePage();
         if(alignmentPending)return;
         alignmentPending=true;
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>
         {
             alignmentPending=false;
-            if(!closed){FitNavigation();AlignIndicator(false);}
+            if(!closed)FitNavigation();
         });
     }
     // Fit the eleven navigation entries when there is room for usable
@@ -428,9 +436,9 @@ internal sealed partial class ShellWindow : Window
         rail.IsEnabled=!drawerClosing;
         main.IsEnabled=!drawer;
         if(main.Parent is Border surface)surface.ClipToBounds=true;
-        main.Margin=new Thickness(w<940?14:23,0,w<940?14:23,0);
-        headingGrid.Margin=new Thickness(0,small?7:15,0,small?9:16);
-        pageHeading.FontSize=small?23:27;headingGrid.MinHeight=small?36:40;
+        main.Margin=new Thickness(w<940?14:w>=1350?30:23,0,w<940?14:w>=1350?30:23,0);
+        headingGrid.Margin=new Thickness(0,small?7:16,0,small?9:17);
+        pageHeading.FontSize=small?23:28;headingGrid.MinHeight=small?36:40;
         frame.RowDefinitions[0].Height=new GridLength(small?42:48);
         railToggle.IsEnabled=w>=946||pocket;
         var hint=pocket?drawer?"Закрыть меню":"Открыть меню":collapsed?"Развернуть меню":"Свернуть меню";
@@ -441,7 +449,7 @@ internal sealed partial class ShellWindow : Window
         foreach(var (key,button) in nav)
         {
             button.HorizontalContentAlignment=collapsed?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
-            button.Padding=collapsed?new Thickness(1):new Thickness(11,3,7,3);
+            button.Padding=collapsed?new Thickness(1):new Thickness(12,3,8,3);
             navLabels[key].Show(!collapsed);
             if(collapsed)button.Hint(Sections[key].Label);else button.ToolTip=null;
         }
@@ -450,22 +458,6 @@ internal sealed partial class ShellWindow : Window
         deviceLine.Children[2].Show(!collapsed);
         deviceLine.ColumnDefinitions[0].Width=new GridLength(collapsed?49:48);
         phonePicture.Height=collapsed?64:small?65:80;
-    }
-    void AlignIndicator(bool animate)
-    {
-        if(pocket&&!drawer&&!drawerClosing){indicator.Show(false);return;}
-        var item=nav[current];
-        if(!item.IsLoaded || item.ActualHeight<=0)return;
-        var pos=item.TranslatePoint(new Point(0,item.ActualHeight/2),sidebar);
-        var tr=(TranslateTransform)indicator.RenderTransform;
-        bool within=current is Section.Settings or Section.About || pos.Y>deviceBox.TranslatePoint(new Point(0,deviceBox.ActualHeight),sidebar).Y &&
-            pos.Y<secondaryNav.TranslatePoint(new Point(0,0),sidebar).Y;
-        bool go=indicator.IsVisible&&animate&&Palette.Animate;
-        indicator.Show(within);
-        var y=pos.Y-indicator.Height/2;
-        tr.X=pos.X;
-        if(!animate&&Math.Abs((double)tr.GetAnimationBaseValue(TranslateTransform.YProperty)-y)<.1)return;
-        Motion.To(tr,TranslateTransform.YProperty,y,go?Motion.Travel:0);
     }
     string ShortTitle(Section page)=>ActualWidth<610?page switch
     {
@@ -488,6 +480,15 @@ internal sealed partial class ShellWindow : Window
         if(current==Section.Storage&&page!=Section.Storage)LeaveStorage();
         EndThemeTransition();
         current=page;
+        var (ink,fill)=page switch
+        {
+            Section.Storage or Section.Library or Section.Guide=>("Purple","PurpleTint"),
+            Section.Downloads or Section.Releases=>("International","InternationalTint"),
+            Section.Recovery or Section.Journal=>("Good","GoodTint"),
+            _=>("AccentInk","Tint")
+        };
+        sectionIcon.Paint(Border.BackgroundProperty,fill);
+        sectionIcon.Child=Glyph(Sections[page].Icon,21,ink).Center();
         foreach(var (id,value) in nav)
         {
             OnOff(value,id==page,"NavPick");
@@ -500,7 +501,6 @@ internal sealed partial class ShellWindow : Window
         var target=nav[page];
         if(!initial&&target.IsVisible&&target.Parent==primaryNav)
             target.BringIntoView();
-        AlignIndicator(!initial);
         pageHeading.Text=ShortTitle(page);
         foreach(var (id,panel) in pages)panel.Show(id==page);
         UpdateCommands();
@@ -528,6 +528,10 @@ internal sealed partial class ShellWindow : Window
     void UpdateCommands()
     {
         commands.Children.Clear();
+        bool showGlossary=ActualWidth>=820;
+        if(showGlossary)commands.Put(glossaryCommand);
+        commandGroup.Show(showGlossary||pageButtons.ContainsKey(current)||
+            !filesOnly&&current is (Section.Profiles or Section.Wizard or Section.Recovery or Section.Downloads));
         if(pageButtons.TryGetValue(current,out var control))commands.Put(control);
         if(current is Section.Profiles or Section.Recovery or Section.Wizard)
         {

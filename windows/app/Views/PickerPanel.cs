@@ -33,13 +33,15 @@ internal sealed class ChoicePicker:ComboBox
             {
                 if(bar.Content is not Grid)
                 {
-                    var g=Cols(-1,-1.3,0).Pad(6,1,6,6);
+                    var g=Cols(-1,-1.3,0).Pad(3,2,3,7);
                     g.MinWidth=ModelSearch!=null?293:260;
                     foreach(var tablet in new[]{false,true})
                     {
                         var text=tablet?"iPad Cellular":"iPhone";
-                        var button=g.Put(Btn(text,()=>JumpFamily(tablet),tablet?"tablet":"device","SecondaryButton",16),tablet?1:0);
+                        var button=g.Put(Btn(text,()=>JumpFamily(tablet),tablet?"tablet":"device","QuietButton",16),tablet?1:0);
                         button.Focusable=false;
+                        bool chosen=SelectedItem is PhoneModel current&&current.Tablet==tablet;
+                        Ui.OnOff(button,chosen,"Tint","Subtle");
                         button.FontSize=13;
                         button.Padding=new Thickness(7,5,7,5);
                         button.Pad(tablet?3:0,0,tablet?0:3).Hint("К началу списка "+text);
@@ -55,6 +57,12 @@ internal sealed class ChoicePicker:ComboBox
                         lookup.Hint("Найти iPhone или iPad по номеру модели · Ctrl + M");
                     }
                     bar.Content=g;
+                }
+                else if(bar.Content is Grid options)
+                {
+                    for(int i=0;i<2;i++)
+                        if(options.Children[i] is ActionButton jump)
+                            Ui.OnOff(jump,SelectedItem is PhoneModel current&&current.Tablet==(i==1),"Tint","Subtle");
                 }
             }
             else if((phones||tablets)&&ModelSearch!=null)

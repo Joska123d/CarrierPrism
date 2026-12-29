@@ -27,29 +27,26 @@ internal sealed class Spectrum : FrameworkElement
         }
         dc.PushClip(shape);
         var bg=new LinearGradientBrush(new GradientStopCollection{
-            new(C("16235F"),0),new(C("25388D"),.43),new(C("3D58CF"),.73),new(C("557AF3"),1)},14);
+            new(C("19173B"),0),new(C("2C286D"),.44),new(C("5142BE"),.72),new(C("6447C4"),1)},13);
         dc.DrawRectangle(bg,null,new Rect(0,0,w,h));
-        var haze=new RadialGradientBrush(C("A142C2FF"),C("003AB8FF"));
-        dc.DrawEllipse(haze,null,new Point(.85*w,.8*h),w*.42,h*.98);
-        dc.DrawEllipse(new RadialGradientBrush(C("AB7450FF"),C("005D56EC")),null,new Point(.74*w,-.08*h),w*.54,h*.84);
-        double mid=w*.78,top=h*.51;
-        for(int i=1;i<10;i++)
+        var haze=new RadialGradientBrush(C("CC58ECE3"),C("005DDAF3"));
+        dc.DrawEllipse(haze,null,new Point(.94*w,1.08*h),w*.39,h*1.04);
+        dc.DrawEllipse(new RadialGradientBrush(C("AA986CFF"),C("006B51FE")),null,new Point(.84*w,-.14*h),w*.47,h*.97);
+        // Fanned orbital paths connect the artwork with the prism in the icon.
+        // Leave the left of the panel quiet for wrapped instructions.
+        for(int i=0;i<16;i++)
         {
-            double r=h*(.12+i*.114);
-            dc.DrawEllipse(null,Line(i%3==0?"235FCDFD":"24C6DAFF",1),new Point(mid,top),r,r);
-        }
-        for(int i=0;i<17;i++)
-        {
-            var path=new StreamGeometry();
-            using(var g=path.Open())
+            double a=i/15d;
+            var curve=new StreamGeometry();
+            using(var g=curve.Open())
             {
-                double d=i/17d;
-                g.BeginFigure(new Point(.30*w,h*1.22+i*6),false,false);
-                g.BezierTo(new Point(.62*w,h*(.45+d*.08)),new Point(.67*w,h*(1.72-d*1.1)),
-                    new Point(w*1.07,h*(.51-.42*d)),true,true);
+                g.BeginFigure(new Point(w*(.28+.32*a),1.11*h),false,false);
+                g.BezierTo(new Point(.76*w,.87*h),new Point(w*(.48+.38*a),h*(-.39+1.32*a)),new Point(w*1.09,h*(.12+.32*a)),true,true);
             }
-            dc.DrawGeometry(null,Line(i==0?"57CBF7FF":"2496ECFF",i==0?1.6:.9),path);
+            dc.DrawGeometry(null,Line(i%5==0?"48B8F4FF":"27D5CFFF",1),curve);
         }
+        foreach(double r in new double[]{.48,.57,.72})
+            dc.DrawEllipse(null,Line("29E6E4FF",1),new Point(.82*w,.48*h),r*h,r*h);
         // In the text-only layout the copy spans the light side of the
         // illustration. Fade the highlights there to preserve contrast.
         if(w<520||TextOnly)
@@ -161,7 +158,8 @@ internal sealed partial class ShellWindow
         welcomeKicker.Show(!tiny);
         welcomeKicker.Opacity=Palette.Contrast?1:.81;
         welcomeHint.Opacity=Palette.Contrast?1:.9;
-        welcomeArt.MaxHeight=tiny?168:low?216:348;
+        // Leave room for both quick actions and USB help on a laptop.
+        welcomeArt.MaxHeight=tiny?168:low?216:Math.Clamp(height-580,240,348);
         welcomeArt.Show(!plain);
         welcomeLayout.ColumnDefinitions[0].Width=Size(narrow?-1.6:-1.22);
         welcomeLayout.ColumnDefinitions[1].Width=Size(plain?0:-1);

@@ -181,7 +181,7 @@ internal sealed partial class ShellWindow
                     string[] values=[field.Baseline,field.A,field.B];
                     if(compact)
                         for(int i=0;i<4;i++)line.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-                    var key=line.Put(Text(field.Label,13.6,compact?"Ink":"Secondary",compact,true).Pad(8,8,8,compact?3:8));
+                    var key=line.Put(GlossaryField(field.Label,out var glossary,13.6).Pad(6,6,6,compact?1:6));
                     if(compact)Grid.SetColumnSpan(key,2);
                     for(int i=0;i<3;i++)
                     {
@@ -193,6 +193,7 @@ internal sealed partial class ShellWindow
                     }
                     var card=rows.Put(Card(line,0,field.ExplicitDifference(field.A)||field.ExplicitDifference(field.B)?"Hint":readings[field].Delta?"Tint":"Subtle",8,null).Pad(0,0,0,3));
                     card.Hint(Handbook.Tip(field.Label));
+                    if(glossary!=null)rows.Put(glossary);
                     if(evidence)
                     {
                         var cells=readings[field];

@@ -179,7 +179,7 @@ internal sealed partial class ShellWindow
             };
             deviceProblem=null;
             Disconnect(label,help);
-            if(p.State=="empty")strip.Idle(initial?"Готово к работе без USB":"Устройство отключено. Файлы на компьютере доступны.");
+            if(p.State=="empty")strip.Temporary(initial?"Готово к работе без USB":"Устройство отключено. Файлы на компьютере доступны.");
             else {deviceProblem=RememberProblem(SupportReport.Issue("probe",null,p.State),true);Say(help,"Warning");}
         }
         catch(Exception e)
@@ -512,7 +512,13 @@ internal sealed partial class ShellWindow
             if(!closing)
             {
                 bool declined=e is AdapterException {Code:"UserDeniedPairingError"};
-                Say(lastError,stopped||declined?"Muted":"Danger");
+                bool noDevice=op=="read"&&e is AdapterException {Code:"empty" or "absent" or "disconnected"};
+                if(noDevice)
+                {
+                    strip.Temporary(lastError,"Warning");
+                    Record(lastError,"warn");
+                }
+                else Say(lastError,stopped||declined?"Muted":"Danger");
                 if(!stopped)
                 {
                     var report=RememberProblem(SupportReport.Failure(reportOperation??op,reportTarget,e),quiet&&!change);

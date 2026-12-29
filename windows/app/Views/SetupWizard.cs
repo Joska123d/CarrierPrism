@@ -210,11 +210,11 @@ internal sealed partial class ShellWindow
         var intro=hero.Put(Stack().Pad(pocket?18:28,pocket?18:28,textOnly?18:4,pocket?12:22));
         intro.VerticalAlignment=VerticalAlignment.Center;
         intro.Put(Line(Glyph(filesOnly?"folder":"phoneCable",17,"White"),Text(filesOnly?"БЕЗ ПОДКЛЮЧЕНИЯ":"ПОДКЛЮЧЕНИЕ ПО USB",11.6,"White",true).Pad(9)));
-        intro.Put(Text(filesOnly?"Каталог без устройства":"Подключите iPhone или iPad",pocket?22:27,"White",true,true).Pad(0,12));
+        intro.Put(Text(filesOnly?"Каталог без устройства":"Подключите iPhone или iPad",pocket?22:28,"White",true,true).Pad(0,12));
         string hint=filesOnly?"Выберите модель и версию системы. Сравнить профили и сохранить их на компьютере можно без USB.":
             "Разблокируйте устройство и подключите кабель. Если появится запрос, подтвердите доверие к этому компьютеру.";
         intro.Put(Body(hint,14.4,"White").Pad(0,8));
-        var actions=intro.Put(new WrapPanel().Pad(0,17));
+        var actions=intro.Put(new WrapPanel().Pad(0,20));
         var retry=actions.Put(Btn(filesOnly?"В загрузки":"Проверить ещё раз",PageAction(host,()=>{
             if(filesOnly)Navigate(Section.Downloads);else _=RefreshExplicit();
         }),filesOnly?"download":"refresh").Pad(0,0,9,7));
@@ -251,7 +251,7 @@ internal sealed partial class ShellWindow
             canvas.Children.Add(el);Canvas.SetLeft(el,left);Canvas.SetTop(el,top);
         }
         if(PhoneImage("iPhone18,1") is {} photo)
-            Float(new Image{Source=photo,Width=127,Height=220,Stretch=Stretch.Uniform,RenderTransform=new RotateTransform(8,63,110)},44,6);
+            Float(new Image{Source=photo,Width=127,Height=220,Stretch=Stretch.Uniform,RenderTransform=new RotateTransform(10,63,110)},44,6);
         Float(Card(Line(Glyph("wifi",18,"AccentInk"),Text("VoWiFi",14,"AccentInk",true).Pad(7)),10,"Surface",13,null),0,63);
         Float(Card(Line(Glyph("signal",17,"Good"),Text("5G",15,"Good",true).Pad(7)),10,"Surface",13,null),135,157);
     }
@@ -260,8 +260,8 @@ internal sealed partial class ShellWindow
         var b=Btn(title,select);
         b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
         b.VerticalContentAlignment=VerticalAlignment.Center;
-        b.Padding=new Thickness(16,14,16,14);b.MinHeight=83;
-        b.Radius=new CornerRadius(14);
+        b.Padding=new Thickness(17,15,17,15);b.MinHeight=86;
+        b.Radius=new CornerRadius(16);
         b.Paint(Control.BorderBrushProperty,picked?"Accent":"Stroke");
         b.BorderThickness=new Thickness(picked?1.8:1);
         b.Paint(Control.BackgroundProperty,picked?"Hint":"Surface");

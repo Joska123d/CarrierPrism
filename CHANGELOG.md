@@ -2,10 +2,11 @@
 
 [Скачать последнюю версию](https://github.com/Joska123d/CarrierPrism/releases/latest) · [ZIP всех версий](docs/portable/Downloads.md) · [Все выпуски на GitHub](https://github.com/Joska123d/CarrierPrism/releases) · [Инструкция для Windows](docs/portable/Windows.md) · [Обсуждение на 4PDA](https://4pda.to/forum/index.php?showtopic=1131653)
 
-CarrierPrism продолжает независимую ветку для Windows, выходившую под именем CarrierSelector до версии 8.4.2 включительно. У [оригинального проекта](https://github.com/carrierselector/CarrierSelector) сохранились своё название и своя нумерация.
+CarrierPrism продолжает независимую ветку для Windows, выходившую под именем CarrierSelector до версии 8.4.2 включительно. Автор [оригинального CarrierSelector](https://github.com/carrierselector/CarrierSelector) — **yvl86**. У проектов раздельная нумерация версий.
 
 | Версия | Что изменилось |
 |---|---|
+| [**8.13.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.13.0) | Сверка привязок, история CarrierSIM, словарь, английский интерфейс и уведомления о новых версиях. |
 | [**8.12.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.12.0) | Автоматическая работа без интернета при потере связи, ручной режим с доступом по USB, обновлённые меню и проверка ответов серверов |
 | [**8.11.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.11.0) | Поиск настроек в 751 каталоге без интернета, сравнение по одному параметру, пожелания для каждой SIM, проверка SMS и файлов возврата |
 | [**8.10.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.10.0) | .NET 10 без требования SSE4.2, iOS и iPadOS 27.4 beta 1 (24D5036l), удаление скачанных профилей и понятная проверка сброса |
@@ -24,9 +25,22 @@ CarrierPrism продолжает независимую ветку для Windo
 | [**8.4.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.4.0) | Добавлена поддержка Windows 10 x64. Окно учитывает версию системы и масштаб экрана. |
 | [**8.3.0**](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.3.0) | Первый выпуск форка на GitHub. Экспериментальная поддержка iPad с сотовой связью и автономное сравнение профилей iPhone. |
 
+## 8.13.0 · Сверка привязок, два языка и уведомления
+
+**30 декабря 2026 года** · [Скачать для Windows x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.0/CarrierPrism-8.13.0-Portable-Windows-x64.zip) · [Настройки](docs/portable/Windows.md#app-updates) · [Проверки](docs/portable/VERIFICATION.md) · [English](README.en.md)
+
+- **[Сверка привязок](docs/portable/Windows.md#assignments).** В разделе «Восстановление» можно сопоставить текущий профиль каждой SIM с каталогом и локальной историей. На iPad доступна только сверка. На поддерживаемом iPhone сброс требует отдельного подтверждения и повторного чтения для проверки результата.
+- **[История CarrierSIM](docs/portable/Windows.md#carriersim-history).** В окне сверки кнопка **История CarrierSIM…** открывает локальную сводку из одного файла — `plan.json`, `result.json` или `journal.json`. Устройство можно не подключать. Данные не применяются автоматически.
+- **Словарь.** Нажмите **Ctrl + D**, чтобы найти термин. В сравнении можно прочитать пояснение к параметру прямо в строке.
+- **Два языка.** Переключайтесь между русским и английским в настройках без перезапуска. [Английский интерфейс](docs/portable/screens813/LanguageEN.png)
+- **Обновления CarrierPrism.** При запуске и раз в шесть часов программа проверяет, доступен ли новый выпуск для Windows на GitHub. Если интернет пропал, проверка возобновится после восстановления связи. Уведомления можно отключить отдельно. Скачивание и замена файлов остаются за пользователем.
+- **Настройки.** В широком окне связанные разделы стоят рядом, в узком идут друг под другом. Пояснения к RC и бета-версиям помогают выбрать, какие выпуски iOS и iPadOS учитывать.
+- **Оформление.** В обеих темах у поиска и списков ровная рамка. Выпадающие меню открываются с небольшим отступом. Сообщение об отсутствии устройства внизу окна исчезает через несколько секунд.
+- **Проверка архива.** В разделе «О программе» без интернета можно распознать и ZIP версии 8.12.0. Для проверки архива текущей версии используйте [опубликованную контрольную сумму](docs/portable/Downloads.md).
+
 ## 8.12.0 · Работа с сетью и без неё
 
-[Скачать для Windows x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Portable-Windows-x64.zip) · [Настройки сети](docs/portable/Windows.md#network) · [Обновление с сохранением данных](README.md#upgrade) · [Проверки](docs/portable/VERIFICATION.md)
+[Скачать для Windows x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Portable-Windows-x64.zip) · [Настройки сети](docs/portable/Windows.md#network) · [Обновление с сохранением данных](README.md#upgrade) · [Проверки 8.12.0](https://github.com/Joska123d/CarrierPrism/blob/v8.12.0/docs/portable/VERIFICATION.md)
 
 ### Подключение к интернету
 
@@ -124,7 +138,7 @@ CarrierPrism продолжает независимую ветку для Windo
 
 ## 8.8.0 · Сравнение и загрузка профилей
 
-**20 декабря 2026 года** · [Все файлы](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.8.0) · [Сравнение профилей в 8.12.0 по запросу VoWiFi](docs/portable/screens812/Calls.png) · [Результаты тестов](docs/portable/VERIFICATION.md)
+**20 декабря 2026 года** · [Все файлы](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.8.0) · [Сравнение профилей в 8.13.0 по запросу VoWiFi](docs/portable/screens813/Calls.png) · [Результаты тестов](docs/portable/VERIFICATION.md)
 
 - **Сравнение.** Нажмите Ctrl + F, чтобы найти параметр по названию, значению или синониму. Поиск «раздача» найдёт «Режим модема». Стрелки меняют колонки местами. Можно скопировать видимые строки в сообщение или таблицу. Счётчик остаётся над кнопками при прокрутке.
 - **Загрузки.** «Показать выбор» выводит все отмеченные пакеты. Кнопка «Назад» восстанавливает поиск. После остановки можно продолжить с оставшихся пакетов в текущем сеансе. Исправлен подсчёт неполных загрузок. Если при подтверждении каталог изменился, программа предложит проверить выбор заново.
@@ -183,7 +197,7 @@ CarrierPrism продолжает независимую ветку для Windo
 
 ## 8.6.2 · Рамки кнопок при масштабировании Windows
 
-**18 декабря 2026 года** · [Скачать ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip) · Кнопка «Проверить ZIP» в версии 8.12.0 — в [светлой](docs/portable/screens812/ZipLight.png) и [тёмной](docs/portable/screens812/ZipDark.png) теме
+**18 декабря 2026 года** · [Скачать ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.6.2/CarrierPrism-8.6.2-Portable-Windows-x64.zip) · Кнопка «Проверить ZIP» в версии 8.13.0 — в [светлой](docs/portable/screens813/ZipLight.png) и [тёмной](docs/portable/screens813/ZipDark.png) теме
 
 - При масштабе 125 % внизу настроек могла пропадать нижняя линия кнопки «Проверить ZIP». Теперь отступы в карточках округляются с учётом масштаба текущего экрана. Менять настройки дисплея не нужно.
 - Добавлена автоматическая проверка всех четырёх сторон рамки, в том числе при переходах между разными значениями масштаба.
@@ -230,7 +244,7 @@ CarrierPrism продолжает независимую ветку для Windo
 2. Распакуйте новый архив отдельно. Перенесите из него только **CarrierPrism.exe** и **README.txt** в рабочую папку рядом с прежней **Data**.
 3. Запускайте **CarrierPrism.exe**. Если пользовались ярлыком, измените его. Переустанавливать профили на устройстве не нужно.
 
-[Описание и файлы 8.5.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.5.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.5.0/docs/portable/VERIFICATION.md) · [Раздел «Совместимость» в 8.12.0](docs/portable/screens812/iPhone.png)
+[Описание и файлы 8.5.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.5.0) · [Проверки и ограничения](https://github.com/Joska123d/CarrierPrism/blob/v8.5.0/docs/portable/VERIFICATION.md) · [Раздел «Совместимость» в 8.13.0](docs/portable/screens813/iPhone.png)
 
 ## 8.4.2 · Плавный интерфейс и настройки первого запуска
 

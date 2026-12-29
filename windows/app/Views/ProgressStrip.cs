@@ -15,7 +15,7 @@ internal sealed class ProgressStrip:Grid
 {
     readonly Border rail,bar;
     readonly Ellipse dot;
-    readonly TextBlock status=Text("",12.8,"Secondary");
+    readonly TextBlock status=Text("",13,"Secondary");
     readonly TextBlock counter=Text("",12.5,"Muted",true);
     readonly ActionButton cancel,show;
     readonly ScaleTransform scale=new(0,1);
@@ -23,6 +23,26 @@ internal sealed class ProgressStrip:Grid
     AnimationClock? sweepClock;
     readonly DispatcherTimer timer=new(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(225)};
     readonly Stopwatch clock=new();
+    readonly DispatcherTimer expiry=new(DispatcherPriority.Background){Interval=TimeSpan.FromSeconds(6)};
+    long expiresAtRevision;
+    // Expiring an idle notice must not clear a newer warning or progress.
+    internal void Temporary(string message,string tone="Muted")
+    {
+        // This is also the completion path for an active USB read. Retire
+        // its spinner exactly as for any other final result before arming.
+        Idle(message,tone);
+        expiresAtRevision=Revision;
+        expiry.Start();
+    }
+    void Expire()
+    {
+        expiry.Stop();
+        if(!enabled&&Revision==expiresAtRevision)Idle("");
+    }
+#if QA
+    internal bool PendingExpiry=>expiry.IsEnabled;
+    internal void ExpireForTest()=>Expire();
+#endif
     bool enabled,stopping,packages;
     long bytes;
     int total,done,queued,remaining;
@@ -51,8 +71,8 @@ internal sealed class ProgressStrip:Grid
         bar=new Border{CornerRadius=new CornerRadius(2)}.Paint(Border.BackgroundProperty,"Action");
         var group=new TransformGroup();group.Children.Add(scale);group.Children.Add(move);
         bar.RenderTransform=group;rail.Child=bar;rail.Show(false);
-        var panel=this.Put(Cols(0,-1,0,0,0).Pad(0,0,0,2),0,1);
-        dot=panel.Put(new Ellipse{Width=7,Height=7,VerticalAlignment=VerticalAlignment.Center}.Pad(2,0,9));
+        var panel=this.Put(Cols(0,-1,0,0,0).Pad(1,0,0,2),0,1);
+        dot=panel.Put(new Ellipse{Width=6,Height=6,VerticalAlignment=VerticalAlignment.Center}.Pad(2,0,9));
         panel.Put(status,1);
         panel.Put(counter.Pad(12,0,4,0),2);
         panel.Put(cancel=Btn("Отменить",()=>Cancel?.Invoke(),"close","QuietButton",14).Show(false).Pad(7),3);
@@ -64,13 +84,15 @@ internal sealed class ProgressStrip:Grid
         rail.SizeChanged+=(_,_)=>{if(indeterminate)Sweep();};
         IsVisibleChanged+=(_,_)=>MotionChanged();
         timer.Tick+=(_,_)=>Tick();
-        Unloaded+=(_,_)=>{timer.Stop();};
+        expiry.Tick+=(_,_)=>Expire();
+        Unloaded+=(_,_)=>{timer.Stop();expiry.Stop();};
         Idle("Ожидаем подключения устройства");
     }
     void Label(string message,string tone)
     {
         // A new operation can own the same message. Preserve notice ordering
         // even when nothing on screen needs to change.
+        expiry.Stop();
         Revision++;
         if(FullMessage!=message)
         {
@@ -98,6 +120,7 @@ internal sealed class ProgressStrip:Grid
     {
         timer.Stop();clock.Stop();enabled=false;remaining=0;lastCount=null;
         Label(message,tone);
+        dot.Show(message.Length>0);
         rail.Show(false);cancel.Show(false);counter.Text="";
         if(counter.ToolTip!=null)counter.Hint("");
         Motion.To(scale,ScaleTransform.ScaleXProperty,0,0);

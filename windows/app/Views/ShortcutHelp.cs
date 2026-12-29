@@ -14,6 +14,7 @@ internal sealed partial class ShellWindow
     ];
     bool OpenShortcut(Key key)
     {
+        if(key==Key.D){ShowGlossary();return true;}
         if(key==Key.D6)key=Key.J;
         foreach(var route in Destinations)
         {
@@ -36,33 +37,39 @@ internal sealed partial class ShellWindow
             row.Put(key.Pad(0,0,12));
             row.Put(Text(label,14,"Secondary",false,true),1);
         }
-        Heading("Поиск и навигация");
-        Add("Ctrl + F","Перейти к поиску в разделе или в «Загрузках»");
-        Add("Ctrl + M","Найти iPhone или iPad по номеру модели в «Загрузках» и «Выпусках ОС»");
-        Add("Esc","Очистить запрос или закрыть окно подсказки");
-        if(railToggle.IsEnabled)Add("F6",pocket?"Открыть или закрыть меню":"Свернуть или развернуть меню");
-        Add("F1","Показать эту памятку");
+        Heading(Locale.Choose("Поиск и навигация","Search and navigation"));
+        Add("Ctrl + D",Locale.Choose("Открыть словарь терминов без интернета","Open the offline glossary"));
+        Add("Ctrl + F",Locale.Choose("Перейти к поиску в разделе или в «Загрузках»","Search here or in Downloads"));
+        Add("Ctrl + M",Locale.Choose("Найти iPhone или iPad по номеру модели в «Загрузках» и «Выпусках ОС»",
+            "Find an iPhone or iPad by model number in Downloads or OS releases"));
+        Add("Esc",Locale.Choose("Очистить запрос или закрыть окно подсказки","Clear the search or dismiss a dialog"));
+        if(railToggle.IsEnabled)Add("F6",pocket?Locale.Choose("Открыть или закрыть меню","Open or close the menu"):
+            Locale.Choose("Свернуть или развернуть меню","Collapse or expand the menu"));
+        Add("F1",Locale.Choose("Показать эту памятку","Show this shortcut guide"));
         Add("F5",current switch{
-            Section.Library=>"Обновить список источников гида",
-            Section.Storage=>"Заново проверить хранилище",
-            Section.Releases=>"Проверить выпуски системы",
-            Section.Downloads=>"Обновить каталог выбранной сборки",
-            _ when filesOnly=>"Открыть каталог выбранной сборки",
-            _=>"Перечитать данные устройства по USB"
+            Section.Library=>Locale.Choose("Обновить список источников гида","Refresh sources in the profile guide"),
+            Section.Storage=>Locale.Choose("Заново проверить хранилище","Check storage again"),
+            Section.Releases=>Locale.Choose("Проверить выпуски системы","Check for OS releases"),
+            Section.Downloads=>Locale.Choose("Обновить каталог выбранной сборки","Refresh the catalog for this build"),
+            _ when filesOnly=>Locale.Choose("Открыть каталог выбранной сборки","Open the catalog for this build"),
+            _=>Locale.Choose("Перечитать данные устройства по USB","Read device information over USB again")
         });
-        Add("PgUp / PgDn","Листать описание с кнопки внизу окна");
+        Add("PgUp / PgDn",Locale.Choose("Листать описание с кнопки внизу окна","Scroll while a footer button has focus"));
         content.Put(Divider(13));
-        Heading("Каталог профилей");
-        Add("↓ / Enter","Из строки поиска перейти к результату");
-        Add("Enter","Открыть сведения о выделенной строке");
-        Add("Пробел",LocalOnly?"В «Скачанных» отметить копию для удаления":"В «Загрузках» отметить пакет или снять отметку");
-        Add("Del","Запросить удаление скачанной копии с ПК");
+        Heading(Locale.Choose("Каталог профилей","Profile catalog"));
+        Add("↓ / Enter",Locale.Choose("Из строки поиска перейти к результату","Jump from search to the results"));
+        Add("Enter",Locale.Choose("Открыть сведения о выделенной строке","Show details for the selected row"));
+        Add(Locale.Choose("Пробел","Space"),LocalOnly?
+            Locale.Choose("В «Скачанных» отметить копию для удаления","Mark a downloaded copy for removal"):
+            Locale.Choose("В «Загрузках» отметить пакет или снять отметку","Select or clear a package in Downloads"));
+        Add("Del",Locale.Choose("Запросить удаление скачанной копии с ПК","Request removal of a downloaded copy from the PC"));
         content.Put(Divider(13));
-        Heading("Переход между разделами");
+        Heading(Locale.Choose("Переход между разделами","Go to a section"));
         foreach(var route in Destinations)
             if(!NeedsDeviceWindow(route.Page))
-                Add("Ctrl + "+route.Caption,Sections[route.Page].Label+(route.Page==Section.Journal?" (также Ctrl + 6)":""));
-        var close=Btn("Закрыть",sheet.Dismiss,style:"Primary");
-        sheet.ShowContent("Сочетания клавиш",content,[close],"keyboard",530,focus:close);
+                Add("Ctrl + "+route.Caption,Locale.Display(Sections[route.Page].Label)+
+                    (route.Page==Section.Journal?Locale.Choose(" (также Ctrl + 6)"," (also Ctrl + 6)"):""));
+        var close=Btn(Locale.Choose("Закрыть","Close"),sheet.Dismiss,style:"Primary");
+        sheet.ShowContent(Locale.Choose("Сочетания клавиш","Keyboard shortcuts"),content,[GlossaryButton(),close],"keyboard",530,focus:close);
     }
 }

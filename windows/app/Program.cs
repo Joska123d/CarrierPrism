@@ -68,6 +68,7 @@ internal static class Program
         CultureInfo.DefaultThreadCurrentCulture=CultureInfo.GetCultureInfo("ru-RU");
         CultureInfo.DefaultThreadCurrentUICulture=CultureInfo.GetCultureInfo("ru-RU");
         var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
+        Locale.Attach(initial?.Language);
         Palette.Apply(initial??new Preferences());
         foreach(var name in new[]{"Styles","Rows"})
             app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("pack://application:,,,/Views/"+name+".xaml",UriKind.Absolute)});

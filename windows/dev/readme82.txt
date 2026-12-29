@@ -1,4 +1,4 @@
-CarrierPrism 8.12.0   •   Windows 10 и 11 x64   •   29 декабря 2026 года
+CarrierPrism 8.13.0   •   Windows 10 и 11 x64   •   30 декабря 2026 года
 
 Сравните настройки мобильной связи до замены профиля на SIM или eSIM.
 Для просмотра примеров телефон не нужен. Вы сможете увидеть, что меняется
@@ -31,18 +31,34 @@ CarrierPrism 8.12.0   •   Windows 10 и 11 x64   •   29 декабря 2026 
   повреждёнными. После записи на устройство не подменяйте текущую Data
   старой копией. Храните программу и данные для возврата вместе.
 
-ЧТО НОВОГО В 8.12.0
+ЧТО НОВОГО В 8.13.0
 
-• При потере интернета программа переходит на данные с компьютера. Когда
-  Windows снова обнаружит интернет, сетевые функции станут доступны сами.
-  Статус в верхней части окна открывает настройки подключения.
-• «Настройки → Автономный режим» оставляет программу без доступа к сети
-  даже после перезапуска. Выключите переключатель для автоматического режима.
-  Без интернета можно читать гид и сохранённые каталоги. Подключение по USB
-  остаётся доступным. Для загрузки новых пакетов потребуется сеть.
-• Изменены полосы прокрутки, подсказки и выделение кнопок при работе с
-  клавиатурой. Повышена контрастность в светлой и тёмной темах.
-• Проверка архивов программы без сети теперь распознаёт и ZIP версии 8.11.0.
+• Сверка привязок без истории CarrierPrism и просмотр отчёта CarrierSIM.
+
+• Русский и английский интерфейс. Язык можно выбрать в настройках.
+• Словарь по Ctrl + D объяснит IMS, SWB, USSD и другие термины.
+• При запуске и затем раз в 6 часов программа проверяет версию на GitHub.
+  О новом выпуске сообщит в окне. Проверку и показ сообщений можно отключить
+  по отдельности. Скачивание и установка обновления остаются за вами.
+• Обновлены обе темы. Поиск и списки получили ровную рамку без нижней линии,
+  меню открываются с небольшим зазором. Напоминание об отсутствии устройства
+  внизу окна исчезает через несколько секунд.
+• Без интернета можно проверить также архив версии 8.12.0.
+
+КАК РАБОТАТЬ БЕЗ ИНТЕРНЕТА
+
+Когда сеть недоступна, программа использует данные с компьютера.
+После восстановления связи проверка выпусков и загрузки снова доступны.
+Если включить автономный режим вручную, программа не выйдет в сеть,
+пока вы не выключите этот режим. Подключение устройства по USB сохраняется.
+
+КАКИЕ ВЫПУСКИ СИСТЕМЫ ПОКАЗЫВАТЬ
+
+Оставьте оба переключателя выключенными, если нужны только готовые
+версии iOS и iPadOS. RC — кандидат в релиз, последняя проверка перед
+выходом. Apple ещё может заменить эту сборку. Бета-версии появляются
+раньше и могут содержать ошибки. Эти настройки относятся к поиску
+выпусков ОС. Саму систему CarrierPrism не устанавливает.
 
 ВОЗМОЖНОСТИ ПРОГРАММЫ
 
@@ -98,7 +114,7 @@ iPad с iPadOS 18.0 и новее   •   экспериментальная п�
 
 Откройте «О программе → Совместимость». Если у двух вариантов одно название,
 сверьте номер модели с буквой A. Для некоторых iPad важен объём памяти.
-https://github.com/Joska123d/CarrierPrism/blob/v8.12.0/docs/portable/Compatibility.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/docs/portable/Compatibility.md
 
 КАК СРАВНИТЬ ПРОФИЛИ
 
@@ -215,8 +231,8 @@ SIM. В окне «Снимок профилей» откройте «Номер
   файла с сервера могут потребовать нового выпуска программы.
 
 Программа CarrierPrism   •   «О программе → Как обновить»
-• Без сети «Распознать ZIP программы» проверяет 17 архивов из истории
-  от 8.3.0 до 8.11.0, включая две редакции 8.6.1. Размер и SHA-256
+• Без сети «Распознать ZIP программы» проверяет 18 архивов из истории
+  от 8.3.0 до 8.12.0, включая две редакции 8.6.1. Размер и SHA-256
   сравниваются на компьютере. Архив никуда не отправляется.
 • Чтобы проверить свежий комплект, нажмите «Проверить обновления» и затем
   «Сверить ZIP программы». Для этого GitHub должен передать размер и SHA-256.
@@ -250,7 +266,13 @@ SIM. В окне «Снимок профилей» откройте «Номер
 
 • «Вернуть исходный профиль» использует сохранённый пакет конкретной линии.
   Привязка при этом может сохраниться.
-• «Сбросить привязку» на iPhone возвращает выбор профиля системе.
+• «Сверить привязки» сопоставляет последнюю запись по USB с каталогом.
+  Если данные устарели, нажмите «Прочитать по USB». Другая версия ещё
+  не означает замену, а совпадение не доказывает отсутствие привязки.
+  «История CarrierSIM…» открывает один файл plan.json, result.json или
+  journal.json. Это справка, которая не меняет ни устройство, ни Data.
+• Чтобы вернуть выбор профиля iOS, выберите нужную SIM и проверьте
+  её в строке «Сбросить привязку» перед подтверждением на iPhone.
   Привязки других утилит могут сохраниться. Если первая SIM дала неясный
   ответ, вторая отправка не начинается. Проверьте обе линии по USB.
 • «Проверить обновления» в разделе восстановления на iPhone ищет новые
@@ -268,7 +290,7 @@ SIM. В окне «Снимок профилей» откройте «Номер
   Сверьте SHA-256 архива с опубликованной суммой.
 • В отдельном архиве есть CarrierPrism.StartCheck.exe. Выберите распакованный
   CarrierPrism.exe и нажмите «Проверить». Помощник узнаёт версии 8.6.4,
-  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0 и 8.12.0. Для проверки он
+  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0 и 8.13.0. Для проверки он
   запускает EXE в отдельной временной папке без подключения устройства.
 • При успехе можно нажать «Открыть CarrierPrism». По умолчанию выбран режим
   без USB. Каталоги и пакеты доступны через интернет. С 8.10.0 доступен
@@ -291,7 +313,7 @@ SIM. В окне «Снимок профилей» откройте «Номер
 Выпуски и контрольные суммы
 https://github.com/Joska123d/CarrierPrism/releases
 Инструкция для Windows
-https://github.com/Joska123d/CarrierPrism/blob/v8.12.0/docs/portable/Windows.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/docs/portable/Windows.md
 Обсуждение и помощь на 4PDA
 https://4pda.to/forum/index.php?showtopic=1131653
 
@@ -306,3 +328,50 @@ CarrierPrism — независимая разработка для Windows. О�
 Встроенный модуль — CPython 3.15.3, pymobiledevice3 11.84.0,
 cryptography 51.0.1, ecdsa 0.19.2. Лицензия MIT и сведения о сторонних
 компонентах доступны в разделе «О программе».
+
+ENGLISH   •   QUICK START
+
+CarrierPrism 8.13.0 for Windows 10 and 11 x64
+
+Extract the entire ZIP into a writable folder. Keep CarrierPrism.exe, Data
+and README.txt together. The main app includes its .NET and Python runtimes.
+Open Settings (Настройки, the gear in the sidebar) and select English under
+Язык интерфейса. The change takes effect immediately.
+
+Open the guide to explore profiles without connecting a device. Press Ctrl+D
+for definitions of IMS, SWB, USSD and other mobile terms. Use Downloads to
+pick a device and OS version. Saving a package on this PC leaves your phone
+unchanged. Carrier support and service activation still matter. A profile
+alone cannot guarantee Wi-Fi calling or 5G.
+
+For USB, install Apple Devices or iTunes with the Apple Mobile Device driver.
+Connect one unlocked device and confirm trust. Check the selected SIM, save
+a recovery copy and review the plan before you confirm any changes.
+Cellular iPad support is experimental and focuses on mobile data.
+
+Offline mode
+Without internet, use the built-in guide and saved data. When the connection
+returns, network features resume automatically. Turning on offline mode in
+Settings keeps the app offline until you switch it off. USB remains available
+in a normal session. The separate offline launch option also disables USB.
+
+Assignments from other apps
+In Recovery, choose Check assignments and refresh over USB. Compare the
+active profile with the catalog for each line. CarrierSIM history opens one
+plan.json, result.json or journal.json file for reference only. A matching
+name cannot confirm that an assignment was removed. Reset on iPhone needs
+separate confirmation. Older assignments can remain. Check both SIMs again.
+
+Updates
+By default the app checks GitHub at startup and every six hours while open.
+Turn checks and in-app notices on or off separately in Settings. Downloading
+and installing a new version is up to you. OS release alerts are separate.
+RC is a release candidate that Apple can still replace. Betas are test builds.
+Leave both options off for stable OS release checks only.
+
+When upgrading, close the app and back up your entire existing folder.
+Replace only CarrierPrism.exe and README.txt. Keep your own Data folder.
+Do not post it or your full logs in public.
+
+English guide on GitHub
+https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/README.en.md

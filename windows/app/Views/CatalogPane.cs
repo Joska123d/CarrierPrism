@@ -92,13 +92,16 @@ internal sealed class CatalogPane : Border
         QueryBox=box;
         box.Hint("Название, регион или версия. Можно вводить в русской и английской раскладках. Стрелка вниз или Enter — к результатам.");
         box.PreviewKeyDown+=EnterResults;
-        bar=layout.Put(Cols(-1,0).Pad(16,12,16,9),0,1);
-        filters=bar.Put(Line());
+        bar=layout.Put(Cols(-1,0).Pad(13,10,14,7),0,1);
+        filters=Line();
+        var segments=bar.Put(Card(filters,3,"Page",12,null));
+        segments.HorizontalAlignment=HorizontalAlignment.Left;
+        segments.VerticalAlignment=VerticalAlignment.Center;
         foreach(var type in new[]{ProfileFilter.All,files?ProfileFilter.Pending:ProfileFilter.Suggested,ProfileFilter.Saved,ProfileFilter.Starred})
         {
             string label=choices.First(x=>x.filter==type).name;
-            var tab=Btn(label,()=>Filter(type),style:"FilterButton").Pad(0,0,3);
-            tab.Padding=new Thickness(11,5,11,5);
+            var tab=Btn(label,()=>Filter(type),style:"FilterButton").Pad(0,0,type==ProfileFilter.Starred?0:2);
+            tab.Padding=new Thickness(10,5,10,5);
             filters.Put(tab);tabs[type]=tab;
         }
         more=bar.Put(Btn("Фильтры",SelectFilter,"filter","QuietButton",16),1);
@@ -366,7 +369,7 @@ internal sealed class CatalogPane : Border
     {
         bool basic=tabs.TryGetValue(Model.Filter,out var tab);
         tabs[ProfileFilter.Starred].Show(bands>=4 && (basic||bands>=6));
-        foreach(var pair in tabs)OnOff(pair.Value,pair.Key==Model.Filter);
+        foreach(var pair in tabs)OnOff(pair.Value,pair.Key==Model.Filter,"Raised");
         bool extra=compactHeader?Model.Filter!=ProfileFilter.All:!basic||tab!.Visibility!=Visibility.Visible;
         var label=choices.First(x=>x.filter==Model.Filter).name;
         heading.Text=identity.Orientation==Orientation.Vertical&&Model.Filter!=ProfileFilter.All?label:"Каталог";

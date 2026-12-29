@@ -3,7 +3,6 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 using System.Windows.Input;
 using System.IO;
-using Microsoft.Win32;
 using static CarrierSelector.Ui;
 
 namespace CarrierSelector;
@@ -269,9 +268,7 @@ internal sealed partial class ShellWindow
         var text=EventDigest.Format(visible);
         try
         {
-            var dialog=new SaveFileDialog {DefaultExt="txt",Filter="Текстовый документ (*.txt)|*.txt",
-                Title="Сохранить журнал без текста сообщений",FileName=$"CarrierPrism-{DateTime.Now:yyyyMMdd-HHmmss}.txt",
-                OverwritePrompt=true,AddExtension=true,AddToRecent=false,RestoreDirectory=true,DereferenceLinks=false};
+            var dialog=NativeDialogs.EventLog(DateTime.Now);
             if(dialog.ShowDialog(this)!=true||closing||writing)return;
             EventFile.Save(dialog.FileName,text);
             if(!busy)strip.Idle("Журнал сохранён без текста сообщений","Good");

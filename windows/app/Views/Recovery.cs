@@ -66,6 +66,9 @@ internal sealed partial class ShellWindow
                     if(msg.KindName=="RESET" && to=="")to="Штатный профиль не определён";
                     content.Put(ReviewLine(id,line,to,backup:msg.KindName is "INSTALL" or "UPDATE"));
                 }
+                if(msg.KindName=="RESET")
+                    content.Put(BoxedInfo(Locale.Choose("Старая привязка из другой программы может сохраниться. После перезагрузки снова проверьте профиль каждой SIM.",
+                        "An older assignment from another app may remain. Check each SIM profile again after restarting."),"info","Accent","Hint").Pad(0,0,0,10));
                 if(rollback)content.Put(BoxedInfo(intent!.RollbackNotice(),"shield","Warning","WarningTint").Pad(0,2,0,10));
                 if(msg.KindName is "INSTALL" or "RESTORE" or "UPDATE" or "ROLLBACK")
                     ShowPlanServers(content,ids.Select(id=>(id,(string?)msg.Servers.GetValueOrDefault(id,"Нет данных"))));
@@ -320,6 +323,9 @@ internal sealed partial class ShellWindow
             lastState="recheck";lastUsb="";
         }
         UpdateAccess();
+        if(op=="reset"&&!cancelled&&uncertain&&!trustPaused&&!localIssue)
+            note+="\n\n"+Locale.Choose("Если прежний профиль остался, сохраните историю исходной программы. В разделе «Восстановление» сверьте привязки. Не удаляйте eSIM и не повторяйте сброс вслепую.",
+                "If the previous profile remains, keep the original app’s history and check assignments under Recovery. Do not delete the eSIM or keep retrying.");
         string color=matched?"Good":uncertain?"Warning":status is "unchanged" or "cancelled"?"Muted":"Danger";
         Say(note,color);
         SupportReport? problem=null;
@@ -391,6 +397,7 @@ internal sealed partial class ShellWindow
         banner.Put(Stack(recoverHeading,recoverSub.Pad(0,5)),1);
         page.Put(Card(banner,15).Pad(0,0,0,10));
         page.Put(SnapshotCard());
+        page.Put(AssignmentCard());
         page.Put(recoveryContent);
         var lines=Stack();
         var choices=lines.Put(Cols(-1,0));
@@ -499,6 +506,7 @@ internal sealed partial class ShellWindow
     {
         RepairGoals();
         if(openSnapshot!=null)openSnapshot.IsEnabled=ready&&!busy&&!closing&&!writing;
+        if(assignmentsOpen!=null)assignmentsOpen.IsEnabled=ready&&!busy&&!closing&&!writing;
         if(checkReturns!=null)checkReturns.IsEnabled=CanChange&&chosenLines.Count>0;
         bool selected=chosenLines.Values.Any(c=>c.IsChecked==true);
         foreach(var (op,b) in repairs)b.IsEnabled=CanChange&&(!ConnectedTablet||op=="restore")&&

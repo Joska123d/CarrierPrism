@@ -114,7 +114,7 @@ internal sealed class ProfileComparison
             Handbook.Server=>"entitlement server адрес проверка",
             _=>""
         };
-        return ProfileRow.Normalize(string.Join(' ',row.Name,alias,
+        return ProfileRow.Normalize(string.Join(' ',row.Name,ProfileGlossary.Label(row.Name,true),alias,
             title==ProfileAttribute.SpeechGroup?"ch-aw-recv br bw речь кодек evs битрейт резервирование":"",
             title=="Звонки по Wi-Fi"?"звонки по wi-fi vowifi вайфай вызовы wi-fi calling":"",
             row.Name.Contains("SMS")?"смс":"",row.Left,row.Right));

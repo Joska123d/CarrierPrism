@@ -62,6 +62,41 @@ internal sealed partial class ShellWindow
         if(!busy)strip.Idle(copied?"Скопировано в буфер обмена":"Буфер обмена занят. Повторите ещё раз.",copied?"Good":"Warning");
     }
     const string IsolatedHelp="В этом окне доступны сохранённые каталоги и справочник. Сеть и USB отключены для этого запуска. Для скачивания и работы с устройством запустите CarrierPrism обычным способом.";
+    // Keep visual and keyboard order intact on resize. The same cards reflow
+    // without replacing controls, bindings, the focused element or scroll host.
+    static Grid SettingsPair(FrameworkElement left,FrameworkElement right)
+    {
+        var pair=Rows(0,0);
+        pair.ColumnDefinitions.Add(new ColumnDefinition{Width=Size(-1)});
+        pair.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(0)});
+        pair.Put(left);
+        pair.Put(right,0,1).Pad(0,14);
+        pair.SizeChanged+=(_,e)=>
+        {
+            bool wide=e.NewSize.Width>=970;
+            if(wide==(Grid.GetColumn(right)==1))return;
+            pair.ColumnDefinitions[1].Width=wide?Size(-1):new GridLength(0);
+            Grid.SetRow(right,wide?0:1);
+            Grid.SetColumn(right,wide?1:0);
+            left.Margin=wide?new Thickness(0,0,7,0):new Thickness(0);
+            right.Margin=wide?new Thickness(7,0,0,0):new Thickness(0,14,0,0);
+        };
+        return pair;
+    }
+
+    static void AddSetting(StackPanel parent,string glyph,string title,TextBlock description,SlideSwitch control,Action changed)
+    {
+        var g=Cols(0,-1);
+        g.Put(Box(glyph,"Accent","Tint",37,19).Pad(0,0,15));
+        g.Put(Stack(Text(title,15,"Ink",true,true),description.Pad(0,3)),1);
+        control.Content=g;
+        control.SetBinding(System.Windows.Automation.AutomationProperties.HelpTextProperty,
+            new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=description,Mode=System.Windows.Data.BindingMode.OneWay});
+        control.Checked+=(_,_)=>changed();
+        control.Unchecked+=(_,_)=>changed();
+        parent.Put(control.NameAs(title));
+    }
+
     UIElement MakeSettings()
     {
         pageButtons[Section.Settings]=backToReleases=Btn("К выпускам",LeaveReleasePreferences,"back")
@@ -74,7 +109,15 @@ internal sealed partial class ShellWindow
         saveAgain.HorizontalAlignment=HorizontalAlignment.Left;
         settingsNotice=stack.Put(Card(notice,16,"WarningTint").Pad(0,0,0,14));
         UpdateSaveNotice();
-        stack.Put(NetworkCard().Pad(0,0,0,14));
+        stack.Put(SettingsPair(NetworkCard(),LanguageCard()));
+        var program=Stack();
+        var programTitle=program.Put(Cols(-1,0).Pad(0,0,0,13));
+        programTitle.Put(Text("Обновления CarrierPrism",18,"Ink",true,true).Pad(0,0,8));
+        programTitle.Put(Pill(SupportReport.AppVersion),1);
+        AddSetting(program,"refresh","Проверять обновления программы",programCheckHint,autoProgramCheck,SetProgramPreferences);
+        program.Put(Divider(15));
+        AddSetting(program,"info","Сообщать о новой версии",programNotifyHint,notifyProgramUpdate,SetProgramPreferences);
+        stack.Put(Card(program,21).Pad(0,14));
         var appearance=Stack();
         appearance.Put(Text("Оформление",19,"Ink",true));
         appearance.Put(themeCaption.Pad(0,5,0,16));
@@ -110,40 +153,33 @@ internal sealed partial class ShellWindow
             b.Hint(label);
             row.Put(b,i*2);
         }
-        stack.Put(Card(appearance,21));
         var pref=Stack();
         var heading=pref.Put(Cols(-1,0).Pad(0,0,0,12));
-        heading.Put(Text("Интерфейс",18,"Ink",true));
+        heading.Put(Text("Интерфейс",18,"Ink",true,true));
         heading.Put(Btn("Клавиши · F1",KeyReference,"keyboard","QuietButton").Hint("Сочетания клавиш"),1);
         if(softwareOnly)pref.Put(BoxedInfo("Программа запущена без графического ускорения. Параметр --software действует один раз. Настройка экономии памяти сохранена.","devicepc","Accent","Tint").Pad(0,0,0,14));
-        void Add(string glyph,string title,TextBlock description,SlideSwitch c)
-        {
-            var g=Cols(0,-1);
-            g.Put(Box(glyph,"Accent","Tint",37,19).Pad(0,0,15));
-            g.Put(Stack(Text(title,15,"Ink",true,true),description.Pad(0,3)),1);
-            c.Content=g;
-            c.SetBinding(System.Windows.Automation.AutomationProperties.HelpTextProperty,
-                new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=description,Mode=System.Windows.Data.BindingMode.OneWay});
-            c.Checked+=(_,_)=>SaveDisplay();c.Unchecked+=(_,_)=>SaveDisplay();pref.Put(c.NameAs(title));
-        }
+        void Add(string glyph,string title,TextBlock description,SlideSwitch c)=>
+            AddSetting(pref,glyph,title,description,c,SaveDisplay);
         Add("bolt","Плавные переходы",motionCaption,motionCheck);
         pref.Put(Divider(16));
-        Add("sliders","Компактные строки",Body("Больше пакетов помещается в каталоге и меньше места занимает меню."),compactCheck);
+        Add("sliders","Компактные строки",Body("Уменьшить отступы в каталоге и меню, чтобы видеть больше строк."),compactCheck);
         pref.Put(Divider(16));
-        Add("storage","Экономия памяти",Body("Отключает графическое ускорение. Программа может расходовать меньше памяти, а анимации могут стать менее плавными. Требуется перезапуск."),conserveCheck);
-        stack.Put(Card(pref,21).Pad(0,14));
+        Add("storage","Экономия памяти",Body("После перезапуска графическое ускорение отключится. Расход памяти может снизиться, а плавность анимации уменьшиться."),conserveCheck);
+        appearance.Put(Divider(15));
+        appearance.Put(Body("Масштаб задаёт Windows для каждого экрана. Изменить его можно в разделе «Параметры → Система → Дисплей → Масштаб».",13,"Muted"));
+        stack.Put(SettingsPair(Card(appearance,21),Card(pref,21)).Pad(0,14));
         pref=Stack();
-        pref.Put(Text("Проверка выпусков iOS и iPadOS",18,"Ink",true,true).Pad(0,0,0,15));
+        pref.Put(Text("Выпуски iOS и iPadOS",18,"Ink",true,true));
+        pref.Put(Body("Здесь выбирают, какие выпуски искать для выбранной модели. CarrierPrism не устанавливает систему на устройство.",14,"Secondary").Pad(0,5,0,16));
         if(LockedOffline)pref.Put(BoxedInfo("Проверки приостановлены до обычного запуска. Здесь показаны сохранённые настройки.","storage","Accent","Tint").Pad(0,0,0,15));
-        Add("release","Автоматическая проверка",Body("Проверять при первом открытии «Выпусков ОС», смене модели и раз в час в фоне. При возврате показывать прежний результат. Для обновления вручную нажмите F5."),autoRelease);
+        Add("release","Автоматическая проверка выпусков ОС",Body("Проверять при первом открытии раздела «Выпуски ОС», при смене модели и раз в час. При повторном входе остаётся прежний результат. Для ручной проверки нажмите F5."),autoRelease);
         pref.Put(Divider(16));
         Add("download","Автозагрузка моих профилей",packageCaption,packageRelease);
         pref.Put(Divider(16));
-        Add("calendar","Показывать кандидаты в релиз",Body("Учитывать сборки Release Candidate (RC) при поиске новых выпусков. Предварительные версии могут отличаться от финальных."),previewRelease);
+        Add("calendar","Показывать сборки RC",Body("RC — кандидат на финальный выпуск. Apple может выпустить его без изменений или заменить другой сборкой. Включите, чтобы видеть такие версии при проверке."),previewRelease);
         pref.Put(Divider(16));
-        Add("release","Уведомлять о бета-версиях",Body("Включить бета-версии в поиск новых выпусков и сравнение каталогов. В «Загрузках» они видны всегда. Программа не устанавливает систему."),betaRelease);
+        Add("filter","Учитывать бета-версии",Body("Бета — тестовая версия системы. Профили в ней ещё могут меняться. Включите, чтобы учитывать беты при поиске и сравнении каталогов. В «Загрузках» они видны всегда."),betaRelease);
         releaseSettingsBlock=stack.Put(Card(pref,21).Pad(0,14));
-        stack.Put(BoxedInfo("Размер интерфейса задаёт Windows для каждого экрана. Изменить его можно в разделе «Параметры → Система → Дисплей → Масштаб».","devicepc","Accent","Tint").Pad(0,14));
         var local=Stack();
         var tools=local.Put(Cols(-1,0));
         tools.Put(Text("Портативная версия",18,"Ink",true,true).Pad(0,0,12));
@@ -172,8 +208,7 @@ internal sealed partial class ShellWindow
                 sheet.Explain("Сохранённых архивов пока нет","Здесь можно проверить архивы из Data\\Originals. Когда подпись нового формата не удаётся проверить, файлы сохраняются отдельно от кеша.");
                 return;
             }
-            var picker=new Microsoft.Win32.OpenFileDialog{Title="Сверить архив с прошивкой Apple",InitialDirectory=folder,
-                CheckFileExists=true,Multiselect=false,Filter="Архивы CarrierPrism (*.zip)|*.zip",AddToRecent=false};
+            var picker=NativeDialogs.ProfileZip(folder);
             if(picker.ShowDialog(this)!=true||busy||closing)return;
             if(!StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(Path.GetFullPath(picker.FileName)),Path.GetFullPath(folder)))
             {
@@ -183,7 +218,8 @@ internal sealed partial class ShellWindow
             AdapterFiles.RequireLocal(picker.FileName,false);
             filename=Path.GetFileName(picker.FileName);
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+            or System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
             sheet.Explain("Не удалось открыть папку архивов","Проверьте доступ к Data\\Originals.");
             return;
@@ -334,6 +370,7 @@ internal sealed partial class ShellWindow
                 !preferences.AutoCheck?"Чтобы скачивать новые версии профилей, включите автоматическую проверку. Ранее выбранное значение сохраняется.":
                 "Сохранять избранное и проверенные профили прошлой сборки. До 12 за раз. Удалённые пакеты пропускаются до следующей сборки. При неизвестной подписи сохраняется только сверенный ZIP в Data\\Originals. Установка всегда вручную.";
             SyncNetworkSettings();
+            SyncProgramSettings();
             motionCheck.IsChecked=preferences.Animations;
             compactCheck.IsChecked=preferences.Compact;
             conserveCheck.IsChecked=preferences.Conserve;
@@ -483,37 +520,65 @@ internal sealed partial class ShellWindow
         programRetry.Interval=TimeSpan.FromSeconds(Math.Clamp((next-DateTimeOffset.Now).TotalSeconds+.1,.1,30));
         programRetry.Start();
     }
-    async Task CheckPrism()
+    async Task CheckPrism(bool automatic=false)
     {
-        if(LocalOnly||!ready||busy||closing||closed||zipReading!=null||programLookup!=null||publicRelease?.RetryTime!=null)return;
+        if(LocalOnly||!ready||busy||closing||closed||zipReading!=null||programFileDialog||
+           programLookup!=null||publicRelease?.RetryTime!=null||automatic&&!preferences.AutoProgramCheck)return;
+        programClock.Stop();
         programRetry?.Stop();
-        var reveal=FollowAboutResult(appCheck,appUpdate);
+        Action? reveal=automatic?null:FollowAboutResult(appCheck,appUpdate);
         // A slow GitHub lookup must never occupy or invalidate a USB session.
-        var reader=programLookup=CreateFilesWorker();
-        publicRelease=null;
-        programMetadataConflict=false;
-        ShowZipCheck("","Secondary");
-        ProgramCheckAccess();
-        appUpdate.Text="Проверяем последний выпуск на GitHub…";appUpdate.Ink("Secondary");
-        appPage.Visibility=Visibility.Collapsed;
+        using var request=activeProgramCheck=new CancellationTokenSource();
+        automaticProgramCheck=automatic;
+        if(!automatic)
+        {
+            publicRelease=null;
+            programMetadataConflict=false;
+            announcedVersion="";
+            ShowZipCheck("","Secondary");
+            appUpdate.Text="Проверяем последний выпуск на GitHub…";appUpdate.Ink("Secondary");
+            appPage.Visibility=Visibility.Collapsed;
+        }
         AppRelease? release=null;
         try
         {
-            release=await reader.Call<AppRelease>("app_release");
+            var reader=programLookup=CreateFilesWorker();
+            ProgramCheckAccess();
+            release=await reader.Call<AppRelease>("app_release",cancel:request.Token);
         }
         catch(Exception ex)
         {
-            if(!closing&&!closed)RememberProblem(SupportReport.Failure("app_release",null,ex),true);
+            if(!closing&&!closed&&!request.IsCancellationRequested&&!automatic)
+                RememberProblem(SupportReport.Failure("app_release",null,ex),true);
         }
         finally
         {
-            if(reader is AdapterClient client)await client.DisposeAsync();
+            if(programLookup is AdapterClient client)await client.DisposeAsync();
             programLookup=null;
+            activeProgramCheck=null;
+            automaticProgramCheck=false;
         }
-        if(closing||closed||LocalOnly){ProgramCheckAccess();return;}
+        if(closing||closed)return;
+        if(LocalOnly||request.IsCancellationRequested||automatic&&!preferences.AutoProgramCheck)
+        {
+            ProgramCheckAccess();
+            ArmProgramClock();
+            return;
+        }
+        programDue=Uptime+(release is {State:"ready",Tagged:true}?ProgramInterval:ProgramRetryInterval);
+        // A temporary background failure must not discard a valid ZIP receipt.
+        if(automatic&&publicRelease?.Tagged==true&&(release==null||release.State is "offline" or "unavailable"))
+        {
+            ProgramCheckAccess();
+            ArmProgramClock();
+            return;
+        }
         var state=(release??new("unavailable","")).Describe(SupportReport.AppVersion);
+        if(automatic&&publicRelease?.WindowsZip!=release?.WindowsZip&&rejectedProgramZip=="")
+            ShowZipCheck("","Secondary");
         publicRelease=release;
         programMetadataConflict=release?.WindowsZip is {} candidate&&PublishedArchives.Conflicts(candidate);
+        announcedVersion=automatic&&state.Download&&!programMetadataConflict?release!.Version:"";
         ProgramCheckAccess();
         appUpdate.Text=state.Message;appUpdate.Ink(state.Tone);
         if(programMetadataConflict)appUpdate.Text+=" Прямая ссылка скрыта.";
@@ -526,7 +591,8 @@ internal sealed partial class ShellWindow
             release.Version==SupportReport.AppVersion;
         appPage.Show(state.Download||sameVersion||state.Tone=="Warning");
         if(release is {State:"limited"})RefreshLookupAccess();
-        reveal();
+        ArmProgramClock();
+        reveal?.Invoke();
     }
 
     FrameworkElement AboutPaths()

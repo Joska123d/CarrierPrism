@@ -36,30 +36,44 @@ internal static class Startup
         return args.Length==args.Distinct(StringComparer.Ordinal).Count()&&
             args.All(s=>s is "--no-device-window" or "--software" or "--offline");
     }
-    internal static string StartupMessage(Exception error,bool software)
+    // Error reporting must also work if app resources or the translator failed to load.
+    static bool launchEnglish;
+    internal static string StartupMessage(Exception error,bool software,bool english=false)
     {
         var reason=error.GetBaseException();
+        string Choose(string ru,string en)=>english?en:ru;
         string hint=reason switch
         {
-            PortablePath.TemporaryPathError=>TemporaryHelp,
-            IOException io when ComponentCode(io)=="space"=>SpaceHelp,
-            IOException io when ComponentCode(io)=="file-busy"=>LockedHelp,
-            AdapterFiles.RedirectedPath=>RedirectHelp,
-            UnauthorizedAccessException or IOException {HResult: unchecked((int)0x80070005)}=>AccessHelp,
-            PathTooLongException=>"Закройте приложение. Перенесите всю папку вместе с Data в каталог с коротким путём.",
+            PortablePath.TemporaryPathError=>Choose(TemporaryHelp,
+                "The Windows temporary folder is unavailable. If you renamed the app, restore the name CarrierPrism.exe. Check TMP and TEMP. If you set DOTNET_BUNDLE_EXTRACT_BASE_DIR, check that folder too. Use a short local path without semicolons. Keep the Data folder."),
+            IOException io when ComponentCode(io)=="space"=>Choose(SpaceHelp,
+                "Free up space on the drives containing the app and the Windows temporary folder. Keep the Data folder."),
+            IOException io when ComponentCode(io)=="file-busy"=>Choose(LockedHelp,
+                "An app file is in use. Close other copies of CarrierPrism and wait for any files to finish copying."),
+            AdapterFiles.RedirectedPath=>Choose(RedirectHelp,
+                "The path contains a link or the file has multiple names. Check the app and Windows temporary folders. Extract the ZIP to a local folder without links. Keep your original Data folder separately."),
+            UnauthorizedAccessException or IOException {HResult: unchecked((int)0x80070005)}=>Choose(AccessHelp,
+                "Access denied. Check that you can write to the app and Windows temporary folders. Back up Data before moving the app."),
+            PathTooLongException=>Choose("Закройте приложение. Перенесите всю папку вместе с Data в каталог с коротким путём.",
+                "Close the app. Move the entire folder, including Data, to a location with a shorter path."),
             FileNotFoundException or FileLoadException or BadImageFormatException or DllNotFoundException or InvalidDataException
-                =>"Распакуйте исходный ZIP в новую папку. Сохраните прежнюю папку Data.",
-            IOException=>"Проверьте свободное место и доступ к файлам. Закройте другие копии программы.",
-            _=>software?"Перезапустите Windows и проверьте, открывается ли свежая копия программы в новой папке.":
-                        "Для проверки запустите CarrierPrism.exe --software. Графическое ускорение отключится только для этого запуска."
+                =>Choose("Распакуйте исходный ZIP в новую папку. Сохраните прежнюю папку Data.",
+                    "Extract the original ZIP to a new folder. Keep your existing Data folder."),
+            IOException=>Choose("Проверьте свободное место и доступ к файлам. Закройте другие копии программы.",
+                "Check available disk space and file permissions. Close any other copies of the app."),
+            _=>software?Choose("Перезапустите Windows и проверьте, открывается ли свежая копия программы в новой папке.",
+                        "Restart Windows and try opening a fresh copy of the app in a new folder."):
+                        Choose("Для проверки запустите CarrierPrism.exe --software. Графическое ускорение отключится только для этого запуска.",
+                        "Try running CarrierPrism.exe --software. This disables graphics acceleration for this session only.")
         };
         // Reason.Message, paths, command line and stack traces can contain personal details.
-        return $"Не удалось открыть CarrierPrism {SupportReport.AppVersion}.\n\n{hint}\n\nКод для обращения в поддержку · 0x{reason.HResult:X8}";
+        return Choose("Не удалось открыть","Could not open")+$" CarrierPrism {SupportReport.AppVersion}.\n\n{hint}\n\n"+
+            Choose("Код для обращения в поддержку","Support code")+$" · 0x{reason.HResult:X8}";
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void ShowError(Exception error,bool software)=>MessageBox.Show(
-        StartupMessage(error,software),"CarrierPrism",MessageBoxButton.OK,MessageBoxImage.Error);
+        StartupMessage(error,software,launchEnglish),"CarrierPrism",MessageBoxButton.OK,MessageBoxImage.Error);
     // Validate text and numbers even in extensions we don't interpret.
     // The full settings reader rejects invalid Unicode and non-finite numbers.
     static bool Readable(JsonElement node)
@@ -114,6 +128,9 @@ internal static class Startup
             p.Compact=Get("compact_rows").ValueKind==JsonValueKind.True;
             p.Conserve=Get("memory_saver").ValueKind==JsonValueKind.True;
             p.ForceOffline=Get("force_offline").ValueKind is not (JsonValueKind.False or JsonValueKind.Undefined);
+            p.AutoProgramCheck=Get("program_auto").ValueKind is JsonValueKind.True or JsonValueKind.Undefined;
+            p.NotifyProgramUpdate=Get("program_notify").ValueKind is JsonValueKind.True or JsonValueKind.Undefined;
+            p.Language=Get("language") is { ValueKind:JsonValueKind.String } lang&&lang.GetString()=="en"?"en":"ru";
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) {}
         return p;
@@ -123,6 +140,7 @@ internal static class Startup
     public static int Open(bool filesOnly,bool software=false,bool offline=false)
     {
         var p=InitialAppearance();
+        launchEnglish=p.Language=="en";
         RenderOptions.ProcessRenderMode=DrawingMode(p,software);
         filesOnly|=offline;
         var network=new NetworkMode();

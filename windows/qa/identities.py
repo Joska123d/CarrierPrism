@@ -900,6 +900,76 @@ class NativeProfile(unittest.TestCase):
     phone = dict(product="iPhone18,1", hardware="V53AP", version="27.2.1", build="24B156",
                  mcc="250", mnc="02")
 
+    def test_catalog_match_uses_profile_ids_and_numeric_versions_only(self):
+        from gui_backend import catalog_observation
+        native = dict(key='native-test', identifier='com.apple.MegaFon_ru', version='73.9')
+        for usb, version, expected in (
+                ('MegaFon_ru', '73.9', 'same'), ('MegaFon_ru', '73.9.0', 'same'),
+                ('MegaFon_ru', '73.10', 'newer'), ('MegaFon_ru', '73.8.9', 'older'),
+                ('MegaFon_ru', '', 'same-id'), ('MegaFon_ru', '0', 'same-id'),
+                ('MobiCom_mn', '73.9', 'different'), ('MobiCom_mn', '99', 'different'),
+                ('Unknown', '73.9', 'unknown'), ('Carrier', '73.9', 'unknown'),
+                ('bad/name', '73.9', 'unknown')):
+            with self.subTest(usb=usb,version=version):
+                line=dict(self.phone,bundle_identifier='com.apple.'+usb,bundle_version=version)
+                self.assertEqual(catalog_observation(core,line,native,'73.9'), dict(
+                    catalogSource='local',catalogIdentifier='com.apple.MegaFon_ru',
+                    catalogVersion='73.9',catalogMatch=expected))
+        line=dict(self.phone,bundle_identifier=native['identifier'],bundle_version='73.9')
+        self.assertEqual(catalog_observation(core,line,native,None)['catalogMatch'],'same-id')
+        self.assertEqual(catalog_observation(core,line,native,None)['catalogVersion'],'')
+
+    def test_wrong_or_missing_catalog_evidence_never_claims_a_match(self):
+        from gui_backend import catalog_observation
+        line=dict(self.phone,bundle_identifier='com.apple.Tele2_ru',bundle_version='73.0')
+        meta=dict(device='iPhone18,1',hardware='v53',build='24B156',index_ios='27.2.1',version='73.0')
+        native=dict(identifier='com.apple.MegaFon_ru',version='73.0',cdn=meta)
+        unknown=dict(catalogMatch='unknown',catalogSource='unknown',catalogIdentifier='',catalogVersion='')
+        self.assertEqual(catalog_observation(core,line),unknown)
+        self.assertEqual(catalog_observation(core,dict(line,conflict=True),native,'73.0'),unknown)
+        self.assertEqual(catalog_observation(core,line,native,'73.1'),unknown)
+        for change in (dict(device='iPhone18,2'),dict(hardware='v54'),dict(build='24B999'),
+                       dict(hardware='?'),dict(index_ios='27.2'),dict(version='73.1')):
+            with self.subTest(change=change):
+                self.assertEqual(catalog_observation(core,line,dict(native,cdn=dict(meta,**change)),'73.0'),unknown)
+        for identifier in ('com.apple.Unknown','com.apple.Carrier','com.apple.'+SIM_A[0],'bad/id',None):
+            self.assertEqual(catalog_observation(core,line,dict(native,identifier=identifier),'73.0'),unknown)
+
+    def test_catalog_view_is_separate_from_local_history_and_sim_identity(self):
+        from gui_backend import Engine
+        data=dict(device=self.phone['product'],hardware='v53',build=self.phone['build'],ios=self.phone['version'],
+                  numeric_aliases={'25002':'MegaFon_ru.bundle','25020':'Tele2_ru.bundle'},
+                  profiles={k+'.bundle':dict(identifier='com.apple.'+k,version='73.0')
+                            for k in ('MegaFon_ru','Tele2_ru')})
+        line1=dict(self.phone,slot='kOne',imsi=SIM_A[0],iccid=SIM_A[1],
+                   bundle_identifier='com.apple.MobiCom_mn',bundle_version='73.0')
+        line2=dict(self.phone,slot='kTwo',mnc='20',imsi=SIM_B[0],iccid=SIM_B[1],
+                   bundle_identifier='com.apple.Tele2_ru',bundle_version='73.0')
+        prior=dict(bundle_identifier='com.apple.MobiCom_mn',bundle_version='73.0')
+        with patch.object(core,'load_catalog',return_value=self.catalog), \
+             patch.object(core,'load_baseline',side_effect=[prior,None]), \
+             patch.object(core,'native_profile',side_effect=lambda _,line:index.native_profile(data,line,line)), \
+             patch.object(core,'native_firmware_version',return_value='73.0'), \
+             patch.object(core,'recommended_rows',return_value=[]), \
+             patch.object(core,'save_binding') as save, patch.object(core,'load_binding') as read:
+            engine=Engine(core)
+            engine.snapshot=dict(self.phone,lines=[line1,line2])
+            offline=engine.device_view(engine.snapshot)['lines']
+            self.assertTrue(all(v['catalogMatch']=='unknown' for v in offline.values()))
+            result=engine.view()['lines']
+            self.assertEqual(result['kOne']['catalogMatch'],'different')
+            self.assertEqual(result['kOne']['catalogSource'],'firmware')
+            self.assertEqual(result['kOne']['catalogIdentifier'],'com.apple.MegaFon_ru')
+            self.assertEqual(result['kOne']['catalogVersion'],'73.0')
+            self.assertEqual(result['kOne']['baseline_profile'],'MobiCom_mn 73.0')
+            self.assertEqual(result['kTwo']['catalogMatch'],'same')
+            self.assertEqual(result['kTwo']['catalogIdentifier'],'com.apple.Tele2_ru')
+            self.assertEqual(result['kTwo']['baselineState'],'missing')
+            self.assertTrue(all(v['usable'] and 'historyState' not in v for v in result.values()))
+            for value in (*SIM_A,*SIM_B):self.assertNotIn(value,repr(result))
+            save.assert_not_called()
+            read.assert_not_called()
+
     def test_other_board_or_release_cannot_supply_a_native_version(self):
         selected = self.family["catalog_root"]
         def versions(root, _):

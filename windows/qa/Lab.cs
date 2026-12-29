@@ -343,6 +343,7 @@ internal sealed partial class ShellWindow
         await Wait(()=>ready&&!busy&&!probing,60000);
         watch.Stop();await Pause();
         if(mode=="networkmodes"){await TestNetworkMode(Pause,Shot,Theme,Resize);return;}
+        if(mode=="programwatch"){await ProgramWatchTests(fake,Pause,Shot,Theme,Resize);return;}
         if(mode is "cpucontrol" or "cpulegacy" or "cpuscalar"){await CpuPaths(mode,Pause,Shot);return;}
         if(mode is "actualprojectweb" or "actualprojectoffline"){await ProjectApi(mode,Pause,Shot);return;}
         if(mode is "actualprefbad" or "actualprefnew"){await TestLoadProblem(mode,Pause,Shot,Theme,Resize);return;}
@@ -448,6 +449,9 @@ internal sealed partial class ShellWindow
         if(mode=="resultfocus"){await ResultFocus(Pause,Theme,Resize);return;}
         if(mode=="aboutpaths"){await AboutPaths(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="aboutkeys"){await AboutKeys(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="locale"){await LocaleChecks(Pause,Shot,Resize,Click,folder);return;}
+        if(mode=="dialogs"){NativeDialogChecks(folder);return;}
+        if(mode=="glossary"){await GlossaryChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="shortcuts"){await ShortcutReference(Pause,Shot,Theme,Resize);return;}
         if(mode=="cataloglife"){await CatalogLifetimes(fake,Pause,Theme);return;}
         if(mode=="idleviews"){await IdleViews(fake,Pause,Theme);return;}
@@ -1014,6 +1018,9 @@ internal sealed partial class ShellWindow
         if(mode=="queuereview"){await QueueReviewChecks(fake,Pause,Shot);return;}
         if(mode=="resume"){await ResumeChecks(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="rangeui"){await RealRanges(folder,Pause,Shot,Theme,Resize);return;}
+        if(mode=="assignmentreport"){AssignmentReportChecks();return;}
+        if(mode=="assignments"){await AssignmentChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="prismdesign"){await PrismAppearance(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="strip"){await ProgressChecks(Pause);return;}
         if(mode=="progressburst"){ProgressBurst();return;}
         if(mode=="snap")

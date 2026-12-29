@@ -58,15 +58,8 @@ internal sealed partial class ShellWindow
     {
         var box=Stack();
         box.Put(Text("Подключение к интернету",18,"Ink",true,true).Pad(0,0,0,12));
-        var row=Cols(0,-1);
-        row.Put(Box("globe","Accent","Tint",37,19).Pad(0,0,15));
-        row.Put(Stack(Text("Автономный режим",15,"Ink",true,true),networkSummary.Pad(0,3)),1);
-        forceOffline.Content=row;
-        forceOffline.SetBinding(System.Windows.Automation.AutomationProperties.HelpTextProperty,
-            new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=networkSummary,Mode=System.Windows.Data.BindingMode.OneWay});
-        forceOffline.Checked+=(_,_)=>SetForceOffline(true);
-        forceOffline.Unchecked+=(_,_)=>SetForceOffline(false);
-        box.Put(forceOffline.NameAs("Автономный режим"));
+        AddSetting(box,"globe","Автономный режим",networkSummary,forceOffline,
+            ()=>SetForceOffline(forceOffline.IsChecked==true));
         return Card(box,21);
     }
     void SyncNetworkSettings()
@@ -74,9 +67,14 @@ internal sealed partial class ShellWindow
         forceOffline.IsChecked=LockedOffline||preferences.ForceOffline;
         forceOffline.IsEnabled=!LockedOffline&&ready&&!busy&&!writing&&!closing;
         networkSummary.Text=LockedOffline?IsolatedHelp:
-            preferences.ForceOffline?"Включён вручную. Программа использует файлы на ПК. Чтобы автоматически подключаться к интернету, выключите этот режим.":
-            LocalOnly?"Сейчас нет доступа к интернету. Доступны встроенный гид и кеш. Когда Windows обнаружит соединение, программа вернётся в сеть сама.":
-            "Сейчас в сети. При потере связи программа перейдёт на локальные данные и сама вернётся в сеть. Включите переключатель, чтобы работать без интернета постоянно.";
+            preferences.ForceOffline?"Включён вручную. Программа останется без интернета даже после перезапуска. USB работает. Для автоматического подключения выключите этот режим.":
+            LocalOnly?"Windows сообщает, что интернета нет. Гид, кеш и USB доступны. Когда связь восстановится, программа вернётся в сеть сама.":
+            "Сейчас в сети. Если интернет пропадёт, программа перейдёт на локальные данные и сама вернётся в сеть. Включите режим, чтобы работать без интернета и сохранить доступ по USB.";
+        if(filesOnly&&!LockedOffline)
+            networkSummary.Text=Locale.Choose(
+                preferences.ForceOffline?"Интернет отключён вручную. Выключите этот режим, чтобы снова загружать профили.":"Программа следит за подключением и использует сохранённые данные, когда нет интернета.",
+                preferences.ForceOffline?"Internet access is turned off. Turn off offline mode to download profiles again.":"CarrierPrism switches to saved data when the network is unavailable and reconnects automatically.")
+                +" "+Locale.Choose("USB отключён до следующего обычного запуска.","USB is disabled until you restart normally.");
         if(!LockedOffline&&busy)networkSummary.Text+=" Сменить режим можно после завершения операции.";
         networkZipHint.Text=LocalOnly?"Для сверки архива с Apple нужен интернет. "+NetworkHint:
             @"Сверьте ZIP из Data\Originals с прошивкой Apple через интернет. После проверки подписи профили можно добавить в кеш.";
@@ -89,6 +87,7 @@ internal sealed partial class ShellWindow
 
     void StartNetworkMode()
     {
+        Locale.SetLanguage(preferences.Language);
         if(!LockedOffline)
         {
             Network.SetForced(preferences.ForceOffline);
@@ -124,6 +123,7 @@ internal sealed partial class ShellWindow
     {
         PaintNetwork();
         var local=LocalOnly;
+        if(initial||before!=local)ProgramNetworkChanged(initial);
         if(!initial&&before!=local&&local)
         {
             // Do not kill or replay a USB command, file import or removal.
@@ -131,7 +131,6 @@ internal sealed partial class ShellWindow
             releasePending=false;
             CancelVersions();
             if(checking!=null)CancelReleaseCheck();
-            if(programLookup is AdapterClient lookup)_=lookup.ShutdownAsync();
             if(!writing&&operation is "download" or "originals" or "catalog" or "compare_original" or "archive_check")
                 CancelNow();
         }

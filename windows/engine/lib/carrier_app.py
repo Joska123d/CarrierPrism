@@ -98,7 +98,7 @@ def _cdn_integration():
 
 
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.12.0"
+APP_VERSION = "8.13.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -5183,18 +5183,18 @@ async def execute_reset(items: list[dict[str, object]]) -> WriteResult:
                   "вручную и перечитайте устройство по USB.")
         elif item["digest"] not in done and _identity_ok(item.get("expected")):
             problems += 1
-            print(f"  {label}: НЕ ПОДТВЕРЖДЕНО — нужен встроенный {item['expected_label']}, при последнем чтении — {now}.")
+            print(f"  {label}: НЕ ПОДТВЕРЖДЕНО — по каталогу ожидается {item['expected_label']}, при последнем чтении — {now}.")
             print("    Разблокируйте iPhone и перечитайте его по USB. Если профиль не изменился, возврат пока не подтверждён.")
             print("    Пока сброс не подтверждён, не отправляйте обновление привязки.")
         elif not comparable or item["digest"] not in done:
             problems += 1
-            print(f"  {label} · при последнем чтении — {now}. Не удалось подтвердить штатный профиль для этой SIM.")
+            print(f"  {label} · при последнем чтении — {now}. Не удалось подтвердить ожидаемый профиль для этой SIM.")
             print("    Сверьте оператора в настройках iPhone. История сохранена, автоматической повторной отправки не будет.")
         elif removed and item.get("rollback_target") and _identity(line) == item["rollback_target"]:
             print(f"  {label} · удаление привязки подтверждено. На SIM уже видна версия для отката {now}.")
         elif removed and not item.get("expected"):
-            print(f"  {label}: журнал iPhone сообщил об удалении привязки; "
-                  f"по USB виден профиль исходного оператора {now}. Штатный профиль не определён.")
+            print(f"  {label}: журнал iPhone сообщил об удалении привязки. "
+                  f"По USB виден профиль из сохранённой записи {now}. В каталоге нет однозначного соответствия.")
         elif removed:
             # Only the selector-scoped deletion line is evidence: it is reported
             # as such, and the profile check proves identifier and version only,

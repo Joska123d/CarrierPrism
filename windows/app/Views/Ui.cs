@@ -221,7 +221,7 @@ internal static class Ui
     public static Border Pill(string value,string color="AccentInk",string bg="Tint",string icon="")
     {
         var text=icon.Length==0?Text(value,12,color,true):Natural(value,12,color,true);
-        var b=Card(icon.Length==0?text:Line(Glyph(icon,14,color).Pad(0,0,5),text),0,bg,7,null);
+        var b=Card(icon.Length==0?text:Line(Glyph(icon,14,color).Pad(0,0,5),text),0,bg,12,null);
         b.HorizontalAlignment=HorizontalAlignment.Left;b.VerticalAlignment=VerticalAlignment.Center;b.Padding=new Thickness(9,4,9,4);return b;
     }
     public static Border Divider(double margin=0)=>new Border{Height=1,Margin=new Thickness(0,margin,0,margin)}.Paint(Border.BackgroundProperty,"Divider");
@@ -254,10 +254,9 @@ internal static class Ui
     {
         bool navigation=yes=="NavPick";
         button.Paint(Control.BackgroundProperty,active?(navigation?"NavPlate":yes):normal);
-        button.Paint(Control.ForegroundProperty,active?"AccentInk":"Secondary");
+        button.Paint(Control.ForegroundProperty,navigation?(active?"NavText":"NavInk"):(active?"AccentInk":"Secondary"));
         button.Paint(ActionButton.HotBrushProperty,navigation?(active?"NavHot":"NavHover"):(active?"NavPick":"Hover"));
-        // Navigation already has a moving rail. Other choices need a shape even
-        // when Windows assigns the same system color to several surfaces.
+        // A selected filter keeps a full inset ring, including in High Contrast.
         button.ChoiceIndicator=active&&!navigation;
         if(!navigation)AutomationProperties.SetItemStatus(button,active?"Выбрано":"");
         button.FontWeight=navigation?(active?FontWeights.SemiBold:FontWeights.Normal):FontWeights.Medium;
@@ -288,7 +287,7 @@ internal static class Ui
     }
     public static Border Search(string hint,out TextBox input,Action<string> changed)
     {
-        var host=Cols(34,-1,33);
+        var host=Cols(38,-1,34);
         host.Put(Glyph("search",18,"Muted").Center());
         var ghost=host.Put(Text(hint,13.5,"Tertiary"),1);
         ghost.IsHitTestVisible=false;
@@ -297,10 +296,7 @@ internal static class Ui
         // Keep the trailing slot reserved, whether the query is empty or not.
         // Tab can reach the clear action; return focus before hiding its owner.
         clear.Width=30;clear.Height=30;
-        var cue=new Border{VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(7,0,7,-1),
-            IsHitTestVisible=false,CornerRadius=new CornerRadius(1)};
-        host.Children.Add(cue);Grid.SetColumnSpan(cue,3);
-        var frame=Card(host,0,"Field",9,"Stroke");
+        var frame=Card(host,0,"Field",10,"FieldEdge");
         frame.Height=38;
         object? briefHint=null;
         frame.SizeChanged+=(_,_)=>{
@@ -324,10 +320,9 @@ internal static class Ui
         void SearchFocus()
         {
             bool active=frame.IsKeyboardFocusWithin,hover=frame.IsEnabled&&frame.IsMouseOver;
-            frame.Paint(Motion.EdgeProperty,active?"Accent":hover?"Scroll":"Stroke");
+            frame.Paint(Motion.EdgeProperty,active?"Accent":hover?"Scroll":"FieldEdge");
             frame.Paint(Motion.FillProperty,active||hover?"Surface":"Field");
-            cue.Height=active?2:1;
-            cue.Paint(Motion.FillProperty,active?"Accent":"Scroll");
+
         }
         SearchFocus();
         frame.IsKeyboardFocusWithinChanged+=(_,_)=>SearchFocus();

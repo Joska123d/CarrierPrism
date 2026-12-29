@@ -363,7 +363,12 @@ class BindingUpdates(unittest.TestCase):
     def test_native_profile_is_not_an_update_target(self):
         self.c.native_profile.side_effect = lambda _, line: dict(identifier=line['bundle_identifier'],
                                                                  version=line['bundle_version'])
-        self.assertEqual(len(self.plan(0)['no_update']), 2)
+        notes=self.plan(0)['no_update']
+        self.assertEqual(len(notes), 2)
+        for note in notes:
+            self.assertIn('имя и версия совпадают с каталогом',note)
+            self.assertIn('Происхождение профиля не подтверждено',note)
+            self.assertNotIn('активен встроенный',note)
         self.c.remember_baseline.assert_not_called()
 
     def test_reject_plan_when_a_different_sim_replaces_a_visible_one(self):

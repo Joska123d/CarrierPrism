@@ -53,38 +53,43 @@ internal sealed partial class ShellWindow
     void BookHelp()
     {
         var s=Stack();
-        BookInfo(s,"book","Выбор оператора","Откройте карточку своей сети и выберите задачу. Если связь устраивает, можно оставить штатный пакет. Просмотр в гиде не загружает файлы и не меняет выбранный план.");
-        s.Put(Divider(14));
-        BookInfo(s,"package","Откуда берутся параметры","Нажмите «Все модели» или значок телефона вверху, чтобы выбрать модель и выпуск без интернета. В архиве указаны настройки файлов. Встроенные примеры дополняют их сведениями о прошивке. Источники «Профили SIM» и «Загрузки» показывают открытые каталоги. После проверки прошивки можно сравнить параметры ещё до сохранения файла. Версия у каждого пакета своя.");
-        s.Put(Divider(14));
-        BookInfo(s,"search","Поиск по архиву","Откройте «Найти в архиве» под нужной строкой в «Пояснениях». Сначала показаны настройки выбранного файла. Можно найти другие профили той же сборки или посмотреть, как параметр менялся в выпусках для этой модели. Другие модели вынесены отдельно.");
-        s.Put(Divider(14));
-        BookInfo(s,"journal","Как читать результаты","Советы составлены по изученным пакетам и отзывам на 4PDA. Факты в таблице относятся только к выбранным модели и сборке. Даже одинаковые параметры не гарантируют одинаковую связь.","Purple");
-        s.Put(Divider(14));
-        BookInfo(s,"shield","Перед сменой","Запишите имя штатного пакета и APN обеих секций. Убедитесь, что доступны данные для возврата. Меняйте по одной SIM. Проверьте входящие, интернет, раздачу и обычные SMS. Повторная активация iMessage может стоить денег.","Warning");
+        void Topic(string icon,string ru,string en,string ruInfo,string enInfo,string color="AccentInk")
+        {
+            if(s.Children.Count!=0)s.Put(Divider(14));
+            BookInfo(s,icon,Locale.Choose(ru,en),Locale.Choose(ruInfo,enInfo),color);
+        }
+        Topic("book","Выбор оператора","Choose a carrier",
+            "Откройте карточку своей сети и выберите задачу. Если связь устраивает, можно оставить штатный пакет. Просмотр в гиде не загружает файлы и не меняет план.",
+            "Open your network and choose a goal. If everything works, you can keep the original package. Browsing the guide does not download packages or change your plan.");
+        Topic("info","Что означает параметр","Understand a setting",
+            "Нажмите на название строки в таблице, чтобы увидеть объяснение. Нажмите ещё раз, чтобы свернуть его. В словаре можно искать и по сокращениям, и по смыслу. Например, введите USSD или «баланс».",
+            "Select a field name in the table for an explanation. Select it again to collapse. The glossary accepts abbreviations and keywords. Try USSD or “balance”.");
+        Topic("package","Откуда берутся параметры","Where the settings come from",
+            "В «Все модели» можно выбрать устройство и выпуск без интернета. Архив показывает настройки файлов, встроенные примеры добавляют сведения о прошивке. «Профили SIM» и «Загрузки» показывают открытые каталоги. После проверки прошивки можно сравнить параметры ещё до сохранения файла. Версия у каждого пакета своя.",
+            "Choose a device and release offline under All models. The archive shows file settings. Built-in examples add information about the firmware. SIM profiles and Downloads show open catalogs. Once the firmware is verified, you can compare settings before saving a file. Each package has its own version.");
+        Topic("search","Поиск по архиву","Search the archive",
+            "Включите «Пояснения» и нажмите «Найти в архиве» под нужной строкой. Можно найти другие профили той же сборки или проследить изменения в выпусках для этой модели. Другие модели вынесены отдельно.",
+            "Turn on explanations and choose the archive search below a field. Look up other profiles in this build or track the setting across releases for this model. Other models are listed separately.");
+        Topic("journal","Как читать результаты","Read the results",
+            "Советы основаны на изученных пакетах и отзывах на 4PDA. Смотрите модель и сборку над таблицей. Даже одинаковые настройки могут давать разные результаты в сети. Для проверки 5G сверяйте возможности устройства, профиль и покрытие отдельно.",
+            "Tips draw on examined packages and 4PDA reports. Check the model and build above the table. The same settings can give different network results. For 5G, check device support, profile settings and coverage separately.","Purple");
+        Topic("shield","Перед сменой","Before making changes",
+            "Запишите имя штатного пакета и APN для интернета и раздачи. Убедитесь, что доступны данные для возврата. Меняйте по одной SIM. Проверьте интернет и раздачу. На iPhone проверьте также звонки и SMS. Повторная активация iMessage может стоить денег.",
+            "Record the original package name and the APNs for data and tethering. Make sure you can restore the settings. Change one SIM at a time. Test data and tethering. On iPhone, test calls and texts too. Reactivating iMessage may incur a charge.","Warning");
         if(Handbook.Networks is {} directory)
         {
-            s.Put(Divider(14));
-            BookInfo(s,"signal","Сети и услуги",
-                $"Для iPhone доступно {directory.Rows.Length} записей Apple"+(Handbook.NetworksFor(true) is {} pad?$", для iPad — {pad.Rows.Length}":"")+". Без интернета можно найти страну, сеть, профиль или услугу.");
-            s.Put(Btn("Сети и услуги",()=>NetworkBrowser(tablet:BookSet.Target.Tablet),"search","SecondaryButton").Pad(0,10));
+            string counts=$"iPhone · {directory.Rows.Length}"+(Handbook.NetworksFor(true) is {} pad?$"     iPad · {pad.Rows.Length}":"");
+            Topic("signal","Сети и услуги","Networks and services",
+                counts+"\nНайдите страну, сеть, профиль или услугу в справочнике Apple без подключения к интернету.",
+                counts+"\nFind a country, network, profile or service in the offline Apple directory.");
+            s.Put(Btn(Locale.Choose("Сети и услуги","Networks and services"),
+                ()=>NetworkBrowser(tablet:BookSet.Target.Tablet),"search","SecondaryButton").Pad(0,10));
         }
         RegionLink(s,BookSet.Target);
-        s.Put(Text("Коротко о терминах",17,"Ink",true).Pad(0,17,0,4));
-        foreach(var (label,hint) in new (string,string)[]{
-            ("VoLTE и VoWiFi","Звонки по LTE и по Wi-Fi. Пункт меню не подтверждает, что SIM зарегистрирована для звонков."),
-            ("IMS и SMS","IMS обслуживает звонки и сообщения. Работа одного сервиса не подтверждает работу остальных."),
-            ("EVS и SWB",Handbook.Tip("EVS")),("Приоритет связи",Handbook.Tip("Приоритет звонков")),
-            ("APN","Точка доступа. Интернет, MMS и режим модема могут требовать отдельных значений. «Нет флага правки» не доказывает блокировку на устройстве."),
-            ("Смена сети",Handbook.Tip("Передача звонка между сетями")),
-            (Handbook.Server,Handbook.Tip(Handbook.Server)+" В поиске по профилям можно ввести домен или слово «сервер»."),
-            ("5G","В карточке оператора или профиля нажмите «От чего зависит 5G». Сверьте возможности устройства, параметры файла и доступность сети отдельно.")})
-        {
-            s.Put(Text(label,14,"Ink",true,true).Pad(0,9));
-            s.Put(Body(hint,13.6).Pad(0,3));
-        }
-        sheet.ShowContent("Как читать гид",s,[Btn("Все источники",()=>BookReferences(Handbook.Manual.Sources.Keys),"external"),
-            Btn("Закрыть",sheet.Dismiss,style:"Primary")],"book",665);
+        var close=Btn(Locale.Choose("Закрыть","Close"),sheet.Dismiss,style:"Primary");
+        sheet.ShowContent(Locale.Choose("Как читать гид","How to read the guide"),s,
+            [GlossaryButton(),Btn(Locale.Choose("Все источники","All sources"),()=>BookReferences(Handbook.Manual.Sources.Keys),"external"),
+            close],"book",665,focus:close);
     }
     static int BookDifferences(GuideFile a,GuideFile b)
         =>new ProfileComparison(a,b).Differences;
@@ -343,7 +348,7 @@ internal sealed partial class ShellWindow
                     bool observed=result.VisibleChange(field);
                     bool changed=observed&&!field.HasGap;
                     var line=Values();
-                    var key=line.Put(Text(field.Name,13.5,"Secondary",false,true).Pad(8,9,8,compact?2:9));
+                    var key=line.Put(GlossaryField(field.Name,out var glossary,13.5).Pad(6,7,6,compact?1:7));
                     if(compact)Grid.SetColumnSpan(key,2);
                     var a=FieldReading.For(l.File,field.Name,field.Left);
                     var b=FieldReading.For(r.File,field.Name,field.Right);
@@ -351,6 +356,7 @@ internal sealed partial class ShellWindow
                     line.Put(Text(b.Display,13.5,b.Direct?(changed?"AccentInk":"Ink"):"Secondary",changed,true).Pad(7,compact?2:9,7,9),compact?1:2,y).Hint(b.Help);
                     var box=rows.Put(Card(line,0,changed?"Hint":observed?"Subtle":"Clear",8,null).Pad(0,0,0,2));
                     box.Hint(Handbook.Tip(field.Name));
+                    if(glossary!=null)rows.Put(glossary);
                     if(!describe&&inNotes!=null)
                     {
                         FocusNotes(rows,query,[(l.Title,a),(r.Title,b)]);

@@ -214,7 +214,18 @@ internal sealed partial class ShellWindow
                 pair[1].SelectedItem is BookRevision { Local.Name:"MobiCom_mn" }&&search.Text=="VoWiFi",
                 "responsive pair retains selection and filter "+width);
             var label=BookVisual<TextBlock>(sheet).First(t=>t.Text=="Приоритет звонков");
-            Lab.Require(Grid.GetColumnSpan(label)==(width<650?2:1),"layout changes at threshold "+width);
+            var link=Ui.Parent<ActionButton>(label);
+            Lab.Require(link is {Name:"GlossaryField",Parent:Grid}&&Grid.GetColumnSpan(link)==(width<650?2:1),
+                "layout changes at threshold "+width);
+            if(width==480)
+            {
+                var previous=pair.Select(p=>p.SelectedItem).ToArray();
+                click(link!);await wait(110);
+                Lab.Require(Visible("IP Multimedia Subsystem")&&search.Text=="VoWiFi"&&
+                    pair.Select(p=>p.SelectedItem).SequenceEqual(previous),"inline glossary keeps both profiles and the query");
+                click(link!);await wait(75);
+                Lab.Require(!Visible("IP Multimedia Subsystem"),"inline glossary closes without leaving the comparison");
+            }
             await shot("fields-"+width,1);
         }
         search.Text="абвxyz000";await wait(60);

@@ -13,6 +13,8 @@ from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    '087f70c0b6095b7c3ae9f748b9b162a1422622e1c6f565874a5c7b07cf6b242c':
+        ('8.12.0', 'CarrierPrism.exe', '55d12590818a169dc4372137089596c69ad19bef11a48f681a9a6bf0a319bf39'),
     '0fe1cbe1d8eb7cf63082318b84b0ae7e6d594cfd09c9455244c7e68442f9d5d9':
         ('8.11.0', 'CarrierPrism.exe', 'a1a5e0c435e6dbc91b8a36441ad8993414ab743fa6ed1a6e3e13ae5b59e45c0e'),
     'd084ee7786a6911f43b57753ca38d19950c3fdbfd42b5ac5a7cbb6d1887bedb5':
@@ -128,7 +130,8 @@ def roundtrip(old,new,folder,version,filename,digest,receipt):
     kept=folder/prev.name
     shutil.copyfile(prev,kept)
     assert sha(kept)==digest
-    new_settings=config | dict(betas=False,autoPackages=True,forceOffline=False)
+    new_settings=config | dict(betas=False,autoPackages=True,forceOffline=False,
+                               autoProgramCheck=True,notifyProgramUpdate=True,language="ru")
     for exe in (current,kept,current):
         target=home/exe.name
         replace_test_exe(exe,target)
@@ -137,13 +140,14 @@ def roundtrip(old,new,folder,version,filename,digest,receipt):
         assert sha(target)==sha(exe)
         with Client(home,False,target) as app:
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
-            if exe==current:assert app.command('health')['release']=='8.12.0'
+            if exe==current:assert app.command('health')['release']=='8.13.0'
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.12.0 -> {version} -> 8.12.0, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.13.0 -> {version} -> 8.13.0, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
-    extra=new_settings | dict(betas=True, autoPackages=False, forceOffline=True)
+    extra=new_settings | dict(betas=True, autoPackages=False, forceOffline=True,
+                              autoProgramCheck=False,notifyProgramUpdate=False,language="en")
     with Client(home,False,home/current.name) as app:
         assert app.command('settings',**extra)==extra
     for exe,options in ((kept,{k:extra[k] for k in config}),(current,extra)):

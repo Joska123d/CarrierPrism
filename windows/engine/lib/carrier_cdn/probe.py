@@ -155,7 +155,14 @@ def check_app_release(*, fresh=True):
 
 
 def _version_hint():
-    info = check_app_release(fresh=False)
+    # Inspecting a profile must not start a second, implicit GitHub lookup.
+    # Only the program update command owns that request and its schedule.
+    saved = _last_update
+    if not saved or network_disabled():
+        return ''
+    checked,info = saved
+    if not 0 <= time.monotonic() - checked < 3600:
+        return ''
     return info['version'] if info['state'] == 'ready' else ''
 
 

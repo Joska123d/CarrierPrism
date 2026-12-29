@@ -3,6 +3,7 @@
 При смене версии заново снимите окна в лаборатории и проверьте содержимое.
 Положите исходные PNG и manifest.json в screens<основная><дополнительная>.
 В манифесте укажите полную версию, режим теста, исходное имя, размеры и SHA-256.
+Проверяются README на двух языках, история версий и страницы docs/portable.
 Проверка фиксирует согласованный набор. Происхождение новых кадров и отсутствие
 личных данных перед обновлением манифеста нужно проверять отдельно.
 """
@@ -21,6 +22,15 @@ PORTABLE = Path(__file__).resolve().parent
 ROOT = PORTABLE.parents[1]
 IMAGE = re.compile(r"""[^\s<>()\[\]"'`]+\.(?:png|webp|jpe?g|gif)\b""", re.I)
 PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+
+
+# Эти примеры нужны для инструкций о выборе языка, уведомлениях и сети.
+EXAMPLES = {
+    "LanguageEN.png": ("locale", "locale-en-Settings.png"),
+    "NetworkLost.png": ("networkmodes", "NetworkLost.png"),
+    "ProgramNoticeDemo.png": ("programwatch", "update-wide.png"),
+    "ProgramCompactDemo.png": ("programwatch", "update-compact.png"),
+}
 
 
 def verify_image(path, record):
@@ -52,7 +62,14 @@ def main():
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     if manifest["version"] != version or not manifest["screens"] or folder.is_symlink():
         raise ValueError(f"Снимки должны соответствовать версии {version}")
-    names = set(manifest["screens"])
+    records = manifest["screens"]
+    names = set(records)
+    for name, origin in EXAMPLES.items():
+        record = records.get(name, {})
+        if (record.get("mode"), record.get("source")) != origin:
+            raise ValueError(f"Проверьте источник снимка для инструкции {name}")
+    if len({record["sha256"] for record in records.values()}) != len(records):
+        raise ValueError("Один и тот же кадр сохранён под разными именами")
     expected = {folder / name for name in names}
     actual = {p for p in PORTABLE.rglob("*") if IMAGE.fullmatch(p.name)}
     if actual != expected:
@@ -60,12 +77,16 @@ def main():
     for name in sorted(names):
         verify_image(folder / name, manifest["screens"][name])
 
-    pages = [ROOT / "README.md", ROOT / "CHANGELOG.md"]
+    pages = [ROOT / "README.md", ROOT / "README.en.md", ROOT / "CHANGELOG.md"]
     pages.extend(p for p in PORTABLE.rglob("*") if p.suffix.lower() in {".md", ".html"})
     links = []
     for page in pages:
         allowed = {Path(os.path.relpath(p, page.parent)).as_posix() for p in expected}
-        links.extend(references(page.relative_to(ROOT), page.read_text(encoding="utf-8-sig"), allowed))
+        text = page.read_text(encoding="utf-8-sig")
+        refs = list(references(page.relative_to(ROOT), text, allowed))
+        if page == ROOT / "README.en.md" and "LanguageEN.png" not in refs:
+            raise ValueError("В README.en.md отсутствует пример английского интерфейса")
+        links.extend(refs)
     if set(links) != names:
         raise ValueError(f"Снимки без ссылок в документации {sorted(names - set(links))}")
     print(f"CarrierPrism {version} · снимков {len(names)} · ссылок {len(links)}")

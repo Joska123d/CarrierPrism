@@ -70,6 +70,7 @@ class Disk(unittest.TestCase):
         self.assertFalse(op.options(op.preferences()[0])['conserve'])
     def test_partial_save_preserves_the_other_choices(self):
         stored=dict(theme='dark',compact=True,animations=False,conserve=True,
+                    autoProgramCheck=False,notifyProgramUpdate=False,language='en',
                     autoCheck=False,preview=True,betas=True,autoPackages=False,forceOffline=True,
                     watchProduct=MODEL,favorites=['MTN_cy'])
         self.assertEqual(op.save_options(stored),stored)
@@ -77,6 +78,33 @@ class Disk(unittest.TestCase):
         self.assertEqual(op.save_options(patch), stored|patch)
         self.assertEqual(op.options(op.preferences()[0]),stored|patch)
         self.assertEqual(op.save_options(patch|{'watchProduct':''})['watchProduct'],'')
+    def test_program_preferences_independent_of_firmware_and_offline(self):
+        state=op.options({})
+        self.assertEqual('ru',state['language'])
+        self.assertIs(state['autoProgramCheck'],True)
+        self.assertIs(state['notifyProgramUpdate'],True)
+        local=op.save_options(state|dict(forceOffline=True,language='en',autoCheck=False,original=state))
+        self.assertTrue(local['autoProgramCheck'] and local['notifyProgramUpdate'])
+        other=op.save_options(state|dict(autoProgramCheck=False,original=state))
+        self.assertNotEqual(other['autoProgramCheck'],local['autoProgramCheck'])
+        self.assertFalse(other['autoCheck'])
+        self.assertTrue(other['forceOffline'] and other['notifyProgramUpdate'])
+        self.assertEqual(other['language'],'en')
+        saved=op.save_options(local|dict(notifyProgramUpdate=False,original=local))
+        self.assertEqual(saved,other|dict(notifyProgramUpdate=False))
+        self.assertEqual(op.options(op.preferences()[0]),saved)
+        self.assertEqual(op.save_options(saved|dict(language='ru',original=saved))['language'],'ru')
+    def test_malformed_program_settings_cannot_enable_checks(self):
+        for value in (None,1,'true',[],{}):
+            with self.subTest(value=value):
+                raw=dict(program_auto=value,program_notify=value,language=value)
+                write_settings(self.f,raw)
+                opts=op.options(op.preferences()[0])
+                self.assertIs(opts['autoProgramCheck'],False)
+                self.assertIs(opts['notifyProgramUpdate'],False)
+                self.assertEqual(opts['language'],'ru')
+                op.save_options(opts|dict(theme='dark',original=opts))
+                for k,v in raw.items():self.assertEqual(read_settings(self.f)[k],v)
     def test_external_edit_before_settings_replace_is_not_lost(self):
         opts=dict(theme='light',favorites=['MTN_cy'],autoCheck=True)
         old=b'{"theme":"dark","ios_auto":false,"extra":"A"}'
@@ -217,6 +245,7 @@ class Disk(unittest.TestCase):
         op.save_options(args)
         saved=self.f.read_bytes()
         for key,bad in (('autoCheck','false'),('animations',0),('conserve',[]),('betas',None),
+                        ('autoProgramCheck',1),('notifyProgramUpdate','true'),('language','de'),('language',None),
                         ('forceOffline',1),('forceOffline',None),('forceOffline','true'),
                         ('watchProduct','../../'),('autoPackages',2),('compact','yes'),('preview',{})):
             with self.subTest(field=key):
@@ -309,6 +338,7 @@ class Disk(unittest.TestCase):
             with self.subTest(reason=reason.__name__),patch.object(Path,'exists',hidden),patch.object(Path,'stat',denied):
                 state=intro()
                 self.assertFalse(state['settings']['autoCheck'] or state['settings']['autoPackages'])
+                self.assertFalse(state['settings']['autoProgramCheck'] or state['settings']['notifyProgramUpdate'])
                 self.assertIs(state['settings']['forceOffline'],True)
                 self.assertTrue(state['warning'])
                 self.assertNotIn('private directory name',state['warning'])

@@ -1265,6 +1265,20 @@ class ProjectRelease(unittest.TestCase):
         self.assertTrue(stream.closed)
         self.assertIsNone(self.probe._last_update)
 
+    def test_profile_status_never_requests_an_app_update(self):
+        for state in ('format','unconfirmed'):
+            self.probe._last_update=None
+            self.assertEqual(self.probe._status(state)['release'],'')
+            info=dict(state='ready',version='8.10.2')
+            with patch.object(self.probe.time,'monotonic',return_value=7200):
+                self.probe._last_update=(3600,info)
+                self.assertEqual(self.probe._status(state)['release'],'')
+                self.probe._last_update=(7199,info)
+                self.assertEqual(self.probe._status(state)['release'],'8.10.2')
+                with patch.object(self.probe,'network_disabled',return_value=True):
+                    self.assertEqual(self.probe._status(state)['release'],'')
+        self.open.assert_not_called()
+
     def test_only_public_version_ever_returned(self):
         import cs_operations as op
         w=op.Workspace(files_only=True,engine=Mock())

@@ -58,9 +58,10 @@ internal sealed partial class ShellWindow
                 await wait(110);
                 Navigate(page);await wait(340);
                 var b=nav[page];
+                var indicator=(Border)b.Template.FindName("Frame",b);
                 var gap=Math.Abs(b.TranslatePoint(new Point(0,b.ActualHeight/2),sidebar).Y-
-                    indicator.TranslatePoint(new Point(0,indicator.Height*.5),sidebar).Y);
-                bool ok=AtStage(b).Height>=b.ActualHeight-1&&indicator.IsVisible&&gap<1.1&&current==page;
+                    indicator.TranslatePoint(new Point(0,indicator.ActualHeight*.5),sidebar).Y);
+                bool ok=AtStage(b).Height>=b.ActualHeight-1&&indicator.IsVisible&&Equals(b.Background,FindResource("NavPlate"))&&gap<1.1&&current==page;
                 Lab.Log($"Reveal {w} {page} {gap:F2} {ok}");if(!ok)failures++;
                 if(page==Section.Journal)await shot("journal-"+w,1);
             }

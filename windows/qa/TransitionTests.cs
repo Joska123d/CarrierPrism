@@ -420,10 +420,12 @@ internal sealed partial class ShellWindow
         double Gap()
         {
             var item=nav[current];
-            var mark=indicator.TranslatePoint(new Point(0,indicator.Height/2),region);
+            var indicator=(Border)item.Template.FindName("Frame",item);
+            if(!indicator.IsVisible||!Equals(item.Background,FindResource("NavPlate")))return double.PositiveInfinity;
+            var mark=indicator.TranslatePoint(new Point(0,indicator.ActualHeight/2),region);
             return (mark-item.TranslatePoint(new Point(0,item.ActualHeight/2),region)).Length;
         }
-        Lab.Require(drawer&&indicator.IsVisible&&Gap()<1&&drawerShift.X==0,"indicator follows the drawer");
+        Lab.Require(drawer&&Gap()<1&&drawerShift.X==0,"selection background follows the drawer");
         HideDrawer();await wait(48);
         var half=drawerShift.X;
         Lab.Require(drawerClosing&&!rail.IsEnabled&&main.IsEnabled&&dim.IsVisible&&half<0&&half> -232&&Gap()<1,

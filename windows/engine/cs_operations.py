@@ -124,6 +124,9 @@ def options(data):
     # cannot opt in and is preserved until the user actually changes it.
     return dict(autoCheck=data.get('ios_auto',True) is True,preview=data.get('ios_rc') is True,betas=data.get('ios_betas') is True,
                 autoPackages=data.get('ios_packages',True) is True,
+                autoProgramCheck=data.get('program_auto',True) is True,
+                notifyProgramUpdate=data.get('program_notify',True) is True,
+                language='en' if data.get('language')=='en' else 'ru',
                 # Only a missing preference or an explicit False allows network
                 # activity. A damaged switch must not silently enable downloads.
                 forceOffline=data.get('force_offline',False) is not False,
@@ -134,6 +137,7 @@ def options(data):
 
 _BOOL_OPTIONS = {'compact':'compact_rows','animations':'motion_enabled','conserve':'memory_saver',
                  'forceOffline':'force_offline',
+                 'autoProgramCheck':'program_auto','notifyProgramUpdate':'program_notify',
                  'autoCheck':'ios_auto','preview':'ios_rc','betas':'ios_betas','autoPackages':'ios_packages'}
 
 def _validate_options(args):
@@ -144,6 +148,8 @@ def _validate_options(args):
             all(_favorite(s) for s in starred),'Настройки не сохранены.')
     require(all(type(args[key]) is bool for key in _BOOL_OPTIONS if key in args),
             'Настройки не сохранены. Проверьте переключатели.')
+    if 'language' in args:
+        require(args['language'] in ('ru','en'),'Не удалось сохранить язык интерфейса.')
     if 'watchProduct' in args:
         product=args['watchProduct']
         require(product=='' or supported_product(product),'Не удалось сохранить выбранную модель.')
@@ -157,7 +163,7 @@ def _apply_options(old,args):
         _validate_options(original)
     else:
         original={}
-    fields=_BOOL_OPTIONS | {'watchProduct':'ios_model','theme':'theme'}
+    fields=_BOOL_OPTIONS | {'watchProduct':'ios_model','theme':'theme','language':'language'}
     changes = {field:args[k] for k,field in fields.items() if k in args and args[k]!=original.get(k)}
     if original and not retry:
         # Multi-value choices can diverge in two open windows. Boolean
@@ -295,7 +301,8 @@ class Workspace:
         error=''
         try:data=options(preferences()[0])
         except (OSError,ValueError,TypeError) as exc:
-            data=options({'ios_auto':False,'ios_packages':False,'force_offline':True})
+            data=options({'ios_auto':False,'ios_packages':False,'force_offline':True,
+                          'program_auto':False,'program_notify':False})
             error=(str(exc) if isinstance(exc,SettingsUnreadable) else
                    'Настройки недоступны. Проверьте gui-settings.json в папке Data.')
             error+=' Программа запущена в автономном режиме. Автоматическая проверка и загрузка отключены.'

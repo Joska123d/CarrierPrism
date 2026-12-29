@@ -283,6 +283,9 @@ public sealed record ReleaseDiff(Firmware Target,Firmware? Baseline,int Total,in
 public sealed class Preferences
 {
     public bool ForceOffline {get;set;}
+    public bool AutoProgramCheck {get;set;}=true;
+    public bool NotifyProgramUpdate {get;set;}=true;
+    public string Language {get;set;}="ru";
     public bool AutoCheck {get;set;}=true;
     public bool Preview {get;set;}
     public bool Betas {get;set;}
@@ -348,6 +351,14 @@ public sealed record SimLine
     public bool Usable {get;init;}
     public bool? Identified {get;init;}
     [JsonPropertyName("native_profile")]public string Native {get;init;}="";
+    // Display evidence only. A matching catalog entry says nothing about who
+    // installed the profile, or whether the device has an assignment.
+    public string CatalogMatch {get;init;}="unknown";
+    public string CatalogSource {get;init;}="unknown";
+    public string CatalogIdentifier {get;init;}="";
+    public string CatalogVersion {get;init;}="";
+    [JsonIgnore]public string CatalogProfile=>CatalogIdentifier is {Length:>10} id&&
+        id.StartsWith("com.apple.",StringComparison.Ordinal)?id[10..]:"";
     [JsonPropertyName("baseline_profile")]public string Original {get;init;}="";
     // A readable record does not guarantee a usable return package.
     public string BaselineState {get;init;}="";

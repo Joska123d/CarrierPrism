@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 import shutil
 import uuid
-from tools.read_phone_carrier_state import device_identity, network_key, profile_version, generic_profile
+from tools.read_phone_carrier_state import device_identity, network_key, profile_name, profile_version, generic_profile
 from carrier_cdn.download_retry import ReadStopped, check_read, inventory_stop_signal
 from carrier_cdn.index import exact_score, supported_score
 
@@ -69,6 +69,63 @@ def identity(row):
 
 def update_disabled(identifier: str, version: str) -> bool:
     return identifier == 'com.apple.Telia_dk' and version in ('62.0', '68.0')
+
+
+def catalog_observation(core, line, native=None, version=None):
+    """Compare USB identifiers to one resolved catalog row, never to local history.
+
+    The catalog describes a mapping for this build, not what installed the active
+    package. No local receipt, write permission or reset result follows from it.
+    """
+    from carrier_cdn.errors import DynamicError
+    from carrier_cdn.util import board_component
+    result = dict(catalogMatch='unknown', catalogSource='unknown',
+                  catalogIdentifier='', catalogVersion='')
+    if not isinstance(native, dict) or line.get('conflict'):
+        return result
+    expected = profile_name(native.get('identifier'))
+    if not expected or generic_profile(expected):
+        return result
+    raw_version = profile_version(native.get('version'))
+    if 'cdn' in native:
+        # A local copy of a firmware index still describes the firmware, not
+        # the user's saved original. Reject stray rows instead of relabelling them.
+        meta = native['cdn']
+        if not isinstance(meta, dict):
+            return result
+        try:
+            if (not line.get('product') or meta.get('device') != line['product']
+                    or not line.get('build') or meta.get('build') != line['build']
+                    or meta.get('index_ios') != line.get('version') or not line.get('version')
+                    or meta.get('version') != native.get('version')
+                    or board_component(meta.get('hardware')) != board_component(line.get('hardware'))):
+                return result
+        except DynamicError:
+            return result
+        source = 'firmware'
+    elif str(native.get('key', '')).startswith('native-'):
+        # carrier_app.native_profile makes these only after _local_native_root
+        # established the exact build, model family and board.
+        source = 'local'
+    else:
+        return result
+    checked = profile_version(version)
+    if checked and checked != raw_version:
+        return result
+    result.update(catalogSource=source, catalogIdentifier=expected, catalogVersion=checked)
+    actual = profile_name(line.get('bundle_identifier'))
+    if not actual or generic_profile(actual):
+        return result
+    if actual != expected:
+        result['catalogMatch'] = 'different'
+        return result
+    live = profile_version(line.get('bundle_version'))
+    if not live or not checked:
+        result['catalogMatch'] = 'same-id'
+        return result
+    active, reference = core.version_tuple(live), core.version_tuple(checked)
+    result['catalogMatch'] = 'same' if active == reference else 'newer' if active > reference else 'older'
+    return result
 
 
 def firmware_identity(overview):
@@ -513,6 +570,7 @@ class Engine:
                 'mcc': str(line.get('mcc','')), 'mnc': str(line.get('mnc','')),
                 'usable': c.valid_line(line), 'status': c.line_status(line),
                 'baselineState': 'unchecked',
+                **catalog_observation(c, line),
             }
         return {'device':{k:str(overview.get(k,'')) for k in ('product','hardware','version','build')},
                 'lines':lines, 'rows':[], 'cache_summary':None, 'warning':warning,
@@ -586,7 +644,11 @@ class Engine:
                 if native is not None:
                     identifier = str(native['identifier'])
                     version = c.native_firmware_version(line, identifier)
-                    lines[slot]['native_profile'] = identifier.removeprefix('com.apple.') + (' ' + str(version) + ' или новее' if version else ' (версия не определена)')
+                    comparison = catalog_observation(c, line, native, version)
+                    lines[slot].update(comparison)
+                    if comparison['catalogIdentifier']:
+                        value = comparison['catalogVersion']
+                        lines[slot]['native_profile'] = identifier.removeprefix('com.apple.') + (' ' + value + ' или новее' if value else ' (версия не определена)')
             except Exception as exc:
                 self.emit('Штатный профиль: '+c.scrub(exc)+'\n')
         # Prime the per-render snapshot before computing profile recommendations.
@@ -786,7 +848,7 @@ class Engine:
                     native = c.native_profile(self.catalog, line)
                     if (native is not None and str(native.get('identifier')) == identifier
                             and str(native.get('version')) == version):
-                        report(line, 'unchanged', 'активен встроенный профиль, UPDATE не применяется'); continue
+                        report(line, 'unchanged', 'имя и версия совпадают с каталогом. Происхождение профиля не подтверждено. Обновление пропущено.'); continue
                     if update_disabled(identifier, version):
                         report(line, 'blocked', 'Telia_dk — UPDATE отключён; исторический донорский пакет сохраняется намеренно'); continue
                     candidates = [row for row in all_rows

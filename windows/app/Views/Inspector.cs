@@ -126,8 +126,12 @@ internal sealed partial class ShellWindow
                 {
                     var cell=FieldReading.For(file,k);
                     string label=k=="Приоритет звонков"?"Приоритет связи":k;
-                    content.Put(Fact(label,cell.Display,cell.Direct?FeatureTone(cell.Value):"Secondary",13.1))
-                        .Hint(cell.Help);
+                    var fact=content.Put(Cols(-1.1,-1.15)).Hint(cell.Help);
+                    fact.Put(GlossaryField(label,out var glossary,13.1).Pad(0,6,9,6));
+                    var tone=cell.Direct?FeatureTone(cell.Value):"Secondary";
+                    fact.Put(Text(cell.Display,13.1,tone,true,true).Pad(0,8,0,8),1).TextAlignment=TextAlignment.Right;
+                    if(glossary!=null)content.Put(glossary);
+                    content.Put(Divider());
                 }
             }
         }
