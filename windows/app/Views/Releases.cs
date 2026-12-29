@@ -154,7 +154,12 @@ internal sealed partial class ShellWindow
             if(scroll.Content is UIElement content)
             {
                 var heading=releaseSettingsBlock.TranslatePoint(new Point(),content);
-                scroll.ScrollToVerticalOffset(Math.Max(0,heading.Y-4));
+                // Keep the first switch completely visible when the description
+                // wraps to additional lines in a compact or localized window.
+                var first=autoRelease.TranslatePoint(new Point(),content).Y;
+                double bottom=first+autoRelease.ActualHeight+8;
+                double reveal=Math.Min(first-4,bottom-scroll.ViewportHeight);
+                scroll.ScrollToVerticalOffset(Math.Max(0,Math.Max(heading.Y-4,reveal)));
             }
         });
     }

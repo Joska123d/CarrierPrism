@@ -1,7 +1,8 @@
 """Проверка снимков перед публикацией. Запуск из корня: python docs/portable/check_screens.py
 
 При смене версии заново снимите окна в лаборатории и проверьте содержимое.
-Положите исходные PNG и manifest.json в screens<основная><дополнительная>.
+Положите исходные PNG и manifest.json в каталог версии. Например, для 8.13.1
+используйте screens8131. Нулевую третью часть можно опустить (8.13.0 → screens813).
 В манифесте укажите полную версию, режим теста, исходное имя, размеры и SHA-256.
 Проверяются README на двух языках, история версий и страницы docs/portable.
 Проверка фиксирует согласованный набор. Происхождение новых кадров и отсутствие
@@ -26,6 +27,7 @@ PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 
 # Эти примеры нужны для инструкций о выборе языка, уведомлениях и сети.
 EXAMPLES = {
+    "Assignments.png": ("assignments", "Assignments.png"),
     "LanguageEN.png": ("locale", "locale-en-Settings.png"),
     "NetworkLost.png": ("networkmodes", "NetworkLost.png"),
     "ProgramNoticeDemo.png": ("programwatch", "update-wide.png"),
@@ -58,7 +60,8 @@ def main():
     version = ElementTree.parse(project).findtext(".//Version")
     if not version or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Не удалось определить версию CarrierPrism")
-    folder = PORTABLE / ("screens" + "".join(version.split(".")[:2]))
+    major, minor, patch = version.split(".")
+    folder = PORTABLE / ("screens" + major + minor + (patch if patch != "0" else ""))
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     if manifest["version"] != version or not manifest["screens"] or folder.is_symlink():
         raise ValueError(f"Снимки должны соответствовать версии {version}")

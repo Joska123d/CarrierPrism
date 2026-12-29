@@ -23,7 +23,7 @@ internal sealed partial class ShellWindow
     static readonly Dictionary<string,(string Title,string Button,string Note,bool Destructive)> Prompts=new()
     {
         ["INSTALL"]=("Установить профили?","Установить","После установки устройство перезагрузится. Не отключайте кабель до конца проверки.",false),
-        ["RESET"]=("Сбросить привязки?","Сбросить","Профиль заново выберет iOS. Показан ожидаемый результат. Сама eSIM сохранится. Настройки сотовой связи могут измениться. Не отключайте кабель до конца проверки.",true),
+        ["RESET"]=("Сбросить привязки?","Сбросить","CarrierPrism запросит сброс для выбранных SIM. Ниже показан ожидаемый результат. Сама eSIM сохранится. Настройки сотовой связи могут измениться. Не отключайте кабель до конца проверки.",true),
         ["RESTORE"]=("Вернуть профиль?","Вернуть","Установится указанный пакет по исходной записи в Data. Привязка может сохраниться. Сверьте версию и оставьте кабель подключённым до конца проверки.",false),
         ["RETRY"]=("Повторить операцию?","Повторить","Проверьте состояние устройства. Повторная попытка выполняется только по вашему решению.",true),
         ["UPDATE"]=("Обновить привязки?","Обновить","Не отключайте кабель до конца проверки. Для отката сохраните эту версию CarrierPrism и папку Data.",false),
@@ -67,14 +67,14 @@ internal sealed partial class ShellWindow
                     content.Put(ReviewLine(id,line,to,backup:msg.KindName is "INSTALL" or "UPDATE"));
                 }
                 if(msg.KindName=="RESET")
-                    content.Put(BoxedInfo(Locale.Choose("Старая привязка из другой программы может сохраниться. После перезагрузки снова проверьте профиль каждой SIM.",
-                        "An older assignment from another app may remain. Check each SIM profile again after restarting."),"info","Accent","Hint").Pad(0,0,0,10));
+                    content.Put(BoxedInfo(Locale.Choose("Правила AirLift и других программ могут сохраниться. После перезагрузки сверьте профиль каждой SIM. Совпадение имени и версии не подтверждает удаление всех правил.",
+                        "AirLift rules and other assignments may remain. Check each SIM after restarting. A matching name and version do not prove all rules were removed."),"info","Accent","Hint").Pad(0,0,0,10));
                 if(rollback)content.Put(BoxedInfo(intent!.RollbackNotice(),"shield","Warning","WarningTint").Pad(0,2,0,10));
                 if(msg.KindName is "INSTALL" or "RESTORE" or "UPDATE" or "ROLLBACK")
                     ShowPlanServers(content,ids.Select(id=>(id,(string?)msg.Servers.GetValueOrDefault(id,"Нет данных"))));
             }
             if(ConnectedTablet&&!local)
-                content.Put(BoxedInfo("Поддержка iPad экспериментальная. На физическом планшете запись и возврат не проверялись. Может пропасть сотовая передача данных. Убедитесь, что есть резервная копия и доступ к Wi-Fi.","tablet","Warning","WarningTint").Pad(0,0,0,10));
+                content.Put(BoxedInfo("На физическом iPad запись и возврат не проверялись. Может пропасть сотовая передача данных. Убедитесь, что есть резервная копия и доступ к Wi-Fi.","tablet","Warning","WarningTint").Pad(0,0,0,10));
             bool individual=operation=="delete_profiles";
             if(local)ShowLocalScope(content,msg);
             if(individual)RemovalReview(content,selected!);
@@ -469,7 +469,7 @@ internal sealed partial class ShellWindow
         recoverIcon.Child=Glyph(ConnectedTablet?"tablet":available?"phoneOK":Connected?"device":"phoneCable",25,"Accent").Center();
         recoverHeading.Text=available?deviceTitle.Text+"   ·   "+deviceOs.Text:Connected?"Обновите каталог":"Подключите iPhone или iPad";
         recoverSub.Text=available&&ConnectedTablet?
-            "iPad Cellular · экспериментальная поддержка. Можно вернуть точный исходный пакет из этой же сборки. Сброс привязки и откат между сборками не проверены и отключены.":
+            "iPad Cellular · Можно вернуть точный исходный пакет из этой же сборки. Сброс привязки и откат между сборками не проверены и отключены.":
             available?"Сначала проверьте план. Оставьте кабель подключённым до конца проверки.":
             "Для работы с привязками нужны сведения об устройстве и каталог его текущей сборки.";
         if(connected!=null)

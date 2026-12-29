@@ -111,7 +111,8 @@ class Warnings(unittest.TestCase):
 
     def test_tablet_data_only(self):
         text=self.message({RULE:1,'apns':[{'apn':'internet','type-mask':17}]},TABLET)
-        self.assertIn('экспериментальная',text)
+        self.assertIn('iPad Wi-Fi + Cellular',text)
+        self.assertIn('Голосовые услуги iPhone на планшет не переносятся.',text)
         self.assertIn('для раздачи',text)
         self.assertNotIn('звонков по Wi-Fi на МТС',text)
 

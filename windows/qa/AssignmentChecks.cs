@@ -29,7 +29,7 @@ internal sealed partial class ShellWindow
         click(assignmentsOpen!);
         await wait(320);
         Lab.Require(sheet.Active&&Contains("MobiCom_mn")&&Contains("Tele2_ru")&&Contains("MegaFon_ru"),"both lines and reference");
-        Lab.Require(Contains("Другой профиль")&&Contains("Профиль и версия совпадают"),"match and difference distinguished");
+        Lab.Require(Contains("Другой профиль")&&Contains("Имя и версия совпадают с каталогом"),"match and difference distinguished");
         Lab.Require(Buttons("AssignmentReport").Length==1&&Buttons("AssignmentsRead").Single().IsEnabled,"import and fresh read available");
         await shot("Assignments",1);
         var select=Buttons("AssignmentSelectkOne").Single();

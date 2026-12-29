@@ -35,9 +35,9 @@ internal sealed partial class ShellWindow
         int failures=0;
         ActionButton? Back()=>RenderedItems<ActionButton>(commands).SingleOrDefault(
             b=>AutomationProperties.GetName(b)=="Вернуться к выпускам ОС");
-        foreach(var w in new[]{430,951,1330})
+        foreach(var w in new[]{430,480,951,1330})
         {
-            resize(w,w==430?425:756);theme(w==951?"dark":"light",false,false);
+            resize(w,w<500?425:756);theme(w==951?"dark":"light",false,false);
             Navigate(Section.Settings);await wait(105);
             var scroll=(ScrollViewer)pages[Section.Settings];
             if(w==951)scroll.ScrollToEnd();else scroll.ScrollToTop();

@@ -1,14 +1,14 @@
 <p align="center"><strong>Русский</strong> · <a href="README.en.md">English</a></p>
 
 <p align="center">
-  <img src="docs/portable/Cover.svg" width="100%" alt="CarrierPrism 8.13.0. Сравнение профилей операторов для iPhone и iPad. Windows 10 и 11 x64." />
+  <img src="docs/portable/Cover.svg" width="100%" alt="CarrierPrism 8.13.1. Сравнение профилей операторов для iPhone и iPad. Windows 10 и 11 x64." />
 </p>
 
-<h1 align="center">CarrierPrism 8.13.0</h1>
+<h1 align="center">CarrierPrism 8.13.1</h1>
 <p align="center"><b>Сравните настройки связи для каждой SIM до замены профиля</b><br>Windows 10 и 11 x64 · Без установки · Русский и английский</p>
 <p align="center">
-  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.0/CarrierPrism-8.13.0-Portable-Windows-x64.zip"><b>Скачать для Windows · ZIP</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.13.0">Все файлы</a>
+  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-Portable-Windows-x64.zip"><b>Скачать с GitHub · Windows x64</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.13.1">Все файлы</a>
   &nbsp; · &nbsp; <a href="#network">Работа без интернета</a>
   &nbsp; · &nbsp; <a href="#upgrade">Как обновиться</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">История</a>
@@ -22,17 +22,28 @@
 
 [Подойдёт ли моё устройство?](docs/portable/Compatibility.md) · [Моя сеть](docs/portable/Operators.md) · [Инструкция для Windows](docs/portable/Windows.md) · [Если окно не открывается](docs/portable/Windows.md#если-окно-программы-не-открывается)
 
-## Что нового в 8.13.0
+## Что нового в 8.13.1
 
-**30 декабря 2026 года** · [Все изменения](CHANGELOG.md) · [Сравнение с 8.12.0](docs/portable/Comparison.md#changes813)
+**30 декабря 2026 года** · [Все изменения](CHANGELOG.md) · [Сравнение с 8.13.0](docs/portable/Comparison.md#changes8131)
+
+- **iPad Wi-Fi + Cellular.** В справке уточнили, что можно сделать на планшете. В программе доступны каталоги iPadOS, сравнение профилей и сверка привязки. Для записи нужна одна распознанная линия и подходящий исходный пакет для возврата. [Условия для iPad](docs/portable/iPad.md)
+- **Сброс привязки на iPhone.** Команда просит iOS снова выбирать профиль для выбранной SIM автоматически. Она не удаляет eSIM и не гарантирует возврат прежней версии пакета. [Как проверить результат](docs/portable/Windows.md#assignment-reset)
+- **Словарь терминов.** В верхней панели рядом со статусом сети появилась подпись у кнопки с книгой. В узком окне нажмите **Ctrl + D** или откройте **F1 → Словарь**.
+- **RC и бета-версии.** Уточнили, как работают [два переключателя](docs/portable/Windows.md#preview-builds). Они управляют уведомлениями и сравнением каталогов в «Выпусках ОС». В «Загрузках» доступны все найденные для модели сборки. Если номер сборки RC и финального выпуска совпадает, в списке может быть одна строка.
+- **Проверка ZIP без интернета.** В разделе «О программе» теперь можно распознать и архив 8.13.0.
+
+<details>
+<summary><b>Что появилось в 8.13.0</b></summary>
 
 - **Сверка привязок.** Откройте **Восстановление → Сверить привязки**. Сопоставьте имя и версию профиля каждой SIM с каталогом и записью в Data, если она есть. На iPad доступна только сверка. [Как проверить линию на iPhone до и после сброса](docs/portable/Windows.md#assignments)
 - **История CarrierSIM.** В окне сверки нажмите **История CarrierSIM…** и выберите один файл — `plan.json`, `result.json` или `journal.json`. [Краткую сводку из файла](docs/portable/Windows.md#carriersim-history) можно посмотреть без телефона. Она не подтверждает текущую привязку.
 - **Словарь под рукой.** Нажмите **Ctrl + D** и найдите, например, IMS или SWB. При сравнении профилей можно открыть пояснение прямо в строке и сохранить свой выбор.
-- **Английский интерфейс.** Откройте **Настройки → Язык интерфейса → English**. Язык меняется сразу. [Посмотреть настройки на английском](docs/portable/screens813/LanguageEN.png)
+- **Английский интерфейс.** Откройте **Настройки → Язык интерфейса → English**. Язык меняется сразу. [Посмотреть настройки на английском](docs/portable/screens8131/LanguageEN.png)
 - **Уведомления о новых версиях.** При запуске и затем раз в шесть часов CarrierPrism проверяет выпуски на GitHub. О новой версии сообщит баннер в окне программы. Вы сами решаете, когда скачать и заменить файлы.
 
 В **Настройках** теперь можно отдельно управлять проверкой версий CarrierPrism и поиском выпусков iOS и iPadOS. [Как оставить проверку и отключить уведомления](docs/portable/Windows.md#app-updates)
+
+</details>
 
 <a id="network"></a>
 
@@ -49,14 +60,14 @@
 | **Автономно** | Вы вручную отключили интернет для программы. USB остаётся доступен, выбор сохраняется при следующем запуске. |
 | **Только файлы** | Программа запущена с параметром **--offline**. Интернет и USB отключены для этого запуска. |
 
-[![Настройки подключения в CarrierPrism 8.13.0. Переключатель выключен, программа следит за соединением](docs/portable/screens813/NetworkAuto.png)](docs/portable/screens813/NetworkAuto.png)
+[![Настройки подключения в CarrierPrism 8.13.1. Переключатель выключен, программа следит за соединением](docs/portable/screens8131/NetworkAuto.png)](docs/portable/screens8131/NetworkAuto.png)
 
 <details>
 <summary><b>Как остаться без интернета, сохранив USB</b></summary>
 
 Включите **Автономный режим**. Программа запомнит выбор, даже если сеть вернётся. Чтобы снова получать обновления и загружать пакеты, выключите этот режим. Если вверху написано **Только файлы**, запустите программу обычным способом.
 
-[![Тёмная тема. Автономный режим включён вручную](docs/portable/screens813/NetworkManual.png)](docs/portable/screens813/NetworkManual.png)
+[![Тёмная тема. Автономный режим включён вручную](docs/portable/screens8131/NetworkManual.png)](docs/portable/screens8131/NetworkManual.png)
 
 [Что доступно без сети и как продолжить загрузку](docs/portable/Windows.md#network)
 
@@ -66,35 +77,35 @@
 
 Откройте **Мастер** и укажите, что важно для каждой линии. Например, на одной SIM нужны звонки по Wi-Fi и SMS, на второй — режим модема. Сравните текущий профиль с предложенными вариантами. Проверьте работу нужных услуг в своей сети.
 
-[![Мастер в CarrierPrism 8.13.0. Пример работы с демонстрационными данными](docs/portable/screens813/Wizard.png)](docs/portable/screens813/Wizard.png)
+[![Мастер в CarrierPrism 8.13.1. Пример работы с демонстрационными данными](docs/portable/screens8131/Wizard.png)](docs/portable/screens8131/Wizard.png)
 
 <details>
 <summary><b>Как сравнить настройки без подключения iPhone или iPad</b></summary>
 
-Нажмите **Ctrl + G**. В **Гиде по профилям** откройте **Все модели**, укажите устройство и выпуск системы. В архиве можно искать по 751 каталогу Apple для 65 аппаратных вариантов. Примеры ниже сняты в CarrierPrism 8.13.0. Выбор в «Загрузках» и план установки останутся прежними.
+Нажмите **Ctrl + G**. В **Гиде по профилям** откройте **Все модели**, укажите устройство и выпуск системы. В архиве можно искать по 751 каталогу Apple для 65 аппаратных вариантов. Примеры ниже сняты в CarrierPrism 8.13.1. Выбор в «Загрузках» и план установки останутся прежними.
 
-[![Окно выбора устройства и выпуска системы](docs/portable/screens813/Archive.png)](docs/portable/screens813/Archive.png)
+[![Окно выбора устройства и выпуска системы](docs/portable/screens8131/Archive.png)](docs/portable/screens8131/Archive.png)
 
 В карточке перейдите в **Пояснения → Найти в архиве**. На примере ниже у МегаФона для SMS через IMS по Wi-Fi отдельного правила нет. Программа показывает, в каких других профилях этой сборки есть запись. Она не гарантирует доставку сообщений на вашей SIM.
 
-[![Поиск профилей с настройкой SMS через IMS в Wi-Fi](docs/portable/screens813/Search.png)](docs/portable/screens813/Search.png)
+[![Поиск профилей с настройкой SMS через IMS в Wi-Fi](docs/portable/screens8131/Search.png)](docs/portable/screens8131/Search.png)
 
-[Как проверить ограничения модели на примере iPad Air 4](docs/portable/screens813/Tablet.png)
+[Как проверить ограничения модели на примере iPad Air 4](docs/portable/screens8131/Tablet.png)
 
 </details>
 
 <details>
 <summary><b>Посмотреть перенос номера, проверку SMS и файлы для возврата</b></summary>
 
-**Снимки CarrierPrism 8.13.0 сделаны на тестовых данных.** Надпись «Подключено» и результаты проверок относятся к примерам.
+**Снимки CarrierPrism 8.13.1 сделаны на тестовых данных.** Надпись «Подключено» и результаты проверок относятся к примерам.
 
-[![Что проверить на временной SIM при переходе к t2](docs/portable/screens813/Port.png)](docs/portable/screens813/Port.png)
+[![Что проверить на временной SIM при переходе к t2](docs/portable/screens8131/Port.png)](docs/portable/screens8131/Port.png)
 
-[![Исходящее SMS не отправилось. Входящее доставлено только после возврата сети](docs/portable/screens813/SMS.png)](docs/portable/screens813/SMS.png)
+[![Исходящее SMS не отправилось. Входящее доставлено только после возврата сети](docs/portable/screens8131/SMS.png)](docs/portable/screens8131/SMS.png)
 
-[![Пакет возврата и точка отката могут быть доступны на разных линиях](docs/portable/screens813/Return.png)](docs/portable/screens813/Return.png)
+[![Пакет возврата и точка отката могут быть доступны на разных линиях](docs/portable/screens8131/Return.png)](docs/portable/screens8131/Return.png)
 
-[Тёмная тема в узком окне](docs/portable/screens813/Compact.png) · [Гид на примере t2](docs/portable/screens813/Guide.png) · [Три профиля рядом](docs/portable/screens813/T2.png) · [Источник настройки](docs/portable/screens813/Source.png)
+[Тёмная тема в узком окне](docs/portable/screens8131/Compact.png) · [Гид на примере t2](docs/portable/screens8131/Guide.png) · [Три профиля рядом](docs/portable/screens8131/T2.png) · [Источник настройки](docs/portable/screens8131/Source.png)
 
 </details>
 
@@ -108,9 +119,9 @@
 >
 > Сделайте резервную копию устройства, сохраните папку программы и прежние APN для интернета, MMS и раздачи. Проверьте файлы для возврата. После перезагрузки разблокируйте устройство и сверьте обе линии. Если результат неясен, нажмите «Прочитать по USB» перед повторной попыткой.
 
-**Осталась старая привязка?** Сверка ничего не меняет на устройстве. По одному имени профиля нельзя установить, какая программа его назначила. Если решите сбросить привязку на поддерживаемом iPhone, проверьте выбранную SIM и подтвердите действие отдельно. После завершения операции снова откройте **Сверить привязки → Прочитать по USB** и проверьте обе линии. [Пример сверки двух линий](docs/portable/screens813/Assignments.png)
+**Осталась старая привязка?** [Как различить IPCC, CarrierSIM и AirLift](docs/portable/Recovery.md). Сверка ничего не меняет на устройстве. По одному имени профиля нельзя установить, какая программа его назначила. Если решите сбросить привязку на поддерживаемом iPhone, проверьте выбранную SIM и подтвердите действие отдельно. После завершения операции снова откройте **Сверить привязки → Прочитать по USB** и проверьте обе линии. [Пример сверки двух линий](docs/portable/screens8131/Assignments.png)
 
-**Окно не появилось?** [Помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.0/CarrierPrism-8.13.0-StartCheck-x64.zip) сверит EXE из выпуска и запустит самопроверку во временной папке без USB. [Пошаговая инструкция](docs/portable/Windows.md#если-окно-программы-не-открывается)
+**Окно не появилось?** [Скачать с GitHub · помощник запуска StartCheck](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-StartCheck-x64.zip). Он сверит EXE из выпуска и запустит самопроверку во временной папке без USB. [Пошаговая инструкция](docs/portable/Windows.md#если-окно-программы-не-открывается)
 
 <a id="upgrade"></a>
 
@@ -120,7 +131,7 @@
 
 После записи на устройство не подменяйте текущую **Data** старой копией. Новые точки отката читаются с версии 8.10.0. [Обновление с более ранних версий](docs/portable/Windows.md#обновление-без-потери-данных)
 
-У EXE нет подписи издателя Authenticode. Сверьте SHA-256 скачанного архива с [опубликованной суммой](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.0/SHA256SUMS.txt). [Проверка подлинности пакетов Apple](docs/portable/Signatures.md) выполняется отдельно.
+У EXE нет подписи издателя Authenticode. Сверьте SHA-256 архива с опубликованной суммой. [Скачать с GitHub · SHA256SUMS.txt](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/SHA256SUMS.txt). [Проверка подлинности пакетов Apple](docs/portable/Signatures.md) выполняется отдельно.
 
 ## Что поддерживается
 
@@ -129,9 +140,9 @@
 | Windows 10 x64 | 22H2 (19045) или Enterprise LTSC 2021 (19044). Режимы интерфейса проверены на Windows 11 |
 | Windows 11 x64 | Оформление Windows 11 включается с 21H2 (22000). Выбирайте обслуживаемую версию ОС |
 | iPhone | Линейка 12 (A14 Bionic), SE 3 (A15 Bionic) и более новые поддерживаемые модели с iOS 18.0 или новее. Для некоторых моделей минимальная версия выше |
-| iPad Wi-Fi + Cellular | Экспериментально с iPadOS 18.0. От iPad 7 (A10 Fusion), mini 5 и Air 3 (A12 Bionic), Pro 11″ и 12,9″ 2018 года (A12X Bionic), Pro 13″ (M4) |
+| iPad Wi-Fi + Cellular | iPadOS 18.0 и новее. От iPad 7 (A10 Fusion), mini 5 и Air 3 (A12 Bionic), Pro 11″ и 12,9″ 2018 года (A12X Bionic), Pro 13″ (M4) |
 
-[Модели и первые версии ОС](docs/portable/Compatibility.md) · [Модели iPad](docs/portable/iPad.md) · [Есть ли смысл менять профиль для 5G в России?](docs/portable/5G-iPad.md) · [Скачать справку по 65 аппаратным вариантам](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.0/CarrierPrism-8.13.0-Compatibility.html) · [Скачать гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.0/CarrierPrism-8.13.0-Guide.html)
+[Модели и первые версии ОС](docs/portable/Compatibility.md) · [Модели iPad](docs/portable/iPad.md) · [Есть ли смысл менять профиль для 5G в России?](docs/portable/5G-iPad.md) · [Скачать с GitHub · справка по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-Compatibility.html) · [Скачать с GitHub · гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-Guide.html)
 
 Обе страницы HTML работают в браузере без интернета. В разделе «Операторы» есть подсказки для 13 сетей России и Беларуси. В разделе «Все профили» доступен 41 каталог из архива приложения, в том числе 37 для iPhone и 4 для iPad. Для поиска по всему архиву из 751 каталога откройте гид в программе для Windows.
 
@@ -143,7 +154,7 @@
 
 | Возможность | В CarrierPrism |
 |---|---|
-| **Экспериментальная поддержка iPad** | Каталог iPadOS для Wi-Fi + Cellular. Сравнение APN, мобильных данных и раздачи. Для записи нужна одна распознанная SIM или eSIM и подходящий пакет возврата |
+| **iPad Wi-Fi + Cellular** | Отдельный каталог iPadOS. Сравнение APN, мобильных данных и раздачи. Для записи нужна одна распознанная SIM или eSIM и подходящий пакет возврата |
 | **Гид для России и Беларуси** | 13 сетей, сравнение до трёх профилей, выбор важных условий для каждой SIM. [Как читать параметры](docs/portable/Operators.md#как-читать-сравнение) |
 | **Проверка изменений** | Сравнение одного профиля в разных выпусках ОС, снимок до обновления, проверка обеих линий после записи |
 | **Загрузки** | Один пакет, подборка или весь каталог. Комплектные файлы учитываются отдельно. Можно продолжить загрузку и удалить скачанный профиль с ПК |
@@ -152,9 +163,11 @@
 
 ## Проверки и ограничения
 
+Сценарии iPad проверялись на виртуальных устройствах. Запись и возврат на физическом iPad не проверялись. На планшете недоступны сброс привязки, обновление привязанного пакета и откат такого обновления.
+
 Статус **В сети** относится к компьютеру. Он не подтверждает доступ к конкретному серверу Apple или работу услуг на SIM. В тестах интерфейса смена статуса Windows воспроизводится программно. Для проверки звонков, сообщений и раздачи нужен телефон с вашим тарифом.
 
-[Проверки и ограничения 8.13.0](docs/portable/VERIFICATION.md) · [Результаты 8.12.0](https://github.com/Joska123d/CarrierPrism/blob/v8.12.0/docs/portable/VERIFICATION.md) · [Результаты 8.11.0](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/docs/portable/VERIFICATION.md) · [Сборка](windows/BUILD.md) · [Интерфейс](windows/app) · [Ядро](windows/engine) · [Тесты](windows/qa) · [Помощник](windows/startup) · [Исследование подписей](docs/portable/Signatures.md)
+[Проверки и ограничения 8.13.1](docs/portable/VERIFICATION.md) · [Результаты 8.13.0](https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/docs/portable/VERIFICATION.md) · [Результаты 8.12.0](https://github.com/Joska123d/CarrierPrism/blob/v8.12.0/docs/portable/VERIFICATION.md) · [Результаты 8.11.0](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/docs/portable/VERIFICATION.md) · [Сборка](windows/BUILD.md) · [Интерфейс](windows/app) · [Ядро](windows/engine) · [Тесты](windows/qa) · [Помощник](windows/startup) · [Исследование подписей](docs/portable/Signatures.md)
 
 ## Обратная связь и благодарности
 

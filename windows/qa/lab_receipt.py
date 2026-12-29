@@ -51,8 +51,8 @@ class DesktopResult(unittest.TestCase):
     def test_published_archive_set_requires_each_revision(self):
         from archive_history import history,prism,validate_set
         rows=history()
-        self.assertEqual(len(prism()),14)
-        self.assertEqual(len(rows),18)
+        self.assertEqual(len(prism()),15)
+        self.assertEqual(len(rows),19)
         for bad in ([],rows[:-1],rows+[rows[0]],rows[1:]+[rows[-1]]):
             with self.assertRaises(ValueError):
                 history(bad)
@@ -60,7 +60,7 @@ class DesktopResult(unittest.TestCase):
                           ('version','8.6.1'),('url',rows[1]['url']),('state','pending')]:
             with self.subTest(key=key),self.assertRaises(ValueError):
                 history([{**rows[0],key:value},*rows[1:]])
-        for key in ('8.6.1','8.10.0','8.11.0','8.12.0'):
+        for key in ('8.6.1','8.10.0','8.11.0','8.12.0','8.13.0'):
             set_=[row for row in rows if row['version']==key]
             with self.assertRaises(FileNotFoundError):
                 validate_set(self.home,set_)

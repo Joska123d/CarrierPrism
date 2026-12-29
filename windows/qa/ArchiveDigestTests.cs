@@ -25,7 +25,7 @@ internal sealed partial class ShellWindow
         });
         Lab.Require(count==list.Count&&list.Count(z=>z.EarlierName)==4&&list.Count(z=>z.Version=="8.6.1")==2,
             "both historical names and both revisions");
-        var latest=list.Single(a=>a.Version=="8.12.0");
+        var latest=list.Single(a=>a.Version=="8.13.0");
         string FileName(ProjectArchive p)=>Path.Combine(source,p.Name);
         foreach(var entry in list)
         {
@@ -57,7 +57,7 @@ internal sealed partial class ShellWindow
         foreach(var corrupt in new AppRelease?[][]{[valid,valid],[valid,valid with{Version="19.1.1"}],
                      [valid,valid with{Sha256=new string('a',64)}],[valid,null],[valid,new("pending","99.1.2")]})
             Lab.Require(PublishedArchives.Parse(corrupt).Count==0,"refuse ambiguous local reference");
-        Lab.Require(count==18,"identified complete archive history · "+count);
+        Lab.Require(count==19,"identified complete archive history · "+count);
     }
 
     async Task LocalArchiveStory(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
@@ -66,7 +66,7 @@ internal sealed partial class ShellWindow
         var source=Environment.GetEnvironmentVariable("CS_ARCHIVE_REF")!;
         var home=Environment.GetEnvironmentVariable("CS_QA_HOME")!;
         var list=PublishedArchives.All;
-        var current=list.Single(z=>z.Version=="8.12.0");
+        var current=list.Single(z=>z.Version=="8.13.0");
         int reads=fake.readAttempts;
         var selected=plan.ToArray();
         Navigate(Section.About);theme("light",false,false);resize(995,764);await wait(190);

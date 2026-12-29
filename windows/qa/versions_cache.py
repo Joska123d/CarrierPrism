@@ -1407,6 +1407,30 @@ class Directory(unittest.TestCase):
             self.assertEqual(cached['latest']['build'],'25B197')
             self.assertFalse(cached['fresh'])
 
+    def test_release_switches_never_hide_downloadable_rc_or_beta_builds(self):
+        pad='iPad13,6'
+        self.enterContext(patch.dict(MODELS,{pad:'J518AP'}))
+        for model in (A,pad):
+            rows=[dict(build(model,'28.2 beta 1','25C5101c'),released='2021-08-03'),
+                  dict(build(model,'28.1 RC','25B191'),released='2021-08-02'),
+                  dict(build(model,'28.0','25A105'),released='2021-08-01')]
+            if model==pad:
+                for row in rows:
+                    row['osStr']='iPadOS'
+            def loaded(obj,offline):
+                obj.checked=True
+                return rows
+            with (patch.object(apple_feed,'lookup',return_value=({},None,'offline')),
+                  patch.object(nw.integration,'provider',return_value=SimpleNamespace(offline=False)),
+                  patch.object(Discovery,'load',autospec=True,side_effect=loaded)):
+                for rc,beta in ((False,False),(True,False),(False,True),(True,True)):
+                    with self.subTest(model=model,rc=rc,beta=beta):
+                        reply=self.ws.execute('news',dict(product=model,allModels=True,force=True,
+                            preview=rc,betas=beta),req())
+                        self.assertEqual(reply['latest']['channel'],'beta' if beta else 'rc' if rc else 'stable')
+                        for items in (reply['versions'],reply['versionLists'][model]):
+                            self.assertEqual([x['channel'] for x in items],['beta','rc','stable'])
+
     def test_stable_and_rc_cannot_move_backwards_to_an_earlier_channel(self):
         beta=dict(version='27.4',build='24D5998a',channel='beta',released='2021-11-08')
         rc=dict(version='27.4',build='24D99',channel='rc',released='2021-11-07')

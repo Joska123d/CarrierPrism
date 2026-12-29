@@ -73,6 +73,9 @@ for(const [no,pids] of rows){
   for(const [i,pid] of pids.entries()){
     lookup.set(no); slot(i);
     assert.equal(phone.value,pid);
+    const tablet=pid.startsWith("iPad");
+    assert.equal(field("models").textContent,tablet ? "Wi-Fi + Cellular" : "Сотовая связь");
+    assert.equal(field("summary").textContent.includes("Сброс привязки на iPad недоступен"),tablet);
     assert(!release.disabled && current.textContent.includes(pid.startsWith("iPad")?"iPadOS":"iOS"));
     assert(find.placeholder.includes(pid.startsWith("iPad")?"iPadOS":"iOS"));
     sent++;

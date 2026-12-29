@@ -57,7 +57,8 @@ internal sealed partial class ShellWindow
                 Lab.Require(quickTheme.Content is Vector v&&v.Symbol==(Palette.Dark?"sun":"moon"),"theme updates without DWM");
                 Navigate(Section.About);
                 await wait(125);
-                Lab.Require(RenderedItems<TextBlock>(pages[Section.About]).Any(t=>t.Text.Contains("Экспериментальная поддержка iPad")),"iPad disclosure");
+                Lab.Require(RenderedItems<TextBlock>(pages[Section.About]).Any(t=>
+                    t.Text.Contains("iPad Wi-Fi + Cellular")&&t.Text.Contains("iPadOS 18")),"iPad compatibility");
                 if(w is 1390 or 500)await shot($"about-{w}-{scheme}",1);
                 Navigate(Section.Downloads);
                 await wait(200);

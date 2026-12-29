@@ -122,6 +122,11 @@ internal sealed partial class ShellWindow : Window
         topbar.Paint(Panel.BackgroundProperty,"Rail");
         identityTitle=topbar.Put(Line(Brand(28),brand.Pad(10)).Pad(18,0,14));
         railToggle=topbar.Put(Icon("menu","Свернуть меню",ToggleRail,18),1);
+        // The glossary is global. Reserve space beside the connection status
+        // instead of squeezing the page title or the model picker.
+        glossaryCommand=topbar.Put(GlossaryShortcut().Pad(0,0,6),2);
+        glossaryCommand.HorizontalAlignment=HorizontalAlignment.Right;
+        WindowChrome.SetIsHitTestVisibleInChrome(glossaryCommand,true);
         MakeNetworkBadge();
         WindowChrome.SetIsHitTestVisibleInChrome(railToggle,true);
         var sys=topbar.Put(Line(),4);sys.VerticalAlignment=VerticalAlignment.Stretch;
@@ -163,7 +168,6 @@ internal sealed partial class ShellWindow : Window
         commandGroup.HorizontalAlignment=HorizontalAlignment.Right;
         refresh=Icon("refresh","Обновить устройство   ·   F5",()=>_ = RefreshExplicit(),18);
         menu=Btn("Обновить",()=>_ = RefreshExplicit(),"refresh","Basic").Hint("Обновить устройство   ·   F5");
-        glossaryCommand=GlossaryIcon().Pad(0,0,7);
         main.Put(ProgramNotice(),0,1);
         main.Put(host,0,2);
         main.Put(strip,0,3);
@@ -385,9 +389,9 @@ internal sealed partial class ShellWindow : Window
             railLayout=next;
         }
         // A resize should not remove and re-insert a focused toolbar action.
-        bool wantGlossary=w>=820, wantText=w>=970;
-        if(commands.Children.Contains(glossaryCommand)!=wantGlossary||
-           (!filesOnly&&current is (Section.Wizard or Section.Profiles or Section.Recovery)&&commands.Children.Contains(menu)!=wantText))
+        glossaryCommand.Show(w>=760);
+        bool wantText=w>=970;
+        if(!filesOnly&&current is (Section.Wizard or Section.Profiles or Section.Recovery)&&commands.Children.Contains(menu)!=wantText)
             UpdateCommands();
         ArrangePage();
         if(alignmentPending)return;
@@ -528,9 +532,7 @@ internal sealed partial class ShellWindow : Window
     void UpdateCommands()
     {
         commands.Children.Clear();
-        bool showGlossary=ActualWidth>=820;
-        if(showGlossary)commands.Put(glossaryCommand);
-        commandGroup.Show(showGlossary||pageButtons.ContainsKey(current)||
+        commandGroup.Show(pageButtons.ContainsKey(current)||
             !filesOnly&&current is (Section.Profiles or Section.Wizard or Section.Recovery or Section.Downloads));
         if(pageButtons.TryGetValue(current,out var control))commands.Put(control);
         if(current is Section.Profiles or Section.Recovery or Section.Wizard)

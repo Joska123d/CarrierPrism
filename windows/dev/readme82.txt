@@ -1,4 +1,4 @@
-CarrierPrism 8.13.0   •   Windows 10 и 11 x64   •   30 декабря 2026 года
+CarrierPrism 8.13.1   •   Windows 10 и 11 x64   •   30 декабря 2026 года
 
 Сравните настройки мобильной связи до замены профиля на SIM или eSIM.
 Для просмотра примеров телефон не нужен. Вы сможете увидеть, что меняется
@@ -31,7 +31,17 @@ CarrierPrism 8.13.0   •   Windows 10 и 11 x64   •   30 декабря 2026 
   повреждёнными. После записи на устройство не подменяйте текущую Data
   старой копией. Храните программу и данные для возврата вместе.
 
-ЧТО НОВОГО В 8.13.0
+ЧТО НОВОГО В 8.13.1
+
+• «Словарь терминов» теперь рядом со статусом сети. В узком окне нажмите Ctrl + D.
+• Настройки RC и бета-версий поясняют, где видны все доступные сборки.
+• Для iPad Wi-Fi + Cellular указано, какие параметры профиля доступны.
+• При сбросе на iPhone программа предупреждает, что правила AirLift могут
+  сохраниться. Совпадение имени и версии с каталогом не гарантирует, что
+  все прежние привязки сняты.
+• В проверку без интернета добавлены архив и файл программы версии 8.13.0.
+
+В ВЕРСИИ 8.13.0
 
 • Сверка привязок без истории CarrierPrism и просмотр отчёта CarrierSIM.
 
@@ -57,8 +67,11 @@ CarrierPrism 8.13.0   •   Windows 10 и 11 x64   •   30 декабря 2026 
 Оставьте оба переключателя выключенными, если нужны только готовые
 версии iOS и iPadOS. RC — кандидат в релиз, последняя проверка перед
 выходом. Apple ещё может заменить эту сборку. Бета-версии появляются
-раньше и могут содержать ошибки. Эти настройки относятся к поиску
-выпусков ОС. Саму систему CarrierPrism не устанавливает.
+раньше и могут содержать ошибки. Переключатели относятся к уведомлениям
+и сравнению каталогов в «Выпусках ОС». В «Загрузках» при любом положении
+переключателей видны все доступные для модели сборки, включая RC и беты.
+Если одна и та же сборка вышла как RC и как финальная версия, она может
+появиться в списке один раз. Саму систему CarrierPrism не устанавливает.
 
 ВОЗМОЖНОСТИ ПРОГРАММЫ
 
@@ -102,7 +115,7 @@ iPhone с iOS 18.0 и новее
 • У iPhone 12 и 13 часть услуг может работать со штатным профилем.
   Проверьте это до замены. Важны модель, сборка, оператор и тариф.
 
-iPad с iPadOS 18.0 и новее   •   экспериментальная поддержка
+iPad с iPadOS 18.0 и новее
 • В каталоге 34 варианта Wi-Fi + Cellular. Первые модели — iPad 7,
   iPad mini 5, iPad Air 3, iPad Pro 11″ 1-го поколения, iPad Pro 12,9″
   3-го поколения и iPad Pro 13″ с M4. Нужен сотовый модем.
@@ -114,7 +127,7 @@ iPad с iPadOS 18.0 и новее   •   экспериментальная п�
 
 Откройте «О программе → Совместимость». Если у двух вариантов одно название,
 сверьте номер модели с буквой A. Для некоторых iPad важен объём памяти.
-https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/docs/portable/Compatibility.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/docs/portable/Compatibility.md
 
 КАК СРАВНИТЬ ПРОФИЛИ
 
@@ -231,8 +244,8 @@ SIM. В окне «Снимок профилей» откройте «Номер
   файла с сервера могут потребовать нового выпуска программы.
 
 Программа CarrierPrism   •   «О программе → Как обновить»
-• Без сети «Распознать ZIP программы» проверяет 18 архивов из истории
-  от 8.3.0 до 8.12.0, включая две редакции 8.6.1. Размер и SHA-256
+• Без сети «Распознать ZIP программы» проверяет 19 архивов из истории
+  от 8.3.0 до 8.13.0, включая две редакции 8.6.1. Размер и SHA-256
   сравниваются на компьютере. Архив никуда не отправляется.
 • Чтобы проверить свежий комплект, нажмите «Проверить обновления» и затем
   «Сверить ZIP программы». Для этого GitHub должен передать размер и SHA-256.
@@ -290,7 +303,7 @@ SIM. В окне «Снимок профилей» откройте «Номер
   Сверьте SHA-256 архива с опубликованной суммой.
 • В отдельном архиве есть CarrierPrism.StartCheck.exe. Выберите распакованный
   CarrierPrism.exe и нажмите «Проверить». Помощник узнаёт версии 8.6.4,
-  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0 и 8.13.0. Для проверки он
+  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0, 8.13.0 и 8.13.1. Для проверки он
   запускает EXE в отдельной временной папке без подключения устройства.
 • При успехе можно нажать «Открыть CarrierPrism». По умолчанию выбран режим
   без USB. Каталоги и пакеты доступны через интернет. С 8.10.0 доступен
@@ -313,7 +326,7 @@ SIM. В окне «Снимок профилей» откройте «Номер
 Выпуски и контрольные суммы
 https://github.com/Joska123d/CarrierPrism/releases
 Инструкция для Windows
-https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/docs/portable/Windows.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/docs/portable/Windows.md
 Обсуждение и помощь на 4PDA
 https://4pda.to/forum/index.php?showtopic=1131653
 
@@ -331,7 +344,7 @@ cryptography 51.0.1, ecdsa 0.19.2. Лицензия MIT и сведения о �
 
 ENGLISH   •   QUICK START
 
-CarrierPrism 8.13.0 for Windows 10 and 11 x64
+CarrierPrism 8.13.1 for Windows 10 and 11 x64
 
 Extract the entire ZIP into a writable folder. Keep CarrierPrism.exe, Data
 and README.txt together. The main app includes its .NET and Python runtimes.
@@ -347,7 +360,10 @@ alone cannot guarantee Wi-Fi calling or 5G.
 For USB, install Apple Devices or iTunes with the Apple Mobile Device driver.
 Connect one unlocked device and confirm trust. Check the selected SIM, save
 a recovery copy and review the plan before you confirm any changes.
-Cellular iPad support is experimental and focuses on mobile data.
+On Wi-Fi + Cellular iPads, CarrierPrism covers cellular data, APN, Personal Hotspot
+and 5G profile settings. It does not add standalone voice calls.
+A reset request may leave AirLift rules in place. A matching profile name and
+version do not confirm removal of all rules.
 
 Offline mode
 Without internet, use the built-in guide and saved data. When the connection
@@ -367,11 +383,13 @@ By default the app checks GitHub at startup and every six hours while open.
 Turn checks and in-app notices on or off separately in Settings. Downloading
 and installing a new version is up to you. OS release alerts are separate.
 RC is a release candidate that Apple can still replace. Betas are test builds.
-Leave both options off for stable OS release checks only.
+Leave both options off for stable OS release checks only. Downloads lists
+available RC and beta builds regardless of these settings. An identical
+RC and final release may share a single entry.
 
 When upgrading, close the app and back up your entire existing folder.
 Replace only CarrierPrism.exe and README.txt. Keep your own Data folder.
 Do not post it or your full logs in public.
 
 English guide on GitHub
-https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/README.en.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/README.en.md

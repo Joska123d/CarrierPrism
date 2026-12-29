@@ -358,7 +358,7 @@ internal sealed partial class ShellWindow
         var goals=Stack();
         host.Put(Card(goals,pocket?16:21).Pad(0,13));
         goals.Put(Text("Что хотите проверить?",20.5,"Ink",true,true));
-        goals.Put(Body(ConnectedTablet?"iPad Cellular · экспериментальная поддержка. Доступны только функции мобильных данных.":
+        goals.Put(Body(ConnectedTablet?"iPad Cellular · Доступны только функции мобильных данных.":
             "Сначала сравним варианты для "+Slot(slot)+". Настройки устройства пока не изменятся.",14,"Secondary").Pad(0,4));
         ActionButton Goal(SetupGoal goal,string desc,string icon)
         {

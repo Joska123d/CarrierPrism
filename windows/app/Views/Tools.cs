@@ -170,15 +170,15 @@ internal sealed partial class ShellWindow
         stack.Put(SettingsPair(Card(appearance,21),Card(pref,21)).Pad(0,14));
         pref=Stack();
         pref.Put(Text("Выпуски iOS и iPadOS",18,"Ink",true,true));
-        pref.Put(Body("Здесь выбирают, какие выпуски искать для выбранной модели. CarrierPrism не устанавливает систему на устройство.",14,"Secondary").Pad(0,5,0,16));
+        pref.Put(Body("В «Загрузках» всегда видны все доступные для модели сборки, включая RC и бета-версии. Программа не устанавливает ОС.",14,"Secondary").Pad(0,5,0,16));
         if(LockedOffline)pref.Put(BoxedInfo("Проверки приостановлены до обычного запуска. Здесь показаны сохранённые настройки.","storage","Accent","Tint").Pad(0,0,0,15));
         Add("release","Автоматическая проверка выпусков ОС",Body("Проверять при первом открытии раздела «Выпуски ОС», при смене модели и раз в час. При повторном входе остаётся прежний результат. Для ручной проверки нажмите F5."),autoRelease);
         pref.Put(Divider(16));
         Add("download","Автозагрузка моих профилей",packageCaption,packageRelease);
         pref.Put(Divider(16));
-        Add("calendar","Показывать сборки RC",Body("RC — кандидат на финальный выпуск. Apple может выпустить его без изменений или заменить другой сборкой. Включите, чтобы видеть такие версии при проверке."),previewRelease);
+        Add("calendar","Учитывать сборки RC",Body("RC — кандидат на финальный выпуск. Включите для уведомлений и сравнения каталогов RC в «Выпусках ОС». Если RC и финальный выпуск совпадают, в «Загрузках» может остаться одна строка."),previewRelease);
         pref.Put(Divider(16));
-        Add("filter","Учитывать бета-версии",Body("Бета — тестовая версия системы. Профили в ней ещё могут меняться. Включите, чтобы учитывать беты при поиске и сравнении каталогов. В «Загрузках» они видны всегда."),betaRelease);
+        Add("filter","Учитывать бета-версии",Body("Бета — ранняя тестовая версия. Профили в ней ещё могут меняться. Включите для уведомлений и сравнения каталогов бета-версий в «Выпусках ОС»."),betaRelease);
         releaseSettingsBlock=stack.Put(Card(pref,21).Pad(0,14));
         var local=Stack();
         var tools=local.Put(Cols(-1,0));
@@ -472,7 +472,7 @@ internal sealed partial class ShellWindow
             }
             else details.Put(Fact("Релизы в каталоге","В каталоге пока нет обычных выпусков","Warning",line:false));
             info.Text=m.Tablet?
-                "iPadOS 18 и новее. Только Wi-Fi + Cellular. Поддержка экспериментальная. Для записи нужна одна распознанная SIM или eSIM и исходный пакет для возврата.":
+                "iPadOS 18 и новее. Только Wi-Fi + Cellular. Для записи нужна одна распознанная SIM или eSIM и исходный пакет для возврата.":
                 "Для программы нужна iOS 18 или новее. В каталоге есть серия iPhone 12, более новые модели и iPhone SE 3-го поколения. Сверьте номер сборки в «Настройки → Основные → Об этом устройстве».";
         }
         panel.Put(Text("iPhone и iPad",16,"Ink",true));
@@ -618,7 +618,7 @@ internal sealed partial class ShellWindow
             button.Content=Stack(header,Body(hint,13.7,"Secondary").Pad(0,8));
             System.Windows.Automation.AutomationProperties.SetHelpText(button,hint);
         }
-        PathTo("Совместимость","tablet","Экспериментальная поддержка iPad Wi-Fi + Cellular с iPadOS 18 и новее. Запись и возврат на физических iPad не проверялись.",Section.About);
+        PathTo("Совместимость","tablet","Поддержка iPad Wi-Fi + Cellular с iPadOS 18 и новее. Запись и возврат на физических iPad не проверялись.",Section.About);
         PathTo("Подбор для SIM","wizard","Мастер учитывает устройство и нужные услуги. Выбирается целый профиль. Изменить только одну функцию в нём нельзя.",Section.Wizard);
         PathTo("Сравнение профилей","compare","В гиде можно сравнить штатный профиль с двумя вариантами. Поиск по настройкам и значениям — Ctrl + F.",Section.Library);
         PathTo("Перед обновлением ОС","restore","Сохраните снимок профилей в «Восстановлении», чтобы сравнить настройки после обновления. Для возврата нужен исходный пакет.",Section.Recovery);

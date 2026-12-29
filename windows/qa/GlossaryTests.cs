@@ -43,6 +43,17 @@ internal sealed partial class ShellWindow
         ActionButton[] Buttons(string name)=>BookVisual<ActionButton>(sheet).Where(b=>b.IsVisible&&b.Name==name).ToArray();
         TextBox SearchBox()=>BookVisual<TextBox>(sheet).Single(b=>b.IsVisible&&b.Name=="SearchBox");
         bool Contains(string value)=>BookVisual<TextBlock>(sheet).Any(t=>t.IsVisible&&t.Text.Contains(value));
+        void CheckToolbar(string label)
+        {
+            var title=BookVisual<TextBlock>(glossaryCommand).Single(t=>t.IsVisible&&t.Text==label);
+            var position=AtStage(glossaryCommand);
+            Lab.Require(FitsText(title)&&position.Left>=AtStage(railToggle).Right+12&&
+                position.Right<=AtStage(networkBadge).Left&&AtStage(title).Right<=position.Right&&
+                System.Windows.Shell.WindowChrome.GetIsHitTestVisibleInChrome(glossaryCommand),
+                "labeled glossary fits between navigation and network controls");
+        }
+        resize(760,660);await wait(150);
+        CheckToolbar("Словарь терминов");
         foreach(var (width,height) in new[]{(1110,793),(430,551)})
         {
             resize(width,height);theme(width==430?"dark":"light",false,false);await wait(150);
@@ -50,6 +61,7 @@ internal sealed partial class ShellWindow
             else
             {
                 Lab.Require(glossaryCommand.IsVisible,"glossary toolbar shortcut visible");
+                CheckToolbar("Словарь терминов");
                 click(glossaryCommand);
             }
             await wait(180);
@@ -106,6 +118,7 @@ internal sealed partial class ShellWindow
         {
             Locale.SetLanguage("en");
             theme("light",false,false);resize(1100,800);await wait(140);
+            CheckToolbar("Glossary of terms");
             Press(this,Key.D,true);await wait(160);
             var searchEn=SearchBox();searchEn.Text="SWB";await wait(85);
             var swb=all.Single(t=>t.Id=="SWB");

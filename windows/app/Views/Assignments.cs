@@ -24,7 +24,7 @@ internal sealed partial class ShellWindow
         return line.CatalogMatch switch
         {
             "different"=>L("Другой профиль","Different profile"),
-            "same"=>L("Профиль и версия совпадают","Profile and version match"),
+            "same"=>L("Имя и версия совпадают с каталогом","Name and version match the catalog"),
             "older"=>L("На устройстве более ранняя версия","Earlier version on device"),
             "newer"=>L("На устройстве более новая версия","Later version on device"),
             "same-id"=>L("Профиль совпадает, версия не подтверждена","Profile matches, version unconfirmed"),

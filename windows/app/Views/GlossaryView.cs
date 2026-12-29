@@ -10,15 +10,24 @@ namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
     static string GlossaryCaption=>Locale.Choose("Словарь","Glossary");
-    static string GlossaryHint=>Locale.Choose("Словарь терминов","Glossary of terms")+"   ·   Ctrl + D";
+    static string GlossaryLabel=>Locale.Choose("Словарь терминов","Glossary of terms");
+    static string GlossaryHint=>GlossaryLabel+"   ·   Ctrl + D";
 
-    ActionButton GlossaryIcon()
+    ActionButton GlossaryShortcut()
     {
-        var icon=Icon("book",GlossaryHint,()=>ShowGlossary(),18);
-        void Update()=>icon.Hint(GlossaryHint).NameAs(GlossaryHint);
-        icon.Loaded+=(_,_)=>{Locale.Changed+=Update;Update();};
-        icon.Unloaded+=(_,_)=>Locale.Changed-=Update;
-        return icon;
+        var action=Btn(GlossaryLabel,()=>ShowGlossary(),"book","QuietButton",17);
+        action.Padding=new Thickness(10,4,10,4);
+        action.VerticalAlignment=VerticalAlignment.Center;
+        action.FontSize=13;
+        AutomationProperties.SetAcceleratorKey(action,"Ctrl+D");
+        void Update()
+        {
+            SetButton(action,GlossaryLabel,"book");
+            action.Hint(GlossaryHint);
+        }
+        action.Loaded+=(_,_)=>{Locale.Changed+=Update;Update();};
+        action.Unloaded+=(_,_)=>Locale.Changed-=Update;
+        return action;
     }
     static ActionButton GlossaryButton(string term="")
     {

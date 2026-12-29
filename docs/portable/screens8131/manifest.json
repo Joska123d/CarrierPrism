@@ -1,0 +1,292 @@
+{
+  "screens": {
+    "Archive.png": {
+      "height": 812,
+      "mode": "actualarchiveviews",
+      "sha256": "bbb806faf2738d2d3c1b7c1fb1a250ea0a167f484e4b0fd4dc27a1acfa2b7215",
+      "source": "archive-select-phone.png",
+      "width": 1160
+    },
+    "Assignments.png": {
+      "height": 887,
+      "mode": "assignments",
+      "sha256": "304bd70e8b0c1f03335e84810a8ad7881a934cf9601e7aa9f9a8a4b42025852c",
+      "source": "Assignments.png",
+      "width": 1100
+    },
+    "Calls.png": {
+      "height": 780,
+      "mode": "compareprofiles",
+      "sha256": "ef58f77a34e6233d5e99cb1ca972828edd229990ed1506adee5e4fee677dbb54",
+      "source": "fields-1240.png",
+      "width": 1240
+    },
+    "Compact.png": {
+      "height": 692,
+      "mode": "wishes",
+      "sha256": "a2f9708fe220be87701454c65ea7b1c25740a62c6c3c94dcac1f1863aa33be22",
+      "source": "narrow.png",
+      "width": 485
+    },
+    "Comparison.png": {
+      "height": 870,
+      "mode": "actualcompat",
+      "sha256": "eb9fb03d66b87b3a302ff6d158d4553d17e18fcf083ddc445c79be3cbb87836e",
+      "source": "support-comparison.png",
+      "width": 1390
+    },
+    "Compatibility.png": {
+      "height": 700,
+      "mode": "actualcompat",
+      "sha256": "1fad1425beb8a236280b2279e9f2ab355e7bfed772734061ba026bcf7714551d",
+      "source": "support-ipad.png",
+      "width": 970
+    },
+    "Guide.png": {
+      "height": 870,
+      "mode": "handbook",
+      "sha256": "3e7b410adda23325b788f3a63e463eb3a739342d67b0d476ca648a10a24bb1ca",
+      "source": "guide.png",
+      "width": 1390
+    },
+    "LanguageEN.png": {
+      "height": 830,
+      "mode": "locale",
+      "sha256": "95ce74cbb11460e6956b2dc84e854ac1285e8976eaa053c030bc9989de7a4df8",
+      "source": "locale-en-Settings.png",
+      "width": 1248
+    },
+    "MTS.png": {
+      "height": 843,
+      "mode": "wizard",
+      "sha256": "764421de73d07650d0a213a10be9291a4e8a6594645764a5e134edd2d7f596fe",
+      "source": "05-mts.png",
+      "width": 1220
+    },
+    "Network.png": {
+      "height": 928,
+      "mode": "modelgoals",
+      "sha256": "324b7d168704aecd6221d7611b48f8e7badf5c0d349bcd6e4fe1fcff61a57a9d",
+      "source": "5g-review.png",
+      "width": 1240
+    },
+    "NetworkAuto.png": {
+      "height": 820,
+      "mode": "networkmodes",
+      "sha256": "84748db302591738fb969ee9d87f6f8f34160cbc27754e5a43458b7a11ca675d",
+      "source": "NetworkAuto.png",
+      "width": 1240
+    },
+    "NetworkLost.png": {
+      "height": 820,
+      "mode": "networkmodes",
+      "sha256": "85096b20f3870102ab772c87e743876d85f98f37de8f87a6f4f7c3c30915861b",
+      "source": "NetworkLost.png",
+      "width": 1240
+    },
+    "NetworkManual.png": {
+      "height": 820,
+      "mode": "networkmodes",
+      "sha256": "80171808eb569a981fb397adad5254cfd9900610dc5644ad424479d3bcc5ed30",
+      "source": "NetworkManual.png",
+      "width": 1240
+    },
+    "Port.png": {
+      "height": 888,
+      "mode": "regionpanel",
+      "sha256": "40e1b167d3c025987d052e0d9b206e890c9aa615504fdf65832d400058adf6b1",
+      "source": "t2-port.png",
+      "width": 1220
+    },
+    "ProgramCompactDemo.png": {
+      "height": 545,
+      "mode": "programwatch",
+      "sha256": "815e965f381f0b992d36305be7102da9d761ff47632817b26ae3ac97ae720e65",
+      "source": "update-compact.png",
+      "width": 430
+    },
+    "ProgramNoticeDemo.png": {
+      "height": 846,
+      "mode": "programwatch",
+      "sha256": "2e4bcb20bafcb6002101dea8fec33539486780cd7d4181d1deb069f87435e3ad",
+      "source": "update-wide.png",
+      "width": 1240
+    },
+    "Recheck.png": {
+      "height": 805,
+      "mode": "reconnect",
+      "sha256": "393aef7249733403f86b27c948deed2792c12525d34d393d900acd94a00d0f70",
+      "source": "recheck-light.png",
+      "width": 1200
+    },
+    "Reconnect.png": {
+      "height": 575,
+      "mode": "reconnect",
+      "sha256": "d05ec7413a97af383ece98e723a3adf834b01c36f278c362291cfbe17ce52981",
+      "source": "restart-dark.png",
+      "width": 540
+    },
+    "Releases.png": {
+      "height": 870,
+      "mode": "handbook",
+      "sha256": "bd2febd1c2fdfa5e630d14b95089d0c92375813ad743983c2fbb83145e0642e5",
+      "source": "version-light.png",
+      "width": 1390
+    },
+    "Restart.png": {
+      "height": 805,
+      "mode": "reconnect",
+      "sha256": "4dea92ed0b620d11f931857aa1d57f06164747192cbdb3f02e843b78f01b1ceb",
+      "source": "restart-light.png",
+      "width": 1200
+    },
+    "Return.png": {
+      "height": 880,
+      "mode": "returnfiles",
+      "sha256": "aa2a96de4c7f5a7deb3874e9833407710d0d1578ff68c4834c22367288b4d9db",
+      "source": "return-files.png",
+      "width": 1240
+    },
+    "SMS.png": {
+      "height": 880,
+      "mode": "smspanel",
+      "sha256": "d26775f7d9fed3e1461bf22f4c8bc0dd344cee8c79f201ec5efdf80fdde1e314",
+      "source": "sms-both-issues.png",
+      "width": 1240
+    },
+    "Search.png": {
+      "height": 850,
+      "mode": "actualarchiveviews",
+      "sha256": "dca653d2dd19fac7b12ae6882e327d01e062b057c905370d755c72c342be9ff2",
+      "source": "archive-pairs-phone.png",
+      "width": 1252
+    },
+    "Server.png": {
+      "height": 870,
+      "mode": "handbook",
+      "sha256": "ca191b2f33353006a9ae3d646b93be343ac8b29caae3b7750350081f6c5567f4",
+      "source": "service-search.png",
+      "width": 1390
+    },
+    "Signature.png": {
+      "height": 870,
+      "mode": "proofstate",
+      "sha256": "be7f495f6796c7cfe2588015c539a493ebdc40175746a8c5d5c30144de804346",
+      "source": "diagnostics.png",
+      "width": 1390
+    },
+    "Snapshot.png": {
+      "height": 880,
+      "mode": "snapshot",
+      "sha256": "124260d154cff51c50169131c6b9789af4750804c66704ddc63b1e66c5242491",
+      "source": "snapshot-after.png",
+      "width": 1240
+    },
+    "Source.png": {
+      "height": 875,
+      "mode": "evidencecards",
+      "sha256": "c0ec519b1fd67ea0003fb605837e7df051c781419756d4b170cc675e6c5984e7",
+      "source": "evidence-modem.png",
+      "width": 1024
+    },
+    "StartCheck.png": {
+      "height": 752,
+      "mode": "startup",
+      "sha256": "5e5fc7054f5c5cf41e31670b13528fc7a367d252be414f66d43f9f5de17012c5",
+      "source": "day-ready.png",
+      "width": 769
+    },
+    "Support.png": {
+      "height": 790,
+      "mode": "support",
+      "sha256": "aa54dcf2c227d4c28bd65ce318f7071cc81c40db617efa4b2e8d849454dc11dc",
+      "source": "journal-1220.png",
+      "width": 1220
+    },
+    "T2.png": {
+      "height": 978,
+      "mode": "trio",
+      "sha256": "992039b13bb0049eef221e53e07b7ce1746a79ff0adebc6b4ec1db015ab79237",
+      "source": "t2-wifi.png",
+      "width": 1420
+    },
+    "Tablet.png": {
+      "height": 648,
+      "mode": "actualarchiveviews",
+      "sha256": "01cb504e8f092fa0fcf6ac7d5b38444ac2c65da2253c9b73dbd5cbbfeeee81e9",
+      "source": "archive-survey-ipad.png",
+      "width": 590
+    },
+    "Trio.png": {
+      "height": 915,
+      "mode": "trio",
+      "sha256": "df2036cc4a4f3054e85403410ba58bd20726fb9dcce90ce59665fa3235d813eb",
+      "source": "mts-wifi.png",
+      "width": 1280
+    },
+    "USB.png": {
+      "height": 870,
+      "mode": "support",
+      "sha256": "6292a3efac4ffb78874d79f7eec1eeb01ec47f42ce01ef1f67a8b71235efaf32",
+      "source": "usb-help.png",
+      "width": 1390
+    },
+    "Wizard.png": {
+      "height": 878,
+      "mode": "wishes",
+      "sha256": "1cdfac77c6de543d57b6d6406e74c2106523899039a84ba7392892cf00fadabb",
+      "source": "wishes.png",
+      "width": 1220
+    },
+    "ZipDark.png": {
+      "height": 688,
+      "mode": "archiveedges",
+      "sha256": "a575296375637eb39bc6d0d21d3e516883efa00963749b0d422d6f019ef9300b",
+      "source": "zip-dark-480.png",
+      "width": 600
+    },
+    "ZipLight.png": {
+      "height": 688,
+      "mode": "archiveedges",
+      "sha256": "8de355aed169bdfbb4fd4d8340ca68d6d480d4652f16b70160dfc0e913101a83",
+      "source": "zip-light-480.png",
+      "width": 600
+    },
+    "iPad.png": {
+      "height": 870,
+      "mode": "actualtablet",
+      "sha256": "410958eeab9c396d7fe89cfaec70765e78e4b95ea0b8cb0424160c80aaf956a1",
+      "source": "ipad.png",
+      "width": 1390
+    },
+    "iPadArchive.png": {
+      "height": 610,
+      "mode": "actualarchiveviews",
+      "sha256": "6878b866321f314315582dd869f04af84738ba90418437d900cca01b6ed869e1",
+      "source": "archive-select-ipad.png",
+      "width": 620
+    },
+    "iPadLTE.png": {
+      "height": 780,
+      "mode": "modelgoals",
+      "sha256": "42207116f409dce49fdf4c252e07c66457c62283424abbedabd0ecd5bc43ec4c",
+      "source": "air-lte.png",
+      "width": 1160
+    },
+    "iPadWizard.png": {
+      "height": 820,
+      "mode": "wizard",
+      "sha256": "dd454fe3178263a5ed369637eeb9510ef35268d1090c42e151eb3b3c50bc70d1",
+      "source": "09-tablet.png",
+      "width": 1180
+    },
+    "iPhone.png": {
+      "height": 870,
+      "mode": "actualcompat",
+      "sha256": "8d66c5ce58660395339ef941cb720cfd001e6c3212bf2084b679643aec53ed69",
+      "source": "support-phone.png",
+      "width": 1390
+    }
+  },
+  "version": "8.13.1"
+}

@@ -98,7 +98,7 @@ def _cdn_integration():
 
 
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.13.0"
+APP_VERSION = "8.13.1"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -3198,7 +3198,7 @@ def profile_warnings(row: dict[str, object], line: dict[str, object], *,
         from profile_info import apn_notices
         access=apn_notices(bundle_settings(str(row["path"]),board_short(line.get("hardware"))))
     if tablet or str(line.get("product", "")).startswith("iPad"):
-        return ["Поддержка iPad Cellular экспериментальная. Проверьте сотовые данные и режим модема. Голосовые услуги iPhone на планшет не переносятся.",*access]
+        return ["На iPad Wi-Fi + Cellular проверьте сотовые данные и режим модема. Голосовые услуги iPhone на планшет не переносятся.",*access]
     warnings = []
     if is_mts_russia(line) and str(row.get("identifier")) != "com.apple.MTS_ru":
         if not mts_wifi_calling(row, line):

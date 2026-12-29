@@ -94,7 +94,7 @@ internal static class SetupFacts
 
     internal static string Risk(GuideOperator op,GuideFile? file,bool tablet,bool includeAddress=true)
     {
-        if(tablet)return "Поддержка iPad экспериментальная. Проверьте APN и сохраните доступ к Wi-Fi для возврата.";
+        if(tablet)return "На iPad проверьте APN и сохраните доступ к Wi-Fi для возврата.";
         if(file==null)return "Сведения в гиде могут относиться к другой версии. Перед заменой проверьте параметры выбранного файла.";
         string extra=(op.Id,file.Name) switch
         {
