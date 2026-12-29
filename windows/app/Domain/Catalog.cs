@@ -110,7 +110,13 @@ public sealed class ProfileRow:Observable
         TransferCause=DownloadFailure.Explain(kind);
         Changed(nameof(ToolTipText));
     }
-    readonly bool offline;
+    bool offline;
+    internal void SetOffline(bool value)
+    {
+        if(offline==value)return;
+        offline=value;
+        Changed(nameof(CanFetch));TransferChanged();
+    }
     public bool Missing=>Data.Source=="apple"&&State is "cloud" or "error";
     public bool CanFetch=>!offline&&Missing;
     public bool Available=>State is "saved" or "included";
@@ -371,7 +377,13 @@ public sealed class CatalogModel
     public int Total=>rows.Count;
     public int Dynamic=>rows.Count-Included;
 
-    readonly bool offline;
+    bool offline;
+    internal void SetOffline(bool value)
+    {
+        if(offline==value)return;
+        offline=value;
+        foreach(var row in rows)row.SetOffline(value);
+    }
     public CatalogModel(HashSet<string> favorites,bool smart=false,bool offline=false)
     {
         this.offline=offline;

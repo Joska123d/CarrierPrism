@@ -121,7 +121,7 @@ internal sealed partial class ShellWindow
         releaseFilter.Put(changeMatched.Pad(12,0,1),1).VerticalAlignment=VerticalAlignment.Center;
         details.Put(releaseRows.Pad(0,9));
         diffCard=stack.Put(Card(details,19).Pad(0,0,0,14));
-        if(!LocalOnly)stack.Put(Body("Проверка работает без подключения устройства. При скачивании программа сверяет каждый пакет заново. Установка профилей всегда требует вашего подтверждения.").Pad(3,0,4,12));
+        if(!LockedOffline)stack.Put(Body("Проверка работает без подключения устройства. При скачивании программа сверяет каждый пакет заново. Установка профилей всегда требует вашего подтверждения.").Pad(3,0,4,12));
         ((ChoicePicker)releasePhone).ModelSearch=()=>LookupModel(releasePhone);
         releasePhone.SelectionChanged+=(_,_)=>{
             if(releaseEditing||!ready||WatchModel==null)return;
@@ -251,7 +251,7 @@ internal sealed partial class ShellWindow
     // the owner of the busy operation, never by polling or a fixed delay.
     void TryPendingRelease(bool sharedDirectory=false)
     {
-        if(!releasePending||closing||closed||waitingForClose)return;
+        if(LocalOnly||!releasePending||closing||closed||waitingForClose)return;
         if(current!=Section.Releases||!preferences.AutoCheck||WatchModel==null)
         {
             releasePending=false;
@@ -309,7 +309,7 @@ internal sealed partial class ShellWindow
             if(auto)RequestPageCheck();
         }
     }
-    const string OfflinePairHint="Для сравнения нужны два каталога одной модели на этом ПК. Откройте обе сборки в «Загрузках» при обычном запуске и снова запустите автономный режим.";
+    string OfflinePairHint=>"Для сравнения нужны два сохранённых каталога одной модели. "+NetworkHint;
     bool HistoryAvailable=>!LocalOnly||WatchModel!=null&&HistoryChoices(WatchModel).Length>=2;
     void SetReleaseAccess()
     {
@@ -647,7 +647,7 @@ internal sealed partial class ShellWindow
 #if QA
         if(bridge is Demo demo)return demo;
 #endif
-        return new AdapterClient(true,LocalOnly);
+        return new AdapterClient(true,LockedOffline,(bridge as AdapterClient)?.Network);
     }
     void RenderReleases()
     {
@@ -666,7 +666,7 @@ internal sealed partial class ShellWindow
         if(current==Section.Releases)AcknowledgeRelease();
         releaseDot.Show(Unread(shown)&&current!=Section.Releases);
         releaseStep.Show(ReleaseRunning);
-        releaseCaption.Text=LocalOnly?(WatchModel==null?"Выберите модель, для которой сохранили каталоги.":!HistoryAvailable?OfflinePairHint:"Можно сравнить выпуски с сохранёнными каталогами. Для проверки новых версий запустите программу без --offline."):
+        releaseCaption.Text=LocalOnly?(WatchModel==null?"Выберите модель, для которой сохранили каталоги.":!HistoryAvailable?OfflinePairHint:"Сохранённые каталоги можно сравнить без интернета."):
             WatchModel==null?preferences.AutoCheck?
             "Выберите модель в списке выше. Проверка начнётся автоматически.":
             "Выберите модель в списке выше. "+RepeatCheck:

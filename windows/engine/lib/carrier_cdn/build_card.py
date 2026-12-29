@@ -12,6 +12,7 @@ from storage_safety import data_lock
 from . import discovery as db
 from .download_retry import check_read, ReadStopped
 from .errors import NetworkError
+from .http import network_disabled
 from .os_labels import device_title
 from .tablets import TABLETS, PHONE_BOARDS
 from .util import atomic_write_json, read_json
@@ -97,6 +98,7 @@ def _pick(rows, device, build, version):
 
 
 def lookup(directory, device, build, version, *, local=False, offline=False):
+    offline = offline or network_disabled()
     if (not isinstance(build, str) or not re.fullmatch(r'[1-9][0-9]{1,2}[A-Z][0-9]{1,6}[a-z]?', build)
             or not isinstance(device, str) or device not in TABLETS and device not in PHONE_BOARDS
             or not device_title(version)):

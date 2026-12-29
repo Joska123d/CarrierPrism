@@ -29,8 +29,8 @@ internal sealed partial class ShellWindow
         localIndexes.Clear();
         recentCatalogs.Clear();
         StoreVersionLists(BuiltInReleases.All,false);
-        if(cached!=null)StoreVersionLists(cached,!LocalOnly,withIndexes:true);
-        if(LocalOnly)
+        if(cached!=null)StoreVersionLists(cached,!LockedOffline,withIndexes:true);
+        if(LockedOffline)
             foreach(var key in releases.Keys.ToArray())
                 if(cached==null||!cached.TryGetValue(key,out var rows)||rows.Length==0||!ValidChoices(rows))
                     releases.Remove(key);

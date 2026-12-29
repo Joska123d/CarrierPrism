@@ -125,6 +125,7 @@ class BundlePaths(unittest.TestCase):
 
 
 class FailureHandling(unittest.TestCase):
+    @patch.object(ipsw,'network_disabled',new=lambda:False)
     def test_interrupted_private_extract_never_becomes_a_receipt(self):
         from carrier_cdn import origin,ota,download_retry as retry
         from gui_backend import BatchBundleFetcher
@@ -194,6 +195,7 @@ class FailureHandling(unittest.TestCase):
         for exc in (TimeoutError(), ConnectionResetError(), URLError('offline'), ValueError('bad')):
             self.assertIsNone(storage_problem(exc))
 
+    @patch.object(ipsw,'network_disabled',new=lambda:False)
     def test_both_readers_clean_up_and_keep_failure_type(self):
         from carrier_cdn import origin
         from carrier_cdn.errors import PackageReadError, PackageStorageError, SignatureError

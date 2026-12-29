@@ -124,12 +124,16 @@ def options(data):
     # cannot opt in and is preserved until the user actually changes it.
     return dict(autoCheck=data.get('ios_auto',True) is True,preview=data.get('ios_rc') is True,betas=data.get('ios_betas') is True,
                 autoPackages=data.get('ios_packages',True) is True,
+                # Only a missing preference or an explicit False allows network
+                # activity. A damaged switch must not silently enable downloads.
+                forceOffline=data.get('force_offline',False) is not False,
                 watchProduct=data.get('ios_model','') if supported_product(data.get('ios_model')) else '',
                 theme=theme if theme in ('light','dark','system') else 'system',
                 compact=data.get('compact_rows') is True,conserve=data.get('memory_saver') is True,animations=data.get('motion_enabled') is not False,
                 favorites=list(_stars(saved,2000).values()))
 
 _BOOL_OPTIONS = {'compact':'compact_rows','animations':'motion_enabled','conserve':'memory_saver',
+                 'forceOffline':'force_offline',
                  'autoCheck':'ios_auto','preview':'ios_rc','betas':'ios_betas','autoPackages':'ios_packages'}
 
 def _validate_options(args):
@@ -291,10 +295,10 @@ class Workspace:
         error=''
         try:data=options(preferences()[0])
         except (OSError,ValueError,TypeError) as exc:
-            data=options({'ios_auto':False,'ios_packages':False})
+            data=options({'ios_auto':False,'ios_packages':False,'force_offline':True})
             error=(str(exc) if isinstance(exc,SettingsUnreadable) else
                    'Настройки недоступны. Проверьте gui-settings.json в папке Data.')
-            error+=' При запуске автоматическая проверка и загрузка отключены.'
+            error+=' Программа запущена в автономном режиме. Автоматическая проверка и загрузка отключены.'
         models=list(self.engine.device_models())
         answer=dict(models=[dict(product=p,hardware=h,name=model_name(p)) for p,h in models],
                     settings=data,warning=error,apn=core.APN_HELP_RU)
@@ -437,7 +441,8 @@ class Workspace:
                 return result
         if method=='app_release':
             from carrier_cdn.probe import check_app_release
-            return check_app_release()
+            with firmware_download(req.stopped,req.log):
+                return check_app_release()
         if method=='probe':return self.usb()
         if method=='health':
             from carrier_cdn import ipsw

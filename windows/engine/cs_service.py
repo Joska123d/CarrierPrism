@@ -1,6 +1,8 @@
 """Line-framed IPC over this process's inherited anonymous pipes. No listener or script entry."""
 import sys,json,time,threading,math,re
 import carrier_app as core
+from carrier_cdn import integration
+import os
 import device_reconnect as reconnect
 from cs_operations import Workspace,ticket,WRITES,DEVICE,PREVIEWS,SettingsUnreadable,USBReadError
 from privacy import export_text
@@ -402,8 +404,10 @@ def requests(stream):
             raise ValueError('Invalid request boundary')
         data=json.loads(line.decode('utf-8'),object_pairs_hook=_object,
                         parse_constant=_number,parse_float=_number)
-        if type(data) is not dict or set(data)-{'id','method','args'}:
+        if type(data) is not dict or set(data)-{'id','method','args','offline'}:
             raise ValueError('Invalid request envelope')
+        if 'offline' in data and type(data['offline']) is not bool:
+            raise ValueError('Invalid network policy')
         key=data.get('id')
         method=data.get('method')
         args=data.get('args',{})
@@ -421,7 +425,7 @@ def requests(stream):
             if not re.fullmatch('[a-z][a-z_]{0,47}',method):raise ValueError('Invalid method name')
             if key<=previous:raise ValueError('Request out of order')
             previous=key
-        yield key,method,args
+        yield key,method,args,data.get('offline')
 
 
 def failed_result(method):
@@ -443,6 +447,9 @@ def run():
     sys.stdout=sys.stderr
     if not output or not sys.stdin:return
     output.reconfigure(encoding='utf-8',newline='\n',errors='strict')
+    # A launcher restriction always wins over a per-command preference.
+    # Legacy clients omit the bit and retain the last accepted mode.
+    locked_offline=os.environ.get('CARRIER_CDN_OFFLINE')=='1'
     ws=Workspace(files_only=sys.argv[1:]!=['device'])
     writing=threading.Lock()
     lock=threading.Lock()
@@ -478,7 +485,7 @@ def run():
                 # The parent has already closed its end of the pipe.
                 pass
     try:
-        for key,method,args in requests(sys.stdin.buffer):
+        for key,method,args,offline in requests(sys.stdin.buffer):
             with lock:
                 if method in ('answer','stop'):
                     if active and active.id==key:
@@ -488,6 +495,10 @@ def run():
                 if active is not None:
                     send(dict(id=key,type='final',success=False,code='busy',message='Дождитесь окончания операции.'))
                     continue
+                # A stop, confirmation or rejected concurrent request cannot
+                # change policy in the middle of a download or a USB action.
+                if offline is not None:
+                    integration.set_worker_offline(locked_offline or offline)
                 active=Request(key,method,ws,send)
                 if files is not None:
                     files.submit(Context().run,worker,active,args)

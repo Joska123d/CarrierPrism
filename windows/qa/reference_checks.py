@@ -80,6 +80,7 @@ class References(unittest.TestCase):
                         ('iPhone199,90',code,board,version)):
                     self.assertIsNone(snapshot.package_source(product,build,hw,os))
 
+    @patch('carrier_cdn.discovery.network_disabled',new=lambda:False)
     def test_package_address_never_labels_a_build_fresh_or_replaces_a_directory(self):
         from carrier_cdn import discovery,apple_feed,build_card
         with tempfile.TemporaryDirectory() as temp:

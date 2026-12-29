@@ -36,7 +36,8 @@ internal sealed partial class ShellWindow : Window
     readonly IAdapter bridge;
     Task<Initialization>? firstRun;
     readonly bool filesOnly,softwareOnly;
-    bool LocalOnly=>bridge is AdapterClient{Offline:true};
+    bool LocalOnly=>LockedOffline||Network.Local;
+    bool LockedOffline=>bridge is AdapterClient{LockedOffline:true};
     readonly Border windowEdge=new();
     readonly Grid stage=new(), frame=Rows(48,-1), region=Cols(234,-1), main=Rows(0,-1,0), host=new();
     readonly Dictionary<Section,UIElement> pages=[];
@@ -88,6 +89,7 @@ internal sealed partial class ShellWindow : Window
     public ShellWindow(IAdapter adapter,bool noUsb,Task<Initialization>? coldStart=null,bool software=false)
     {
         bridge=adapter;filesOnly=noUsb;firstRun=coldStart;softwareOnly=software;
+        Network=(adapter as AdapterClient)?.Network??new NetworkMode();
         Title=LocalOnly?"CarrierPrism · Автономный режим":"CarrierPrism";
         Icon=Brand().Source;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
@@ -117,6 +119,7 @@ internal sealed partial class ShellWindow : Window
         topbar.Paint(Panel.BackgroundProperty,"Rail");
         identityTitle=topbar.Put(Line(Brand(28),brand.Pad(10)).Pad(18,0,14));
         railToggle=topbar.Put(Icon("menu","Свернуть меню",ToggleRail,18),1);
+        MakeNetworkBadge();
         WindowChrome.SetIsHitTestVisibleInChrome(railToggle,true);
         var sys=topbar.Put(Line(),4);sys.VerticalAlignment=VerticalAlignment.Stretch;
         quickTheme=sys.Put(Btn("",QuickTheme,style:"ThemeCaption").Pad(0,0,2));
@@ -233,7 +236,7 @@ internal sealed partial class ShellWindow : Window
         SizeChanged+=(_,_)=>{EndThemeTransition();LayoutShell();};
         SourceInitialized+=(_,_)=>{SystemTheme();WindowStateChanged();EnableSnapLayouts();};
         Loaded+=async (_,_)=>{
-            Navigate(LocalOnly?Section.Storage:Section.Wizard,true);
+            Navigate(LockedOffline?Section.Storage:Section.Wizard,true);
             LayoutShell();
             SystemEvents.UserPreferenceChanged+=SystemChanged;
             SystemParameters.StaticPropertyChanged+=ParametersChanged;
@@ -241,7 +244,7 @@ internal sealed partial class ShellWindow : Window
         };
         Closing+=WindowClosing;
         Closed+=(_,_)=>{
-            closed=true;EndThemeTransition();releaseClock.Stop();watch.Stop();settingsSave.Stop();pickerSettled.Stop();SystemEvents.UserPreferenceChanged-=SystemChanged;
+            closed=true;networkClock.Stop();EndThemeTransition();releaseClock.Stop();watch.Stop();settingsSave.Stop();pickerSettled.Stop();SystemEvents.UserPreferenceChanged-=SystemChanged;
             SystemParameters.StaticPropertyChanged-=ParametersChanged;
         };
         PreviewKeyDown+=Keys;
@@ -365,6 +368,9 @@ internal sealed partial class ShellWindow : Window
     {
         var w=ActualWidth;var h=ActualHeight;
         narrow=w<1170;pocket=w<720;
+        networkName.Show(w>=656);
+        networkGlyph.Show(w<656);
+        brand.Show(w>=455);
         if(!pocket)drawer=drawerClosing=false;
         bool overlay=drawer||drawerClosing;
         bool small=h<725;
@@ -466,7 +472,7 @@ internal sealed partial class ShellWindow : Window
         Section.Wizard=>"Мастер",Section.Library=>"Гид",Section.Downloads=>"Загрузки",Section.Recovery=>"Привязки",Section.Journal=>"Журнал",
         _=>Sections[page].Title
     }:Sections[page].Title;
-    bool NeedsDeviceWindow(Section page)=>LocalOnly&&page is Section.Wizard or Section.Profiles or Section.Recovery;
+    bool NeedsDeviceWindow(Section page)=>LockedOffline&&page is Section.Wizard or Section.Profiles or Section.Recovery;
     internal void Navigate(Section page,bool initial=false)
     {
         if(sheet.Active)return;

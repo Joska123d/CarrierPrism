@@ -70,7 +70,7 @@ class Disk(unittest.TestCase):
         self.assertFalse(op.options(op.preferences()[0])['conserve'])
     def test_partial_save_preserves_the_other_choices(self):
         stored=dict(theme='dark',compact=True,animations=False,conserve=True,
-                    autoCheck=False,preview=True,betas=True,autoPackages=False,
+                    autoCheck=False,preview=True,betas=True,autoPackages=False,forceOffline=True,
                     watchProduct=MODEL,favorites=['MTN_cy'])
         self.assertEqual(op.save_options(stored),stored)
         patch={'theme':'light','favorites':['MobiCom_mn']}
@@ -104,7 +104,7 @@ class Disk(unittest.TestCase):
 
     def test_two_windows_merge_changes_only(self):
         baseline=op.save_options(dict(theme='dark',favorites=['x','y'],autoCheck=True))
-        first=baseline|dict(theme='light',autoCheck=False,watchProduct=MODEL,favorites=['x','z'])
+        first=baseline|dict(theme='light',autoCheck=False,forceOffline=True,watchProduct=MODEL,favorites=['x','z'])
         second=baseline|dict(conserve=True,betas=True,favorites=['Y','n'])
         for a,b in ((first,second),(second,first)):
             op.save_options(baseline)
@@ -217,6 +217,7 @@ class Disk(unittest.TestCase):
         op.save_options(args)
         saved=self.f.read_bytes()
         for key,bad in (('autoCheck','false'),('animations',0),('conserve',[]),('betas',None),
+                        ('forceOffline',1),('forceOffline',None),('forceOffline','true'),
                         ('watchProduct','../../'),('autoPackages',2),('compact','yes'),('preview',{})):
             with self.subTest(field=key):
                 with self.assertRaises((ValueError,op.core.BuildError)):
@@ -264,6 +265,32 @@ class Disk(unittest.TestCase):
         loaded=start()['settings']
         self.assertTrue(loaded['autoCheck'] and loaded['autoPackages'])
 
+    def test_force_offline_on_disk_and_in_old_settings(self):
+        start=op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro
+        self.assertIs(start()['settings']['forceOffline'],False)
+        write_settings(self.f,{'theme':'dark','ios_auto':True,'ios_packages':True})
+        initial=start()['settings']
+        self.assertIs(initial['forceOffline'],False)
+        saved=op.save_options(initial|dict(forceOffline=True,original=initial))
+        self.assertIs(read_settings(self.f)['force_offline'],True)
+        self.assertNotIn('forceOffline',read_settings(self.f))
+        self.assertTrue(saved['autoCheck'] and saved['autoPackages'])
+        self.assertEqual(start()['settings'],saved)
+        self.assertEqual(op.save_options(saved|dict(forceOffline=False,original=saved)),initial)
+        self.assertIs(read_settings(self.f)['force_offline'],False)
+        for bad in (0,1,'true','false',None,[],{}):
+            with self.subTest(bad=bad):
+                write_settings(self.f,{'force_offline':bad,'theme':'dark'})
+                before=self.f.read_bytes()
+                loaded=start()['settings']
+                self.assertIs(loaded['forceOffline'],True)
+                self.assertEqual(self.f.read_bytes(),before)
+                op.save_options(loaded|dict(theme='light',original=loaded))
+                self.assertIs(type(read_settings(self.f)['force_offline']),type(bad))
+                self.assertEqual(read_settings(self.f)['force_offline'],bad)
+                op.save_options(loaded|dict(forceOffline=False,original=loaded))
+                self.assertIs(read_settings(self.f)['force_offline'],False)
+
     def test_inaccessible_does_not_count_as_first_use(self):
         intro=op.Workspace(True,SimpleNamespace(device_models=lambda:[])).intro
         fresh=intro()
@@ -282,6 +309,7 @@ class Disk(unittest.TestCase):
             with self.subTest(reason=reason.__name__),patch.object(Path,'exists',hidden),patch.object(Path,'stat',denied):
                 state=intro()
                 self.assertFalse(state['settings']['autoCheck'] or state['settings']['autoPackages'])
+                self.assertIs(state['settings']['forceOffline'],True)
                 self.assertTrue(state['warning'])
                 self.assertNotIn('private directory name',state['warning'])
                 with self.assertRaises(OSError):op.save_options(dict(theme='light',favorites=[]))
@@ -361,6 +389,7 @@ class Disk(unittest.TestCase):
             self.assertEqual((out/'data').read_bytes(),b'{"ok":1}')
         finally:
             if link.is_junction():link.rmdir()
+    @patch.object(apple_feed,'network_disabled',new=lambda:False)
     def test_apple_cache_limit_for_auto_and_manual(self):
         d=Discovery(self.d)
         with patch.object(apple_feed,'_fetch',return_value={MODEL:APPLE}) as fetch:
@@ -381,6 +410,7 @@ class Disk(unittest.TestCase):
             self.assertEqual(apple_feed.lookup(d,force=True,offline=True)[2],'offline')
             self.assertEqual(fetch.call_count,4)
         self.assertEqual(apple_feed.cached(d)[0][MODEL]['url'],APPLE['url'])
+    @patch.object(apple_feed,'network_disabled',new=lambda:False)
     def test_bad_apple_xml_retains_history_and_does_not_consume_fake_level(self):
         def entry(m):
             payload=dict(ProductVersion=m['version'],BuildVersion=m['build'],FirmwareURL=m['url'])
@@ -946,6 +976,7 @@ class ImageOwnership(unittest.TestCase):
         self.stream.close.assert_called_once()
         self.image._segment.cache_clear.assert_called_once()
 
+    @patch('carrier_cdn.ipsw.network_disabled',new=lambda:False)
     @patch('carrier_cdn.reference.reference_session',side_effect=lambda:contextlib.nullcontext({'connections':1}))
     def test_normal_index_releases_segments_and_source(self,_tls):
         self.stream.url=APPLE['url']

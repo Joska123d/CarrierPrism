@@ -7,9 +7,9 @@ import re
 
 
 ARCHIVES=Path(__file__).resolve().parents[1]/'app/Assets/PublishedArchives.json'
-# Regression set up to and including 8.10.0. Publishing a later release
+# Regression set up to and including 8.11.0. Publishing a later release
 # must not silently remove or replace a member of the historical set.
-PRISM='8.10.0 8.9.0 8.8.0 8.7.0 8.6.5 8.6.4 8.6.3 8.6.2 8.6.1 8.6.0 8.5.0'.split()
+PRISM='8.11.0 8.10.0 8.9.0 8.8.0 8.7.0 8.6.5 8.6.4 8.6.3 8.6.2 8.6.1 8.6.0 8.5.0'.split()
 PREVIOUS='8.4.2 8.4.1 8.4.0 8.3.0'.split()
 EXPECTED={(v,1) for v in PRISM+PREVIOUS}|{('8.6.1',2)}
 URL='https://github.com/Joska123d/CarrierPrism/releases/download/v'

@@ -5,7 +5,7 @@ import contextlib,hashlib,json,re
 import carrier_app as core
 from carrier_cdn import integration
 from carrier_cdn.provider import DynamicProvider
-from carrier_cdn.errors import DynamicError, SignatureError, IntegrityError, PackageReadError, storage_problem
+from carrier_cdn.errors import DynamicError, OfflineCacheMiss, SignatureError, IntegrityError, PackageReadError, storage_problem
 from carrier_cdn.download_retry import firmware_download,ReadStopped,FirmwareUnavailable
 from gui_backend import batch_bundle_fetcher, identity, BatchSourceProblem, eligible_for_target
 from cs_status import exclusions,source_problem
@@ -200,6 +200,9 @@ def online_check(provider,t,req,*,repair=False,details=False):
 def catalog(engine,t,req,local_only,*,preview=False,details=False):
     with core.device_operation_lock(), firmware_download(req.stopped,req.log), observe_ranges(req.received,getattr(req,"fragment",None)):
         provider=integration.provider()
+        # A queued refresh may start after connectivity changed. Treat it
+        # exactly like a disk request, including the empty-catalog response.
+        local_only=local_only or (isinstance(provider,DynamicProvider) and provider.offline)
         scope=contextlib.nullcontext()
         if local_only:
             index=provider.index_for(t['product'],t['build'],t['hardware'])
@@ -254,6 +257,7 @@ def compare_original(engine,t,args,req):
     from carrier_cdn.origin import compare
     with core.device_operation_lock(), firmware_download(req.stopped,req.log), observe_ranges(req.received,getattr(req,"fragment",None)):
         p=integration.provider()
+        require(not p.offline,'В автономном режиме сверка с Apple недоступна.')
         candidates=[r for r in p.profiles(t) if public_id(r)==args.get('key')]
         require(len(candidates)==1,'Пакет отсутствует в этой сборке.')
         req.meter('catalog',0,0,'Сверяем оригинал с Apple',force=True)
@@ -427,7 +431,10 @@ def download(engine,t,args,req):
     with core.device_operation_lock(), firmware_download(req.stopped,req.log) as policy, observe_ranges(req.received,getattr(req,"fragment",None)):
         req.meter('catalog',0,0,'Проверяем сборку системы',force=True)
         provider=integration.provider()
-        if isinstance(provider,DynamicProvider):
+        local=isinstance(provider,DynamicProvider) and provider.offline
+        if local:
+            require(args.get('automatic') is not True,'В автономном режиме автозагрузка отключена.')
+        elif isinstance(provider,DynamicProvider):
             online_check(provider,t,req)
         dynamic=provider.profiles(t)
         index={public_id(r):r for r in dynamic}
@@ -436,7 +443,7 @@ def download(engine,t,args,req):
         chosen=[index[k] for k in keys] if mode=='selection' else dynamic
         _confirm_automatic(provider,args,chosen)
         total=len(chosen)
-        req.log('Загрузка на компьютер · '+str(total)+(' · '+chosen[0]['label'] if total==1 else ''))
+        req.log(('Проверка кеша · ' if local else 'Загрузка на компьютер · ')+str(total)+(' · '+chosen[0]['label'] if total==1 else ''))
         policy.index=False
         policy.interrupt_network=True
         core.bundle_settings.cache_clear()
@@ -474,6 +481,13 @@ def download(engine,t,args,req):
                         signature_streak=0
                         req.log(title+' · '+READBACK_TEXT)
                         issues.append(dict(key=key,title=title,reason=READBACK_TEXT,kind='readback'))
+                    except OfflineCacheMiss:
+                        # A stale queue can have hundreds of missing rows.
+                        # Report the common cause once, retaining verified hits.
+                        interruption='Пакета нет на компьютере. Для загрузки нужен доступ к интернету.'
+                        issues.append(dict(key=key,title=title,reason=interruption,kind='source'))
+                        req.log(interruption)
+                        break
                     except (FirmwareUnavailable,BatchSourceProblem) as exc:
                         interruption=source_problem(exc) or (export_text(exc) if isinstance(exc,FirmwareUnavailable)
                             else 'Не удалось прочитать архив для выбранной сборки. Обновите список выпусков и повторите.')
@@ -540,6 +554,7 @@ def download(engine,t,args,req):
     state='interrupted' if interruption else 'cancelled' if stopped else 'failed' if issues else 'verified'
     if state=='verified':require(len(report)==total,'Сверка пакетов не завершена.')
     message={'verified':'Загрузка завершена','cancelled':'Загрузка отменена','failed':'Не все пакеты загружены','interrupted':'Загрузка прервана'}[state]
+    if local and state=='verified':message='Сохранённые пакеты проверены'
     if state=='failed' and total==1:message='Пакет не загружен'
     if unsupported:message='Загрузка остановлена после трёх ошибок подписи Apple'
     req.log(f'{message} · проверено {len(report)} из {total} · получено {fetched} · уже в кеше {hits} · ошибок {len(issues)}')

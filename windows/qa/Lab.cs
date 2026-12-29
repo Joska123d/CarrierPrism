@@ -342,6 +342,7 @@ internal sealed partial class ShellWindow
         void Click(ButtonBase b){if(!b.IsEnabled)throw new InvalidOperationException("button disabled "+b.Content);b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));}
         await Wait(()=>ready&&!busy&&!probing,60000);
         watch.Stop();await Pause();
+        if(mode=="networkmodes"){await TestNetworkMode(Pause,Shot,Theme,Resize);return;}
         if(mode is "cpucontrol" or "cpulegacy" or "cpuscalar"){await CpuPaths(mode,Pause,Shot);return;}
         if(mode is "actualprojectweb" or "actualprojectoffline"){await ProjectApi(mode,Pause,Shot);return;}
         if(mode is "actualprefbad" or "actualprefnew"){await TestLoadProblem(mode,Pause,Shot,Theme,Resize);return;}

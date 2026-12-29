@@ -81,7 +81,9 @@ public sealed class ActionButton:Button
             _=>over||pressed?1:0
         };
         Motion.To(wash,OpacityProperty,strength,ms);
-        Motion.To(inner,OpacityProperty,pressed&&!contrast?.78:1,
+        // Keep label contrast on small, coloured actions. A pointer press
+        // already changes the surface, and may also move the content.
+        Motion.To(inner,OpacityProperty,pressed&&caption&&!contrast?.88:1,
             !animate?0:pressed?Motion.Press:Motion.Release);
         if(caption)
         {
@@ -156,8 +158,13 @@ internal static class Ui
     public static T Hint<T>(this T e,string text) where T:FrameworkElement
     {
         if(e.ToolTip is TextBlock old&&old.Text==text)return e;
-        e.ToolTip=string.IsNullOrEmpty(text)?null:new TextBlock{Text=text,MaxWidth=340,TextWrapping=TextWrapping.Wrap};
+        e.ToolTip=string.IsNullOrEmpty(text)?null:new TextBlock
+        {
+            Text=text,MaxWidth=334,TextWrapping=TextWrapping.Wrap,LineHeight=19,
+            FontSize=13,FontWeight=FontWeights.Normal
+        }.Ink("Ink");
         ToolTipService.SetInitialShowDelay(e,460);ToolTipService.SetShowDuration(e,18000);
+        ToolTipService.SetShowOnDisabled(e,true);
         AutomationProperties.SetHelpText(e,text);return e;
     }
     public static GridLength Size(double v)=>v==0?Auto:v<0?new GridLength(-v,GridUnitType.Star):new GridLength(v);
@@ -287,25 +294,46 @@ internal static class Ui
         ghost.IsHitTestVisible=false;
         var box=host.Put(new TextBox{Name="SearchBox",VerticalContentAlignment=VerticalAlignment.Center}.NameAs(hint),1);
         var clear=host.Put(Icon("close","Очистить поиск",()=>{box.Clear();box.Focus();},14).Show(false),2);
-        clear.Width=28;clear.Height=28;clear.Focusable=false;
+        // Keep the trailing slot reserved, whether the query is empty or not.
+        // Tab can reach the clear action; return focus before hiding its owner.
+        clear.Width=30;clear.Height=30;
         var cue=new Border{VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(7,0,7,-1),
             IsHitTestVisible=false,CornerRadius=new CornerRadius(1)};
         host.Children.Add(cue);Grid.SetColumnSpan(cue,3);
         var frame=Card(host,0,"Field",9,"Stroke");
         frame.Height=38;
-        frame.SizeChanged+=(_,_)=>ghost.Text=frame.ActualWidth<206?"Поиск":hint;
+        object? briefHint=null;
+        frame.SizeChanged+=(_,_)=>{
+            bool narrow=frame.ActualWidth<206;
+            ghost.Text=narrow?"Поиск":hint;
+            if(narrow&&box.ToolTip==null)briefHint=box.Hint(hint).ToolTip;
+            if(!narrow&&briefHint!=null)
+            {
+                if(ReferenceEquals(box.ToolTip,briefHint))box.Hint("");
+                briefHint=null;
+            }
+        };
         frame.PreviewMouseLeftButtonDown+=(_,e)=>{if(Parent<ActionButton>(e.OriginalSource as DependencyObject)==null)box.Focus();};
-        box.TextChanged+=(_,_)=>{ghost.Show(box.Text.Length==0);clear.Show(box.Text.Length>0);changed(box.Text);};
-        void SearchFocus(bool active)
+        box.TextChanged+=(_,_)=>{
+            bool filled=box.Text.Length!=0;
+            if(!filled&&clear.IsKeyboardFocused)box.Focus();
+            ghost.Show(!filled);
+            clear.Show(filled);
+            changed(box.Text);
+        };
+        void SearchFocus()
         {
-            frame.Paint(Motion.EdgeProperty,active?"Accent":"Stroke");
-            frame.Paint(Motion.FillProperty,active?"Surface":"Field");
+            bool active=frame.IsKeyboardFocusWithin,hover=frame.IsEnabled&&frame.IsMouseOver;
+            frame.Paint(Motion.EdgeProperty,active?"Accent":hover?"Scroll":"Stroke");
+            frame.Paint(Motion.FillProperty,active||hover?"Surface":"Field");
             cue.Height=active?2:1;
             cue.Paint(Motion.FillProperty,active?"Accent":"Scroll");
         }
-        SearchFocus(false);
-        box.GotKeyboardFocus+=(_,_)=>SearchFocus(true);
-        box.LostKeyboardFocus+=(_,_)=>SearchFocus(false);
+        SearchFocus();
+        frame.IsKeyboardFocusWithinChanged+=(_,_)=>SearchFocus();
+        frame.MouseEnter+=(_,_)=>SearchFocus();
+        frame.MouseLeave+=(_,_)=>SearchFocus();
+        frame.IsEnabledChanged+=(_,_)=>SearchFocus();
         input=box;
         return frame;
     }

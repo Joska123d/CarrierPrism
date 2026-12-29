@@ -1,6 +1,6 @@
 # Профили для SIM России и Беларуси
 
-**CarrierPrism 8.11.0** · Примеры сверены 28 декабря 2026 года · [Страница выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.11.0) · [Интерактивная таблица для iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/CarrierPrism-8.11.0-Guide.html) · [Проверенные варианты iPad](iPad.md)
+**CarrierPrism 8.12.0** · Примеры сверены 28 декабря 2026 года · [Страница выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.12.0) · [Интерактивная таблица для iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Guide.html) · [Проверенные варианты iPad](iPad.md)
 
 Основа подборки — [сводка yvl86, автора CarrierSelector](https://4pda.to/forum/index.php?showtopic=1131658&view=findpost&p=145976834), сообщения о фактической работе связи и сравнение параметров оригинальных пакетов Apple. Ссылки на отзывы приведены рядом с выводами. Для чтения вложений на форуме может потребоваться вход.
 

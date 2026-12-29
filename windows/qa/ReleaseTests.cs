@@ -449,6 +449,8 @@ internal sealed partial class ShellWindow
             await wait(100);
             Lab.Require(pickPair.IsVisible&&pickPair.IsEnabled&&releases.Count==1&&HistoryChoices(m).Length==2&&
                 HistoryChoices(m).All(r=>r.Channel=="beta"),"only two indexed beta builds, no proposed network queries");
+            Lab.Require(releaseCaption.Text.Contains("без интернета")&&!releaseCaption.Text.Contains("--offline"),
+                "existing catalogs can be compared without restarting");
             PickPair();
             await shot("offline-comparison",1);
             var menus=BookVisual<System.Windows.Controls.ComboBox>(sheet).ToArray();

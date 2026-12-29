@@ -303,7 +303,7 @@ internal sealed partial class ShellWindow
             indexExplanation.Hint(connected!.Warning!=""?connected.Warning:indexExplanation.Text);
         }
         retryIndex.IsEnabled=ready&&!busy&&!closing;
-        profiles.CloudAvailable=ready&&!closing&&(!busy||CanQueue(profiles));
+        profiles.CloudAvailable=!LocalOnly&&ready&&!closing&&(!busy||CanQueue(profiles));
         goDownloads.Show(!Connected&&!filesOnly);
         planButton.Show(Connected);
         moreDetails.Show(Connected&&!attachedDetails&&connected?.Restriction!="tablet-compatibility");
@@ -320,16 +320,16 @@ internal sealed partial class ShellWindow
         inspectorFooter.Show(true);
         var readyForPlan=PlanPermitted(row);
         bool inPlan=plan.GetValueOrDefault(slot)==row.Key;
-        SetButton(primaryAction,ActionTitle(row),row.CanFetch?(row.Queued?"minus":CanQueue(profiles)?"queue":"download"):row.Current?"check":inPlan?"minus":"plus");
+        SetButton(primaryAction,ActionTitle(row),row.CanFetch?(row.Queued?"minus":CanQueue(profiles)?"queue":"download"):row.Current?"check":LocalOnly&&row.Missing?"download":inPlan?"minus":"plus");
         primaryAction.IsEnabled=CanRequest(profiles,row)&&!(busy&&RequiresArchive(profiles,row))||readyForPlan;
-        primaryAction.Hint(RequiresArchive(profiles,row)?"Подпись не подтверждена. Доступна только сверка с Apple и сохранение ZIP.":row.CanFetch?row.ToolTipText:
+        primaryAction.Hint(LocalOnly&&row.Missing?"Профиль не загружен. "+NetworkHint:RequiresArchive(profiles,row)?"Подпись не подтверждена. Доступна только сверка с Apple и сохранение ZIP.":row.CanFetch?row.ToolTipText:
             row.AmbiguousCurrent?"В каталоге совпали название и версия нескольких профилей. По данным SIM нельзя определить источник активного файла.":row.Current?"По данным USB этот профиль уже активен":
             readyForPlan?"Сначала вы сможете проверить план":"Проверьте устройство, линию и доступность пакета");
         secondaryAction.IsEnabled=!writing&&row.CanCompare;
     }
     string ActionTitle(ProfileRow row)=>row.CanFetch?(row.Busy?"Загружается…":row.Queued?"Убрать из очереди":RequiresArchive(profiles,row)?"Сохранить ZIP":CanQueue(profiles)?"В очередь":"Скачать пакет"):
         row.AmbiguousCurrent?"Уточните профиль":row.Current?"Уже на "+Slot(slot):
-        row.InPlan?"Убрать из плана":"В план для "+Slot(slot);
+        LocalOnly&&row.Missing?"Нет на ПК":row.InPlan?"Убрать из плана":"В план для "+Slot(slot);
     bool PlanPermitted(ProfileRow r)=>CanChange&&r.Data.Eligible&&r.Available&&!r.Current&&!r.AmbiguousCurrent&&ActiveSim(profiles)?.Usable==true&&profiles.Model.Row(r.Key)==r;
     void PrimaryClick()
     {

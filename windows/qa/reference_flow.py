@@ -144,6 +144,10 @@ class ReferenceFlow(unittest.TestCase):
     def test_two_second_floor_for_manual_retry(self):
         key=probe._report_key(self.data)
         probe._reports[key]=(100,{'state':'pending'})
+        with patch.dict(os.environ,{'CARRIER_CDN_OFFLINE':'1'}),patch.object(probe.time,'monotonic',return_value=103),patch.object(probe.reference,'_official') as check:
+            self.assertEqual(probe.refresh(self.data,force=True)['state'],'pending')
+            check.assert_not_called()
+        self.enterContext(patch.object(probe,'network_disabled',new=lambda:False))
         with patch.object(probe.time,'monotonic',return_value=101),patch.object(probe.reference,'_official') as check:
             probe.refresh(self.data,force=True)
             check.assert_not_called()

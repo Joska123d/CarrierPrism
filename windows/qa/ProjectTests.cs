@@ -233,7 +233,7 @@ internal sealed partial class ShellWindow
         UpdateGuide();await shot("offline-how",1);
         string localHelp=string.Join("\n",BookVisual<System.Windows.Controls.TextBlock>(sheet).Select(x=>x.Text));
         Lab.Require(sheet.Active&&localHelp.Contains("--offline")&&localHelp.Contains("8.3.0")&&
-            localHelp.Contains("8.10.0")&&localHelp.Contains("Распознать ZIP программы")&&
+            localHelp.Contains("8.11.0")&&localHelp.Contains("Распознать ZIP программы")&&
             !localHelp.Contains("нажмите «Проверить обновления»")&&
             !appCheck.IsVisible&&publicRelease==null,"offline help never requests a hidden command");
         sheet.Hide();

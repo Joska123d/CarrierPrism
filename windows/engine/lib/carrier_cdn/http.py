@@ -18,12 +18,19 @@ APPLE_HOSTS = {
     "fcs-keys-pub-prod.cdn-apple.com",
 }
 METADATA_HOSTS = {"raw.githubusercontent.com"}
-USER_AGENT = "CarrierPrism/8.11.0"
+USER_AGENT = "CarrierPrism/8.12.0"
+
+
+def network_disabled() -> bool:
+    """Consult the current worker policy, never a cached module-level value."""
+    return os.environ.get('CARRIER_CDN_OFFLINE') == '1'
 
 
 def require_network():
-    if os.environ.get('CARRIER_CDN_OFFLINE')=='1':
+    if network_disabled():
         raise OfflineCacheMiss("В автономном режиме доступны только сохранённые данные.")
+    from .download_retry import check_read
+    check_read(network=True)
 
 
 def _validate(url: str, hosts: set[str], *, query: bool = False) -> None:
@@ -51,6 +58,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class _AppleRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         _validate(newurl, APPLE_HOSTS)
+        require_network()
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -62,14 +70,14 @@ def opener_for(hosts: set[str], *, apple: bool = False):
     )
 
 
-def _listing_bytes(response, max_bytes: int, expected: int | None, source: str) -> bytes:
-    """Keep long metadata transfers interruptible even if the socket trickles."""
+def _body_bytes(response, max_bytes: int, expected: int | None, source: str) -> bytes:
+    """Keep whole-file transfers interruptible even if the socket trickles."""
     from .download_retry import check_read, ReadProgress
     reader = getattr(response, 'read1', None) or response.read
     data = bytearray()
     progress = ReadProgress()
     due = progress.at + 6
-    name = 'AppleDB' if source == 'Metadata' else 'Apple'
+    name = {'Metadata':'AppleDB', 'Apple catalog':'Apple'}.get(source)
     check_read(network=True)
     while len(data) <= max_bytes:
         part = reader(min(64 << 10, max_bytes + 1 - len(data)))
@@ -78,7 +86,7 @@ def _listing_bytes(response, max_bytes: int, expected: int | None, source: str) 
             break
         data.extend(part)
         now = progress.observe(len(data), expected)
-        if now >= due and (expected is None or len(data) < expected):
+        if name and now >= due and (expected is None or len(data) < expected):
             total = f' из {(expected + 1023) // 1024}' if expected else ''
             check_read(f'Список выпусков {name} · получено {(len(data) + 1023) // 1024}{total} КБ')
             check_read(network=True)  # A progress listener may itself request a stop.
@@ -93,14 +101,13 @@ def _bounded_response(response, max_bytes: int, source: str, *, allow_gzip=False
     for key in ("Content-Length","Content-Encoding","Transfer-Encoding"):
         if hasattr(headers,"get_all") and len(headers.get_all(key) or ())>1:
             raise IntegrityError(f"{source} response has ambiguous headers")
-    if allow_gzip:
-        # Metadata is never requested with a byte range. A valid JSON array
-        # can still be a fragment of a different (or incomplete) directory.
-        if getattr(response, 'status', 200) != 200 or 'Content-Range' in headers:
-            raise IntegrityError(f"{source} response is partial")
-        transfer = headers.get("Transfer-Encoding")
-        if transfer is not None and (transfer.strip().lower() != 'chunked' or 'Content-Length' in headers):
-            raise IntegrityError(f"{source} response has ambiguous framing")
+    # All callers here expect a complete document, including the uncompressed
+    # project release. Actual IPSW ranges have a separate, exact validator.
+    if getattr(response, 'status', 200) != 200 or 'Content-Range' in headers:
+        raise IntegrityError(f"{source} response is partial")
+    transfer = headers.get("Transfer-Encoding")
+    if transfer is not None and (transfer.strip().lower() != 'chunked' or 'Content-Length' in headers):
+        raise IntegrityError(f"{source} response has ambiguous framing")
     coding=headers.get("Content-Encoding","identity").strip().lower()
     if coding!="identity" and (not allow_gzip or coding!="gzip"):
         raise IntegrityError(f"{source} response has an unsupported content encoding")
@@ -113,10 +120,7 @@ def _bounded_response(response, max_bytes: int, source: str, *, allow_gzip=False
         expected = int(text)
         if expected > max_bytes:
             raise IntegrityError(f"{source} response is too large")
-    if allow_gzip:
-        data = _listing_bytes(response, max_bytes, expected, source)
-    else:
-        data = response.read(max_bytes + 1)
+    data = _body_bytes(response, max_bytes, expected, source)
     if len(data) > max_bytes:
         raise IntegrityError(f"{source} response is too large")
     if expected is not None and len(data) != expected:

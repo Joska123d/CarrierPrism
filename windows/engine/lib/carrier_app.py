@@ -98,7 +98,7 @@ def _cdn_integration():
 
 
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.11.0"
+APP_VERSION = "8.12.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.

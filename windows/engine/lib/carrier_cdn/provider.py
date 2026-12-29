@@ -632,6 +632,9 @@ class DynamicProvider:
         return self._materialize(row, None, receipt=receipt)
 
     def _materialize(self, row: dict, offline: bool | None, *, receipt: _Display | None) -> Path:
+        # A caller may ask for cache-only access, never opt a restricted
+        # provider into downloads (including attempts to repair a bad copy).
+        local_only = self.offline or bool(offline)
         cdn = row.get("cdn")
         if not isinstance(cdn, dict):
             raise DynamicError("Profile has no dynamic origin")
@@ -654,7 +657,7 @@ class DynamicProvider:
                     or exact.get("bundle", bundle) != bundle):
                 raise IndexError("Запись пакета изменилась. Обновите список пакетов.")
         if (indexed and current.get("recheck") is True
-                and not (self.offline if offline is None else offline) and self.bundle_root is None):
+                and not local_only and self.bundle_root is None):
             self.assess_release(current)
         fixture = self._fixture_bundle(cdn)
         if fixture is not None:
@@ -682,13 +685,13 @@ class DynamicProvider:
                     receipt.remember(key, row, cached, view, identity)
             return cached
         except OfflineCacheMiss:
-            if (self.offline if offline is None else offline):
+            if local_only:
                 raise
         except IntegrityError:
             # A failed check is not permission to erase a package. A supported
             # newer verifier might read it. Replace it only after a fresh copy
             # has passed the full signature and identity checks.
-            if (self.offline if offline is None else offline):
+            if local_only:
                 raise
         hardware = str(cdn.get("hardware", ""))
         from .ipsw import ExtractedBundle, fetch_bundle
@@ -697,7 +700,7 @@ class DynamicProvider:
         source = self.fetcher(device=device, build=build, version=ios_version,
                               bundle=bundle, identifier=identifier,
                               hardware=hardware,
-                              offline=bool(self.offline if offline is None else offline))
+                              offline=local_only)
         try:
             source_note = (source.receipt_url(device, build, ios_version)
                            if isinstance(source, ExtractedBundle) else "")

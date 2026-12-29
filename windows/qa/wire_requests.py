@@ -7,8 +7,8 @@ os.environ.update(CARRIER_CDN_OFFLINE='1',USBMUXD_SOCKET_ADDRESS='127.0.0.1:0')
 from cs_service import requests,REQUEST_LIMIT
 
 
-def line(key=1,name="hello",args=None):
-    return json.dumps(dict(id=key,method=name,args=args or {}),ensure_ascii=False).encode()+b'\n'
+def line(key=1,name="hello",args=None,**extra):
+    return json.dumps(dict(id=key,method=name,args=args or {},**extra),ensure_ascii=False).encode()+b'\n'
 
 
 class StartupCost(unittest.TestCase):
@@ -127,7 +127,7 @@ class Framing(unittest.TestCase):
     def test_exact_limit_is_in_bytes(self):
         base=line(args={'name':'Ё'})
         rows=io.BytesIO(base[:-1]+b' '*(REQUEST_LIMIT-len(base))+b'\n')
-        self.assertEqual(list(requests(rows)),[(1,'hello',{'name':'Ё'})])
+        self.assertEqual(list(requests(rows)),[(1,'hello',{'name':'Ё'},None)])
         rows=io.BytesIO(base[:-1]+b' '*(REQUEST_LIMIT*2)+b'\n')
         with self.assertRaises(ValueError):list(requests(rows))
         self.assertEqual(rows.tell(),REQUEST_LIMIT+1)
@@ -149,6 +149,17 @@ class Framing(unittest.TestCase):
         self.assertEqual(next(values)[0],21)
         with self.assertRaises(ValueError):next(values)
 
+    def test_network_policy_is_a_separate_strict_switch(self):
+        for value in (True,False):
+            frame=line(1,'settings',dict(forceOffline=not value),offline=value)
+            self.assertEqual(list(requests(io.BytesIO(frame))),
+                             [(1,'settings',{'forceOffline':not value},value)])
+        for bad in (None,1,0,'true','1',[],{}):
+            with self.subTest(value=bad), self.assertRaises(ValueError):
+                list(requests(io.BytesIO(line(offline=bad))))
+        with self.assertRaises(ValueError):
+            list(requests(io.BytesIO(line(offline=True).replace(b'{',b'{"offline":false,',1))))
+
     def test_out_of_order_stops_dispatch(self):
         for current in (9,10):
             values=requests(io.BytesIO(line(10)+line(current)+line(11)))
@@ -162,7 +173,7 @@ class Framing(unittest.TestCase):
     def test_control_frames_cannot_include_conflicting_instructions(self):
         approval=dict(nonce='a'*36,approved=True)
         normal=line(1,'hello')+line(1,'answer',approval)
-        self.assertEqual(list(requests(io.BytesIO(normal)))[-1],(1,'answer',approval))
+        self.assertEqual(list(requests(io.BytesIO(normal)))[-1],(1,'answer',approval,None))
         for value in (dict(approval,approved=1),dict(approval,approved=None),
                       dict(approval,decision='stop'),dict(approval,Approved=False),
                       dict(approved=True),dict(nonce='b'*36),
@@ -201,39 +212,55 @@ def isolated_fixture():
 
 
 class SessionWorker(unittest.TestCase):
-    def run_session(self, *, device=False, disconnect=False):
+    def run_session(self, *, device=False, disconnect=False,locked=True):
         """Real pipe loop with deterministic, in-memory request/receipt barriers."""
         import cs_service as service
         import contextvars, threading, queue
         from types import SimpleNamespace
         from unittest.mock import patch
+        from carrier_cdn import http,integration
+        from carrier_cdn.errors import OfflineCacheMiss
         context=contextvars.ContextVar('per_request_probe',default='clean')
         output=queue.Queue()
         observed=[]
         threads=[]
+        policies=[]
+        def capture(req):
+            provider=integration.provider()
+            try:
+                http.require_network()
+            except OfflineCacheMiss:
+                blocked=True
+            else:
+                blocked=False
+            policies.append((req.id,req.ws,provider,provider.offline,blocked))
         def fake(req,args):
             threads.append(threading.current_thread())
             observed.append((req.id,context.get(),req.stop.is_set()))
+            capture(req)
             context.set(req.id)  # intentionally leave a value behind
             if req.id==1:
                 req.send('ready')
-                return dict(success=True,data={'stopped':req.stop.wait(5)})
+                stopped=req.stop.wait(5)
+                capture(req)
+                return dict(success=True,data={'stopped':stopped})
             if req.id==3:
                 raise ValueError('test exception')
             return dict(success=True,data={'id':req.id})
 
         def exchange():
-            yield line(1,'disk')
+            yield line(1,'disk',offline=True)
             self.assertEqual(output.get(timeout=4),dict(type='ready',id=1))
             if disconnect:return
-            yield line(2,'health')
+            yield line(2,'health',offline=False)
             self.assertEqual(output.get(timeout=4)['code'],'busy')
-            yield line(1,'stop')
+            yield line(1,'answer',dict(nonce='f'*36,approved=False),offline=False)
+            yield line(1,'stop',offline=False)
             self.assertTrue(output.get(timeout=4)['data']['stopped'])
             yield line(3,'disk')
             self.assertFalse(output.get(timeout=4)['success'])
             for key in range(4,23):
-                yield line(key,'disk')
+                yield line(key,'disk',offline=key%2==1)
                 self.assertEqual(output.get(timeout=4)['data']['id'],key)
 
         src=exchange()
@@ -242,9 +269,21 @@ class SessionWorker(unittest.TestCase):
                                flush=lambda:None)
         fake_sys=SimpleNamespace(stdin=stdin,stdout=stdout,stderr=None,argv=['test','device' if device else 'files'])
         with (patch.object(service,'sys',fake_sys),patch.object(service,'Workspace',SimpleNamespace),
-              patch.object(service.Request,'execute',fake),patch.object(service.core,'log')):
+              patch.object(service.Request,'execute',fake),patch.object(service.core,'log'),
+              patch.dict(os.environ,{'CARRIER_CDN_OFFLINE':'1' if locked else '0'}),
+              patch.object(integration,'_PROVIDER',None)):
+            # Create the singleton *before* the first request. The mode must
+            # reach both it and the HTTP layer without replacing the session.
+            original=integration.provider()
+            self.assertIs(original.offline,locked)
             service.run()
         self.assertTrue(threads)
+        self.assertEqual(len(policies),len(observed)+1)
+        for key,workspace,provider,offline,blocked in policies:
+            self.assertIs(workspace,policies[0][1])
+            self.assertIs(provider,original)
+            self.assertIs(offline,locked or key%2==1)
+            self.assertIs(blocked,offline)
         for thread in set(threads):
             thread.join(2)
             self.assertFalse(thread.is_alive())
@@ -261,6 +300,11 @@ class SessionWorker(unittest.TestCase):
     def test_device_worker_stays_per_command(self):
         calls=self.run_session(device=True)
         self.assertEqual(len(set(calls)),len(calls))
+
+    def test_device_and_file_workers_switch_only_between_accepted_requests(self):
+        for device in (True,False):
+            with self.subTest(device=device):
+                self.run_session(device=device,locked=False)
 
     def test_disconnect_completes_the_active_request_before_shutdown(self):
         self.assertEqual(len(self.run_session(disconnect=True)),1)

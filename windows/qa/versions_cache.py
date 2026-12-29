@@ -109,6 +109,10 @@ class Directory(unittest.TestCase):
         self.enterContext(patch.object(ops.core,'state_root',return_value=self.path))
         self.enterContext(patch.object(apple_feed,'_fetch',reject))
         self.enterContext(patch('carrier_cdn.discovery.request_json',reject))
+        # Simulate responses only in the directory layer. HTTP stays blocked
+        # by the isolated runner even if one of the source doubles is missing.
+        for module in ('apple_feed','discovery','build_card'):
+            self.enterContext(patch('carrier_cdn.'+module+'.network_disabled',new=lambda:False))
         self.engine=SimpleNamespace(device_models=lambda:list(MODELS.items()))
         self.ws=ops.Workspace(True,self.engine)
         self.rows=[build(A,'27.2','24B123'),build(A,'27.2 RC','24B111'),build(A,'27.2 beta 3','24B801c'),
@@ -1437,6 +1441,8 @@ class Directory(unittest.TestCase):
             reply=self.ws.execute('news',dict(product=A,allModels=True,preview=False,force=True),req())
             self.assertFalse(reply['fresh'])
             self.assertFalse(reply['newer'])
+            self.assertIn('Автономный режим',reply['warning'])
+            self.assertIn('Новые выпуски не проверялись',reply['warning'])
             self.assertEqual(reply['versionLists'],self.hello())
             self.assertEqual(len(reply['versionLists'][A]),4)
             stopped=req();stopped.stopped=lambda:True

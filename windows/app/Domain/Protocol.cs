@@ -282,6 +282,7 @@ public sealed record ReleaseDiff(Firmware Target,Firmware? Baseline,int Total,in
 }
 public sealed class Preferences
 {
+    public bool ForceOffline {get;set;}
     public bool AutoCheck {get;set;}=true;
     public bool Preview {get;set;}
     public bool Betas {get;set;}

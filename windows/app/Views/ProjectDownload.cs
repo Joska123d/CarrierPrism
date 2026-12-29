@@ -53,7 +53,7 @@ internal sealed partial class ShellWindow
         if(!completed&&zipReading!=null)return "Сейчас идёт сверка ZIP. Дождитесь результата или нажмите «Остановить сверку».";
         if(rejectedProgramZip!="")return rejectedProgramZip;
         if(LocalOnly||publicRelease?.State=="offline")
-            return "Для проверки нового выпуска запустите CarrierPrism с доступом к сети без параметра --offline.";
+            return NetworkHint;
         if(programLookup!=null)return "Дождитесь ответа GitHub. После проверки выберите свой ZIP.";
         if(publicRelease?.RetryTime is {} next)
             return $"GitHub временно ограничил запросы. Повторите проверку после {next:HH:mm:ss} ({next:dd.MM}, местное время).";
@@ -108,6 +108,7 @@ internal sealed partial class ShellWindow
     {
         if(appCheck==null||checkProgramZip==null)return;
         if(updateSteps!=null&&updateSteps.TryGetTarget(out var page)&&sheet.Owns(page))RefreshArchiveHelp(page);
+        appCheck.Show(!LocalOnly);
         appCheck.IsEnabled=!LocalOnly&&ready&&!busy&&!closing&&zipReading==null&&programLookup==null&&publicRelease?.RetryTime==null;
         var archive=publicRelease?.WindowsZip;
         bool canCopy=!LocalOnly&&!programMetadataConflict&&publicRelease?.PackageLink(SupportReport.AppVersion)!=null;

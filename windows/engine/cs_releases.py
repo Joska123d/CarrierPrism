@@ -253,7 +253,8 @@ def bulletin(engine,args,req):
     betas=args.get("betas") is True
     d=Discovery()
     with firmware_download(req.stopped,req.log):
-        req.meter("versions",0,0,"Проверяем новые выпуски iPadOS" if model.startswith("iPad") else "Проверяем новые выпуски iOS",force=True)
+        label="Проверяем новые выпуски iPadOS" if model.startswith("iPad") else "Проверяем новые выпуски iOS"
+        req.meter("versions",0,0,"Читаем сохранённый список выпусков" if offline else label,force=True)
         apple,when,apple_state=apple_feed.lookup(d,force=force,offline=offline)
         volatile=apple_state=="memory"
         item,earlier=apple_feed.for_model(apple,model)
@@ -315,7 +316,8 @@ def bulletin(engine,args,req):
         history_sizes={}
         tables=version_lists(models,db,apple,stale_apple=not current_response,
                              history_sizes=history_sizes,partial=d.partial) if args.get('allModels') is True else None
-        require(choices or tables,"Не удалось получить список выпусков. Проверьте доступ к itunes.apple.com и raw.githubusercontent.com.")
+        require(choices or tables,"На компьютере ещё нет списка выпусков. Чтобы получить его, нужен интернет." if offline else
+                "Не удалось получить список выпусков. Проверьте доступ к itunes.apple.com и raw.githubusercontent.com.")
         # On the first run Discovery has no previous file to compare to. Use
         # the same large-drop test against the client's bundled history. It
         # may withhold a completeness claim, never confer trust on a release.
@@ -353,8 +355,10 @@ def bulletin(engine,args,req):
         if from_history and not d.transient and (archive_time:=d.checked_at()) is not None:
             stamps.append(archive_time)
         fresh=bool((same and apple_state!="offline") or (db_state!="offline" and from_history))
-        if volatile or d.transient or (previews or betas) and db_state=="offline":fresh=False
-        if ambiguous:
+        if offline or volatile or d.transient or (previews or betas) and db_state=="offline":fresh=False
+        if offline:
+            note="Автономный режим. Показаны сохранённые данные. Новые выпуски не проверялись."
+        elif ambiguous:
             note="В один день вышло несколько сборок одной версии. Выберите нужную в «Загрузках». Автозагрузка пропущена."
         elif d.partial or model in incomplete:
             note="Из AppleDB пришёл неполный список. Добавили доступные выпуски к сохранённым. Обновите список позже."
@@ -471,7 +475,8 @@ def _history(p,old,new,req):
         title=os_title(selection['product'],selection['build'],selection['version'])
         req.meter("catalog",step,2,"Каталог "+title,force=True)
         data=p.ensure_index(selection['product'],selection['build'],selection['version'],selection['hardware'])
-        require(data,f"Каталог {title} не найден. Подключитесь к интернету и повторите сравнение.")
+        require(data,f"Каталог {title} не сохранён на этом компьютере. Для загрузки нужен интернет." if p.offline else
+                f"Каталог {title} не найден. Подключитесь к интернету и повторите сравнение.")
         return data
     before=read(old,0)
     after=read(new,1)
@@ -512,7 +517,7 @@ def changes(engine,args,req):
         from storage_safety import ManualStateError
         manual_only=False
         try:
-            if args.get('autoPackages') is True:
+            if args.get('autoPackages') is True and not p.offline:
                 if evidence['state'] in ('ready','ota','rotated','adapted'):
                     keys,large=_suggest(p,current,latest,args.get('favorites',[]))
                     if keys and evidence.get('unverifiedBundles'):

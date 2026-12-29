@@ -1238,10 +1238,43 @@ class ProjectRelease(unittest.TestCase):
             with self.subTest(field=field,value=value):
                 self.assertEqual(self.probe.check_app_release()['state'],'unavailable')
 
+    def test_valid_release_json_in_a_partial_or_ambiguous_response_is_not_a_release(self):
+        import io
+        payload=json.dumps(self.post).encode()
+        for status,headers in [(206,{}),(200,{'Content-Range':'bytes 0-99/1000'}),
+                (200,{'Transfer-Encoding':'chunked','Content-Length':str(len(payload))})]:
+            with self.subTest(status=status,headers=headers):
+                stream=io.BytesIO(payload)
+                stream.status=status
+                stream.headers=headers
+                self.open.side_effect=lambda *a,**kw:stream
+                self.assertEqual(self.probe.check_app_release()['state'],'unavailable')
+                self.assertTrue(stream.closed)
+
+    def test_cancelled_metadata_body_is_not_a_failed_update(self):
+        import io
+        from carrier_cdn.download_retry import ReadStopped,firmware_download
+        class ShortReads(io.BytesIO):
+            def read1(self,limit):
+                return super().read1(min(limit,4))
+        stream=ShortReads(json.dumps(self.post).encode())
+        stream.headers={}
+        self.open.side_effect=lambda *a,**kw:stream
+        with firmware_download(lambda:stream.tell()>=8,self.fail),self.assertRaises(ReadStopped):
+            self.probe.check_app_release()
+        self.assertTrue(stream.closed)
+        self.assertIsNone(self.probe._last_update)
+
     def test_only_public_version_ever_returned(self):
         import cs_operations as op
         w=op.Workspace(files_only=True,engine=Mock())
-        data=w.execute('app_release',{'token':'not-for-publication'},None)
+        req=Mock()
+        req.stopped.return_value=True
+        with self.assertRaises(op.ReadStopped):
+            w.execute('app_release',{},req)
+        self.open.assert_not_called()
+        req.stopped.return_value=False
+        data=w.execute('app_release',{'token':'not-for-publication'},req)
         self.assertEqual(data,dict(state='ready',version='8.10.2'))
         data.clear()
         req,=self.open.call_args.args

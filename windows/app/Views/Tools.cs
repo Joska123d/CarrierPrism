@@ -61,8 +61,7 @@ internal sealed partial class ShellWindow
         bool copied=TryCopy(data);
         if(!busy)strip.Idle(copied?"Скопировано в буфер обмена":"Буфер обмена занят. Повторите ещё раз.",copied?"Good":"Warning");
     }
-    const string OfflineDetails="В этом окне доступны сохранённые каталоги и справочник. Сеть и USB отключены для этого запуска. Для скачивания и работы с устройством запустите CarrierPrism обычным способом.";
-    const string OfflineCommand=@".\CarrierPrism.exe --offline";
+    const string IsolatedHelp="В этом окне доступны сохранённые каталоги и справочник. Сеть и USB отключены для этого запуска. Для скачивания и работы с устройством запустите CarrierPrism обычным способом.";
     UIElement MakeSettings()
     {
         pageButtons[Section.Settings]=backToReleases=Btn("К выпускам",LeaveReleasePreferences,"back")
@@ -75,6 +74,7 @@ internal sealed partial class ShellWindow
         saveAgain.HorizontalAlignment=HorizontalAlignment.Left;
         settingsNotice=stack.Put(Card(notice,16,"WarningTint").Pad(0,0,0,14));
         UpdateSaveNotice();
+        stack.Put(NetworkCard().Pad(0,0,0,14));
         var appearance=Stack();
         appearance.Put(Text("Оформление",19,"Ink",true));
         appearance.Put(themeCaption.Pad(0,5,0,16));
@@ -134,7 +134,7 @@ internal sealed partial class ShellWindow
         stack.Put(Card(pref,21).Pad(0,14));
         pref=Stack();
         pref.Put(Text("Проверка выпусков iOS и iPadOS",18,"Ink",true,true).Pad(0,0,0,15));
-        if(LocalOnly)pref.Put(BoxedInfo("Проверки приостановлены до обычного запуска. Здесь показаны сохранённые настройки.","storage","Accent","Tint").Pad(0,0,0,15));
+        if(LockedOffline)pref.Put(BoxedInfo("Проверки приостановлены до обычного запуска. Здесь показаны сохранённые настройки.","storage","Accent","Tint").Pad(0,0,0,15));
         Add("release","Автоматическая проверка",Body("Проверять при первом открытии «Выпусков ОС», смене модели и раз в час в фоне. При возврате показывать прежний результат. Для обновления вручную нажмите F5."),autoRelease);
         pref.Put(Divider(16));
         Add("download","Автозагрузка моих профилей",packageCaption,packageRelease);
@@ -144,14 +144,6 @@ internal sealed partial class ShellWindow
         Add("release","Уведомлять о бета-версиях",Body("Включить бета-версии в поиск новых выпусков и сравнение каталогов. В «Загрузках» они видны всегда. Программа не устанавливает систему."),betaRelease);
         releaseSettingsBlock=stack.Put(Card(pref,21).Pad(0,14));
         stack.Put(BoxedInfo("Размер интерфейса задаёт Windows для каждого экрана. Изменить его можно в разделе «Параметры → Система → Дисплей → Масштаб».","devicepc","Accent","Tint").Pad(0,14));
-        var offline=Stack(Text("Автономный режим",18,"Ink",true));
-        offline.Put(Body(LocalOnly?OfflineDetails:"Для работы с сохранёнными каталогами без сети и USB выполните команду в терминале из папки программы. Режим действует только в новом окне.").Pad(0,6));
-        if(!LocalOnly)
-        {
-            offline.Put(Body(OfflineCommand,14,"Ink").Pad(0,8)).FontFamily=new FontFamily("Consolas");
-            offline.Put(Btn("Скопировать команду",()=>CopyText(OfflineCommand),"copy","Basic").Pad(0,12)).HorizontalAlignment=HorizontalAlignment.Left;
-        }
-        stack.Put(Card(offline,21).Pad(0,14));
         var local=Stack();
         var tools=local.Put(Cols(-1,0));
         tools.Put(Text("Портативная версия",18,"Ink",true,true).Pad(0,0,12));
@@ -160,8 +152,9 @@ internal sealed partial class ShellWindow
         local.Put(Body("В пакетах для конкретной SIM есть её идентификаторы. Не публикуйте рабочую папку Data. Для 4PDA выберите «Журнал» → «Скопировать сводку».",13,"Muted").Pad(0,9));
         local.Put(Divider(16));
         local.Put(Text("Сверка архива с Apple",15,"Ink",true));
-        local.Put(Body(LocalOnly?"Для сверки ZIP из Data\\Originals с прошивкой Apple откройте программу без параметра --offline. Понадобится интернет.":"Сверьте ZIP из Data\\Originals с прошивкой Apple через интернет. После проверки подписи профили можно добавить в кеш.").Pad(0,6));
-        if(!LocalOnly)local.Put(Btn("Проверить ZIP",()=>_=CheckOriginalArchive(),"verified","Basic").Pad(0,12)).HorizontalAlignment=HorizontalAlignment.Left;
+        local.Put(networkZipHint.Pad(0,6));
+        networkZipButton=local.Put(Btn("Проверить ZIP",()=>_=CheckOriginalArchive(),"verified","Basic").Pad(0,12));
+        networkZipButton.HorizontalAlignment=HorizontalAlignment.Left;
         stack.Put(Card(local,21).Pad(0,14));
 
         return Scroll(stack);
@@ -340,6 +333,7 @@ internal sealed partial class ShellWindow
             packageCaption.Text=LocalOnly?"В автономном режиме автозагрузка приостановлена. Выбор сохранён.":
                 !preferences.AutoCheck?"Чтобы скачивать новые версии профилей, включите автоматическую проверку. Ранее выбранное значение сохраняется.":
                 "Сохранять избранное и проверенные профили прошлой сборки. До 12 за раз. Удалённые пакеты пропускаются до следующей сборки. При неизвестной подписи сохраняется только сверенный ZIP в Data\\Originals. Установка всегда вручную.";
+            SyncNetworkSettings();
             motionCheck.IsChecked=preferences.Animations;
             compactCheck.IsChecked=preferences.Compact;
             conserveCheck.IsChecked=preferences.Conserve;
@@ -516,7 +510,7 @@ internal sealed partial class ShellWindow
             if(reader is AdapterClient client)await client.DisposeAsync();
             programLookup=null;
         }
-        if(closing||closed)return;
+        if(closing||closed||LocalOnly){ProgramCheckAccess();return;}
         var state=(release??new("unavailable","")).Describe(SupportReport.AppVersion);
         publicRelease=release;
         programMetadataConflict=release?.WindowsZip is {} candidate&&PublishedArchives.Conflicts(candidate);
@@ -590,9 +584,7 @@ internal sealed partial class ShellWindow
         header.Put(Stack(Text("CarrierPrism",25,"Ink",true),Text("Windows 10 и 11 x64   ·   Без установки",14,"Muted",false,true).Pad(0,5)),1);
         header.Put(Pill(SupportReport.AppVersion,"AccentInk","Tint").Pad(11),2);
         var summary=Stack(header,Divider(15));
-        appUpdate=summary.Put(Body(LocalOnly?
-            "Без интернета можно распознать ZIP прошлых выпусков. Для проверки обновлений на GitHub запустите CarrierPrism без --offline.":
-            "Проверьте версию на GitHub или выберите ZIP программы. Для распознавания прежних выпусков интернет не нужен.",14,"Secondary"));
+        appUpdate=summary.Put(Body(ProgramNetworkMessage,14,"Secondary"));
         System.Windows.Automation.AutomationProperties.SetLiveSetting(appUpdate,System.Windows.Automation.AutomationLiveSetting.Polite);
         var links=new WrapPanel();
         appCheck=links.Put(Btn("Проверить обновления",()=>_=CheckPrism(),"refresh").Pad(0,10,9,0));

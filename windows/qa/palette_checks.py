@@ -43,6 +43,8 @@ def text_pairs():
             yield ink,background
     for name in ["Action","OverAction"]:
         yield "ActionText",name
+    for surface in ["DisabledFill","Surface","Field","Page","Raised","Hover"]:
+        yield "DisabledInk",surface
     yield "CloseInk","CloseWash"
     yield "CloseInk","Alert"
     yield "CloseInk","OverAlert"
@@ -50,9 +52,14 @@ def text_pairs():
 
 
 def glyph_pairs():
-    for ink in ["Scroll","ScrollOver","Tertiary","Accent","Action","OverAction","Icon"]:
+    for ink in ["Scroll","ScrollOver","Tertiary","Accent","Action","OverAction","Icon","Focus"]:
         for background in ["Surface","Field","Page","Rail","Raised","Subtle","Tint","Hover"]:
             yield ink,background,3
+    yield "Focus","FocusGap",3
+    # A two-colour focus ring has a light and a dark edge. Its inner
+    # separator must also stand out on the primary filled action.
+    for background in ["Action","OverAction"]:
+        yield "FocusGap",background,3
     for ink in ["ActionText","CloseInk"]:
         for background in (["Action","OverAction"] if ink=="ActionText" else ["CloseWash"]):
             yield ink,background,3

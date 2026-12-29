@@ -9,7 +9,7 @@ from urllib.error import URLError, HTTPError
 from http.client import HTTPException
 from datetime import datetime,timezone,timedelta
 from .errors import IntegrityError, NetworkError
-from .http import _bounded_response, _NoRedirect, USER_AGENT, require_network
+from .http import _bounded_response, _NoRedirect, USER_AGENT, network_disabled, require_network
 from .download_retry import check_read
 from .util import atomic_write_json,read_json,require,plist_mapping
 
@@ -125,7 +125,7 @@ def lookup(discovery, *, force=False, offline=False):
     path=discovery.index_path.with_name("apple-releases.json")
     observed=discovery._revision(path)
     rows,when=cached(discovery)
-    if offline:return rows,when,"offline"
+    if offline or network_disabled():return rows,when,"offline"
     if not force and rows and when and datetime.now(timezone.utc)-when<timedelta(hours=1):
         return rows,when,"recent"
     check_read("Проверяем список выпусков Apple…")

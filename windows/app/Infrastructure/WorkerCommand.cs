@@ -15,11 +15,14 @@ internal static class WorkerCommand
         Encoder=JavaScriptEncoder.Create(UnicodeRanges.All)
     };
 
-    internal static ArrayBufferWriter<byte> Encode(long id,string method,object args)
+    internal static ArrayBufferWriter<byte> Encode(long id,string method,object args,bool? offline=null)
     {
         var buffer=new ArrayBufferWriter<byte>();
         using(var json=new Utf8JsonWriter(buffer,new JsonWriterOptions { Encoder=Options.Encoder }))
-            JsonSerializer.Serialize(json,new{id,method,args},Options);
+        {
+            if(offline.HasValue)JsonSerializer.Serialize(json,new{id,method,args,offline=offline.Value},Options);
+            else JsonSerializer.Serialize(json,new{id,method,args},Options);
+        }
         if(buffer.WrittenCount>=Limit)
         {
             buffer.Clear();

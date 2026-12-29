@@ -186,7 +186,7 @@ internal sealed partial class ShellWindow
         {
             storageInput.Clear();
             storageTitle.Text="Сохранённых пакетов пока нет";
-            storageNote.Text=LocalOnly?"Откройте встроенный справочник. Для скачивания пакетов запустите программу без --offline.":"Здесь появятся пакеты, скачанные из каталога Apple. Встроенные профили хранятся отдельно.";
+            storageNote.Text=LocalOnly?"Откройте встроенный справочник. "+NetworkHint:"Здесь появятся пакеты, скачанные из каталога Apple. Встроенные профили хранятся отдельно.";
             var go=setsPanel.Put(LocalOnly?Btn("Гид по профилям",()=>Navigate(Section.Library),"book","Primary"):
                 Btn("Перейти к загрузкам",()=>Navigate(Section.Downloads),"download","Primary"));
             go.HorizontalAlignment=HorizontalAlignment.Left;return;

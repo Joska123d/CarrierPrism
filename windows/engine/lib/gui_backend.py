@@ -460,6 +460,9 @@ class Engine:
         profiles, raw = self.profile_inventory(overview)
         cdn = self.core._cdn_integration()
         self._catalog_warning = str(cdn.last_error() or '') if cdn is not None else ''
+        if (not raw and not self._catalog_warning and cdn is not None and cdn.enabled()
+                and getattr(cdn.provider(),'offline',False) is True):
+            self._catalog_warning = 'Автономный режим. Для этой модели и версии системы на компьютере нет каталога.'
         if raw and cdn is not None and cdn.enabled() and cdn.last_error() is None:
             provider = cdn.provider()
             if hasattr(provider,'assess_release') and not provider.offline:

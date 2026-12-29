@@ -126,8 +126,13 @@ class SignatureTests(unittest.TestCase):
             data.write_bytes(b'preserve me')
             with self.assertRaises(IntegrityError):
                 provider.materialize(row, offline=True)
+            # A stale caller cannot re-enable repairs after the provider
+            # switched offline. Re-enable the simulated provider explicitly.
+            with self.assertRaises(IntegrityError):
+                provider.materialize(row, offline=False)
             provider.fetcher.assert_not_called()
             self.assertEqual(data.read_bytes(), b'preserve me')
+            provider.offline=False
             with self.assertRaises(SignatureError):
                 provider.materialize(row, offline=False)
             self.assertEqual(data.read_bytes(), b'preserve me')

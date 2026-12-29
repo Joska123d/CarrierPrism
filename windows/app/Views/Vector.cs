@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Controls;
+using System.Runtime.CompilerServices;
 
 namespace CarrierSelector;
 
@@ -28,8 +29,8 @@ public sealed class Vector:FrameworkElement
         ["search"]="M17.3 10 A7.3 7.3 0 1 1 2.7 10 A7.3 7.3 0 1 1 17.3 10 M15.3 15.3 L21.5 21.5",
         ["star"]="M12 2.4 L14.9 8.55 21.7 9.42 16.73 13.99 18.02 20.65 12 17.4 5.98 20.65 7.27 13.99 2.3 9.42 9.1 8.55 Z",
         ["heart"]="M12 20.7 L4 13 Q-1 7 4.2 4.2 Q8 2.3 12 6.6 Q16 2.3 19.8 4.2 Q25 7 20 13 Z",
-        ["queue"]="M12 3.1 A8.9 8.9 0 1 1 11.99 3.1 M12 7 V12 L15.6 14.2",
-        ["filter"]="M3 5.5 H21 M6.4 12 H17.6 M9.6 18.5 H14.4",
+        ["queue"]="M3 5 H18 M3 10 H10 M3 15 H7 M21.5 15 A5.5 5.5 0 1 1 10.5 15 A5.5 5.5 0 1 1 21.5 15 M16 12.2 V15 L17.9 16.3",
+        ["filter"]="M3 4.5 H21 V6.5 L14 13.4 V18.1 L10 20 V13.4 L3 6.5 Z",
         ["sliders"]="M3 6 H8 M12 6 H21 M3 12 H14 M18 12 H21 M3 18 H6 M10 18 H21 M12 6 A2 2 0 1 1 8 6 A2 2 0 1 1 12 6 M18 12 A2 2 0 1 1 14 12 A2 2 0 1 1 18 12 M10 18 A2 2 0 1 1 6 18 A2 2 0 1 1 10 18",
         ["swap"]="M3 8 H21 L16 3 M21 16 H3 L8 21",
         ["compare"]="M9 5 H4 Q2.5 5 2.5 6.5 V17.5 Q2.5 19 4 19 H9 Z M15 5 H20 Q21.5 5 21.5 6.5 V17.5 Q21.5 19 20 19 H15 Z M12 2 V22",
@@ -55,7 +56,7 @@ public sealed class Vector:FrameworkElement
         ["winClose"]="M5 5 L19 19 M19 5 L5 19",
         ["warning"]="M10.3 4.1 Q12 .9 13.7 4.1 L22 18 Q23 20.6 20 20.6 H4 Q1 20.6 2 18 Z M12 9 V13.5 M12 17 V17.2",
         ["table"]="M3 4 H21 V20 H3 Z M3 9 H21 M3 14.5 H21 M10 9 V20",
-        ["copy"]="M8 8 H20 V21 H8 Z M16 5 V3 H3 V16 H5",
+        ["copy"]="M10 8 H18.8 Q21 8 21 10.2 V18.8 Q21 21 18.8 21 H10.2 Q8 21 8 18.8 V10.2 Q8 8 10.2 8 Z M15.6 5 Q15.6 3 13.5 3 H5.2 Q3 3 3 5.2 V13.5 Q3 15.6 5 15.6",
         ["plus"]="M12 4 V20 M4 12 H20",
         ["minus"]="M4 12 H20",
         ["remove"]="M3 6 H21 M8.7 6 L9.5 2.8 H14.5 L15.3 6 M5.4 6 L6.5 19 Q6.7 21 8.4 21 H15.6 Q17.3 21 17.5 19 L18.6 6 M10 10 V17 M14 10 V17",
@@ -79,20 +80,52 @@ public sealed class Vector:FrameworkElement
     public static readonly DependencyProperty SymbolProperty=DependencyProperty.Register(nameof(Symbol),typeof(string),typeof(Vector),new FrameworkPropertyMetadata("info",FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty ForegroundProperty=Control.ForegroundProperty.AddOwner(typeof(Vector),new FrameworkPropertyMetadata(Brushes.Black,FrameworkPropertyMetadataOptions.Inherits|FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty FilledProperty=DependencyProperty.Register(nameof(Filled),typeof(bool),typeof(Vector),new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty WeightProperty=DependencyProperty.Register(nameof(Weight),typeof(double),typeof(Vector),
+        new FrameworkPropertyMetadata(1.8d,FrameworkPropertyMetadataOptions.AffectsRender),
+        value=>value is double width&&width>0&&double.IsFinite(width));
     public string Symbol { get=>(string)GetValue(SymbolProperty);set=>SetValue(SymbolProperty,value); }
     public Brush Foreground {get=>(Brush)GetValue(ForegroundProperty);set=>SetValue(ForegroundProperty,value);}
     public bool Filled {get=>(bool)GetValue(FilledProperty);set=>SetValue(FilledProperty,value);}
-    public double Weight {get;set;}=1.8;
+    public double Weight {get=>(double)GetValue(WeightProperty);set=>SetValue(WeightProperty,value);}
+    // Recycled catalogue rows share frozen brushes. Cache the common pens
+    // with the brush, never retaining obsolete palettes or animated colours.
+    static readonly ConditionalWeakTable<Brush,Dictionary<double,Pen>> pens=new();
+    static Pen Outline(Brush ink,double width)
+    {
+        static Pen Create(Brush brush,double thickness)=>new(brush,thickness)
+        {
+            StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round
+        };
+        if(!ink.IsFrozen)return Create(ink,width);
+        var set=pens.GetValue(ink,static _=>new());
+        lock(set)
+        {
+            if(set.TryGetValue(width,out var cached))return cached;
+            var pen=Create(ink,width);
+            pen.Freeze();
+            if(set.Count<12)set.Add(width,pen);
+            return pen;
+        }
+    }
+    protected override void OnDpiChanged(DpiScale oldDpi,DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi,newDpi);
+        InvalidateVisual();
+    }
     protected override void OnRender(DrawingContext dc)
     {
         if(!icons.TryGetValue(Symbol??"",out var shape))return;
         double size=Math.Min(ActualWidth,ActualHeight);
-        if(size<=0)return;
-        var pen=new Pen(Foreground,Symbol=="more"?3.7:Symbol=="signal"?3.1:Weight)
-           {StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
-        dc.PushTransform(new TranslateTransform((ActualWidth-size)/2,(ActualHeight-size)/2));
-        dc.PushTransform(new ScaleTransform(size/24,size/24));
-        dc.DrawGeometry(Filled?Foreground:null,pen,shape);
-        dc.Pop();dc.Pop();
+        if(size<=0||Foreground is not {} ink)return;
+        var width=Symbol switch{"more"=>3.7,"signal"=>3.1,_=>Weight};
+        // The small 12–16 DIP outlines should not dissolve into a fraction
+        // of a pixel at 100%. Keep the native window glyph weights intact.
+        if(width==1.8&&size<17)
+            width=Math.Max(width,Math.Min(2.4,1.25*24/(size*VisualTreeHelper.GetDpi(this).DpiScaleX)));
+        var transform=new MatrixTransform(size/24,0,0,size/24,(ActualWidth-size)/2,(ActualHeight-size)/2);
+        transform.Freeze();
+        dc.PushTransform(transform);
+        dc.DrawGeometry(Filled?ink:null,Outline(ink,width),shape);
+        dc.Pop();
     }
 }

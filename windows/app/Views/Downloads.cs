@@ -13,7 +13,7 @@ internal sealed partial class ShellWindow
     bool referenceHint;
     string excludedCaption="",excludedNames="";
     string ReferenceMessage=>LocalOnly?
-        "Для сверки части файлов с Apple запустите программу без параметра --offline. Нужен интернет.":
+        "Для сверки файлов с Apple нужен интернет. "+NetworkHint:
         ActualHeight<650?"Для сверки нужен интернет. Нажмите «Выбор», затем кнопку с папкой.":
         "Для проверки части файлов нужен интернет. Нажмите «Открыть каталог», чтобы сверить их с Apple.";
     void ReferenceNotice(bool show)
@@ -516,7 +516,7 @@ internal sealed partial class ShellWindow
             if(LocalOnly)
             {
                 missingLocalCatalog=true;
-                downloads.Empty("Каталога нет на этом ПК","В «Хранилище» можно выбрать сохранённую сборку. Для загрузки запустите программу без --offline.","Хранилище");
+                downloads.Empty("Каталога нет на этом ПК","В «Хранилище» можно выбрать сохранённую сборку. Для загрузки нужен интернет. "+NetworkHint,"Хранилище");
                 SetDownloadAccess();Say("Нет сохранённого каталога этой сборки.","Secondary");return false;
             }
             downloads.Empty(local?"На компьютере нет каталога":"Каталог недоступен",
@@ -579,24 +579,31 @@ internal sealed partial class ShellWindow
         excludedNames=string.Join(", ",data.Excluded);
         ReportExceptions(data);
         referenceHint=false;
-        if(originalsOnly!=null)
-        {
-            unsupported.Text=LocalOnly?"Подпись не подтверждена. Для сверки с Apple нужен запуск без параметра --offline.":
-                "Подпись пока не подтверждена. Можно сохранить оригинал Apple в ZIP без установки.";
-            unsupported.Hint(check?.Summary??"");unsupported.Show(true);
-        }
-        else if(unverifiable.Count>0)
-        {
-            unsupported.Text=LocalOnly?$"Профилей без подтверждённой подписи — {unverifiable.Count}. Для сверки нужен запуск без параметра --offline.":unverifiable.Count==1
-                ?$"Профиль {unverifiable.First()} не прошёл проверку подписи. Его можно сохранить отдельно в ZIP."
-                :$"Профилей без подтверждённой подписи — {unverifiable.Count}. Их можно сверить и сохранить отдельно в ZIP.";
-            unsupported.Hint(string.Join(", ",unverifiable.Take(20)));unsupported.Show(true);
-        }
-        else ReferenceNotice(data.NeedsReference&&data.Summary.Errors>0);
+        signatureNote=check?.Summary??"";
+        referenceHint=data.NeedsReference&&data.Summary.Errors>0;
+        UpdateDownloadNotice();
         downloads.Sync(()=>downloads.Model.SetLine(slot,ActiveSim(downloads),connected?.Target?.Same(data.Target)==true?plan.GetValueOrDefault(slot):null));
         SetDownloadAccess();
         BookRefresh(data.Target);
         return true;
+    }
+    string signatureNote="";
+    void UpdateDownloadNotice()
+    {
+        if(originalsOnly!=null)
+        {
+            unsupported.Text=LocalOnly?"Подпись не подтверждена. "+NetworkHint:
+                "Подпись пока не подтверждена. Можно сохранить оригинал Apple в ZIP без установки.";
+            unsupported.Hint(signatureNote);unsupported.Show(true);
+        }
+        else if(unverifiable.Count>0)
+        {
+            unsupported.Text=LocalOnly?$"Профилей без подтверждённой подписи — {unverifiable.Count}. "+NetworkHint:unverifiable.Count==1
+                ?$"Профиль {unverifiable.First()} не прошёл проверку подписи. Его можно сохранить отдельно в ZIP."
+                :$"Профилей без подтверждённой подписи — {unverifiable.Count}. Их можно сверить и сохранить отдельно в ZIP.";
+            unsupported.Hint(string.Join(", ",unverifiable.Take(20)));unsupported.Show(true);
+        }
+        else ReferenceNotice(referenceHint);
     }
     void CatalogHint()=>openFirmware.Hint(LocalOnly?"Проверить файлы и открыть сохранённый каталог":HasIndex?
         "Обновить каталог и получить недостающие параметры профилей с серверов Apple":
@@ -702,8 +709,8 @@ internal sealed partial class ShellWindow
         if(LocalOnly)
         {
             uncheck.Show(false);seeMarks.Show(false);markSummary.Show(true);
-            markSummary.Text=compactTransfer?"Автономно · только с ПК":"Автономный режим · для скачивания запустите CarrierPrism без --offline";
-            markSummary.Hint("Запустите программу без --offline, чтобы скачать профили.");
+            markSummary.Text=compactTransfer?"Автономно · только с ПК":"Автономный режим · доступны файлы на ПК";
+            markSummary.Hint(NetworkHint);
             return;
         }
         uncheck.Show(n>0);

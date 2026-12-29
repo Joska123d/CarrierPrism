@@ -7,7 +7,6 @@ from copy import deepcopy
 from datetime import datetime
 from threading import Lock
 import json
-import os
 import http.client
 import plistlib
 import re
@@ -20,6 +19,7 @@ from . import reference
 from .signing_formats import candidate, STANDARD
 from .download_retry import check_read, ReadStopped
 from .errors import NetworkError
+from .http import network_disabled
 from .util import board_component, require
 
 _CONTROL = ('ATT_US.bundle','TMobile_US.bundle','Verizon_LTE_US.bundle',
@@ -125,7 +125,7 @@ def _release_failure(status, headers):
 def check_app_release(*, fresh=True):
     """Send no model, firmware, logs, tokens or local paths. Never use links from the reply."""
     global _last_update
-    if os.environ.get('CARRIER_CDN_OFFLINE') == '1':
+    if network_disabled():
         return dict(state='offline', version='')
     now = time.monotonic()
     if _last_update:
@@ -134,7 +134,8 @@ def check_app_release(*, fresh=True):
             if time.time()<previous['retryAt']:return dict(previous)
         elif not fresh and now-checked<3600:return dict(previous)
     try:
-        from .http import _NoRedirect, _bounded_response
+        from .http import _NoRedirect, _bounded_response, require_network
+        require_network()
         opener = urllib.request.build_opener(_NoRedirect(),
                        urllib.request.HTTPSHandler(context=ssl.create_default_context()))
         req = urllib.request.Request(_UPDATE, headers={'User-Agent':'CarrierPrism',
@@ -142,6 +143,8 @@ def check_app_release(*, fresh=True):
         with opener.open(req, timeout=6) as response:
             result = _public_release(json.loads(_bounded_response(response, 192 << 10, 'Release'),
                                                 object_pairs_hook=_unique_fields))
+    except ReadStopped:
+        raise
     except urllib.error.HTTPError as error:
         with error:
             result=_release_failure(error.code,error.headers)
@@ -430,7 +433,7 @@ def refresh(data, *, offline=False, force=False, publish=None):
     identity=_identity(data)
     report_key=_report_key(data)
     found=_lookup(report_key)
-    if offline or (found and ((found[1]['state'] in ('ready','ota','rotated','adapted') and not force)
+    if offline or network_disabled() or (found and ((found[1]['state'] in ('ready','ota','rotated','adapted') and not force)
                    or (not force and time.monotonic()-found[0]<180)
                    or (force and time.monotonic()-found[0]<2))):
         return deepcopy(found[1]) if found else _status('pending')

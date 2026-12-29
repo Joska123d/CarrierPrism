@@ -176,6 +176,16 @@ internal sealed partial class ShellWindow
         await FlushSettings();
         current=(await verify.Call<Initialization>("hello")).Settings;
         Lab.Require(!current.Favorites.Contains("MobiCom_mn")&&current.Favorites.Contains("MTN_cy"),"only one removal");
+        foreach(bool value in new[]{true,false})
+        {
+            Lab.Require(forceOffline.IsEnabled,"offline setting available during idle session");
+            forceOffline.IsChecked=value;
+            await FlushSettings();
+            await using var reloaded = new AdapterClient(true);
+            var prefs=(await reloaded.Call<Initialization>("hello")).Settings;
+            Lab.Require(prefs.ForceOffline==value&&prefs.Favorites.Contains("MTN_cy"),
+                "manual network choice persists with unrelated settings intact");
+        }
         busy=true;
         try
         {

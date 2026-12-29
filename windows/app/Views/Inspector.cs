@@ -346,7 +346,7 @@ internal sealed partial class ShellWindow
             body.Put(ServiceCheck(tablet).Pad(0,12));
         }
         else body.Put(BoxedInfo(row.Available?"Параметры этой версии не удалось прочитать.":
-                           LocalOnly?"Для чтения самого пакета нужна его копия. Чтобы скачать её, запустите CarrierPrism без --offline.":
+                           LocalOnly?"Для чтения самого пакета нужна его копия. "+NetworkHint:
                            "Чтобы проверить сам пакет, скачайте его на компьютер. Это действие не изменит устройство.","cloud").Pad(0,16));
         var buttons=new List<ActionButton>{Btn("Закрыть",sheet.Dismiss)};
         if(row.CanCompare)buttons.Add(Btn("Сравнить",()=>{sheet.Hide();Compare(pane,row);},"compare"));

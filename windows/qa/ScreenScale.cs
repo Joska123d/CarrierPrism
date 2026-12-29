@@ -75,13 +75,20 @@ internal sealed partial class ShellWindow
     {
         MinHeight=425;MinWidth=430;
         int failures=0;
-        foreach(var (w,h) in new[]{(430,425),(750,639),(962,780),(1220,892)})
+        foreach(var (w,h) in new[]{(430,425),(454,515),(455,515),(480,520),(655,600),(656,600),(750,639),(962,780),(1220,892)})
         foreach(string scheme in new[]{"light","dark"})
         {
             theme(scheme,false,false);resize(w,h);await wait(140);
             var title=AtStage(topbar);
             var buttons=MeasuredControls(topbar).OfType<ActionButton>().Where(b=>b.Face!=ButtonFace.Normal).ToArray();
-            var glyphs=buttons.Select(b=>AtStage((Vector)b.Content)).Append(AtStage(brand)).ToArray();
+            var glyphs=buttons.Select(b=>AtStage((Vector)b.Content))
+                .Append(AtStage((Image)identityTitle.Children[0]))
+                .Append(AtStage(networkDot)).Append(AtStage(networkGlyph.IsVisible?(FrameworkElement)networkGlyph:networkName));
+            if(brand.IsVisible)glyphs=glyphs.Append(AtStage(brand));
+            var status=AtStage(networkBadge);
+            Lab.Require(networkBadge.IsVisible&&networkGlyph.IsVisible!=networkName.IsVisible&&
+                status.Left>=AtStage(railToggle).Right-1&&status.Right<=AtStage(quickTheme).Left+1&&
+                status.Width>=30&&status.Height>=24,"connection button has space "+w);
             double delta=glyphs.Max(r=>Math.Abs((r.Top+r.Bottom-title.Top-title.Bottom)/2));
             bool ok=buttons.Length==4&&buttons.All(b=>AtStage(b).Height>=title.Height-1)&&delta<=1;
             Lab.Log($"Title line {scheme} {w} {h} deviation {delta:F2} area {quickTheme.ActualHeight:F1}/{title.Height:F1} aligned={ok}");

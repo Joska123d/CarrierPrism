@@ -2,27 +2,29 @@
 
 [На главную](../../README.md) · [Что изменилось](../../CHANGELOG.md) · [Совместимость](Compatibility.md) · [Инструкция](Windows.md) · [Обсуждение на 4PDA](https://4pda.to/forum/index.php?showtopic=1131653)
 
-## Версия 8.11.0
+## Версия 8.12.0
 
-**[Скачать для Windows 10 и 11 x64 · ZIP · 88,2 МиБ](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/CarrierPrism-8.11.0-Portable-Windows-x64.zip)** · [Все файлы выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.11.0)
+**[Скачать для Windows 10 и 11 x64 · ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Portable-Windows-x64.zip)** · [Все файлы выпуска](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.12.0)
 
 **Первый запуск.** Распакуйте ZIP целиком и запустите **CarrierPrism.exe**. Программа хранит данные в соседней папке **Data**. Подключать телефон для просмотра гида и загрузки пакетов не нужно.
 
 **Обновление.** Закройте приложение, сделайте копию рабочей папки и замените только **CarrierPrism.exe** и **README.txt**. Свою **Data** оставьте на месте. [Подробности обновления и возврата](Windows.md#обновление-без-потери-данных)
 
-Для проверки файла **CarrierPrism-8.11.0-Portable-Windows-x64.zip** используйте SHA-256 ниже. EXE без цифровой подписи издателя. Не распаковывайте архив, если сумма не совпала.
+**SHA-256 основного архива CarrierPrism-8.12.0-Portable-Windows-x64.zip**
 
-```text
-0fe1cbe1d8eb7cf63082318b84b0ae7e6d594cfd09c9455244c7e68442f9d5d9
-```
+`087f70c0b6095b7c3ae9f748b9b162a1422622e1c6f565874a5c7b07cf6b242c`
 
-[Суммы всех файлов](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/SHA256SUMS.txt) · [Проверка в PowerShell](Windows.md#проверка-архива-и-запуск)
+Сравните со значением SHA-256 своего файла. Если сумма отличается, не запускайте программу. У EXE нет цифровой подписи издателя.
+
+[Суммы всех файлов](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/SHA256SUMS.txt) · [Проверка в PowerShell](Windows.md#проверка-архива-и-запуск)
+
+[Как пользоваться автономным режимом с USB](Windows.md#network) · [Что изменилось](../../CHANGELOG.md) · [Проверки и ограничения](VERIFICATION.md)
 
 ### Дополнительные файлы
 
-- [Справка по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/CarrierPrism-8.11.0-Compatibility.html) и [гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/CarrierPrism-8.11.0-Guide.html). Обе страницы работают в браузере без интернета. В гиде для браузера 41 каталог. Для поиска по всему архиву из 751 каталога откройте [гид в программе для Windows](Windows.md#как-найти-настройку-в-архиве).
-- [Помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/CarrierPrism-8.11.0-StartCheck-x64.zip) для диагностики, если основное окно не появляется. [Инструкция](Windows.md#если-окно-программы-не-открывается)
-- [Исходники и тесты](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/CarrierPrism-8.11.0-source-and-tests.zip)
+- [Справка по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Compatibility.html) и [гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-Guide.html). Обе страницы работают в браузере без интернета. В гиде для браузера 41 каталог. Для поиска по всему архиву из 751 каталога откройте [гид в программе для Windows](Windows.md#как-найти-настройку-в-архиве).
+- [Помощник запуска](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-StartCheck-x64.zip) для диагностики, если основное окно не появляется. [Инструкция](Windows.md#если-окно-программы-не-открывается)
+- [Исходники и тесты](https://github.com/Joska123d/CarrierPrism/releases/download/v8.12.0/CarrierPrism-8.12.0-source-and-tests.zip)
 
 ## Предыдущие версии
 
@@ -30,6 +32,7 @@
 
 | Версия | GitHub | 4PDA | Основное изменение |
 |---|---|---|---|
+| **8.11.0** | [ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.11.0/CarrierPrism-8.11.0-Portable-Windows-x64.zip) | [ZIP](https://4pda.to/forum/dl/post/36880791/CarrierPrism-8.11.0-Portable-Windows-x64.zip) | Гид по 751 каталогу, несколько пожеланий для каждой SIM, проверка файлов возврата. [Результаты](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/docs/portable/VERIFICATION.md) |
 | **8.10.0** | [ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.10.0/CarrierPrism-8.10.0-Portable-Windows-x64.zip) | [ZIP](https://4pda.to/forum/dl/post/36847946/CarrierPrism-8.10.0-Portable-Windows-x64.zip) | .NET 10 LTS без требования SSE4.2, удаление скачанного профиля с ПК, проверка результата сброса привязки. |
 | **8.9.0** | [ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.9.0/CarrierPrism-8.9.0-Portable-Windows-x64.zip) | [ZIP](https://4pda.to/forum/dl/post/36816704/CarrierPrism-8.9.0-Portable-Windows-x64.zip) | Три профиля рядом, снимок до обновления, проверка обеих SIM и помощник запуска. |
 | **8.8.0** | [ZIP](https://github.com/Joska123d/CarrierPrism/releases/download/v8.8.0/CarrierPrism-8.8.0-Portable-Windows-x64.zip) | [ZIP](https://4pda.to/forum/dl/post/36811378/CarrierPrism-8.8.0-Portable-Windows-x64.zip) | Поиск и копирование в сравнении, продолжение загрузки, объём кеша и проверка обновлений самой программы. |
@@ -51,6 +54,7 @@
 <summary>Контрольные суммы SHA-256 предыдущих архивов GitHub</summary>
 
 ```text
+0fe1cbe1d8eb7cf63082318b84b0ae7e6d594cfd09c9455244c7e68442f9d5d9  CarrierPrism-8.11.0-Portable-Windows-x64.zip
 d084ee7786a6911f43b57753ca38d19950c3fdbfd42b5ac5a7cbb6d1887bedb5  CarrierPrism-8.10.0-Portable-Windows-x64.zip
 9a7df16c486aca352a9cf521fe540318b0b43a47e25fa1ba6a99bc0f78cac1d2  CarrierPrism-8.9.0-Portable-Windows-x64.zip
 9efe9ac39fc59fff905e2ea21bf79404dab8610504f3e6b12222f527d4f45f1a  CarrierPrism-8.8.0-Portable-Windows-x64.zip

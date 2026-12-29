@@ -138,7 +138,8 @@ internal static class Probe
         ["72ed0238139ce3fe1adf5b5beca74585b170ae13957b3429ac845828925806cf"]=("8.8.0",true),
         ["1649dd7730cd5a3acdac853bdbae82838c3e5751fe4ab9dac73a8fef1cd87bb4"]=("8.9.0",true),
         ["fc740984c6f6d38acf4b33cce150f2dcd38e54be438fa3a8118c320a8ba85f0f"]=("8.9.1",true),
-        ["ad19d58e15e21f58b764f088c63067291a72803946a835bdf4163046ab1bf7e5"]=("8.10.0",false)
+        ["ad19d58e15e21f58b764f088c63067291a72803946a835bdf4163046ab1bf7e5"]=("8.10.0",false),
+        ["a1a5e0c435e6dbc91b8a36441ad8993414ab743fa6ed1a6e3e13ae5b59e45c0e"]=("8.11.0",false)
     };
 
     internal static bool Physical(string folder)

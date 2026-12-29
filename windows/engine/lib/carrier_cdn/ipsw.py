@@ -40,9 +40,9 @@ from .tablets import TABLETS, PHONE_BOARDS, supported_product
 from . import catalog_attempt, partial_index
 from .discovery import Discovery, valid_ipsw_url, valid_ota_url
 from .errors import (DynamicError, IntegrityError, PackageReadError, PackageStorageError, UnsupportedImage,
-                     TransferLimit, storage_problem)
+                     OfflineCacheMiss, TransferLimit, storage_problem)
 from .download_retry import check_read, read_firmware, ReadProgress, ReadStopped, FirmwareUnavailable, ShortRange
-from .http import _validate, apple_open, apple_read
+from .http import _validate, apple_open, apple_read, network_disabled
 from .lzfse import decode as lzfse_decode
 from .util import require, safe_child, plist_mapping, board_component, build_component
 
@@ -878,8 +878,8 @@ class ExtractedBundle(NamedTuple):
 def fetch_bundle(*, device: str, build: str, version: str, bundle: str,
                  identifier: str, hardware: str = "", offline: bool = False,
                  metadata_offline: bool | None = None) -> ExtractedBundle:
-    if offline:
-        raise DynamicError("Bundle is not cached and network is disabled")
+    if offline or network_disabled():
+        raise OfflineCacheMiss("В автономном режиме доступны только сохранённые пакеты.")
     require(hardware, "HardwareModel is required to select the system image")
     discovery = Discovery()
     firmware = discovery.find(
@@ -911,6 +911,10 @@ def fetch_bundle(*, device: str, build: str, version: str, bundle: str,
 def fetch_index(*, device: str, hardware: str, build: str, version: str,
                 offline: bool = False) -> dict:
     require(hardware, "HardwareModel is required to select the system image")
+    if offline or network_disabled():
+        # Discovery can return a cached URL even in local mode. Opening
+        # that URL would still issue a network request for the Apple image.
+        raise OfflineCacheMiss("В автономном режиме доступны только сохранённые каталоги.")
     discovery = Discovery()
     firmware = discovery.find(device, build, version, offline=offline)
     errors = []

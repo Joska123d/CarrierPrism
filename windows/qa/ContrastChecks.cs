@@ -29,6 +29,12 @@ internal sealed partial class ShellWindow
         Lab.Require(ColorOf(badge.Foreground,"AccentInk")&&ColorOf(Part<Border>("badge").Background,"Tint")&&
             Part<Border>("badge").ToolTip?.ToString()==target.Description,"plan appearance wins");
         Lab.Require(ColorOf(Part<Vector>("crown").Foreground,"Warning"),"recommended star contrast");
+        var favorite=Part<ActionButton>("star");
+        var download=Part<ActionButton>("get");
+        Lab.Require(favorite.Opacity==1&&favorite.ActualWidth>=31&&favorite.ActualHeight>=31&&
+            download.ActualHeight>=31&&AutomationProperties.GetName(download).Contains(target.Caption)&&
+            AutomationProperties.GetHelpText(download)==target.ToolTipText&&ToolTipService.GetShowOnDisabled(download),
+            "row actions remain discoverable, named and readable before hover");
         target.ForSlot("kOne",one,null,target.Favorite);await wait(100);
         Lab.Require(ColorOf(badge.Foreground,"Secondary")&&badge.Text=="SIM 2","other line restored");
         try
@@ -98,6 +104,8 @@ internal sealed partial class ShellWindow
                     Palette.Color("White")==test.Ink&&Palette.Color("Night")==test.Page&&Palette.Color("Hero")==test.Page&&
                     Palette.Color("HeroHover")==test.Ink&&Palette.Color("Action")==test.Action&&Palette.Color("ActionText")==test.Label,
                     "paired system colors "+i);
+                Lab.Require(Palette.Color("Focus")==test.Ink&&Palette.Color("FocusGap")==test.Page&&
+                    Palette.Color("FlagEdge")==test.Ink,"focus edges follow Windows contrast "+i);
                 Lab.Require(welcomeTitle.IsVisible&&welcomeHint.Opacity==1&&!welcomeArt.IsVisible,"visible contrast heading "+i);
                 QuickTheme();
                 Lab.Require(preferences.Theme=="dark"&&themeCover==null,"preserve saved theme "+i);

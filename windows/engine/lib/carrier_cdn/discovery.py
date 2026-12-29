@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from .tablets import TABLETS, tablet_archive
 from .errors import DynamicError, IntegrityError, NetworkError
-from .http import request_json
+from .http import network_disabled, request_json
 from .os_labels import device_title
 from .download_retry import read_firmware, ReadStopped
 from .paths import cdn_data_root, ensure_private_dir
@@ -355,7 +355,7 @@ class Discovery:
         self.transient=False
         self.fallback=None
         self.partial=[]
-        if offline:
+        if offline or network_disabled():
             if not self.index_path.is_file():
                 raise DynamicError("AppleDB index is not cached")
             return self._cached()
@@ -543,6 +543,7 @@ class Discovery:
              *, offline: bool = False, package_hardware: str | None = None) -> dict:
         from . import apple_feed
         from .download_retry import ReadStopped
+        offline = offline or network_disabled()
         def exact(row):
             return row and _version_tuple(row["version"])>=(18,) and row["build"]==build and (
                 not version or _version_tuple(row["version"])==_version_tuple(version))

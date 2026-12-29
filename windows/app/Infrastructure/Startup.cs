@@ -113,6 +113,7 @@ internal static class Startup
             p.Animations=Get("motion_enabled").ValueKind!=JsonValueKind.False;
             p.Compact=Get("compact_rows").ValueKind==JsonValueKind.True;
             p.Conserve=Get("memory_saver").ValueKind==JsonValueKind.True;
+            p.ForceOffline=Get("force_offline").ValueKind is not (JsonValueKind.False or JsonValueKind.Undefined);
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) {}
         return p;
@@ -124,7 +125,9 @@ internal static class Startup
         var p=InitialAppearance();
         RenderOptions.ProcessRenderMode=DrawingMode(p,software);
         filesOnly|=offline;
-        var adapter=new AdapterClient(filesOnly,offline);
+        var network=new NetworkMode();
+        if(!offline)network.Initialize(p.ForceOffline);
+        var adapter=new AdapterClient(filesOnly,offline,network);
         try
         {
             // Initialize the read-only local catalog and the visuals concurrently.

@@ -63,7 +63,16 @@ internal sealed class CatalogPane : Border
       (ProfileFilter.Starred,"Избранное"),(ProfileFilter.Global,"Международные"),
       (ProfileFilter.Marked,"Отмеченные"),(ProfileFilter.Pending,"Не скачаны"),(ProfileFilter.Included,"В комплекте"),(ProfileFilter.Problems,"Ошибки"),(ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Remote,"Осталось")];
 
-    readonly bool offline;
+    bool offline;
+    internal void SetOffline(bool value)
+    {
+        if(offline==value)return;
+        CloseFilters();
+        offline=value;
+        Model.SetOffline(value);
+        if(offline&&Model.Filter==ProfileFilter.Marked)Filter(ProfileFilter.All);
+        bands=-1;ArrangeColumns();Touch();
+    }
     public CatalogPane(HashSet<string> favorites,bool files=false,bool offline=false)
     {
         this.offline=offline;

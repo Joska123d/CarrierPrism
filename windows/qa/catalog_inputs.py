@@ -426,6 +426,31 @@ class Directory(unittest.TestCase):
         t=dict(zip(('product','build','hardware','version'),self.args))
         return engine,t
 
+    def test_queued_refresh_uses_disk_only_after_offline_switch(self):
+        import cs_packages
+        engine,t=self.single_request()
+        req=Mock(amount=0)
+        req.stopped.return_value=False
+        deny=AssertionError('unexpected network in local mode')
+        with patch.object(cs_packages.core,'device_operation_lock',return_value=nullcontext()),patch.object(
+                cs_packages,'online_check',side_effect=deny),patch.object(self.store,'fetcher',side_effect=deny):
+            reply=cs_packages.catalog(engine,t,req,False,details=True)
+            self.assertTrue(reply['ready'])
+            self.assertEqual(len(reply['rows']),1)
+            query=dict(mode='all',keys=[])
+            with self.assertRaisesRegex(cs_packages.core.BuildError,'автозагрузка'):
+                cs_packages.download(engine,t,dict(query,automatic=True),req)
+            with self.assertRaisesRegex(cs_packages.core.BuildError,'сверка с Apple'):
+                cs_packages.compare_original(engine,t,dict(key=reply['rows'][0]['key']),req)
+            download=cs_packages.download(engine,t,query,req)
+            self.assertEqual((download['status'],download['fetched']),('interrupted',0))
+            self.assertEqual([i['kind'] for i in download['issues']],['source'])
+            self.assertIn('интернет',download['interruption'])
+            self.index.unlink()
+            self.assertFalse(cs_packages.catalog(engine,t,req,False)['ready'])
+            engine._refresh_catalog(t)
+            self.assertIn('Автономный режим',engine._catalog_warning)
+
     def test_phone_view_and_file_inventory_expose_same_signature_restrictions(self):
         import cs_packages
         from carrier_cdn import probe

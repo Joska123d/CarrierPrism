@@ -5,17 +5,36 @@
  <BooleanToVisibilityConverter x:Key="Visible"/>
  <Style x:Key="FocusRing" TargetType="Control">
   <Setter Property="Template"><Setter.Value><ControlTemplate>
-   <Border BorderBrush="{DynamicResource Accent}" CornerRadius="9" BorderThickness="2" IsHitTestVisible="False"/>
+   <!-- A light and dark edge remain visible on both solid actions and empty
+        surfaces. Stay inside the slot even when a list clips its children. -->
+   <Border BorderBrush="{DynamicResource Focus}" CornerRadius="8" BorderThickness="2" IsHitTestVisible="False" SnapsToDevicePixels="True">
+    <Border BorderBrush="{DynamicResource FocusGap}" CornerRadius="6" BorderThickness="1"/>
+   </Border>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="ToolTip">
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Background" Value="{DynamicResource Raised}"/>
-  <Setter Property="FontSize" Value="12.5"/><Setter Property="MaxWidth" Value="370"/>
+  <Setter Property="FontFamily" Value="{DynamicResource Typeface}"/>
+  <Setter Property="FontSize" Value="13"/><Setter Property="MaxWidth" Value="376"/>
+  <Setter Property="UseLayoutRounding" Value="True"/>
+  <Setter Property="Padding" Value="13,9"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip">
-   <Border Margin="5" Padding="12,8" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Frame}" BorderThickness="1" CornerRadius="8">
-    <Border.Effect><DropShadowEffect Color="#142349" BlurRadius="10" ShadowDepth="2" Opacity=".12"/></Border.Effect>
-    <ContentPresenter/>
-   </Border>
+   <Grid Margin="7,6,7,9">
+    <!-- Only blur the backing plate. Rasterizing text in an effect makes
+         small type look fuzzy and raw string tips used to be clipped. -->
+    <Border Background="{DynamicResource Shadow}" CornerRadius="10" Opacity=".16" IsHitTestVisible="False">
+     <Border.Effect><BlurEffect Radius="7"/></Border.Effect>
+    </Border>
+    <Border Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Frame}" BorderThickness="1" CornerRadius="10">
+     <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}">
+      <ContentPresenter.Resources>
+       <DataTemplate DataType="{x:Type sys:String}">
+        <TextBlock Text="{Binding}" TextWrapping="Wrap" LineHeight="19"/>
+       </DataTemplate>
+      </ContentPresenter.Resources>
+     </ContentPresenter>
+    </Border>
+   </Grid>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="{x:Type ui:ActionButton}" x:Key="Basic">
@@ -28,6 +47,9 @@
   <Setter Property="MinHeight" Value="36"/><Setter Property="Radius" Value="9"/>
   <Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="VerticalContentAlignment" Value="Center"/>
   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+  <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+  <Setter Property="ToolTipService.InitialShowDelay" Value="460"/>
+  <Setter Property="ToolTipService.ShowDuration" Value="18000"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ui:ActionButton}">
    <Grid x:Name="Hit" Background="Transparent" ClipToBounds="True">
     <Border x:Name="Frame" ui:Motion.Fill="{TemplateBinding Background}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding Radius}" ui:Motion.Edge="{TemplateBinding BorderBrush}">
@@ -38,16 +60,35 @@
        TextElement.Foreground="{TemplateBinding Foreground}" IsHitTestVisible="False"/>
      </Grid>
     </Border>
+    <!-- A press has a visible cue even when reduced motion disables scale.
+         This layer never changes the border thickness of the hit target. -->
+    <Border x:Name="PressEdge" BorderBrush="{TemplateBinding Foreground}" BorderThickness="1"
+            CornerRadius="{TemplateBinding Radius}" ui:Motion.Level="0" IsHitTestVisible="False"/>
     <Border x:Name="Flag" Width="16" Height="2" CornerRadius="1" SnapsToDevicePixels="True"
        Margin="0,0,0,2" IsHitTestVisible="False" ui:Motion.Level="0" Background="{DynamicResource Accent}"
        VerticalAlignment="Bottom" HorizontalAlignment="Center"/>
    </Grid>
    <ControlTemplate.Triggers>
+    <MultiTrigger>
+     <MultiTrigger.Conditions>
+      <Condition Property="IsPressed" Value="True"/><Condition Property="Face" Value="Normal"/>
+     </MultiTrigger.Conditions>
+     <Setter TargetName="PressEdge" Property="ui:Motion.Level" Value=".56"/>
+    </MultiTrigger>
     <Trigger Property="ChoiceIndicator" Value="True"><Setter TargetName="Flag" Property="ui:Motion.Level" Value="1"/></Trigger>
-    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Frame" Property="ui:Motion.Level" Value=".48"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False">
+     <Setter TargetName="Inner" Property="TextElement.Foreground" Value="{DynamicResource DisabledInk}"/>
+     <Setter Property="Cursor" Value="Arrow"/>
+    </Trigger>
     <Trigger Property="Face" Value="Caption"><Setter TargetName="Wash" Property="Margin" Value="2,3"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
+  <Style.Triggers>
+   <Trigger Property="IsEnabled" Value="False">
+    <Setter Property="Foreground" Value="{DynamicResource DisabledInk}"/>
+    <Setter Property="Background" Value="{DynamicResource DisabledFill}"/>
+   </Trigger>
+  </Style.Triggers>
  </Style>
  <Style TargetType="{x:Type ui:ActionButton}" BasedOn="{StaticResource Basic}"/>
  <Style TargetType="{x:Type ui:ActionButton}" x:Key="Primary" BasedOn="{StaticResource Basic}">
@@ -63,6 +104,9 @@
   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
   <Setter Property="Padding" Value="10,6"/><Setter Property="Foreground" Value="{DynamicResource Secondary}"/>
   <Setter Property="MinHeight" Value="32"/>
+  <Style.Triggers>
+   <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="Transparent"/></Trigger>
+  </Style.Triggers>
  </Style>
  <Style TargetType="{x:Type ui:ActionButton}" x:Key="AlertButton" BasedOn="{StaticResource Basic}">
   <Setter Property="Background" Value="{DynamicResource Alert}"/><Setter Property="BorderThickness" Value="0"/>
@@ -110,6 +154,7 @@
  <Style TargetType="CheckBox">
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/>
   <Setter Property="FontSize" Value="14"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+  <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
    <Grid Background="Transparent" SnapsToDevicePixels="True">
     <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -126,12 +171,19 @@
      <Setter TargetName="mark" Property="ui:Motion.Level" Value="1"/>
     </Trigger>
     <Trigger Property="IsChecked" Value="{x:Null}"><Setter TargetName="box" Property="ui:Motion.Fill" Value="{DynamicResource Action}"/><Setter TargetName="mark" Property="Symbol" Value="minus"/><Setter TargetName="mark" Property="ui:Motion.Level" Value="1"/></Trigger>
-    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+    <MultiTrigger>
+     <MultiTrigger.Conditions>
+      <Condition Property="IsChecked" Value="True"/><Condition Property="IsMouseOver" Value="True"/>
+     </MultiTrigger.Conditions>
+     <Setter TargetName="box" Property="ui:Motion.Fill" Value="{DynamicResource OverAction}"/>
+    </MultiTrigger>
+    <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".62"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style TargetType="CheckBox" x:Key="SlideSwitch">
   <Setter Property="MinHeight" Value="36"/><Setter Property="HorizontalAlignment" Value="Stretch"/>
+  <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
   <Setter Property="Cursor" Value="Hand"/><Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
    <Grid Background="Transparent">
@@ -150,6 +202,12 @@
      <Setter TargetName="Rail" Property="ui:Motion.Edge" Value="{DynamicResource Action}"/>
      <Setter TargetName="Thumb" Property="ui:Motion.Fill" Value="{DynamicResource ActionText}"/>
     </Trigger>
+    <MultiTrigger>
+     <MultiTrigger.Conditions>
+      <Condition Property="IsChecked" Value="True"/><Condition Property="IsMouseOver" Value="True"/>
+     </MultiTrigger.Conditions>
+     <Setter TargetName="Rail" Property="ui:Motion.Fill" Value="{DynamicResource OverAction}"/>
+    </MultiTrigger>
     <Trigger Property="IsEnabled" Value="False">
      <Setter TargetName="SwitchVisual" Property="Opacity" Value=".5"/>
      <Setter Property="Cursor" Value="Arrow"/>
@@ -166,6 +224,7 @@
   <Setter Property="Focusable" Value="False"/><Setter Property="IsTabStop" Value="False"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
    <Grid Background="Transparent" SnapsToDevicePixels="True">
+    <Border x:Name="rail" Background="{DynamicResource Hover}" CornerRadius="6" ui:Motion.Level="0" IsHitTestVisible="False"/>
     <Track x:Name="PART_Track" IsDirectionReversed="True" Orientation="{TemplateBinding Orientation}">
      <Track.Resources>
       <sys:Double x:Key="{x:Static SystemParameters.VerticalScrollBarButtonHeightKey}">78</sys:Double>
@@ -175,13 +234,21 @@
      <Track.Thumb><Thumb x:Name="handle" Background="{DynamicResource Scroll}" MinHeight="24" IsTabStop="False" Focusable="False">
       <Thumb.Template><ControlTemplate TargetType="Thumb">
        <Grid Background="Transparent">
-        <Border x:Name="bar" ui:Motion.Fill="{TemplateBinding Background}" CornerRadius="5" Margin="3,2" MinHeight="4"/>
+        <!-- Accents fade in over the core. Neither layer participates in
+             the size of the track or modifies the thumb during a drag. -->
+        <Border x:Name="bar" Background="{TemplateBinding Background}" CornerRadius="4" Margin="3,2" IsHitTestVisible="False"/>
+        <Border x:Name="grip" ui:Motion.Fill="{DynamicResource ScrollOver}" ui:Motion.Level="0"
+                CornerRadius="5" Margin="2,1" IsHitTestVisible="False"/>
        </Grid>
        <ControlTemplate.Triggers>
-        <Trigger Property="IsDragging" Value="True"><Setter TargetName="bar" Property="ui:Motion.Fill" Value="{DynamicResource ScrollOver}"/></Trigger>
-        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bar" Property="ui:Motion.Fill" Value="{DynamicResource ScrollOver}"/></Trigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="grip" Property="ui:Motion.Level" Value="1"/></Trigger>
+        <Trigger Property="IsDragging" Value="True">
+         <Setter TargetName="grip" Property="ui:Motion.Level" Value="1"/>
+         <Setter TargetName="grip" Property="ui:Motion.Fill" Value="{DynamicResource Accent}"/>
+        </Trigger>
         <DataTrigger Binding="{Binding Orientation, RelativeSource={RelativeSource AncestorType=ScrollBar}}" Value="Horizontal">
-         <Setter TargetName="bar" Property="Margin" Value="2,4"/>
+         <Setter TargetName="bar" Property="Margin" Value="2,3"/>
+         <Setter TargetName="grip" Property="Margin" Value="1,2"/>
         </DataTrigger>
        </ControlTemplate.Triggers>
       </ControlTemplate></Thumb.Template>
@@ -190,7 +257,11 @@
     </Track>
    </Grid>
    <ControlTemplate.Triggers>
-    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="PART_Track" Property="Opacity" Value="0"/></Trigger>
+    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="rail" Property="ui:Motion.Level" Value="1"/></Trigger>
+    <Trigger Property="IsEnabled" Value="False">
+     <Setter TargetName="PART_Track" Property="Opacity" Value="0"/>
+     <Setter TargetName="rail" Property="ui:Motion.Level" Value="0"/>
+    </Trigger>
     <Trigger Property="Orientation" Value="Horizontal">
      <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False"/>
      <Setter TargetName="handle" Property="MinHeight" Value="0"/><Setter TargetName="handle" Property="MinWidth" Value="24"/>
@@ -237,13 +308,32 @@
   <Setter Property="MinHeight" Value="36"/>
   <Setter Property="Cursor" Value="Hand"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
-   <Border x:Name="shape" Margin="3,1" ui:Motion.Fill="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
-    <ContentPresenter ContentSource="Content" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
-   </Border>
+   <Grid Background="Transparent" SnapsToDevicePixels="True">
+    <Border x:Name="shape" Margin="3,1" ui:Motion.Fill="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
+     <ContentPresenter ContentSource="Content" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}"/>
+    </Border>
+    <!-- A selection and the current keyboard target can be different rows.
+         Preserve the distinction even with identical system fill colours. -->
+    <Border x:Name="choice" Margin="4,8,0,8" Width="3" HorizontalAlignment="Left"
+            CornerRadius="2" Background="{DynamicResource Accent}" ui:Motion.Level="0" IsHitTestVisible="False"/>
+    <Border x:Name="outline" Margin="3,1" BorderThickness="1" CornerRadius="7"
+            BorderBrush="{DynamicResource Focus}" Visibility="Hidden" IsHitTestVisible="False"/>
+   </Grid>
    <ControlTemplate.Triggers>
-    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="shape" Property="ui:Motion.Fill" Value="{DynamicResource Hover}"/></Trigger>
+    <Trigger Property="IsHighlighted" Value="True">
+     <Setter TargetName="shape" Property="ui:Motion.Fill" Value="{DynamicResource Hover}"/>
+     <Setter TargetName="outline" Property="Visibility" Value="Visible"/>
+    </Trigger>
     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="shape" Property="ui:Motion.Fill" Value="{DynamicResource Hover}"/></Trigger>
-    <Trigger Property="IsSelected" Value="True"><Setter TargetName="shape" Property="ui:Motion.Fill" Value="{DynamicResource Tint}"/><Setter Property="Foreground" Value="{DynamicResource AccentInk}"/></Trigger>
+    <Trigger Property="IsSelected" Value="True">
+     <Setter TargetName="shape" Property="ui:Motion.Fill" Value="{DynamicResource Tint}"/>
+     <Setter TargetName="choice" Property="ui:Motion.Level" Value="1"/>
+     <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+    </Trigger>
+    <Trigger Property="IsEnabled" Value="False">
+     <Setter Property="Foreground" Value="{DynamicResource DisabledInk}"/>
+     <Setter Property="Cursor" Value="Arrow"/>
+    </Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
@@ -267,7 +357,7 @@
       </TextBlock>
      </DockPanel>
     </Border>
-    <ToggleButton ClickMode="Press" Focusable="False" Cursor="Hand" IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
+    <ToggleButton x:Name="opener" ClickMode="Press" Focusable="False" Cursor="Hand" IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
      <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
     </ToggleButton>
     <Border x:Name="underline" Height="1" VerticalAlignment="Bottom" Margin="7,0" CornerRadius="1"
@@ -289,18 +379,26 @@
      <Setter TargetName="caption" Property="TextWrapping" Value="Wrap"/>
      <Setter TargetName="caption" Property="Margin" Value="0,3"/>
     </Trigger>
-    <Trigger Property="IsDropDownOpen" Value="True">
-     <Setter TargetName="Arrow" Property="ui:Motion.Angle" Value="180"/>
+    <Trigger Property="IsMouseOver" Value="True">
+     <Setter TargetName="body" Property="ui:Motion.Edge" Value="{DynamicResource Scroll}"/>
      <Setter TargetName="body" Property="ui:Motion.Fill" Value="{DynamicResource Surface}"/>
     </Trigger>
-    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="body" Property="ui:Motion.Edge" Value="{DynamicResource Scroll}"/></Trigger>
+    <Trigger Property="IsDropDownOpen" Value="True">
+     <Setter TargetName="Arrow" Property="ui:Motion.Angle" Value="180"/>
+     <Setter TargetName="Arrow" Property="Foreground" Value="{DynamicResource Accent}"/>
+     <Setter TargetName="body" Property="ui:Motion.Fill" Value="{DynamicResource Surface}"/>
+    </Trigger>
     <Trigger Property="IsKeyboardFocusWithin" Value="True">
      <Setter TargetName="body" Property="ui:Motion.Edge" Value="{DynamicResource Accent}"/>
      <Setter TargetName="underline" Property="ui:Motion.Fill" Value="{DynamicResource Accent}"/>
      <Setter TargetName="underline" Property="Height" Value="2"/>
     </Trigger>
     <Trigger Property="IsEnabled" Value="False">
-     <Setter TargetName="body" Property="ui:Motion.Level" Value=".56"/>
+     <Setter TargetName="body" Property="ui:Motion.Fill" Value="{DynamicResource DisabledFill}"/>
+     <Setter TargetName="body" Property="ui:Motion.Edge" Value="{DynamicResource Frame}"/>
+     <Setter TargetName="opener" Property="Cursor" Value="Arrow"/>
+     <Setter TargetName="Arrow" Property="Foreground" Value="{DynamicResource DisabledInk}"/>
+     <Setter TargetName="caption" Property="Foreground" Value="{DynamicResource DisabledInk}"/>
      <Setter TargetName="underline" Property="Visibility" Value="Hidden"/>
     </Trigger>
    </ControlTemplate.Triggers>
@@ -321,7 +419,7 @@
    <ControlTemplate.Triggers>
     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="select" Property="ui:Motion.Fill" Value="{DynamicResource Hover}"/></Trigger>
     <Trigger Property="IsSelected" Value="True"><Setter TargetName="select" Property="ui:Motion.Fill" Value="{DynamicResource Tint}"/><Setter TargetName="marker" Property="ui:Motion.Level" Value="1"/></Trigger>
-    <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="select" Property="ui:Motion.Edge" Value="{DynamicResource Accent}"/></Trigger>
+    <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="select" Property="ui:Motion.Edge" Value="{DynamicResource Focus}"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>

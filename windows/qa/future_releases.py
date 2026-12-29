@@ -306,6 +306,20 @@ class Future(unittest.TestCase):
                 self.assertFalse(self.workspace.devices)
                 self.assertTrue(path.is_file())
 
+    def test_offline_changes_never_queue_a_profile_or_an_archive(self):
+        self.fixture()
+        dev=TARGETS[0]
+        data,_=self._old_index(dev)
+        query=dict(target=self.target(dev),force=True,autoPackages=True,favorites=['ATT_US'])
+        for state in ('ready','format'):
+            evidence=dict(state=state,total=len(data['profiles']))
+            with self.subTest(state=state),patch.object(self.p,'offline',True),patch.object(
+                    self.p,'assess_release',return_value=evidence),patch.object(cs_releases,'_suggest',side_effect=_deny),patch.object(
+                    ipsw,'fetch_index',side_effect=_deny):
+                result=self.workspace.execute('changes',query,self.req)
+                self.assertEqual(result['total'],len(data['profiles']))
+                self.assertFalse(result['autoKeys'] or result['archiveKeys'])
+
     def test_history_does_not_degrade_to_an_incomplete_or_unrelated_comparison(self):
         dev=TARGETS[0]
         self.fixture()

@@ -430,7 +430,7 @@ class Ranges(unittest.TestCase):
                 yield obj,remote
         remote=None
         with patch.object(origin,"apple_image",opening),patch.object(ipsw.Discovery,"find",return_value={"urls":[URL]}), \
-                patch.object(probe,"assess") as assess:
+                patch.object(probe,"assess") as assess,patch.object(ipsw,"network_disabled",new=lambda:False):
             try:
                 return ipsw.fetch_index(device="iPhone18,1",hardware="V53AP",build="24C69",version="27.3")
             finally:

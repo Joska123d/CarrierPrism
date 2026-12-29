@@ -74,6 +74,7 @@ internal sealed partial class ShellWindow
             if(closing)return;
             loadWarning=init.Warning;
             preferences=init.Settings;
+            StartNetworkMode();
             savedPreferences=preferences.Snapshot();
             favorites.Clear();
             favorites.UnionWith(preferences.Favorites);
@@ -94,7 +95,7 @@ internal sealed partial class ShellWindow
             StartReleases();
             PaintConnection();
             if(init.Warning!="")Say(init.Warning,"Warning");
-            else strip.Idle(LocalOnly?"Автономный режим · только сохранённые данные":
+            else strip.Idle(LockedOffline?"Автономный режим · только сохранённые данные":
                 filesOnly?"Работа с файлами на компьютере":"Ожидаем подключения по USB");
         }
         catch(Exception ex)
@@ -346,17 +347,17 @@ internal sealed partial class ShellWindow
         var target=connected?.Target;
         var ok=Connected;
         deviceTitle.Text=ok?ModelName(target!.Product,models):"iPhone или iPad";
-        if(LocalOnly)deviceTitle.Text="Только файлы";
-        deviceStatus.Text=ok?"Подключён":LocalOnly?"Без сети и USB":filesOnly?"Без USB":fallbackDevice;
+        if(LockedOffline)deviceTitle.Text="Только файлы";
+        deviceStatus.Text=ok?"Подключён":LockedOffline?"Без сети и USB":filesOnly?"Без USB":fallbackDevice;
         deviceStatus.Ink(ok?"Good":"Muted");
         deviceLamp.Paint(Border.BackgroundProperty,ok?"Good":"Scroll");
         deviceOs.Text=ok?SystemTitle(target!,compact:true):"Подключение по USB";
-        if(filesOnly)deviceOs.Text=LocalOnly?"Автономный режим":"Работа с файлами";
+        if(filesOnly)deviceOs.Text=LockedOffline?"Автономный режим":"Работа с файлами";
         phonePicture.Source=ok&&!target!.Tablet?PhoneImage(target!.Product):null;
         if(phonePlaceholder.Child is Vector deviceSymbol)deviceSymbol.Symbol=ConnectedTablet?"tablet":"device";
         phonePicture.Show(phonePicture.Source!=null);phonePlaceholder.Show(phonePicture.Source==null);
-        deviceBox.Hint(LocalOnly?"Без сети и USB · об автономном режиме":ok?deviceTitle.Text+" · "+SystemTitle(target!)+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
-        deviceBox.NameAs(LocalOnly?"Автономный режим":filesOnly?"Работа с файлами":ok?"Сведения об устройстве":"Диагностика USB");
+        deviceBox.Hint(LockedOffline?"Без сети и USB · об автономном режиме":ok?deviceTitle.Text+" · "+SystemTitle(target!)+" · Сведения об устройстве":deviceInfo!=""?deviceInfo:"Как подключить устройство");
+        deviceBox.NameAs(LockedOffline?"Автономный режим":filesOnly?"Работа с файлами":ok?"Сведения об устройстве":"Диагностика USB");
         System.Windows.Automation.AutomationProperties.SetHelpText(deviceBox,ok?
             deviceTitle.Text+" · "+SystemTitle(target!)+" · "+deviceStatus.Text:deviceOs.Text+" · "+deviceStatus.Text);
         RefreshWelcome();
@@ -386,7 +387,7 @@ internal sealed partial class ShellWindow
                 if(sim.History!="")b.Put(Body("История · "+sim.History,13.2,"Secondary").Pad(0,7));
             }
         }
-        else if(LocalOnly)b.Put(Body(OfflineDetails,14,"Secondary"));
+        else if(LockedOffline)b.Put(Body(OfflineDetails,14,"Secondary"));
         else if(filesOnly)b.Put(Body("В этом режиме доступна работа с файлами. Подключение по USB отключено.",14,"Secondary"));
         else if(deviceInfo==""||lastState=="empty")
             b.Put(Body("Подключите iPhone или iPad кабелем с передачей данных. Разблокируйте устройство и подтвердите доверие к компьютеру.",14,"Secondary"));

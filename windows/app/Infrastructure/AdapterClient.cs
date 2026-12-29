@@ -7,9 +7,11 @@ namespace CarrierSelector;
 
 // One serial operations channel. Progress, cancellation and approval travel independently
 // of UI selection. Never replay a command, including after a broken pipe.
-internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) : IAdapter
+internal sealed partial class AdapterClient(bool filesOnly,bool offline=false,NetworkMode? network=null) : IAdapter
 {
-    internal bool Offline {get;}=offline;
+    internal bool LockedOffline {get;}=offline;
+    internal NetworkMode Network {get;}=network??new();
+    internal bool Offline=>LockedOffline||Network.Local;
     readonly SemaphoreSlim activity=new(1,1);
     readonly SemaphoreSlim output=new(1,1);
     // A previous process may finish reporting after the replacement starts.
@@ -65,7 +67,7 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
                k.StartsWith("CARRIER_CDN_",StringComparison.OrdinalIgnoreCase)||k.StartsWith("_PYI_",StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);
         if(filesOnly)start.Environment["USBMUXD_SOCKET_ADDRESS"]="127.0.0.1:0";
-        if(Offline)start.Environment["CARRIER_CDN_OFFLINE"]="1";
+        if(LockedOffline)start.Environment["CARRIER_CDN_OFFLINE"]="1";
         var current=boot=new BootStatus();
 #if QA
         if(filesOnly&&Environment.GetEnvironmentVariable("TEST_MODE")=="adapterlife")
@@ -89,7 +91,7 @@ internal sealed partial class AdapterClient(bool filesOnly,bool offline=false) :
 
     private async Task<bool> Send(Process p,long id,string method,object args)
     {
-        var encoded=WorkerCommand.Encode(id,method,args);
+        var encoded=WorkerCommand.Encode(id,method,args,Offline);
         await output.WaitAsync().ConfigureAwait(false);
         try
         {

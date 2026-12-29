@@ -33,6 +33,19 @@ def reset_provider() -> None:
     _LAST_ERROR = None
 
 
+def set_worker_offline(offline: bool) -> None:
+    """Only the serial IPC dispatcher calls this, while no request is running.
+
+    Every HTTP entry point reads the process flag. A provider kept between
+    requests has its own cached flag, too. Keep its known rows and receipts
+    intact so the connected device does not need another USB handshake.
+    """
+    if offline != (os.environ.get("CARRIER_CDN_OFFLINE") == "1"):
+        os.environ["CARRIER_CDN_OFFLINE"] = "1" if offline else "0"
+    if _PROVIDER is not None:
+        _PROVIDER.offline = offline
+
+
 def catalog_notice(exc: Exception) -> DynamicError:
     """Keep neither raw response text nor a traceback with USB and HTTP frames."""
     failure = public_firmware_failure(exc)
