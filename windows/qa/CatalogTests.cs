@@ -468,6 +468,7 @@ internal sealed partial class ShellWindow
     void CatalogChecks(Demo demo)
     {
         var feed=demo.Read<CatalogData>("device");
+        CheckCatalogSearch(feed);
         var first=feed.Rows.First(d=>d.State=="cloud");
         var second=feed.Rows.Last(d=>d.State=="cloud");
         var m=new CatalogModel([]);

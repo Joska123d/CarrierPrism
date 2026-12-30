@@ -4,7 +4,7 @@ import carrier_app as core
 from carrier_cdn.tablets import supported_product
 from gui_backend import Engine,identity,operation_outcome
 from gui_polish import read_usb_ids,settings_bytes,decode_settings,write_settings,migrate_settings,SETTINGS_SCHEMA
-from privacy import export_text,journal_rows
+from privacy import export_text,journal_history
 from device_art import model_name
 from cs_packages import require,public_id,device_view,download,catalog,target,observe_ranges
 from cs_verification import FollowUp,histories,device_session,protect_selection,unreadable_profile,offer_labels
@@ -232,6 +232,8 @@ def _publish_options(p,data,revision):
         if current!=revision:
             raise SettingsConflict('Файл настроек изменился во время сохранения.')
     try:
+        from gui_polish import preserve_settings
+        preserve_settings(p,revision)
         write_settings(p,data,before_replace=unchanged)
     except SettingsUnreadable:
         raise
@@ -240,7 +242,7 @@ def _publish_options(p,data,revision):
                                  'Предыдущие настройки сохранены. Проверьте gui-settings.json в папке Data.') from exc
 
 def safe_log():
-    return journal_rows(core.log_path())
+    return journal_history(core.log_path(for_read=True))
 
 class Workspace:
     def __init__(self,files_only=False,engine=None):
@@ -434,8 +436,17 @@ class Workspace:
 
     def execute(self,method,args,req):
         if method in DEVICE and not self.files_only:
-            with device_session(core):
-                return self._execute(method,args,req)
+            entered=False
+            try:
+                with device_session(core):
+                    entered=True
+                    return self._execute(method,args,req)
+            finally:
+                # A competing or interrupted session invalidates both an
+                # existing plan and a proof reserved for this exact read.
+                if not entered:
+                    self.observation=None
+                    self.forget()
         return self._execute(method,args,req)
 
     def _execute(self,method,args,req):

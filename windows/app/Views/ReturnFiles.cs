@@ -30,6 +30,26 @@ internal sealed partial class ShellWindow
         _=>("Не найдено","Secondary")
     };
 
+    static string? PackageCaution(ReturnLine row,SimLine line)
+    {
+        string L(string ru,string en)=>Locale.Choose(ru,en);
+        if(line.HistoryState=="pending")
+            return L("Сначала обновите данные по USB. Даже целый файл не подтверждает прошлую операцию.",
+                "Refresh over USB first. Even an intact file cannot confirm a previous operation.");
+        if(row.Point.State=="tablet")
+            return row.Package.State=="listed"
+                ?L("В каталоге iPadOS указана точная версия. Перед возвратом программа отдельно проверит подлинность пакета и совместимость с этой SIM.",
+                   "The iPadOS catalog lists the exact version. Before a restore, the app will check the package signature and compatibility with this SIM.")
+                :L("Для iPad нужен точный исходный пакет этой сборки. Другой версией его заменить нельзя.",
+                   "An iPad needs the exact original package for this build. A different version cannot be substituted.");
+        if(row.Package.State=="prepared"&&row.Package.Caption!=row.Baseline.Caption)
+            return ConfirmationCheck.CompareVersions(row.Baseline.Version,row.Package.Version)==0
+                ?L("Числа версий равны, но запись отличается. Точное совпадение не подтверждено.",
+                   "The version numbers compare equal, but their labels differ. An exact match is unconfirmed.")
+                :L("Для возврата сохранён более новый пакет того же оператора. Сверьте версию перед подтверждением.",
+                   "A newer package for the same carrier is saved for restore. Check its version before confirming.");
+        return null;
+    }
     static void ReturnValue(Panel panel,string title,ReturnFact value,string empty)
     {
         var row=Cols(132,-1);
@@ -44,9 +64,10 @@ internal sealed partial class ShellWindow
     {
         if(!CanChange||sheet.Active||operation!=""||current!=Section.Recovery)return;
         var owner=connected!;
+        var unchanged=AssignmentReading.Capture(owner);
         var report=await Run<ReturnInventory>("return_files","Проверяем файлы для возврата",new{handle=owner.Handle});
         if(report==null||closing||!CanChange||sheet.Active||current!=Section.Recovery||
-           !ReferenceEquals(connected,owner))return;
+           !ReferenceEquals(connected,owner)||!unchanged())return;
         var body=Stack();
         body.Put(Body("Программа сверила SIM по USB и проверила файлы в Data. На устройстве ничего не изменилось.",14,"Secondary").Pad(0,0,0,12));
         var changes=report.Lines.Where(p=>p.Value.ChangedSince(owner.Lines[p.Key]))
@@ -76,8 +97,8 @@ internal sealed partial class ShellWindow
             ReturnValue(content,"Запись в Data",row.Baseline,"");
             ReturnValue(content,"Пакет возврата",row.Package,"Точная версия не найдена для этой сборки.");
             ReturnValue(content,"Точка отката",row.Point,"Предыдущее обновление не сохранено.");
-            if(row.Package.State=="prepared"&&row.Package.Caption!=row.Baseline.Caption)
-                content.Put(Body("Для возврата сохранён более новый пакет того же оператора. Сверьте версию перед подтверждением.",13.5,"Secondary").Pad(0,10,0,0));
+            if(PackageCaution(row,line) is {} caution)
+                content.Put(Body(caution,13.5,"Warning").Pad(0,10,0,0));
             if(row.Point.State=="stored")
             {
                 string text=row.Point.Caption==line.Now

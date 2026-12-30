@@ -52,6 +52,55 @@ def read_settings(path):
     return decode_settings(settings_bytes(path))
 
 
+def preserve_settings(path, original):
+    """Keep the original bytes once for each pre-v2 migration, including any BOM."""
+    from hashlib import sha256
+    import os
+    import tempfile
+    from storage_safety import private_file
+    if original is None:
+        return
+    version = decode_settings(original).get('settings_schema', 0)
+    if type(version) is not int or not 0 <= version <= SETTINGS_SCHEMA:
+        raise ValueError('settings_schema')
+    if version == SETTINGS_SCHEMA:
+        return
+    saved = path.parent / 'Backups' / f'gui-settings-v{version}-{sha256(original).hexdigest()}.json'
+    if not private_file(saved):
+        raise OSError('Не удалось проверить путь резервной копии настроек.')
+    try:
+        existing = settings_bytes(saved)
+    except FileNotFoundError:
+        # Keep temporary and final names on the same volume. Never replace
+        # an earlier backup, even if an external program races the save.
+        saved.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if not private_file(saved):
+            raise OSError('Изменился путь резервной копии настроек.')
+        fd,name = tempfile.mkstemp(prefix='.migrate-',dir=saved.parent)
+        pending = Path(name)
+        try:
+            with os.fdopen(fd,'wb') as stream:
+                stream.write(original)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if settings_bytes(pending)!=original or not private_file(saved):
+                raise OSError('Не удалось проверить копию прежних настроек.')
+            try:
+                if os.name=='nt':
+                    os.rename(pending,saved)  # On Windows rename refuses any existing destination.
+                    pending=None
+                else:
+                    os.link(pending,saved)
+            except FileExistsError:
+                pass
+        finally:
+            if pending is not None:
+                pending.unlink(missing_ok=True)
+        existing = settings_bytes(saved)
+    if existing!=original:
+        raise OSError('Существующая резервная копия отличается. Исходные настройки сохранены.')
+
+
 def write_settings(path,data,*,before_replace=None):
     from storage_safety import private_file
     from carrier_cdn.util import atomic_write_json
@@ -61,7 +110,10 @@ def write_settings(path,data,*,before_replace=None):
     raw = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode('utf-8')
     if not isinstance(data, dict) or len(raw)>SETTINGS_LIMIT:
         raise ValueError('Файл настроек слишком большой или имеет неизвестный формат.')
-    atomic_write_json(path,data,before_replace=before_replace)
+    def inspect(staged):
+        if settings_bytes(staged)!=raw:
+            raise OSError('Подготовленные настройки изменились. Прежний файл сохранён.')
+    atomic_write_json(path,data,before_replace=before_replace,inspect_staged=inspect,verify_moved=True)
 
 
 def display_text(text):

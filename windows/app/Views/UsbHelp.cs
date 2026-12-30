@@ -44,9 +44,7 @@ internal sealed partial class ShellWindow
             if(pending||!Active())return;
             pending=true;
             check.IsEnabled=copy.IsEnabled=false;
-            copy.Tag=null;
-            SetButton(copy,CopyTitle,"copy");
-            copy.Hint("Дождитесь проверки службы");
+            SetSupportSource(copy,null);
             hint.Text="";
             state.Text="Проверяем службу в Windows…";
             state.Ink("Secondary");
@@ -57,8 +55,7 @@ internal sealed partial class ShellWindow
             (state.Text,hint.Text)=AppleService.Explain(status);
             state.Ink(status==AppleService.State.Running?"Good":status==AppleService.State.Unknown?"Secondary":"Warning");
             var updated=report.WithService(status);
-            copy.Tag=updated;
-            copy.Hint(updated.Text);
+            SetSupportSource(copy,updated);
             check.IsEnabled=copy.IsEnabled=true;
             pending=false;
         }

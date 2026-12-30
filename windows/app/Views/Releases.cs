@@ -115,6 +115,7 @@ internal sealed partial class ShellWindow
             filesOnlyChanges=!filesOnlyChanges;firstChange=0;ShowChanges();
         },"filter","QuietButton").Pad(0,0,0,9));
         fileChanges.HorizontalAlignment=HorizontalAlignment.Left;
+        details.Put(watchPane);
         details.Put(releaseFilter);
         releaseFilter.Put(Search("Пакет, регион или версия",out releaseQuery,_=>{firstChange=0;ShowChanges();}));
         releaseQuery.Hint("Поиск по названию, оператору, региону и обеим версиям пакета. Например «МТС Беларусь 74.0».");
@@ -333,6 +334,7 @@ internal sealed partial class ShellWindow
         pickPair.IsEnabled=HistoryAvailable&&enable&&!busy&&!running&&checking==null&&versionRequest==null;
         pairNotice.Show(pairNotice.Text.Length>0);
         releaseRows.IsEnabled=enable&&!busy&&!running;
+        watchPane.IsEnabled=enable&&!busy&&!running&&checking==null&&versionRequest==null;
         channelButton.IsEnabled=!closing;
         releaseChannel.Text=LocalOnly?"Автономный режим · только с ПК":((preferences.Preview,preferences.Betas) switch
              {
@@ -494,7 +496,7 @@ internal sealed partial class ShellWindow
                         &&(result.Newer||newlyListed||archivedReleases.Contains(active));
                 var selectedStars=auto?favorites.ToArray():Array.Empty<string>();
                 var change=await worker.Call<ReleaseDiff>("changes",new{target=active,baseline=basis,force=manual,
-                    autoPackages=auto,favorites=selectedStars},progress,cts.Token);
+                    autoPackages=auto,favorites=selectedStars,watch=FocusNames(active)},progress,cts.Token);
                 if(!StillRelevant())return;
                 if(change?.Matches(basis,active,false)!=true)
                     throw new InvalidOperationException("Список изменений неполный или относится к другой сборке.");
@@ -788,6 +790,7 @@ internal sealed partial class ShellWindow
             filesOnlyChanges=false;
             firstChange=0;
         }
+        RenderFocus(diff);
         leavePair.Show(chosenPair!=null);
         diffCard.Show(diff!=null&&!comparingPair);
         releaseRows.Children.Clear();
@@ -797,7 +800,8 @@ internal sealed partial class ShellWindow
         else releaseTotals.Text=diff.Compared?"Изменения в пакетах":$"{count} {Files(count)} Apple";
         var changedFiles=diff.Items.Count(x=>x.State=="files");
         var unresolved=diff.Items.Count(x=>x.State=="unresolved");
-        var text=diff.Compared?$"В каталоге Apple {diff.Previous} → {count}. Изменений по названию или версии — {diff.Items.Length-changedFiles-unresolved}.":
+        var text=diff.Compared?RText($"В каталоге Apple {diff.Previous} → {count}. Изменений по названию или версии — {diff.Items.Length-changedFiles-unresolved}.",
+            $"Apple catalog · {diff.Previous} → {count}. Name or version changes — {diff.Items.Length-changedFiles-unresolved}."):
             "Сравнение версий доступно, когда на компьютере есть каталог предыдущей сборки для этой модели.";
         if(diff.Compared&&diff.Baseline?.Same(diff.Target)==true)text=$"Выбрана та же сборка. В каталоге Apple {count} {Files(count)}.";
         else if(diff.AllFilesMatch)

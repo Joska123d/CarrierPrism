@@ -35,6 +35,7 @@ internal sealed partial class ShellWindow
             OpenOperator(guideSelection,false);
     }
     TextBox searchApn=null!;
+    readonly TextBlock networkCodeNote=Body("",13.5,"Secondary");
     bool guideVertical,guideReading;
     ActionButton guideBack=null!;
     ScrollViewer guideScroll=null!;
@@ -74,11 +75,10 @@ internal sealed partial class ShellWindow
 
     UIElement MakeGuide()
     {
-        var g=Rows(0,0,-1);
+        var g=Rows(0,0,0,-1);
         var filter=g.Put(Cols(-1,0).Pad(0,0,0,11));
         filter.Put(guideIntro.Pad(0,0,15));
         var input=filter.Put(Search("Оператор, страна или APN",out searchApn,FilterGuide),1);
-        searchApn.Hint("Например, «МТС Беларусь», «ru mts» или «internet.yota». Вниз — к результатам, Enter — открыть выбранную сеть.");
         searchApn.PreviewKeyDown+=(_,e)=>
         {
             if(e.Key is not (Key.Down or Key.Enter)||e.KeyboardDevice.Modifiers!=ModifierKeys.None||
@@ -108,7 +108,20 @@ internal sealed partial class ShellWindow
         guideBack=g.Put(Btn("К операторам",ReturnToNetworks,"back","SecondaryButton").Pad(0,0,0,8),0,1);
         guideBack.HorizontalAlignment=HorizontalAlignment.Left;
         guideBack.Show(false);
-        guideScroll=g.Put(Scroll(guides,true),0,2);
+        g.Put(networkCodeNote.Pad(3,0,3,9),0,2);
+        networkCodeNote.Show(false);
+        void ExplainCode()
+        {
+            networkCodeNote.Text=Locale.Choose(
+                "Код сети помогает найти оператора. Для виртуальной сети попробуйте её название. Совпадение не гарантирует работу услуг.",
+                "A network code helps find a carrier. For a virtual network, try its name. A match does not guarantee service.");
+            searchApn.Hint(Locale.Choose(
+                "Введите название, код сети или APN. Например, «МТС РБ», «250-20» или «internet.yota». ↓ — к результатам, Enter — к настройкам.",
+                "Enter a carrier, network code or APN. Try MTS BY, 250-20 or internet.yota. Press ↓ for results or Enter for settings."));
+        }
+        networkCodeNote.Loaded+=(_,_)=>{Locale.Changed+=ExplainCode;ExplainCode();};
+        networkCodeNote.Unloaded+=(_,_)=>Locale.Changed-=ExplainCode;
+        guideScroll=g.Put(Scroll(guides,true),0,3);
         guides.Put(noApn.Pad(5,38));
         guides.Put(guideBody);
         guideBody.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -195,15 +208,33 @@ internal sealed partial class ShellWindow
     {
         bool ru=false,by=false;
         var terms=new List<string>();
-        foreach(var part in input.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries))
+        string? network=null;
+        // Exact matches only. Use the existing display map, never a user's SIM
+        // or a profile filename. A conflicting name/country cannot widen it.
+        string[] fields=input.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+        for(int i=0;i<fields.Length;i++)
+        {
+            string part=fields[i];
+            if(part is "250" or "257"&&i+1<fields.Length&&fields[i+1].Length==2&&fields[i+1].All(char.IsAsciiDigit))
+                part+=fields[++i];
+            if(part.Length==6&&part[3] is '-' or '–' or '‑' or '/')part=part.Remove(3,1);
+            if(part.Length==5&&part[..3] is "250" or "257"&&part.All(char.IsAsciiDigit))
+            {
+                string id=OperatorIdentity.Line(new SimLine{Mcc=part[..3],Mnc=part[3..],Usable=true});
+                network=network==null||network==id?id:"";
+                continue;
+            }
             switch(ProfileRow.Normalize(part))
             {
                 case "ru":case "рф":case "россия":case "russia":ru=true;break;
                 case "by":case "рб":case "беларусь":case "belarus":case "белоруссия":by=true;break;
                 default:terms.Add(part);break;
             }
+        }
+        networkCodeNote.Show(network!=null);
         var query=new ProfileSearch(string.Join(" ",terms));
-        foreach(var op in operators)op.Button.Show((!ru||op.Region=="Россия")&&(!by||op.Region=="Беларусь")&&query.Match(op.Keywords));
+        foreach(var op in operators)op.Button.Show((network==null||network==op.Id)&&
+            (!ru||op.Region=="Россия")&&(!by||op.Region=="Беларусь")&&query.Match(op.Keywords));
         var shown=operators.Where(x=>x.Button.Visibility==Visibility.Visible).ToList();
         foreach(var (country,section) in guideGroups)section.Container.Show(shown.Any(x=>x.Region==country));
         bool any=shown.Count>0;

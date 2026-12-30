@@ -15,6 +15,12 @@ internal sealed partial class ShellWindow
     bool OpenShortcut(Key key)
     {
         if(key==Key.D){ShowGlossary();return true;}
+        if(key==Key.B&&current==Section.Downloads&&CanPickFirmware&&ios.IsVisible)
+        {
+            HideDrawer();
+            LookupBuild();
+            return true;
+        }
         if(key==Key.D6)key=Key.J;
         foreach(var route in Destinations)
         {
@@ -40,8 +46,10 @@ internal sealed partial class ShellWindow
         Heading(Locale.Choose("Поиск и навигация","Search and navigation"));
         Add("Ctrl + D",Locale.Choose("Открыть словарь терминов без интернета","Open the offline glossary"));
         Add("Ctrl + F",Locale.Choose("Перейти к поиску в разделе или в «Загрузках»","Search here or in Downloads"));
-        Add("Ctrl + M",Locale.Choose("Найти iPhone или iPad по номеру модели в «Загрузках» и «Выпусках ОС»",
-            "Find an iPhone or iPad by model number in Downloads or OS releases"));
+        Add("Ctrl + M",Locale.Choose("Найти модель по названию, идентификатору или номеру в «Загрузках» и «Выпусках ОС»",
+            "Search by model name, identifier or A-number in Downloads and OS releases"));
+        Add("Ctrl + B",Locale.Choose("Найти сборку для выбранной модели в «Загрузках»",
+            "Find a build for the selected model in Downloads"));
         Add("Esc",Locale.Choose("Очистить запрос или закрыть окно подсказки","Clear the search or dismiss a dialog"));
         if(railToggle.IsEnabled)Add("F6",pocket?Locale.Choose("Открыть или закрыть меню","Open or close the menu"):
             Locale.Choose("Свернуть или развернуть меню","Collapse or expand the menu"));

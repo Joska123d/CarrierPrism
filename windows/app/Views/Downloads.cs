@@ -123,6 +123,7 @@ internal sealed partial class ShellWindow
         builds.Put(iosPlaceholder.Pad(11,0,33),0,1);
         iosPlaceholder.IsHitTestVisible=false;
         ((ChoicePicker)iphone).ModelSearch=()=>LookupModel(iphone);
+        ((ChoicePicker)ios).BuildSearch=LookupBuild;
         iphone.SelectionChanged+=(_,_)=>{
             if(loadingPickers||!CanPickFirmware)return;
             manualFirmware=true;
@@ -578,9 +579,10 @@ internal sealed partial class ShellWindow
         excludedCaption=data.Excluded.Length==0?"":$"Пропущено пакетов с неподдерживаемыми файлами — {data.Excluded.Length}. Список в журнале.";
         excludedNames=string.Join(", ",data.Excluded);
         ReportExceptions(data);
-        referenceHint=false;
         signatureNote=check?.Summary??"";
-        referenceHint=data.NeedsReference&&data.Summary.Errors>0;
+        // A pending reference may share a catalog with a stronger restriction.
+        // Never let a layout refresh replace the ZIP or per-profile warning.
+        referenceHint=originalsOnly==null&&unverifiable.Count==0&&data.NeedsReference&&data.Summary.Errors>0;
         UpdateDownloadNotice();
         downloads.Sync(()=>downloads.Model.SetLine(slot,ActiveSim(downloads),connected?.Target?.Same(data.Target)==true?plan.GetValueOrDefault(slot):null));
         SetDownloadAccess();

@@ -144,8 +144,9 @@ internal sealed partial class ShellWindow
         bool english=Locale.English;
         var body=Stack();
         var top=body.Put(Cols(-1,0).Pad(0,0,0,8));
-        top.Put(Body(Locale.Choose("Поиск без сети на двух языках",
-            "Search offline in both languages"),13.4,"Secondary").Pad(0,0,10));
+        var hint=top.Put(Body(Locale.Choose("Поиск без сети · русская и английская раскладки",
+            "Search offline with a Russian or English keyboard"),13.4,"Secondary").Pad(0,0,10));
+        Locale.Preserve(hint);
         var language=top.Put(Btn("",style:"SecondaryButton"),1);
         Locale.Preserve(language);
         language.MinHeight=31;
@@ -153,6 +154,7 @@ internal sealed partial class ShellWindow
         var host=body.Put(new Border());
         var chips=body.Put(new WrapPanel().Pad(0,8,0,0));
         var summary=body.Put(Text("",12.8,"Muted",false,true).Pad(0,6,0,8));
+        Locale.Preserve(summary);
         AutomationProperties.SetLiveSetting(summary,AutomationLiveSetting.Polite);
         var rows=body.Put(Stack());
         Locale.Preserve(rows);
@@ -216,11 +218,13 @@ internal sealed partial class ShellWindow
         }
         void Filter(string query,bool keep=false)
         {
-            var found=ProfileGlossary.Search(query,english).ToArray();
-            if(!keep)selected=found.Length>0&&(found.Length==1||found[0].Code==ProfileRow.Normalize(query))?found[0].Id:null;
+            var lookup=ProfileGlossary.Lookup(query,english);
+            var found=lookup.Entries;
+            if(!keep)selected=lookup.Open;
             summary.Text=found.Length==0?Locale.Choose("Совпадений нет. Попробуйте другое слово или очистите поиск.",
                     "No matches. Try another word or clear the search."):
-                Locale.Choose("Найдено","Found")+"  "+found.Length+" / "+ProfileGlossary.All.Length;
+                Locale.Choose("Найдено","Found")+"  "+found.Length+" / "+ProfileGlossary.All.Length+
+                (lookup.Correction==""?"":Locale.Choose("   ·   С учётом раскладки — ","   ·   Keyboard layout match — ")+lookup.Correction);
             first=null;
             rows.Children.Clear();
             foreach(var entry in found)

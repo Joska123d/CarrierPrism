@@ -4,6 +4,12 @@
 
 Если телефон работает нормально и вы хотите узнать, какой профиль выбран, начните со **сверки**. Для неё достаточно разблокировать iPhone, подключить его по USB и открыть **Восстановление → Сверить привязки → Прочитать по USB**. Сохранять или менять профиль для этой проверки не нужно.
 
+## Перед любым изменением
+
+1. Сохраните прежнюю папку с данными, затем откройте **Восстановление → История SIM → Сохранить снимок**. Снимок помогает сравнить сведения. Для возврата потребуются отдельные файлы.
+2. Если приложение сообщает, что результат не подтверждён, сначала прочитайте устройство по USB. Сверьте **обе** линии, даже если меняли только одну.
+3. При двух SIM одного оператора подтвердите сопоставление вручную. Если отличить их не удаётся, остановитесь на сравнении и не отправляйте пакет.
+
 ## Как выбрать действие
 
 | Что известно | Что проверить |
@@ -35,6 +41,9 @@
 <a id="english"></a>
 
 ## English
+
+Back up your Data folder. Under **Recovery → SIM history**, save a snapshot before making changes. Snapshots are for comparison only. Keep the actual recovery files. After an interrupted operation, read the device over USB and check both lines. If two lines on one carrier cannot be paired confidently, stop before sending a package.
+
 
 Open **Recovery → Check assignments** and read the device over USB. Comparing the active name and version against the catalog does not identify the installer. A local CarrierSIM report describes a past operation only.
 

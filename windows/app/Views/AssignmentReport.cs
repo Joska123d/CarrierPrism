@@ -238,28 +238,44 @@ internal sealed partial class ShellWindow
         AddToRecent=false,Multiselect=false,CheckFileExists=true,DereferenceLinks=false,RestoreDirectory=true
     };
 
-    async Task ReadAssignmentReport(ActionButton open)
+    async Task<ReadOne.Response?> ChooseAssignmentFile(Func<bool> current)
     {
-        bool Current()=>!closing&&!closed&&!writing&&!waitingForClose&&!open.Retired&&open.IsVisible&&open.IsEnabled&&
-            (!sheet.Active||!sheet.Critical&&sheet.IsAncestorOf(open));
+        var picker=AssignmentFileDialog();
+        if(picker.ShowDialog(this)!=true||!current())return null;
+        string file=picker.FileName;
+        return await Task.Run(()=>ReadOne.Inspect(file));
+    }
+
+    Task ReadAssignmentReport(ActionButton open)=>WithReport(open,ChooseAssignmentFile);
+
+    async Task WithReport(ActionButton open,Func<Func<bool>,Task<ReadOne.Response?>> choose)
+    {
+        bool retired=false;
+        void Revoke()=>retired=true;
+        bool Current()=>!retired&&current==Section.Recovery&&!closing&&!closed&&!writing&&!busy&&!waitingForClose&&
+            !open.Retired&&open.IsVisible&&open.IsEnabled&&sheet.Active&&!sheet.Critical&&sheet.IsAncestorOf(open);
         if(!Current()||programFileDialog)return;
-        AssignmentHistory.Summary report;
+        var owner=connected;
+        var rows=AssignmentReading.Capture(owner);
+        var english=Locale.English;
+        ReadOne.Response report;
         programFileDialog=true;
+        Locale.Changed+=Revoke;
         try
         {
-            var picker=AssignmentFileDialog();
-            if(picker.ShowDialog(this)!=true||!Current())return;
-            string file=picker.FileName;
-            report=await Task.Run(()=>AssignmentHistory.Read(file));
+            if(await choose(Current) is not { } obtained)return;
+            report=obtained;
         }
         catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException
             or System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException
             or System.Security.SecurityException)
         {
-            report=new(AssignmentHistory.Entry.Unreadable,[]);
+            report=new(ReadOne.Failure.Access);
         }
-        finally{programFileDialog=false;}
-        if(Current())ShowAssignmentReport(report);
+        finally{Locale.Changed-=Revoke;programFileDialog=false;}
+        if(!Current()||Locale.English!=english)return;
+        bool fresh=ReferenceEquals(connected,owner)&&rows()&&!filesOnly&&!trustPaused&&!adapterUncertain;
+        ShowPriorRecord(report,fresh?owner:null);
     }
 
     void ShowAssignmentReport(AssignmentHistory.Summary report)

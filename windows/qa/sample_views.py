@@ -62,7 +62,7 @@ def sample_catalog(sample, fields, count=0, later=False, partial=False):
     target = sample["target"]
     assert target["product"] == PRODUCT and target["hardware"] == "V53AP"
     saved = {"MobiCom_mn"} if later else SAVED
-    lines = {k:dict(**line, version="73.0", mcc="250", usable=True, status="готова",
+    lines = {k:dict(**line, version="73.0", mcc="250", identified=True, usable=True, status="готова",
                     native_profile=line["profile"]+" 73.0 или новее") for k,line in list(LINES.items())[:count]}
     rows = []
     for index,file in enumerate(sample["files"]):

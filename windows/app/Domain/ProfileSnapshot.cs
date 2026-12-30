@@ -57,16 +57,24 @@ internal sealed partial record ProfileSnapshot(string Format,DateTimeOffset Take
     [GeneratedRegex(@"\A[1-9][0-9]{0,2}\.[0-9]{1,3}(?:\.[0-9]{1,3})?\z",RegexOptions.CultureInvariant)]
     private static partial Regex NumberPattern();
     static bool Numeric(string? value)=>value is {Length:>0 and <=11}&&NumberPattern().IsMatch(value);
+    [GeneratedRegex(@"\A[1-9][0-9][A-Z][0-9]{2,5}[a-z]?\z",RegexOptions.CultureInvariant)]
+    private static partial Regex BuildPattern();
+    internal static bool PublicBuild(string product,string version,string? build)=>
+        build is {Length:>=5 and <=9}&&BuildPattern().IsMatch(build)&&
+        !((BuiltInReleases.All.GetValueOrDefault(product)?.Any(v=>v.Build==build&&v.Version!=version))??false);
     static IosChoice? Find(string product,string version,string? build)=>
         BuiltInReleases.All.GetValueOrDefault(product)?.FirstOrDefault(v=>v.Build==build&&v.Version==version);
     [JsonIgnore] public string Model=>PublicVocabulary.Model(Product)??"Устройство Apple";
     [JsonIgnore] public bool Tablet=>Product.StartsWith("iPad",StringComparison.Ordinal);
-    [JsonIgnore] public string SystemLabel=>(Tablet?"iPadOS ":"iOS ")+(Find(Product,Version,Build)?.ToString()??Version);
-    public bool IsValid()
+    [JsonIgnore] public string SystemLabel=>(Tablet?"iPadOS ":"iOS ")+(Find(Product,Version,Build)?.ToString()??(Build==""?Version:$"{Version} ({Build})"));
+    internal static string SafePackage(string? value)=>Name(value);
+    internal static bool SafeNumber(string? value)=>Numeric(value);
+    public bool IsValid()=>ValidHistory()&&(Build==""||Find(Product,Version,Build)!=null)&&Lines.Any(x=>x.Known);
+    internal bool ValidHistory()
     {
         if(Format!=Schema||Product is null||PublicVocabulary.Model(Product)==null||!Numeric(Version)||
            Taken==default||Taken.Offset!=TimeSpan.Zero||Build==null||
-           Build!=""&&Find(Product,Version,Build)==null||Lines is not {Length:1 or 2}||
+           Build!=""&&Find(Product,Version,Build)==null&&!PublicBuild(Product,Version,Build)||Lines is not {Length:1 or 2}||
            Tablet&&Lines.Length!=1)return false;
         int previous=0;
         foreach(var line in Lines)
@@ -76,7 +84,7 @@ internal sealed partial record ProfileSnapshot(string Format,DateTimeOffset Take
                line.Profile!=Name(line.Profile)||line.Version!=""&&!Numeric(line.Version))return false;
             previous=line.Slot;
         }
-        return Lines.Any(x=>x.Known);
+        return true;
     }
 
     public static ProfileSnapshot? Capture(CatalogData? data)
@@ -139,10 +147,10 @@ internal sealed partial record ProfileSnapshot(string Format,DateTimeOffset Take
         foreach(var line in now.Lines)
         {
             // Names and versions can change. They must never be used to
-            // identify a SIM. Compare duplicate brands only by shown slot.
+            // identify a SIM. Duplicate brands require manual pairing.
             var possible=old.Lines.Where(x=>line.Network!=""&&x.Network==line.Network).ToArray();
             bool bySlot=possible.Length>1||now.Lines.Count(x=>x.Network==line.Network)>1;
-            var before=bySlot?possible.SingleOrDefault(x=>x.Slot==line.Slot):possible.SingleOrDefault();
+            var before=bySlot?null:possible.SingleOrDefault();
             if(before==null)
             {
                 result.Add(new(null,line,LineOutcome.DifferentLine));

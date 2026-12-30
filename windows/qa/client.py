@@ -4,7 +4,15 @@ ROOT=Path(__file__).resolve().parents[1]
 def sha(p):
     with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
 t=dict(product='iPhone18,1',hardware='V53AP',version='27.2.1',build='24B156')
+# Concurrent WPF tests share a first-use directory. On Windows resolving a
+# missing child while another thread creates its parent can yield a transient
+# non-canonical path. Serialize only test environment setup, not the workers.
+_isolation_lock=threading.Lock()
 def isolate(home,online=False,*,runtime=None):
+    with _isolation_lock:
+        return _isolated_environment(home,online,runtime=runtime)
+
+def _isolated_environment(home,online=False,*,runtime=None):
     home=home.resolve()
     assert home.is_relative_to(ROOT/'tmp')
     home.mkdir(exist_ok=True,parents=True)

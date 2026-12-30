@@ -78,7 +78,8 @@ internal sealed partial class ShellWindow
         repairs["reset"].BringIntoView();await pause(120);await shot("action-choices",1);
         var symbols=BookVisual<Vector>(automaticChoice).Where(v=>v.IsVisible).ToArray();
         Lab.Require(symbols.Any(s=>s.Symbol=="unlink"&&System.Windows.Media.VisualTreeHelper.GetDrawing(s) is {Bounds.IsEmpty:false})&&
-            symbols.All(s=>s.Symbol!="remove")&&Help("reset").Contains("не удалит eSIM"),
+            symbols.All(s=>s.Symbol!="remove")&&Help("reset").Contains("не удалит eSIM")&&
+            Help("reset").Contains("IPCC")&&Help("reset").Contains("Снятие AirLift этим не подтверждается"),
             "reset means removing an assignment, never deleting an eSIM");
         Lab.Require(Shows("автоматический выбор")&&Shows("до обновления")&&Shows("не всегда заводской")&&
             Name("rollback")!=Name("updates")&&Help("reset").Contains("eSIM")&&Help("restore").Contains("Data"),
@@ -124,7 +125,8 @@ internal sealed partial class ShellWindow
             !repairs["reset"].IsVisible&&!repairs["updates"].IsVisible&&!repairs["rollback"].IsVisible&&
             !Shows("автоматический выбор")&&!Help("restore").Contains("SIM 2"),"no unsupported actions or previous scope on tablet");
         await View(new(new(){["kOne"]=one with{Package=new("listed","Tele2_ru","73.0"),Point=new("tablet")}}));
-        Lab.Require(Has("на iPad недоступен")&&Has("есть в каталоге")&&!Has("подпись"),"exact tablet catalog, no install promise");
+        Lab.Require(Has("на iPad недоступен")&&Has("есть в каталоге")&&!Has("подпись")&&
+            Has("проверит подлинность пакета и совместимость с этой SIM"),"exact tablet catalog, no install promise");
         await shot("return-tablet",1);
         sheet.Dismiss();await pause(90);
         fake.returnSample=pair;

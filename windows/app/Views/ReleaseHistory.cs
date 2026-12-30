@@ -98,7 +98,7 @@ internal sealed partial class ShellWindow
         sheet.ShowContent("Сравнить выпуски",content,[Btn("Отмена",sheet.Dismiss),go],"compare",540,focus:go);
     }
 
-    async Task ComparePair(PhoneModel model,Firmware from,Firmware to)
+    async Task ComparePair(PhoneModel model,Firmware from,Firmware to,bool localPair=false)
     {
         if(WatchModel!=model||busy||checking!=null||versionRequest!=null||closed||closing||waitingForClose||!ready)return;
         if(!Fits(model,from)||!Fits(model,to)||from.Build==to.Build)return;
@@ -106,7 +106,8 @@ internal sealed partial class ShellWindow
         var worker=releaseWorker=CreateFilesWorker();
         checking=cts;checkingBasis=CompareFrom(model);runningCheck=ReleaseCheck.Manual;comparingPair=true;
         bool Live()=>checking==cts&&!cts.IsCancellationRequested&&!closed&&!closing&&WatchModel==model;
-        ClearPair();
+        if(!localPair)ClearPair();
+        else pairNotice.Text="";
         releaseStep.Text="Сравниваем "+SystemTitle(from)+" и "+SystemTitle(to)+"…";
         RenderReleases();Motion.Spin(releaseIcon,true);
         try
@@ -115,17 +116,19 @@ internal sealed partial class ShellWindow
                 if(Live()&&ev.Type=="progress")
                     releaseStep.Text="Сравниваем "+SystemTitle(from)+" и "+SystemTitle(to)+(ev.Bytes>0?"   ·   "+SizeString(ev.Bytes):"…");
             });
-            var result=await worker.Call<ReleaseDiff>("changes",new{target=to,baseline=from,history=true},progress,cts.Token);
+            var result=await worker.Call<ReleaseDiff>("changes",new{target=to,baseline=from,history=true,watch=FocusNames(to),localPair},progress,cts.Token);
             if(!Live())return;
             if(result?.Matches(from,to,true)!=true)
                 throw new InvalidOperationException("Не удалось подтвердить выбранные сборки.");
             chosenPair=result;
-            firstChange=0;releaseQuery.Clear();
+            if(!localPair){firstChange=0;releaseQuery.Clear();}
         }
         catch(Exception ex)
         {
             if(!Live())return;
-            pairNotice.Text="Сравнение не завершено. "+ExplainError(ex);
+            pairNotice.Text=localPair?RText("Файлы не удалось проверить заново. Показаны предыдущие результаты. ",
+                    "Could not check the files again. The previous results are shown. ")+ExplainError(ex):
+                "Сравнение не завершено. "+ExplainError(ex);
             Record(pairNotice.Text,"warn");
             RememberProblem(SupportReport.Failure("changes",to,ex));
         }

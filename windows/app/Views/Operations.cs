@@ -31,7 +31,7 @@ internal sealed partial class ShellWindow
     bool Connected=>connected?.Target!=null&&!filesOnly;
     bool ConnectedTablet=>Connected&&connected?.Target?.Tablet==true;
     bool CanChange=>ready && !busy && !closing && Connected && connected!.Ready && connected.Summary!=null &&
-        !string.IsNullOrWhiteSpace(connected.Handle) && !adapterUncertain &&
+        !string.IsNullOrWhiteSpace(connected.Handle) && !adapterUncertain && !trustPaused && !waitingForClose && !closed &&
         (!ConnectedTablet||connected.Lines is {Count:1}&&connected.Lines.Values.Single().Usable);
     static string ExplainError(Exception e)=>e switch
     {
@@ -238,11 +238,26 @@ internal sealed partial class ShellWindow
     // ordinary USB polls deserialize a different array each time.
     static bool SameRestrictions(string[]? a,string[]? b)=>
         a.AsSpan().SequenceEqual(b);
+    // A fresh worker response deserializes a new dictionary and array even
+    // for the same verified files. A draft can survive that allocation only.
+    // Keep record equality for every other field, including future fields.
+    static bool SameLineReading(SimLine? prior,SimLine? current)
+    {
+        if(prior==null||current==null)return false;
+        var a=prior.ComparisonFiles;
+        var b=current.ComparisonFiles;
+        if(a==null||b==null)return prior==current;
+        return a.Valid()&&b.Valid()&&a.Files.Count==b.Files.Count&&
+            a.Facts.AsSpan().SequenceEqual(b.Facts)&&
+            a.Files.All(entry=>b.Files.GetValueOrDefault(entry.Key)==entry.Value)&&
+            (prior with{ComparisonFiles=b})==current;
+    }
+
     static bool SameLineSet(CatalogData previous,CatalogData next)
     {
         if(previous.Lines.Count!=next.Lines.Count)return false;
         foreach(var (id,line) in next.Lines)
-            if(!previous.Lines.TryGetValue(id,out var old)||old!=line)return false;
+            if(!previous.Lines.TryGetValue(id,out var old)||!SameLineReading(old,line))return false;
         return true;
     }
 
@@ -296,7 +311,12 @@ internal sealed partial class ShellWindow
         lastError="";
         if(!afterOperation&&SamePhoneView(view))
         {
+            // The profile rows are equal by value, but a device read renews
+            // the object that owns them. Keep only a current, explicit selection.
+            bool keepChecks=recoveryRowsCurrent();
             connected=view;
+            if(keepChecks)CaptureRecoveryRows();
+            else RenderRecovery();
             deviceInfo=view.Warning;
             ReportPhone(view);
             return;
@@ -460,6 +480,12 @@ internal sealed partial class ShellWindow
             // match again, but the result belongs to a cancelled inspection.
             if(op=="disk"&&cts.IsCancellationRequested)
                 throw new AdapterException("cancelled","Проверка файлов отменена.");
+            // The final frame can have crossed a user stop. Never promote
+            // that read into a device handle or a successful verification.
+            if(op=="read"&&cts.IsCancellationRequested)
+                throw new AdapterException("cancelled",Locale.Choose(
+                    "Чтение отменено. Обновите данные по USB, когда будете готовы.",
+                    "Reading was cancelled. Refresh over USB when you are ready."));
             // A completed preview may have overtaken the stop signal. Never
             // open a selection sheet once the user has left this operation.
             if(preview&&cts.IsCancellationRequested)
@@ -603,7 +629,8 @@ internal sealed partial class ShellWindow
         SetProfileAccess();
         SetDownloadAccess();
         SetStorageAccess();
-        SetRepairAccess();
+        if(Connected&&(adapterUncertain||trustPaused))RenderRecovery();
+        else SetRepairAccess();
         if(current==Section.Journal)UpdateJournalStatus();
         if(current==Section.Library)syncBookButton?.Invoke();
         ShowSetup();
@@ -720,6 +747,7 @@ internal sealed partial class ShellWindow
         if(closing||waitingForClose)return;
         if(writing)
         {
+            if(decision!=""&&sheet.Critical){sheet.Dismiss();return;}
             if(observingRestart&&activeCancel!=null)
             {
                 // The adapter accepts stop only for observation. Even if a

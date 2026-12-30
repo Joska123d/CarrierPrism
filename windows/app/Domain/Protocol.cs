@@ -193,6 +193,7 @@ public sealed record ReleaseDiff(Firmware Target,Firmware? Baseline,int Total,in
     PackageChange[] Items,string[] Excluded,SignatureCheck? Sigcheck=null,string[]? AutoKeys=null,bool LargeSet=false,string[]? ArchiveKeys=null,
     int FilesCompared=0,int FilesUnknown=0,int PreviousExcluded=0,bool ManualOnly=false,int? PhysicalTotal=null)
 {
+    public ReleaseFocus[]? Watch {get;init;}
     internal int BundleCount=>PhysicalTotal??Total;
     internal bool FullCoverage=>Sigcheck is {Confirmed:true,Total:>0} proof&&ValidCoverage()&&
         proof.Total==BundleCount&&proof.Total==proof.Verified&&proof.Unverified is null or {Length:0};
@@ -240,7 +241,7 @@ public sealed record ReleaseDiff(Firmware Target,Firmware? Baseline,int Total,in
     // to guess which side an absent profile belongs to.
     internal bool Matches(Firmware? from,Firmware to,bool requirePair)
     {
-        if(!ValidCoverage()||!to.Same(Target)||Baseline!=null&&from?.Same(Baseline)!=true||
+        if(!ReleaseFocus.Valid(Watch,Compared)||!ValidCoverage()||!to.Same(Target)||Baseline!=null&&from?.Same(Baseline)!=true||
            requirePair&&!Compared||Compared&&(Baseline==null||Previous<1)||
             Compared&&Baseline is {} prior&&(prior.Product!=Target.Product||
                 !StringComparer.OrdinalIgnoreCase.Equals(prior.Hardware,Target.Hardware))||
@@ -341,6 +342,7 @@ public sealed record DeviceProbe([property:JsonRequired]int Count,string State,s
 }
 public sealed record SimLine
 {
+    public SnapshotFiles? ComparisonFiles {get;init;}
     public string Operator {get;init;}="";
     public string Kind {get;init;}="";
     public string Profile {get;init;}="";
@@ -510,6 +512,7 @@ public sealed record DiskCounts([property:JsonRequired]int Total,[property:JsonR
     [property:JsonRequired]int Missing,[property:JsonRequired]int Errors);
 public sealed record CatalogData
 {
+    [JsonIgnore] public DateTimeOffset ObservedUtc {get;init;}=DateTimeOffset.UtcNow;
     public Firmware? Target {get;init;}
     public string Session {get;init;}="";
     public string Handle {get;init;}="";

@@ -90,7 +90,12 @@ internal sealed class CatalogPane : Border
         debounce.Tick+=(_,_)=>{debounce.Stop();Filter(Model.Filter);};
         search=top.Put(Search("Профиль или регион",out var box,_=>{debounce.Stop();debounce.Start();}),2);
         QueryBox=box;
-        box.Hint("Название, регион или версия. Можно вводить в русской и английской раскладках. Стрелка вниз или Enter — к результатам.");
+        void SearchHint()=>box.Hint(Locale.Choose(
+            "Название, страна и версия в любом порядке, например MTN Кипр 73. Точное имя — =MTN_cy, страна — @CY.\nКод сети, например 250-20, ищет по справочнику России и Беларуси. Виртуального оператора ищите по названию. Свой пакет есть не у каждой сети.\nК результатам — стрелка вниз или Enter.",
+            "Enter a name, country and version in any order, such as MTN Cyprus 73. Use =MTN_cy for an exact name or @CY for a country.\nNetwork codes such as 250-20 use the directory for Russia and Belarus. Search for virtual carriers by name. Not every network has a dedicated profile.\nPress Down or Enter for results."));
+        SearchHint();
+        box.Loaded+=(_,_)=>{Locale.Changed+=SearchHint;SearchHint();};
+        box.Unloaded+=(_,_)=>Locale.Changed-=SearchHint;
         box.PreviewKeyDown+=EnterResults;
         bar=layout.Put(Cols(-1,0).Pad(13,10,14,7),0,1);
         filters=Line();

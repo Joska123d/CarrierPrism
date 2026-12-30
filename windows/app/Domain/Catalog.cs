@@ -326,7 +326,7 @@ public sealed class CatalogModel
     readonly List<ProfileRow> rows=[];
     readonly Dictionary<string,ProfileRow> byKey=[];
     readonly HashSet<string> favorites;
-    private ProfileSearch tokens=new("");
+    private CatalogSearch tokens=new("");
     public string Search {get;private set;}="";
     public ProfileFilter Filter {get;private set;}
     public OrderByProfile Sort {get;private set;}
@@ -399,7 +399,7 @@ public sealed class CatalogModel
             ProfileFilter.Suggested=>r.Recommended,ProfileFilter.Saved=>r.Available,
             ProfileFilter.Starred=>r.Favorite,ProfileFilter.Global=>r.Region.International,
             ProfileFilter.Marked=>r.Marked&&r.CanFetch,ProfileFilter.Pending=>r.Missing,ProfileFilter.Cached=>r.State=="saved",ProfileFilter.Remote=>r.State=="cloud",ProfileFilter.Included=>r.Bundled,ProfileFilter.Problems=>r.State=="error",_=>true};
-        return keep&&tokens.Match(r.Index);
+        return keep&&tokens.Match(r);
     }
     void KeepVisibleRemoval(ProfileRow row)
     {

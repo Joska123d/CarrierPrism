@@ -8,7 +8,13 @@ namespace CarrierSelector;
 // labels). A display string is not a trusted source for a public report.
 internal static class BuiltInReleases
 {
-    internal static readonly Dictionary<string,IosChoice[]> All=Read();
+    static readonly Dictionary<string,IosChoice[]> Published=Read();
+    // Consumers of the live model picker may replace its row arrays. The report
+    // uses immutable release records from the original private dictionary.
+    internal static readonly Dictionary<string,IosChoice[]> All=Published.ToDictionary(
+        p=>p.Key,p=>p.Value.ToArray(),StringComparer.Ordinal);
+    internal static IosChoice? PublishedChoice(string product,string version,string build)=>
+        Published.GetValueOrDefault(product)?.FirstOrDefault(v=>v.Build==build&&v.Version==version);
     static Dictionary<string,IosChoice[]> Read()
     {
         using var stream=typeof(BuiltInReleases).Assembly.GetManifestResourceStream("CarrierSelector.Builds.json");
@@ -55,8 +61,7 @@ internal sealed partial class SupportReport
     {
         var product=target.Product??"";
         if(PublicVocabulary.Model(product) is not {} model)return "Устройство Apple";
-        var known=BuiltInReleases.All.GetValueOrDefault(product)?.FirstOrDefault(v=>
-            v.Build==target.Build&&v.Version==target.Version);
+        var known=BuiltInReleases.PublishedChoice(product,target.Version,target.Build);
         if(known!=null)return model+" · "+known.Describe(target.SystemName);
         // Keep a future dotted OS version, but never echo an unlisted build
         // or a mutable beta/RC label, even if it looks like a serial number.
@@ -210,6 +215,46 @@ internal sealed partial class SupportReport
         Text=basis.Text+Environment.NewLine+"Служба Apple Mobile Device · "+AppleService.Explain(status).Title;
     }
     internal SupportReport WithService(AppleService.State state)=>new(this,state);
+
+    // Copy and preview use the same immutable output. Resolve only closed labels
+    // from the shipped dictionary, never retranslate editable UI/tooltip content.
+    static readonly Lazy<Dictionary<string,string>> Phrases=new(()=>{
+        using var s=typeof(SupportReport).Assembly.GetManifestResourceStream("CarrierSelector.LocaleEnglish.json");
+        if(s==null)return [];
+        try{return JsonSerializer.Deserialize<Dictionary<string,string>>(s)??[];}
+        catch(JsonException){return [];}
+    });
+    internal static string EnglishLabel(string allowed)
+    {
+        if(Phrases.Value.TryGetValue(allowed,out var translated)&&!string.IsNullOrWhiteSpace(translated)&&
+           translated.Length<=360&&!translated.Any(char.IsControl))return translated;
+        return "Other event";
+    }
+    static string EnglishPart(string part)
+    {
+        if(part=="Последний этап")return "Last stage";
+        if(part=="Служба Apple Mobile Device")return "Apple Mobile Device Service";
+        if(part.StartsWith("Проверено ",StringComparison.Ordinal))return part.Replace("Проверено ","Checked ").Replace(" из "," of ");
+        if(part.StartsWith("Ошибок ",StringComparison.Ordinal))return part.Replace("Ошибок ","Errors ");
+        if(part.StartsWith("Без проверки ",StringComparison.Ordinal))return part.Replace("Без проверки ","Not checked ");
+        int split=part.LastIndexOf(" — ",StringComparison.Ordinal);
+        if(split>0&&part[(split+3)..].All(char.IsAsciiDigit))
+            return (part[..split]=="Ещё ошибок"?"More errors":EnglishLabel(part[..split]))+part[split..];
+        return part.Any(x=>x is >= '\u0400' and <= '\u04ff')?EnglishLabel(part):part;
+    }
+    static string EnglishLine(string line)
+    {
+        if(line.StartsWith("CarrierPrism ",StringComparison.Ordinal))return line.Replace(" (сборка "," (build ");
+        if(line.StartsWith("iPhone ",StringComparison.Ordinal)||line.StartsWith("iPad ",StringComparison.Ordinal))
+            return line.Replace("3-го поколения","3rd generation").Replace("12,9″","12.9″")
+                .Replace("до 512 ГБ","up to 512 GB").Replace(" ТБ"," TB");
+        if(line=="Ожидание остановлено вручную · результат не подтверждён")return EnglishLabel(line);
+        return string.Join(" · ",line.Split(" · ",StringSplitOptions.None).Select(EnglishPart));
+    }
+    string? englishText;
+    internal string InLanguage(bool english)=>english
+        ?englishText??=string.Join(Environment.NewLine,Text.Split(Environment.NewLine,StringSplitOptions.None).Select(EnglishLine))
+        :Text;
 
     internal static SupportReport Session(Firmware? target)=>new("",target);
     internal static SupportReport Issue(string op,Firmware? target,string? code)=>new(op,target,Category(code))

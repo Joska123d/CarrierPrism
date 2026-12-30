@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace CarrierSelector;
 
 // This reference has no dependency on a device, the user's profiles or the network.
@@ -13,7 +15,7 @@ internal sealed record GlossaryEntry(string Id,string Russian,string English,str
     internal bool Abbreviation=>Id.Any(char.IsUpper)||Id.Any(char.IsDigit);
 }
 
-internal static class ProfileGlossary
+internal static partial class ProfileGlossary
 {
     const string Voice="GSMA IR.92 · IR.51",Evs="3GPP TS 26.441 · TR 26.952, 5.1";
     const string Nr="3GPP TS 38.101-1, 5.2",Services="GSMA TS.43",Apn="Apple 102483";
@@ -47,7 +49,7 @@ internal static class ProfileGlossary
         new("bitrate","Битрейт речи","Voice bitrate",
             "Сколько данных в секунду кодек тратит на звук. Например, EVS со скоростью 13,2 кбит/с допускает несколько полос звука. По одной скорости нельзя определить качество звонка.",
             "How much data the codec uses per second of audio. For example, EVS at 13.2 kbit/s supports several audio bandwidths. Bitrate alone cannot tell you how a call sounds.",
-            Evs,"скорость звука кбит kbps br send br recv"),
+            Evs,"скорость звука кбит kbps br send br recv 13,2 кбит/с 13.2 kbit/s 13.2 kbps"),
         new("board","Аппаратная плата","Hardware board",
             "У устройств с одинаковым названием могут быть разные платы. Например, у iPad Pro M1 есть отдельные варианты для 1 и 2 ТБ. Правила из файла для другой платы могут не подойти.",
             "Devices sold under the same name can use different boards. For example, iPad Pro M1 models with 1 or 2 TB use a different variant. Settings for another board may not apply.",
@@ -131,11 +133,11 @@ internal static class ProfileGlossary
         new("n78","Диапазон 5G 3300–3800 МГц","5G band at 3300–3800 MHz",
             "Эта полоса включает 3,5 ГГц. Способность устройства работать в n78 ничего не говорит о покрытии n79 по вашему адресу.",
             "This band includes 3.5 GHz. Support for n78 says nothing about n79 coverage at your location.",
-            Nr,"частота band 3500"),
+            Nr,"частота band 3300 MHz 3500 MHz 3800 MHz 3300 МГц 3500 МГц 3800 МГц"),
         new("n79","Диапазон 5G 4400–5000 МГц","5G band at 4400–5000 MHz",
             "В эту полосу входят и 4,7, и 4,9 ГГц. Для подключения нужны подходящая модель, работающая сеть и доступ для SIM. Переключатель 5G не добавляет аппаратную поддержку частот.",
             "This band includes both 4.7 and 4.9 GHz. You need compatible hardware, coverage and access for your SIM. A 5G menu option cannot add radio hardware.",
-            Nr,"частота band 4700 4900"),
+            Nr,"частота band 4400 MHz 4700 MHz 4900 MHz 5000 MHz 4400 МГц 4700 МГц 4900 МГц 5000 МГц 4,7 ГГц 4.7 GHz"),
         new("NSA","5G с опорой на LTE","Non-Standalone 5G",
             "В распространённом варианте NSA устройство сначала соединяется с LTE, а сеть добавляет 5G для передачи данных. Поэтому одновременное упоминание LTE и NR возможно.",
             "In a common NSA setup the device connects to LTE first and the network adds 5G for data. This is why LTE and NR may both appear in a connection report.",
@@ -250,24 +252,166 @@ internal static class ProfileGlossary
         string keys=Row(field).Ids;
         return keys.Length==0?[]:keys.Split(' ').Select(key=>ById[key]).ToArray();
     }
-    internal static IEnumerable<GlossaryEntry> Search(string query,bool english)
+    internal readonly record struct LookupResult(GlossaryEntry[] Entries,string? Open,string Correction);
+
+    // Keep literal IDs ahead of aliases, and alias matches ahead of words in descriptions.
+    // Wi-Fi is not an article ID. Put the calls article first without hiding other matches.
+    static string Canonical(string text)
     {
-        string full=ProfileRow.Normalize(query);
-        var words=query.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries)
-            .Select(ProfileRow.Normalize).Where(w=>w.Length>0).Distinct().ToArray();
-        int Rank(GlossaryEntry entry)
+        string key=ProfileRow.Normalize(text);
+        return key switch
         {
-            if(full=="")return 0;
-            if(entry.Code==full)return 0;
-            if(entry.Code.StartsWith(full,StringComparison.Ordinal))return 1;
-            if(entry.Names.Contains(full,StringComparison.Ordinal))return 2;
-            if(words.All(w=>entry.Code.Contains(w,StringComparison.Ordinal)||entry.Names.Contains(w,StringComparison.Ordinal)))return 3;
-            if(words.All(w=>entry.Code.Contains(w,StringComparison.Ordinal)||entry.Names.Contains(w,StringComparison.Ordinal)||
-                entry.Content.Contains(w,StringComparison.Ordinal)))return 4;
-            return 5;
+            "вайфай"=>"wifi",
+            "2г" or "2джи"=>"2g","3г" or "3джи"=>"3g","4г" or "4джи"=>"4g","5г" or "5джи"=>"5g",
+            "н1"=>"n1","н78"=>"n78","н79"=>"n79",
+            _=>key
+        };
+    }
+
+    // In a combined radio term, SA is not the tail of NSA, and NR is not VoNR.
+    static string? RadioTerm(string key)=>key switch
+    {
+        "5gsa" or "sa5g" or "standalone" or "standalone5g" or "5gstandalone"=>"SA",
+        "5gnsa" or "nsa5g" or "nonstandalone" or "nonstandalone5g" or "5gnonstandalone"=>"NSA",
+        "5gnr" or "nr5g" or "newradio" or "newradio5g" or "5gnewradio"=>"NR",
+        _=>null
+    };
+
+    // The usual search index deliberately removes punctuation. Check numbers
+    // against the original text as well, so 5 GHz cannot match 3.5 GHz and
+    // 132 cannot match 13.2. Do not truncate a short prefix such as n7.
+    [GeneratedRegex(@"[0-9]+(?:[.,][0-9]+)?(?:\s*(?:[gm]hz|[гм]гц|kbit\s*/\s*s|kbps|кбит(?:\s*/\s*с)?))?",
+        RegexOptions.IgnoreCase|RegexOptions.CultureInvariant)]
+    private static partial Regex NumberPattern();
+    static IEnumerable<string> Numbers(string text,bool index)
+    {
+        foreach(Match match in NumberPattern().Matches(text))
+        {
+            string value=match.Value.Replace(',','.').ToLowerInvariant();
+            int i=0;
+            while(i<value.Length&&(char.IsAsciiDigit(value[i])||value[i]=='.'))i++;
+            var unit=ProfileRow.Normalize(value[i..]);
+            if(index||unit==""&&(value.Contains('.')||match.Index==0||!char.IsLetter(text[match.Index-1])))
+                yield return value[..i];
+            if(unit!="")yield return value[..i]+unit;
+        }
+    }
+    static readonly Dictionary<string,HashSet<string>> NumberIndex=All.ToDictionary(e=>e.Id,
+        e=>Numbers(string.Join(' ',e.Id,e.Russian,e.English,e.Aliases,e.BodyRu,e.BodyEn,e.Source),true)
+            .ToHashSet(StringComparer.Ordinal));
+
+    static string[] Parts(string text)=>text.Replace(':',' ').Replace('/',' ').Replace(';',' ').Replace('+',' ')
+        .Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries);
+
+    static string[] Terms(string text)
+    {
+        // Split pasted pairs such as "wifi:приоритет". Keep full codes, decimal
+        // values and dotted abbreviations intact for the first ranking pass.
+        var parts=Parts(text);
+        var result=new HashSet<string>(StringComparer.Ordinal);
+        for(int i=0;i<parts.Length;i++)
+        {
+            string word=Canonical(parts[i]);
+            if((word=="wi"||word=="вай")&&i+1<parts.Length&&Canonical(parts[i+1])==(word=="wi"?"fi":"фай"))
+            {
+                word="wifi";
+                i++;
+            }
+            if(word.Length!=0)result.Add(word);
+        }
+        return result.ToArray();
+    }
+
+    static bool Named(GlossaryEntry e,string word)=>
+        e.Code.Contains(word,StringComparison.Ordinal)||e.Names.Contains(word,StringComparison.Ordinal);
+    static bool Exact(GlossaryEntry e,string key)=>e.Code==key||key=="wifi"&&e.Id=="VoWiFi";
+
+    static int Rank(GlossaryEntry e,string key,string[] words)
+    {
+        if(key==""||Exact(e,key))return 0;
+        if(e.Code.StartsWith(key,StringComparison.Ordinal))return 1;
+        if(e.Names.Contains(key,StringComparison.Ordinal))return 2;
+        bool title=true;
+        foreach(string word in words)
+        {
+            if(Named(e,word))continue;
+            if(!e.Content.Contains(word,StringComparison.Ordinal))return 5;
+            title=false;
+        }
+        return title?3:4;
+    }
+
+    // Translate physical keys locally. Do not change the keyboard or edit the input.
+    // Map punctuation before normalization, since a comma can stand for the Russian б.
+    static string OtherLayout(string text)
+    {
+        const string us="`qwertyuiop[]asdfghjkl;'zxcvbnm,.";
+        const string ru="ёйцукенгшщзхъфывапролджэячсмитьбю";
+        var letters=text.ToLowerInvariant().ToCharArray();
+        for(int i=0;i<letters.Length;i++)
+        {
+            int k=us.IndexOf(letters[i]);
+            if(k>=0)letters[i]=ru[k];
+            else if((k=ru.IndexOf(letters[i]))>=0)letters[i]=us[k];
+        }
+        return new string(letters);
+    }
+
+    static string CorrectWords(string query)
+    {
+        var words=Parts(query);
+        bool changed=false;
+        for(int i=0;i<words.Length;i++)
+        {
+            string key=Canonical(words[i]);
+            if(key.Length<2||All.Any(e=>Named(e,key)))continue;
+            string candidate=OtherLayout(words[i]);
+            string replacement=Canonical(candidate);
+            if(replacement.Length<2||!All.Any(e=>Exact(e,replacement)||replacement.Length>=3&&Named(e,replacement)))continue;
+            words[i]=candidate;
+            changed=true;
+        }
+        return changed?string.Join(' ',words):"";
+    }
+
+    internal static LookupResult Lookup(string query,bool english)
+    {
+        string key=Canonical(query),correction="";
+        var words=Terms(query);
+        if((RadioTerm(key)??RadioTerm(string.Concat(words))) is {} radio)
+            return new([ById[radio]],radio,"");
+        var numbers=query.Any(char.IsAsciiDigit)?Numbers(query,false).ToArray():[];
+        var candidates=numbers.Length==0?All:All.Where(e=>numbers.All(NumberIndex[e.Id].Contains)).ToArray();
+        var matches=candidates.Select(e=>(entry:e,rank:Rank(e,key,words))).Where(x=>x.rank<5).ToArray();
+        // Keep short prefixes and valid terms. A mistaken layout on a complete
+        // code such as "т 79" is stronger than coincidental hits in the body.
+        if(key.Length>=2&&!matches.Any(x=>x.rank<=1))
+        {
+            string other=Canonical(OtherLayout(query));
+            var exact=candidates.FirstOrDefault(e=>Exact(e,other));
+            if(exact!=null&&(matches.Length==0||key.Any(char.IsDigit)))
+            {
+                correction=exact.Id;
+                matches=[(exact,0)];
+            }
+            else if(matches.Length==0)
+            {
+                var candidate=CorrectWords(query);
+                if(candidate.Length>0)
+                {
+                    key=Canonical(candidate);
+                    words=Terms(candidate);
+                    matches=candidates.Select(e=>(entry:e,rank:Rank(e,key,words))).Where(x=>x.rank<=3).ToArray();
+                    if(matches.Length!=0)correction=candidate;
+                }
+            }
         }
         var order=StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo(english?"en":"ru"),true);
-        return All.Select(x=>(entry:x,rank:Rank(x))).Where(x=>x.rank<5).OrderBy(x=>x.rank)
-            .ThenBy(x=>x.entry.Abbreviation?x.entry.Id:x.entry.Title(english),order).Select(x=>x.entry);
+        var sorted=matches.OrderBy(x=>x.rank).ThenBy(x=>x.entry.Abbreviation?x.entry.Id:x.entry.Title(english),order)
+            .Select(x=>x.entry).ToArray();
+        bool expand=sorted.Length==1||key!=""&&matches.Any(x=>x.rank==0);
+        return new(sorted,expand?sorted[0].Id:null,correction);
     }
+
+    internal static IEnumerable<GlossaryEntry> Search(string query,bool english)=>Lookup(query,english).Entries;
 }

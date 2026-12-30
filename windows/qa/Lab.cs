@@ -132,6 +132,8 @@ internal sealed partial class Demo(string dir) : IAdapter
             "hello"=>Hello(args),
             "probe"=>new DeviceProbe(found?1:0,found?"one":"empty",found?Read<CatalogData>("device").Session:""),
             "bind" or "apply" when testPrompt!=null=>await PromptDemo(stream!),
+            "reset" when testPrompt is {KindName:"RESET"} && Environment.GetEnvironmentVariable("TEST_MODE")=="intentui"
+                =>await PromptDemo(stream!),
             "updates" or "rollback" when planSample!=null=>planSample,
             "settings"=>args!,
             "news" when ProtocolLab=>FutureFeed(args),
@@ -350,6 +352,11 @@ internal sealed partial class ShellWindow
         if(mode=="actualprefretry"){await TestPreferenceRetry(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="actualprefs"){await TestPreferenceExchange();return;}
         if(mode=="settingsexternal"){await SettingsExternal(fake,Pause,Shot,Resize,Click);return;}
+         if(mode is "uxmodel" or "uxbuild" or "uxnames" or "uxreturn" or "uxscreen" or "uxsearch" or "uxdensity" or "uxmotion" or "uxvacant")
+
+         {await UxChecks(mode,folder,fake,Pause,Shot,Theme,Resize,Click);return;}
+
+        if(mode=="snapshotv2"){await SnapshotHistoryChecks(folder,fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="snapshot"){await SnapshotChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="recordview"){await ReturnRecordChecks(fake,Pause,Shot,Theme,Resize);return;}
         if(mode=="returnwire"){ReturnWire(folder);return;}
@@ -506,6 +513,7 @@ internal sealed partial class ShellWindow
         if(mode=="actualpadpicker"){await TabletPicker(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="actualmodelsize"){await ModelFieldStability(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="modelradio"){await ModelLookup(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="pickersearch"){await PickerSearchChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode is "modelpicker" or "actualmodelpicker"){await VariantPicker(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="channelmodel"){await ChannelVariant(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="nrpanel"){await ChannelPanel(fake,Pause,Shot,Theme,Resize,Click);return;}
@@ -636,6 +644,10 @@ internal sealed partial class ShellWindow
         if(mode=="apncard"){await AccessCards(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="apngoal"){await AccessGoals(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="apnscope"){await AccessScope(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="priorarrival"){await VerifyPriorArrival(fake,Pause);return;}
+        if(mode=="crossselection"){await VerifyCrossSelector(Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="watchcoverage"){await VerifyWatchCoverage(fake,Pause,Shot,Resize,Click);return;}
+        if(mode=="watchdetail"){await WatchTests(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="releaseflow"){await ReleaseFlowTests(fake,Pause,Shot,Click);return;}
         if(mode=="feedcontext"){await FeedContext(fake,Pause);return;}
         if(mode=="unsavedfeed"){await UnsavedFeed(fake,Pause,Shot);return;}
@@ -1320,7 +1332,7 @@ internal sealed partial class ShellWindow
             {
                 var prior=beforeDecline.Lines[key];var current=connected!.Lines[key];
                 var comparable=prior with{Original=current.Original,BaselineState=current.BaselineState};
-                Lab.Log($"After denial {Ui.Slot(key)} {prior.BaselineState} to {current.BaselineState}, snapshot agrees {current.Original==prior.Now}, other fields agree {current==comparable}, same device {SameDeviceContext(beforeDecline,connected)}");
+                Lab.Log($"After denial {Ui.Slot(key)} {prior.BaselineState} to {current.BaselineState}, snapshot agrees {current.Original==prior.Now}, other fields agree {SameLineReading(comparable,current)}, same device {SameDeviceContext(beforeDecline,connected)}");
             }
             Lab.Log($"After cancel {connected?.Lines["kOne"].Profile} plan={plan.Count}, valid view identity={connected?.Context.Length>0}");
             Lab.Require(connected!.Lines["kOne"].Profile=="Tele2_ru"&&plan.Count==2,"real denial preserved selections with unchanged session");

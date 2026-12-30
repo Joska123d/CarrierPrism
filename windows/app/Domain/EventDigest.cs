@@ -39,16 +39,18 @@ internal static class EventDigest
         return "Другое событие";
     }
 
-    internal static string Format(IReadOnlyList<ArchiveLine> source)
+    internal static string Format(IReadOnlyList<ArchiveLine> source,bool english=false)
     {
         var buffer=new StringBuilder();
-        buffer.AppendLine($"CarrierPrism {SupportReport.AppVersion} · Журнал событий · {source.Count}");
-        buffer.AppendLine("Местное время, тип и тема события. Исходные сообщения исключены.");
+        buffer.AppendLine($"CarrierPrism {SupportReport.AppVersion} · {(english?"Activity log":"Журнал событий")} · {source.Count}");
+        buffer.AppendLine(english?"Local time, type and event topic. Original messages are excluded.":
+            "Местное время, тип и тема события. Исходные сообщения исключены.");
         for(int i=0;i<source.Count;i++)
         {
             var row=source[i];
             var kind=row?.Kind switch{"error"=>"Ошибка","warn"=>"Предупреждение","good"=>"Готово",_=>"Событие"};
             var topic=Topic(row?.Text??"",row?.Kind is "error" or "warn");
+            if(english){kind=SupportReport.EnglishLabel(kind);topic=SupportReport.EnglishLabel(topic);}
             buffer.AppendLine($"{i+1}. {Clock(row?.Time)}   {kind}   ·   {topic}");
         }
         return buffer.ToString();

@@ -51,7 +51,7 @@ internal sealed partial class ShellWindow : Window
     readonly Border commandGroup;
     readonly TranslateTransform drawerShift=new();
     bool drawerClosing;
-    readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Natural("CarrierPrism",17,"Ink",true);
+    readonly TextBlock pageHeading=Text("",27,"Ink",true), brand=Natural("CarrierPrism",15,"Ink",true);
     readonly TextBlock navTitle=Text("РАБОТА",11,"Muted",true),navTools=Text("ИНСТРУМЕНТЫ",11,"Muted",true);
     readonly TextBlock deviceTitle=Text("Устройство",14,"Ink",true,true),deviceStatus=Natural("Поиск…",12,"Muted",true);
     readonly TextBlock deviceOs=Text("",12.2,"Muted");

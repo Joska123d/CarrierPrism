@@ -43,7 +43,8 @@ class DemoInputs(unittest.TestCase):
         self.assertEqual(rows(single),rows(dual))
         self.assertEqual(rows(single),rows(disk))
         for line in dual["lines"].values():
-            self.assertEqual(set(line), {"kind","operator","profile","version","mcc","mnc","usable","status","native_profile"})
+            self.assertEqual(set(line), {"kind","operator","profile","version","mcc","mnc","usable","status","native_profile","identified"})
+            self.assertIs(line["identified"], True)
         self.assertEqual({r["key"] for r in dual["rows"]},{f"{n:032x}" for n in range(1,682)})
         self.assertEqual(sum(r["state"]=="saved" for r in dual["rows"]),9)
         self.assertEqual(sum(r["state"]=="included" for r in dual["rows"]),2)

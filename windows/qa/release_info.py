@@ -147,7 +147,7 @@ def check_quick_start(version):
     assert f"{len(examples)} примеров" in doc
     for view, labels in {
         'Recovery':['Проверить файлы','Вернуть исходный профиль','Сбросить привязку'],
-        'Snapshot':['Снимок профилей'],
+        'Snapshot':['Что изменилось на моих SIM','История SIM','Сохранить снимок'],
         'LibraryPackage':['Три профиля рядом'],
         'LibraryArchive':['Сравнить выпуски'],
         'SetupConditions':['Регион и перенос номера'],

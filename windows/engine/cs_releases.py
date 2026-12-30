@@ -467,14 +467,20 @@ def _suggest(provider,existing,latest,favorites):
     return missing,truncated
 
 
-def _history(p,old,new,req):
+def _history(p,old,new,req,watch=None,local_pair=False):
     """Compare two explicit catalogs. No release check, suggested transfers or USB."""
     require(old and old["build"]!=new["build"],"Выберите две разные сборки.")
     def read(selection,step):
         check_read()
         title=os_title(selection['product'],selection['build'],selection['version'])
         req.meter("catalog",step,2,"Каталог "+title,force=True)
-        data=p.ensure_index(selection['product'],selection['build'],selection['version'],selection['hardware'])
+        if local_pair:
+            data=p.index_for(selection['product'],selection['build'],selection['hardware'])
+            if data is not None:
+                p._check_index(data,selection['product'],selection['build'],selection['hardware'],selection['version'])
+            require(data,f"Каталог {title} не сохранён на этом компьютере.")
+        else:
+            data=p.ensure_index(selection['product'],selection['build'],selection['version'],selection['hardware'])
         require(data,f"Каталог {title} не сохранён на этом компьютере. Для загрузки нужен интернет." if p.offline else
                 f"Каталог {title} не найден. Подключитесь к интернету и повторите сравнение.")
         return data
@@ -482,6 +488,9 @@ def _history(p,old,new,req):
     after=read(new,1)
     check_read()
     result=compare(before,after)
+    if watch:
+        from cs_interests import focus
+        result["watch"]=focus(p,before,after,watch)
     for data in (before,after):
         require(p.index_for(data['device'],data['build'],data['hardware']) is data,
                 "Один из каталогов изменился. Повторите сравнение.")
@@ -498,7 +507,7 @@ def changes(engine,args,req):
     p=integration.provider()
     with firmware_download(req.stopped,req.log),observe_ranges(req.received,getattr(req,"fragment",None)):
         if args.get("history") is True:
-            return _history(p,old,new,req)
+            return _history(p,old,new,req,args.get("watch"),args.get("localPair") is True)
         req.meter("catalog",0,0,"Проверяем пакеты "+os_title(new["product"],new["build"],new["version"]),force=True)
         latest=p.ensure_index(new["product"],new["build"],new["version"],new["hardware"])
         require(latest,"Нет проверенного каталога для этой сборки.")
@@ -535,6 +544,13 @@ def changes(engine,args,req):
             manual_only=True
         check_read()
         delta=compare(current,latest)
+        if args.get("watch"):
+            from cs_interests import focus
+            delta["watch"]=focus(p,current,latest,args.get("watch"))
+            for data in (current,latest):
+                if data is not None:
+                    require(p.index_for(data["device"],data["build"],data["hardware"]) is data,
+                            "Один из каталогов изменился. Повторите сравнение.")
         check_read()
         return dict(target=new,baseline=old,sigcheck=evidence,autoKeys=keys,manualOnly=manual_only,
                     archiveKeys=archive,largeSet=large,**delta)

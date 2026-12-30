@@ -904,6 +904,21 @@ class TransferProgress(unittest.TestCase):
                 self.assertEqual(2,len([p for p in frames if p["type"]=="log"]))
 
 class PublicHints(unittest.TestCase):
+    def test_partial_read_has_no_stale_comparison_or_invented_slot(self):
+        from cs_snapshot import observe
+        raw={'kOne': {'profile':'T', 'comparisonFiles': {'old':True}}}
+        output=dict(lines=raw,ready=False)
+        observe(output,[])
+        self.assertEqual(output['lines'],{'kOne': {'profile':'T'}})
+        self.assertIn('comparisonFiles',raw['kOne'])
+        for bad in ([{}],None,{'kOne':[]},{0:{}}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                observe(dict(lines=bad,ready=False),[])
+        for empty in ([],{}):
+            view=dict(lines=empty,ready=True)
+            observe(view,[])
+            self.assertEqual(view['lines'],{})
+
     def test_device_fallback_preserves_catalog_cause_in_text(self):
         from types import SimpleNamespace
         from carrier_cdn.integration import catalog_notice
@@ -916,6 +931,7 @@ class PublicHints(unittest.TestCase):
                 view=dict(device={},lines=[],rows=[],catalog_ready=False,warning=str(notice))
                 output=device_view(device,view)
                 self.assertFalse(output['ready'])
+                self.assertEqual(output['lines'], {})
                 self.assertTrue(output['warning'].endswith(expected),output['warning'])
 
     def test_catalog_wraps_safe_registered_error_without_its_traceback(self):

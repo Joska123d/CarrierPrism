@@ -6,11 +6,29 @@ import psutil
 from client import ROOT,Client,isolate,sha
 
 
+def check_shared_setup(base):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for index in range(24):
+            gate=Barrier(2)
+            here=base/f'pair-{index}'
+            target=here/'shared'
+            def prepare(slot):
+                gate.wait(timeout=10)
+                return isolate(here/str(slot),runtime=target)
+            first,second=pool.map(prepare,(1,2))
+            assert first['CS_QA_HOME']!=second['CS_QA_HOME']
+            assert first['TMP']==second['TMP']==str(target)
+            assert target.resolve(strict=True)==target
+    print('PASS 24 concurrent scratch directory initializations')
+
 def check(exe):
     exe=exe.resolve(strict=True)
     assert exe==ROOT/'artifacts/rebuilt/CarrierPrism.exe'
     with tempfile.TemporaryDirectory(prefix='isolated-',dir=ROOT/'tmp')as name:
         base=Path(name)
+        check_shared_setup(base)
         foreign=base/'reserved'
         foreign.mkdir()
         (foreign/'keep').write_bytes(b'unrelated files')

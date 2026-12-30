@@ -11,6 +11,7 @@ internal sealed class ChoicePicker:ComboBox
 {
     public ChoicePicker() => SetResourceReference(StyleProperty,typeof(ComboBox));
     internal Action? ModelSearch {get;set;}
+    internal Action? BuildSearch {get;set;}
     // Jump within the same list. No dummy rows or selection changes while
     // exploring either family. Keyboard, wheel and type-to-find stay native.
     internal void JumpFamily(bool tablet)
@@ -54,7 +55,8 @@ internal sealed class ChoicePicker:ComboBox
                             if(IsEnabled&&IsDropDownOpen)ModelSearch?.Invoke();
                         }).Pad(4),2);
                         lookup.Focusable=false;
-                        lookup.Hint("Найти iPhone или iPad по номеру модели · Ctrl + M");
+                        lookup.Hint(Locale.Choose("Название, идентификатор или номер модели · Ctrl + M",
+                            "Model name, identifier or A-number · Ctrl + M"));
                     }
                     bar.Content=g;
                 }
@@ -67,12 +69,26 @@ internal sealed class ChoicePicker:ComboBox
             }
             else if((phones||tablets)&&ModelSearch!=null)
             {
-                var button=Btn("Поиск по номеру модели",()=>
+                var button=Btn(Locale.Choose("Найти модель","Find a model"),()=>
                 {
                     if(IsEnabled&&IsDropDownOpen)ModelSearch?.Invoke();
                 },"search","SecondaryButton",16).Pad(6,1,6,6);
+                button.NameAs("Поиск по номеру модели");
+                button.Hint(Locale.Choose("Название, идентификатор или номер модели · Ctrl + M",
+                    "Model name, identifier or A-number · Ctrl + M"));
                 button.Focusable=false;
                 bar.Content=button;
+            }
+            else if(BuildSearch!=null&&Items.Count>0)
+            {
+                var find=Btn(Locale.Choose("Поиск сборки","Find a build"),()=>
+                {
+                    if(IsEnabled&&IsDropDownOpen)BuildSearch?.Invoke();
+                },"search","QuietButton",16).Pad(3,1,3,5);
+                find.Name="SearchBuilds";
+                find.Hint(Locale.Choose("Поиск по версии или коду сборки · Ctrl + B","Search by version or build number · Ctrl + B"));
+                find.Focusable=false;
+                bar.Content=find;
             }
             else bar.Content=null;
         }

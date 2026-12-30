@@ -1,4 +1,4 @@
-CarrierPrism 8.13.1   •   Windows 10 и 11 x64   •   30 декабря 2026 года
+CarrierPrism 8.14.0   •   Windows 10 и 11 x64   •   30 декабря 2026 года
 
 Сравните настройки мобильной связи до замены профиля на SIM или eSIM.
 Для просмотра примеров телефон не нужен. Вы сможете увидеть, что меняется
@@ -31,7 +31,24 @@ CarrierPrism 8.13.1   •   Windows 10 и 11 x64   •   30 декабря 2026 
   повреждёнными. После записи на устройство не подменяйте текущую Data
   старой копией. Храните программу и данные для возврата вместе.
 
-ЧТО НОВОГО В 8.13.1
+ЧТО НОВОГО В 8.14.0
+
+• В разделе «Восстановление» нажмите «История SIM» → «Сохранить снимок».
+  После изменения профиля прочитайте устройство
+  ещё раз. В истории сравните две даты. Сначала проверьте, на какой SIM
+  изменились данные. У двух SIM одного оператора подтвердите пары сами.
+• Добавьте профили в избранное или прочитайте устройство по USB.
+  В «Выпусках ОС» нажмите «Сравнить выпуски». Выберите две версии
+  для той же модели. В результатах раскройте «Мои профили».
+  Для сверки файлов без сети заранее сохраните оба комплекта на ПК.
+• Если способ установки неизвестен, откройте «Восстановление → Сверить
+  привязки». Запись CarrierSIM описывает прошлое. Для текущего состояния
+  прочитайте устройство. Снятие прежнего правила AirLift не подтверждено.
+• В журнале виден текст, который скопирует кнопка сводки. Программа
+  не публикует его. В настройках можно выбрать профили для просмотра
+  в Cross. В этот экспорт не входят история SIM и данные для возврата.
+
+ВЕРСИЯ 8.13.1
 
 • «Словарь терминов» теперь рядом со статусом сети. В узком окне нажмите Ctrl + D.
 • Настройки RC и бета-версий поясняют, где видны все доступные сборки.
@@ -127,7 +144,7 @@ iPad с iPadOS 18.0 и новее
 
 Откройте «О программе → Совместимость». Если у двух вариантов одно название,
 сверьте номер модели с буквой A. Для некоторых iPad важен объём памяти.
-https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/docs/portable/Compatibility.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/docs/portable/Compatibility.md
 
 КАК СРАВНИТЬ ПРОФИЛИ
 
@@ -192,7 +209,7 @@ https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/docs/portable/Compatibili
 Программа не совершает вызовов и не отправляет сообщения. Проверьте обычные
 входящие и исходящие SMS. Доставка iMessage не подтверждает доставку SMS.
 При повторных списаниях за активацию номера проверьте детализацию каждой
-SIM. В окне «Снимок профилей» откройте «Номер в iMessage». Там объясняется,
+SIM. В окне «Что изменилось на моих SIM» откройте «Номер в iMessage». Там объясняется,
 как связаны служебные SMS, FaceTime и выбор адреса для переписки.
 Если пользуетесь раздачей, сравните APN интернета и режима модема.
 
@@ -244,8 +261,8 @@ SIM. В окне «Снимок профилей» откройте «Номер
   файла с сервера могут потребовать нового выпуска программы.
 
 Программа CarrierPrism   •   «О программе → Как обновить»
-• Без сети «Распознать ZIP программы» проверяет 19 архивов из истории
-  от 8.3.0 до 8.13.0, включая две редакции 8.6.1. Размер и SHA-256
+• Без сети «Распознать ZIP программы» проверяет 20 архивов из истории
+  от 8.3.0 до 8.13.1, включая две редакции 8.6.1. Размер и SHA-256
   сравниваются на компьютере. Архив никуда не отправляется.
 • Чтобы проверить свежий комплект, нажмите «Проверить обновления» и затем
   «Сверить ZIP программы». Для этого GitHub должен передать размер и SHA-256.
@@ -271,7 +288,7 @@ SIM. В окне «Снимок профилей» откройте «Номер
 
 СНИМОК И ВОЗВРАТ
 
-«Снимок профилей» в разделе «Восстановление» сохраняет памятку о модели,
+«Что изменилось на моих SIM» в разделе «Восстановление» сохраняет памятку о модели,
 версии ОС, операторах и текущих профилях. Можно сравнить состояние до и после
 обновления. Номеров телефонов, IMEI и ICCID в снимке нет. Для двух линий
 одного оператора проверьте порядок SIM вручную. Снимок не содержит самих
@@ -303,7 +320,7 @@ SIM. В окне «Снимок профилей» откройте «Номер
   Сверьте SHA-256 архива с опубликованной суммой.
 • В отдельном архиве есть CarrierPrism.StartCheck.exe. Выберите распакованный
   CarrierPrism.exe и нажмите «Проверить». Помощник узнаёт версии 8.6.4,
-  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0, 8.13.0 и 8.13.1. Для проверки он
+  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0, 8.13.0, 8.13.1 и 8.14.0. Для проверки он
   запускает EXE в отдельной временной папке без подключения устройства.
 • При успехе можно нажать «Открыть CarrierPrism». По умолчанию выбран режим
   без USB. Каталоги и пакеты доступны через интернет. С 8.10.0 доступен
@@ -326,7 +343,7 @@ SIM. В окне «Снимок профилей» откройте «Номер
 Выпуски и контрольные суммы
 https://github.com/Joska123d/CarrierPrism/releases
 Инструкция для Windows
-https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/docs/portable/Windows.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/docs/portable/Windows.md
 Обсуждение и помощь на 4PDA
 https://4pda.to/forum/index.php?showtopic=1131653
 
@@ -344,7 +361,17 @@ cryptography 51.0.1, ecdsa 0.19.2. Лицензия MIT и сведения о �
 
 ENGLISH   •   QUICK START
 
-CarrierPrism 8.13.1 for Windows 10 and 11 x64
+CarrierPrism 8.14.0 for Windows 10 and 11 x64
+
+Under Recovery, choose SIM history → Save snapshot before making changes. Read the device again
+afterwards and compare both SIMs. If you have two lines on one carrier,
+confirm the pairing yourself. A previous CarrierSIM record describes
+the past. An IPCC reset does not prove that an AirLift rule was removed.
+Add favorites or read your device. In OS releases, choose Compare releases
+and select two versions for that model. Open My profiles in the results.
+For offline comparison, save both sets of files in advance.
+Check the support summary in the log before copying it. Nothing is posted.
+The Cross export in Settings contains reference data for viewing only.
 
 Extract the entire ZIP into a writable folder. Keep CarrierPrism.exe, Data
 and README.txt together. The main app includes its .NET and Python runtimes.
@@ -392,4 +419,4 @@ Replace only CarrierPrism.exe and README.txt. Keep your own Data folder.
 Do not post it or your full logs in public.
 
 English guide on GitHub
-https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/README.en.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/README.en.md

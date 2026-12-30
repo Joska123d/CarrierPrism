@@ -22,7 +22,7 @@ internal sealed class SnapshotStore
     // Ignored display properties are still recognized by the default reader.
     // Exclude them from the file schema so a newer or unrelated document with
     // extra fields cannot be silently reduced and subsequently overwritten.
-    static void PersistedFieldsOnly(JsonTypeInfo info)
+    internal static void PersistedFieldsOnly(JsonTypeInfo info)
     {
         if(info.Type!=typeof(ProfileSnapshot)&&info.Type!=typeof(WatchedProfile))return;
         for(int i=info.Properties.Count-1;i>=0;i--)

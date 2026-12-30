@@ -9,12 +9,12 @@ internal sealed partial class ShellWindow
 {
     const string NumberHelp="Настройки → Основные → Об этом устройстве. Нажмите на артикул в строке «Номер модели». Нужны только буква A и четыре цифры.";
 
-    static void GuardNumber(TextBox field,Action<string> describe)
+    static void GuardNumber(TextBox field,Action<string> describe,int limit=12)
     {
         field.IsUndoEnabled=false;
         DataObject.AddPastingHandler(field,(_,e)=>
         {
-            if(e.DataObject.GetData(DataFormats.UnicodeText) is string s&&s.Length<=12&&!s.Any(char.IsControl))return;
+            if(e.DataObject.GetData(DataFormats.UnicodeText) is string s&&s.Length<=limit&&!s.Any(char.IsControl))return;
             e.CancelCommand();field.Clear();describe("?");
         });
     }
@@ -39,18 +39,14 @@ internal sealed partial class ShellWindow
         // The extra row is necessary for only a few iPads. Keep the edit
         // field and the action in place when the number or capacity changes.
         title.LineHeight=26;
-        result.SizeChanged+=(_,e)=>
-        {
-            if(!e.WidthChanged)return;
-            bool narrow=e.NewSize.Width<386;
-            title.FontSize=narrow?17:19;
-            body.MinHeight=title.LineHeight+6+detail.LineHeight*(narrow?3:2)+50;
-        };
         AutomationProperties.SetLiveSetting(result,AutomationLiveSetting.Polite);
         PhoneModel? selected=null;
         RadioVariant? currentVariant=null;
         RadioVariant.Choice[] Choices()=>currentVariant?.Choices(picker.Items.OfType<PhoneModel>())??[];
-        bool StillAvailable()=>selected!=null&&Choices().Any(x=>ReferenceEquals(x.Model,selected));
+        PhoneModel[] matches=[];
+        bool StillAvailable()=>selected!=null&&(currentVariant!=null?
+            Choices().Any(x=>ReferenceEquals(x.Model,selected)):
+            matches.Contains(selected)&&picker.Items.OfType<PhoneModel>().Any(x=>ReferenceEquals(x,selected)));
         var apply=Btn("Выбрать модель",()=>
         {
             if(!sheet.Active||!result.IsVisible||!result.IsEnabled||!StillAvailable())return;
@@ -68,13 +64,40 @@ internal sealed partial class ShellWindow
                 (downloadsPage?"Показать сборки ":"Проверять выпуски ")+model.SystemName+" для этой модели.";
             result.NameAs(title.Text+". "+detail.Text);
         }
+        var alternatives=new PickerResults<PhoneModel>(m=>m.Label,
+            m=>{selected=m;apply.IsEnabled=m!=null;},
+            m=>m.Numbers==""?(m.Label.Contains(m.Product)?"":m.Product):m.Numbers+"   ·   "+m.Product);
+        result.SizeChanged+=(_,e)=>
+        {
+            if(!e.WidthChanged)return;
+            bool narrow=e.NewSize.Width<386;
+            title.FontSize=narrow?17:19;
+            alternatives.View.Height=body.MinHeight=title.LineHeight+6+detail.LineHeight*(narrow?3:2)+50;
+        };
         void Describe(string value)
         {
             capacities.Children.Clear();
             var pick=currentVariant=RadioVariant.Find(value);
+            matches=[];
+            string query=PickerSearch.Valid(value)?value.Trim():"?";
+            if(pick==null&&query.Length>1&&!(query[0] is 'a' or 'A' or 'А' or 'а' &&
+                query[1..].TrimStart().FirstOrDefault() is >= '0' and <= '9')&&
+                !(query.Length>=4&&query.All(char.IsAsciiDigit)))
+            {
+                matches=PickerSearch.Models(picker.Items.OfType<PhoneModel>(),query);
+                if(matches.Length>0)
+                {
+                    result.Child=alternatives.View;
+                    alternatives.Show(matches);
+                    result.NameAs(Locale.Choose("Найдено моделей · ","Matching models · ")+matches.Length);
+                    return;
+                }
+            }
+            result.Child=body;
             var options=Choices();
-            title.Text=pick?.Name??(string.IsNullOrWhiteSpace(value)?"Введите номер модели":"Модель не определена");
-            string hint=pick==null?"Например, A3523 или A3358. Серийный номер не нужен.":
+            title.Text=pick?.Name??(string.IsNullOrWhiteSpace(value)?Locale.Choose("Введите название или номер","Enter a name or number"):"Модель не определена");
+            string hint=pick==null?Locale.Choose("Для точного поиска нажмите на артикул в строке «Номер модели». Серийный номер не нужен.",
+                "Tap the part number beside Model Number to see the A-number. No serial number is needed."):
                 pick.WifiOnly?"У этого iPad нет сотового модема. Для загрузки пакетов нужен iPad Wi-Fi + Cellular.":
                 options.Length==0?"Точную модификацию не удалось найти. Сверьте модель в общем списке устройств.":
                 "Выберите общий объём памяти iPad. Он указан в разделе «Об этом устройстве».";
@@ -99,10 +122,13 @@ internal sealed partial class ShellWindow
                 };
             }
         }
-        var search=Search("Номер модели iPhone или iPad",out var field,Describe);
-        GuardNumber(field,Describe);
+        var search=Search(Locale.Choose("Модель, идентификатор или A-номер","Model name, identifier or A-number"),out var field,Describe);
+        GuardNumber(field,Describe,PickerSearch.Limit);
+        alternatives.Keys(field,apply,()=>currentVariant!=null&&selected!=null&&StillAvailable());
         Describe("");
-        sheet.ShowContent("Поиск iPhone или iPad",Stack(Body(NumberHelp,14,"Secondary"),search.Pad(0,13),result.Pad(0,13)),
+        var help=Locale.Choose("Например, 17 Pro Max, iPhone18,1 или A3523. Номер модели указан в «Настройки → Основные → Об этом устройстве».",
+            "Try 17 Pro Max, iPhone18,1 or A3523. Find the model number under Settings → General → About.");
+        sheet.ShowContent("Поиск iPhone или iPad",Stack(Body(help,14,"Secondary"),search.Pad(0,13),result.Pad(0,13)),
             [Btn("Отмена",sheet.Dismiss),apply],"search",535,query:field);
         Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>
         {

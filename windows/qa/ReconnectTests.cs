@@ -52,7 +52,10 @@ internal sealed partial class Demo
     {
         var observation=followUp;
         followUp=null;
-        return PhoneRead() with{Observation=observation};
+        var view=PhoneRead() with{Observation=observation};
+        if(observation is {Matched:true,Reason:""}&&reconnectResult=="matched")
+            view.Lines["kOne"]=view.Lines["kOne"] with{Profile="MTN_cy",Version="73.0"};
+        return view;
     }
 }
 
@@ -92,6 +95,29 @@ internal sealed partial class ShellWindow
             var start=device with{Lines=new(){{"kOne",prior},{"kTwo",extra}}};
             var changed=paired with{Lines=new(){{"kOne",prior with{BaselineState="saved",Original=prior.Now}},{"kTwo",extra}}};
             Lab.Require(!DeclinedLinesMatch(start,changed,"bind",both),"first backup must be an unambiguous exact match");
+        }
+        // The worker serializes each answer independently. Equality by
+        // reference for the dictionary or the evidence array loses the plan.
+        var evidence=new SnapshotFiles(new(){["carrier.plist"]=new string('a',64),["Info.plist"]=new string('b',64)},new int[SnapshotFiles.Count]);
+        var clone=new SnapshotFiles(evidence.Files.Reverse().ToDictionary(x=>x.Key,x=>x.Value),[..evidence.Facts]);
+        var observed=main with{ComparisonFiles=evidence};
+        var prepared=oneSaved with{ComparisonFiles=clone};
+        var startFiles=device with{Lines=new(){{"kOne",observed},{"kTwo",extra}}};
+        var afterFiles=paired with{Lines=new(){{"kOne",prepared},{"kTwo",twoSaved}}};
+        Lab.Require(SameLineReading(observed,main with{ComparisonFiles=clone})&&
+            DeclinedLinesMatch(startFiles,afterFiles,"bind",both)&&
+            !DeclinedLinesMatch(startFiles,afterFiles,"reset",both),"fresh evidence keeps an unchanged draft only");
+        int[] changedFacts=[..clone.Facts];changedFacts[0]=1;
+        foreach(var changed in new SimLine[]{
+            prepared with{ComparisonFiles=null},
+            prepared with{ComparisonFiles=clone with{Files=new(clone.Files){["carrier.plist"]=new string('c',64)}}},
+            prepared with{ComparisonFiles=clone with{Files=new(clone.Files){["carrier.ims"]=new string('c',64)}}},
+            prepared with{ComparisonFiles=clone with{Facts=changedFacts}},
+            prepared with{ComparisonFiles=clone with{Facts=[]}},
+            prepared with{HistoryState="pending"},prepared with{Version="70.0"},prepared with{Mnc="99"}})
+        {
+            var mismatch=afterFiles with{Lines=new(){{"kOne",changed},{"kTwo",twoSaved}}};
+            Lab.Require(!DeclinedLinesMatch(startFiles,mismatch,"bind",both),"changed evidence or line requires a fresh review");
         }
         int tests=0,errors=0;
         await RunOne("same",true);
@@ -207,8 +233,13 @@ internal sealed partial class ShellWindow
             await wait(180);
             var texts=string.Join(" ",RenderedItems<TextBlock>(sheet).Select(x=>x.Text));
             Lab.Require(sheet.Active&&demo.bindCount==calls+1,"single action "+key);
-            if(show)await shot(key,1);
-            Lab.Require(texts.Contains("Не удаляйте eSIM")==show,"advice scoped to confirmed mismatch "+key);
+            if(show||action=="reset"&&status=="matched")await shot(key,1);
+            Lab.Require(texts.Contains("Не удаляйте eSIM без указания оператора")==show,"advice scoped to confirmed mismatch "+key);
+            Lab.Require(texts.Contains("AirLift")==(action=="reset"),"legacy scope only on IPCC reset "+key);
+            Lab.Require(texts.Contains("Проверены сброс IPCC и активный профиль")==(action=="reset"&&status=="matched"),
+                "never infer legacy removal or a successful reset from ambiguous USB data "+key);
+            Lab.Require(texts.Contains("Сохраните историю исходной программы")==(action=="reset"&&status!="matched"),
+                "preserve history for unresolved resets "+key);
             if(status=="missing")
             {
                 click(RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle));

@@ -109,6 +109,7 @@ internal sealed partial class ShellWindow
             button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         };
         panel.Put(bookTotal.Pad(5,13,0,6),0,2);
+        bookIndex.PreviewKeyDown+=BookIndexKeys;
         bookScroll=panel.Put(Scroll(bookIndex,true),0,3);
         bookRight=bookLayout.Put(Rows(0,-1),1);
         bookBack=bookRight.Put(Btn("К списку",BookBackToList,"back","SecondaryButton").Pad(0,0,0,9));
@@ -135,6 +136,23 @@ internal sealed partial class ShellWindow
     {
         BookShowList();
         bookQuery.Focus();bookQuery.SelectAll();
+    }
+    void BookIndexKeys(object sender,KeyEventArgs e)
+    {
+        if(e.Handled||sheet.Active||e.KeyboardDevice.Modifiers!=ModifierKeys.None||
+            e.Key is not (Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown))return;
+        int from=bookRows.FindIndex(x=>x.Button.IsKeyboardFocused);
+        if(from<0||!OwnsBookItem(bookRows[from].Button))return;
+        int page=Math.Max(1,(int)(bookScroll.ViewportHeight/Math.Max(1,bookRows[from].Button.ActualHeight)));
+        int next=e.Key switch {
+            Key.Up=>from-1,Key.Down=>from+1,Key.Home=>0,Key.End=>bookRows.Count-1,
+            Key.PageDown=>Math.Min(bookRows.Count-1,from+page),_=>Math.Max(0,from-page)};
+        if(next<0){e.Handled=bookQuery.Focus();return;}
+        if(next>=bookRows.Count)return; // Let WPF reach "Show more" at a page boundary.
+        var button=bookRows[next].Button;
+        if(!OwnsBookItem(button))return;
+        SmoothScroll.Cancel(bookScroll);
+        e.Handled=button.Focus();
     }
     void BookBackToList()
     {
@@ -202,22 +220,39 @@ internal sealed partial class ShellWindow
         bool repaint=removed||pane!=null&&BookSet.Target.Same(target);
         double listOffset=bookScroll.VerticalOffset,detailOffset=bookCards.VerticalOffset;
         int limit=bookLimit;
+        string? focused=bookRows.FirstOrDefault(x=>x.Button.IsKeyboardFocused).Id;
         BookSources(removed?null:pane,repaint?null:bookActive);
         if(!repaint)return;
         BookList(false,limit);
         BookDraw(false);
+        RestoreBookPosition(focused,listOffset,detailOffset);
+    }
+    void RestoreBookPosition(string? focused,double listOffset,double detailOffset)
+    {
+        // Restore only the focused item from the old visual tree. Never use
+        // its former ordinal or change selection to a neighbouring package.
+        if(focused!=null&&!sheet.Active&&bookIndex.IsVisible)
+        {
+            var next=bookRows.FirstOrDefault(x=>x.Id==focused).Button;
+            if(next==null||!next.Focus())bookQuery.Focus();
+        }
         // Keep the user's place. A later selection/gesture always wins.
         var captured=bookActive;
         string key=bookKey,id=bookId,query=bookQuery.Text;
         long listGesture=SmoothScroll.Epoch(bookScroll),detailGesture=SmoothScroll.Epoch(bookCards);
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded,()=>{
-            if(current!=Section.Library||bookActive!=captured||bookKey!=key||bookId!=id||bookQuery.Text!=query)return;
+            if(current!=Section.Library||!ReferenceEquals(bookActive,captured)||bookKey!=key||bookId!=id||bookQuery.Text!=query)return;
+            if(focused!=null&&bookRows.Any(x=>x.Button.IsKeyboardFocused&&x.Id!=focused))return;
             if(listGesture==SmoothScroll.Epoch(bookScroll))bookScroll.ScrollToVerticalOffset(listOffset);
             if(detailGesture==SmoothScroll.Epoch(bookCards))bookCards.ScrollToVerticalOffset(detailOffset);
         });
     }
     void BookOpened(bool refresh=false)
     {
+        var before=bookActive;
+        string? focused=refresh?bookRows.FirstOrDefault(x=>x.Button.IsKeyboardFocused).Id:null;
+        double listOffset=bookScroll.VerticalOffset,detailOffset=bookCards.VerticalOffset;
+        int keep=bookLimit;
         BookSources();
         string currentLine=MyOperatorId();
         if(bookFirst||(!refresh&&!bookPackages&&currentLine!=""&&currentLine!=bookAutoLine&&bookQuery.Text.Length==0))
@@ -226,9 +261,11 @@ internal sealed partial class ShellWindow
             bookFirst=false;
         }
         bookAutoLine=currentLine;
-        BookList(false);
+        bool same=refresh&&before!=null&&before.Set.Target.Same(BookSet.Target)&&before.Pane==bookActive.Pane;
+        BookList(false,same?keep:0);
         BookDraw(false);
-        if(refresh||bookId!="")BookReveal();
+        if(same)RestoreBookPosition(focused,listOffset,detailOffset);
+        else if(refresh||bookId!="")BookReveal();
     }
     void BookTab(bool packages)
     {

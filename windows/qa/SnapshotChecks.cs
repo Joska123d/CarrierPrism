@@ -44,7 +44,9 @@ internal sealed partial class ShellWindow
             HistoryState="pending",History="Предыдущая операция не подтверждена."});
         chosenLines["kOne"].IsChecked=true;
         repairs["restore"].BringIntoView();await wait(220);
-        Lab.Require(!repairs["restore"].IsEnabled&&repairs["reset"].IsEnabled&&Has("не подтверждена"),
+        Lab.Require(!repairs["restore"].IsEnabled&&repairs["reset"].IsEnabled&&Has("Исход предыдущей операции неизвестен")&&
+                    Has("Обновите данные по USB")&&repairScope.Text.Contains("SIM 1")&&
+                    !repairScope.Text.Contains("SIM 2")&&repairScope.Text.Contains("USB"),
                     "repeating a pending transfer blocked, reset remains separate");
         await shot("record-pending",1);
         Set(bad with{BaselineState="unchecked",Identified=true,Usable=false},true);
@@ -98,11 +100,18 @@ internal sealed partial class ShellWindow
         var pair=ProfileSnapshot.Capture(twin);
         var changedPair=ProfileSnapshot.Capture(twin with{Lines=new(){["kOne"]=twin.Lines["kTwo"],["kTwo"]=sim1}});
         var positions=ProfileSnapshot.Compare(pair,changedPair);
-        Require(positions.Length==2&&positions.All(x=>x.BySlot&&x.Outcome==LineOutcome.Profile),"same network only by slot");
-        var only2=ProfileSnapshot.Capture(original with{Lines=new(){["kTwo"]=sim2,["kOne"]=sim1 with{Usable=false}}});
+        Require(positions.Length==4&&positions.All(x=>x.Before==null||x.After==null),"same network requires manual association");
+        var only2=ProfileSnapshot.Capture(original with{Lines=new(){["kTwo"]=sim2,["kOne"]=sim1 with{Usable=false,Identified=false}}});
         var partial=ProfileSnapshot.Compare(stamp,only2);
         Require(partial is [{Outcome:LineOutcome.Match},{Outcome:LineOutcome.NotVisible}]&&only2!.Lines[0].Slot==2,
             "second SIM alone and unreadable first");
+        foreach(bool? known in new bool?[]{null,true})
+        {
+            var lines=ProfileSnapshot.Capture(original with{Lines=new(){
+                ["kOne"]=sim1 with{Usable=false,Identified=known},["kTwo"]=sim2}});
+            Require(known==true?lines?.Lines.Length==2:lines?.Lines is [{Slot:2}],
+                "read-only line retained only when explicitly identified "+(known?.ToString()??"missing"));
+        }
         var nextProvider=ProfileSnapshot.Capture(original with{Lines=new(){["kOne"]=sim1 with{Operator="МТС",Mcc="250",Mnc="01"}}});
         Require(ProfileSnapshot.Compare(stamp,nextProvider).All(x=>x.Outcome is LineOutcome.NotVisible or LineOutcome.DifferentLine),
             "different carrier is not a change of package");
@@ -217,10 +226,13 @@ internal sealed partial class ShellWindow
             !File.Exists(filename),"preview, no implicit save");
         await shot("snapshot-preview",1);
         click(Button("Сохранить снимок"));await wait(80);
-        Require(!sheet.Active&&SnapshotStore.Read()!.SameReading(stamp),"first user save");
+        click(Button("Сохранить"));await wait(100);
+        bool KeepsOriginal()=>SnapshotTimeline.Open().Book.Items.Single().Seen.SameReading(stamp);
+        Require(sheet.Active&&KeepsOriginal()&&!File.Exists(filename),"first explicit save only to history");
+        sheet.Dismiss();await wait(90);
         Set(changed);
         click(openSnapshot);await wait(120);
-        Require(Has("Изменился профиль")&&Has("Изменилась версия")&&Has("MobiCom_mn 74.0")&&Has("iOS 27.3 (24C69)"),
+        Require(Has("Другой профиль")&&Has("Изменилась версия")&&Has("MobiCom_mn 74.0")&&Has("iOS 27.3 (24C69)"),
             "visible line changes after upgrade");
         await shot("snapshot-after",1);
         var exact=ProfileSnapshot.Examples(stamp,now,delta[1])!.Value;
@@ -281,45 +293,47 @@ internal sealed partial class ShellWindow
             "partial SMS restrictions depend on the operator and differ from the Apple waiting time");
         await shot("activation-steps",1);
         click(Button("К снимку"));await wait(120);
-        click(Button("Заменить"));await wait(80);
-        Require(sheet.Title=="Заменить снимок?","replace requires confirmation");
+        click(Button("Сохранить снимок"));await wait(80);
+        Require(sheet.Title=="Новый снимок","save requires choice of label");
         sheet.Dismiss();await wait(80);
-        Require(SnapshotStore.Read()!.SameReading(stamp),"cancel keeps former data");
+        Require(KeepsOriginal(),"cancel keeps former data");
         Set(partialRead);click(openSnapshot);await wait(100);
-        click(Button("Заменить"));await wait(100);
-        Require(Has("не попадут")&&Has("SIM 1")&&Has("Tele2_ru 73.0")&&!Has("MegaFon_ru 73.0"),
-                "list only the previous details omitted by an incomplete replacement");
+        Require(Has("Tele2_ru 73.0")&&Has("MegaFon_ru 73.0")&&Has("Профиль не распознан"),"partial read keeps both original lines");
+        click(Button("Сохранить снимок"));await wait(100);
+        Require(Has("Предыдущие снимки сохранятся"),"incomplete append is annotated");
         await shot("snapshot-loss",1);
         sheet.Dismiss();await wait(80);
-        Require(SnapshotStore.Read()!.SameReading(stamp),"aborted partial update keeps complete snapshot");
+        Require(KeepsOriginal(),"aborted partial update keeps complete snapshot");
         Set(original with{Lines=new(){["kTwo"]=sim1,["kOne"]=sim2}});
-        click(openSnapshot);await wait(90);click(Button("Заменить"));await wait(90);
-        Require(!Has("не попадут"),"a simple swap does not lose either profile");
+        click(openSnapshot);await wait(90);
+        Require(Has("SIM 1 → SIM 2")&&Has("SIM 2 → SIM 1"),"a simple swap does not lose either profile");
         sheet.Dismiss();await wait(90);
         Set(original with{Lines=new(){["kOne"]=sim1}});
-        click(openSnapshot);await wait(90);click(Button("Заменить"));await wait(90);
-        Require(Has("SIM 2")&&Has("MegaFon_ru 73.0"),"a temporarily missing line is named before replacement");
+        click(openSnapshot);await wait(90);
+        Require(Has("SIM 2")&&Has("MegaFon_ru 73.0"),"a temporarily missing line is named before append");
         sheet.Dismiss();await wait(90);
         Set(changed);
-        click(openSnapshot);await wait(80);click(Button("Заменить"));await wait(80);
+        click(openSnapshot);await wait(80);click(Button("Сохранить снимок"));await wait(80);
         Set(original);sheet.ChooseForLab();await wait(110);
-        Require(sheet.Title=="Данные изменились"&&SnapshotStore.Read()!.SameReading(stamp),"changed reading blocks stale acceptance");
+        Require(sheet.Title=="Данные изменились"&&KeepsOriginal(),"changed reading blocks stale acceptance");
         sheet.Dismiss();await wait(100);
         Set(twin);theme("dark",false,false);resize(510,694);await wait(160);
         click(openSnapshot);await wait(120);
-        Require(Has("Сверьте порядок SIM")&&Has("по позиции SIM"),"dual carrier hint");
+        Require(Has("Сопоставьте линии вручную")&&HasButton("Сопоставить вручную"),"dual carrier hint");
         await shot("snapshot-narrow",1.3);
         sheet.Dismiss();await wait(90);
         Set(pad);click(openSnapshot);await wait(120);
-        Require(Has("другая модель")&&!HasButton("Номер в iMessage")&&Has("iPadOS"),"iPad comparison omits iPhone SMS");
+        Require(Has("Другая модель")&&!HasButton("Номер в iMessage")&&Has("iPadOS"),"iPad comparison omits iPhone SMS");
         await shot("snapshot-pad",1.25);
         sheet.Dismiss();await wait(70);
         Set(null);resize(1070,715);await wait(80);click(openSnapshot);await wait(90);
-        Require(Has("подключите устройство")&&!HasButton("Заменить")&&HasButton("Удалить"),"manage snapshot without USB");
-        click(Button("Удалить"));await wait(90);
-        Require(sheet.Title=="Удалить снимок?","delete requires confirmation");
+        Require(Has("Нет свежего чтения")&&!HasButton("Сохранить снимок")&&HasButton("Все снимки"),"manage snapshot without USB");
+        click(Button("Все снимки"));await wait(90);
+        click(Button("Удалить снимок 1"));await wait(90);
+        Require(sheet.Title=="Удалить из истории?","delete requires confirmation");
         sheet.ChooseForLab();await wait(100);
-        Require(!File.Exists(filename)&&!sheet.Active,"offline deletion approved");
+        Require(SnapshotTimeline.Open().Book.Items.Length==0,"offline deletion approved");
+        sheet.Dismiss();await wait(100);
         Set(original);adapterUncertain=true;
         click(openSnapshot);await wait(100);
         Require(!HasButton("Сохранить снимок"),"uncertain operation cannot save");

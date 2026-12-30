@@ -238,6 +238,19 @@ class Request:
         return dict(success=True,renew=self.observer.retire,
                     data=dict(status='unconfirmed',message=note,returnIssue=True,localIssue=bool(self.observer.local_slots)))
 
+    def lost_local_receipt(self):
+        # A later read timeout is not evidence that the earlier local
+        # receipt was saved, or that the phone responded after restart.
+        self.ws.observation=None
+        self.ws.forget()
+        lines=', '.join(sorted(self.observer.local_slots))
+        note=(f'{lines} · не удалось подтвердить сохранение всех данных на ПК. '
+              'Результат не подтверждён. Проверьте доступ к папке Data и свободное место. Сохраните папку целиком. '
+              'Нажмите «Прочитать по USB» и проверьте каждую SIM. Не отправляйте пакет повторно.')
+        core.log('gui',message=note)
+        return dict(success=True,renew=self.observer.retire,
+                    data=dict(status='unconfirmed',message=note,localIssue=True))
+
     def recheck_message(self,reason):
         diff = 'Название или версия профиля отличается.'
         if reason == 'unconfirmed' and self.observer.local_slots:
@@ -295,6 +308,7 @@ class Request:
             self.ws.observation=None
             self.ws.forget()
             if self.observer.return_slot:return self.return_interrupted()
+            if self.observer.local_slots and self.transfer_attempted is True:return self.lost_local_receipt()
             message=self.recheck_message(str(exc))
             core.log('gui',message=message)
             return dict(success=True,renew=self.observer.retire,
@@ -307,6 +321,7 @@ class Request:
                 self.ws.forget()
                 if self.observer.declined:return self.decline()
                 if self.observer.return_slot:return self.return_interrupted()
+                if self.observer.local_slots and self.transfer_attempted is True:return self.lost_local_receipt()
                 if self.transfer_attempted is False:
                     return dict(success=False,code='not-sent',
                                 message='Проверка прервана. На устройство ничего не отправлено. Повторите чтение по USB.')
@@ -328,6 +343,12 @@ class Request:
                 self.ws.forget()
                 return dict(success=False,code='UserDeniedPairingError',
                             message='На устройстве выбрано «Не доверять». Автоматическое чтение остановлено.')
+            if self.confirmed and self.method in WRITES:
+                if self.observer.return_slot:
+                    self.ws.observation=None
+                    self.ws.forget()
+                    return self.return_interrupted()
+                if self.observer.local_slots and self.transfer_attempted is True:return self.lost_local_receipt()
             if self.method=='read' or self.method in PREVIEWS:
                 status=reconnect.usb_topology(exc)
                 if self.method=='read' or status:self.ws.forget()

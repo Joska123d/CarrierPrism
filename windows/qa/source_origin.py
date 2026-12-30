@@ -50,7 +50,12 @@ class Sources(unittest.TestCase):
                     if damage:(dest/'carrier.plist').write_bytes(b'changed')
                     return dest
             yield Image(),None
-        with (patch.object(ipsw.Discovery,'find',return_value={'urls':urls}),
+        # Simulate a connected worker only while both transports are fakes.
+        # Socket access remains forbidden, including DNS.
+        with (patch.dict(os.environ, {'CARRIER_CDN_OFFLINE':'0'}),
+              patch('socket.getaddrinfo',side_effect=AssertionError('unexpected DNS')),
+              patch('socket.socket.connect',side_effect=AssertionError('unexpected socket')),
+              patch.object(ipsw.Discovery,'find',return_value={'urls':urls}),
               patch.object(origin,'apple_image',image),
               batch_bundle_fetcher(p,t) if batch else contextlib.nullcontext(),
               observe_fetches(p) as count):
@@ -72,6 +77,18 @@ class Sources(unittest.TestCase):
                 self.assertEqual(count[0],4)
                 self.assertEqual(calls,[] if manual else urls*(1 if batch else 4))
         self.assertFalse(list(self.home.glob('cs-cdn-*')))
+
+    def test_worker_offline_precedes_even_simulated_discovery(self):
+        from carrier_cdn.errors import OfflineCacheMiss
+        with (patch.dict(os.environ, {'CARRIER_CDN_OFFLINE':'1'}),
+              patch.object(ipsw.Discovery,'find') as discovery,
+              patch.object(origin,'apple_image') as image):
+            with self.assertRaises(OfflineCacheMiss):
+                ipsw.fetch_bundle(device=t['product'],build=t['build'],version=t['version'],
+                                  bundle='MTN_cy.bundle',identifier='com.apple.MTN_cy',
+                                  hardware=t['hardware'],offline=False)
+            discovery.assert_not_called()
+            image.assert_not_called()
 
     def test_relocated_surveyed_archive_uses_only_a_different_current_address(self):
         from urllib.error import HTTPError

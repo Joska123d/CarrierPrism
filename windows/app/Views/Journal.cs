@@ -78,6 +78,9 @@ internal sealed partial class ShellWindow
         body.Put(logEmpty.Pad(20,15,20,20),0,1);
         var baseRow=body.Put(Cols(-1,0).Pad(18,8,15,8),0,2);
         baseRow.Put(logNote);
+        Locale.Preserve(logNote);
+        logNote.Loaded+=(_,_)=>{Locale.Changed+=UpdateJournalStatus;UpdateJournalStatus();};
+        logNote.Unloaded+=(_,_)=>Locale.Changed-=UpdateJournalStatus;
         baseRow.Put(toLatest=Btn("К последним",FollowLog,"down","QuietButton").Ink("AccentInk"),1);
         toLatest.IsEnabled=false;
         logView.ScrollChanged+=(_,e)=>{
@@ -251,7 +254,8 @@ internal sealed partial class ShellWindow
     void UpdateJournalStatus()
     {
         string detail=logPage==2?"Сохранённый журнал":logUnread>0?$"Новых — {logUnread}":"Текущий сеанс";
-        logNote.Text=$"Событий — {visible.Count}   ·   "+detail;
+        string en=logPage==2?"Saved log":logUnread>0?$"New — {logUnread}":"Current session";
+        logNote.Text=Locale.Choose($"Событий — {visible.Count}   ·   "+detail,$"Events — {visible.Count}   ·   "+en);
         if(accentLog!=(logUnread>0))
         {
             accentLog=logUnread>0;
@@ -265,7 +269,7 @@ internal sealed partial class ShellWindow
     void ExportJournal()
     {
         if(writing||visible.Count==0||logPage==2&&(logPending||archiveDeferred))return;
-        var text=EventDigest.Format(visible);
+        var text=EventDigest.Format(visible,Locale.English);
         try
         {
             var dialog=NativeDialogs.EventLog(DateTime.Now);

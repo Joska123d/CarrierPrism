@@ -51,6 +51,10 @@ internal sealed partial class ShellWindow
         await shot("offline-badge",1);
         AcceptDownloads(bad with{Sigcheck=new SignatureCheck("format",0,0,0)});
         Require(ArchiveOnly&&!referenceHint&&unsupported.Text.Contains("ZIP"),"archive has priority");
+        resize(820,610);await wait(190);
+        Require(ArchiveOnly&&!referenceHint&&unsupported.Text.Contains("ZIP"),"ZIP notice survives a compact layout");
+        resize(1190,810);await wait(190);
+        Require(ArchiveOnly&&!referenceHint&&unsupported.Text.Contains("ZIP"),"ZIP notice survives a wide layout");
         var old=m.Row(badSet[0].Key)!.Data;
         CurrentPhone();
         Require(ArchiveOnly&&ReferenceEquals(old,m.Row(old.Key)!.Data)&&m.Errors==3,

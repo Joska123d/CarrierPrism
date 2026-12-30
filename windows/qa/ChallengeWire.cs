@@ -343,6 +343,78 @@ internal sealed partial class ShellWindow
             Lab.Require(change.Begin("apply",device,message=Prompt(action))&&change.Resolve("apply",device,message,true)&&
                  !change.Begin("apply",device,Prompt("RETRY",name:"MTN_cy")),action+" changed package on retry");
         }
+        // Exercise the real confirmation sheet with a refusal-only adapter.
+        // No simulated success or post-reset text may stand in for the warning.
+        if(!ReferenceEquals(bridge,fake))throw new InvalidOperationException("RESET preview requires Demo");
+        var priorSection=current;
+        var priorLanguage=Locale.English?"en":"ru";
+        Navigate(Section.Recovery);
+        try
+        {
+            foreach(var language in new[]{"ru","en"})
+            {
+                bool english=language=="en";
+                Locale.SetLanguage(language);
+                await pause(160);
+                foreach(var (example,targetName,targetVersion,pendingSlot) in new[]{
+                    ("known","Tele2_ru","73.0",""),("unknown","","",""),("zero","Tele2_ru","0",""),
+                    ("pending","Tele2_ru","73.0","kOne"),("other","Tele2_ru","73.0","kTwo"),("combined","","","kOne")})
+                {
+                    var tag=language+" "+example;
+                    connected=device with{Lines=device.Lines.ToDictionary(pair=>pair.Key,
+                        pair=>pair.Value with{HistoryState=pair.Key==pendingSlot?"pending":""})};
+                    var preview=Prompt("RESET",name:targetName,version:targetVersion);
+                    fake.testPrompt=preview;
+                    fake.answer="";
+                    int reads=fake.reads;
+                    var intent=new DeviceIntent(connected!,"RESET",new(){["kOne"]=null});
+                    var pending=Run<DeviceResult>("reset","Проверяем сброс привязок",
+                        new{handle=connected!.Handle,slots=new[]{"kOne"}},intent:intent);
+                    try
+                    {
+                        await wait(()=>sheet.Critical||pending.IsCompleted||fake.answer!="",5500);
+                        await pause(190);
+                        Lab.Require(sheet.Active&&sheet.Critical&&decision==preview.Nonce&&fake.answer==""&&
+                            sheet.Title==(english?"Reset assignments?":"Сбросить привязки?"),"RESET awaits a decision "+tag);
+                        var labels=RenderedItems<TextBlock>(sheet).Select(x=>x.Text).ToArray();
+                        var warnings=labels.Where(t=>t.Contains("AirLift")).ToArray();
+                        Lab.Require(warnings.Length==1&&warnings[0]==(english?
+                            "An IPCC reset does not prove AirLift removal. Cancel if you only want to remove the old rule.":
+                            "Сброс IPCC не доказывает снятие AirLift. Если нужна только отмена старого правила, отмените запрос."),
+                            "RESET explains the separate rule and advises cancellation before sending "+tag);
+                        Lab.Require(labels.Any(t=>t.Contains(english?"Your eSIM will stay on the device.":"Сама eSIM сохранится."))&&
+                            labels.Any(t=>t.Contains("SIM 1"))&&!labels.Any(t=>t.Contains("SIM 2")),
+                            "RESET preserves eSIM and shows only the intended line "+tag);
+                        bool Shown(string ru,string en)=>labels.Any(t=>t.Contains(english?en:ru,StringComparison.Ordinal));
+                        Lab.Require(Shown("Точное совпадение после сброса подтвердить не получится.",
+                            "An exact match cannot be verified after reset.")==(targetVersion is "" or "0"),
+                            "RESET warns only for an unverifiable target "+tag);
+                        Lab.Require(Shown("Предыдущая операция не подтверждена.","The previous operation is unconfirmed.")==
+                            (pendingSlot=="kOne"),"RESET pending warning is scoped to the selected line "+tag);
+                        Lab.Require(Shown("Штатный профиль не определён","No regular profile defined")==(targetName=="")&&
+                            Shown("Версия неизвестна","Version unknown")==(targetVersion=="0")&&
+                            !labels.Any(t=>t.Contains("Tele2_ru 0")),"RESET distinguishes unknown name and version "+tag);
+                        if(example=="known")await shot("reset-warning-"+language,1);
+                    }
+                    finally
+                    {
+                        if(sheet.Critical)sheet.Dismiss();
+                    }
+                    var refused=await pending.WaitAsync(TimeSpan.FromSeconds(5));
+                    Lab.Require(refused?.Status=="cancelled"&&fake.answer=="no"&&!busy&&!writing&&decision==""&&
+                        !sheet.Active&&fake.reads==reads,"dismiss RESET without transfer or extra read "+tag);
+                    await pause(150);
+                }
+            }
+        }
+        finally
+        {
+            fake.testPrompt=null;
+            connected=device;
+            Locale.SetLanguage(priorLanguage);
+            Navigate(priorSection);
+        }
+        await pause(180);
         var row=profiles.Model.Rows.Single(r=>r.Name=="MobiCom_mn"&&r.Version=="73.0");
         async Task Plan(Notification next)
         {
@@ -354,6 +426,8 @@ internal sealed partial class ShellWindow
         await Plan(Prompt("INSTALL"));
         Lab.Require(sheet.Critical&&sheet.Title=="Установить профили?","valid install challenge");
         await shot("accepted-plan",1);
+        Lab.Require(!RenderedItems<TextBlock>(sheet).Any(t=>t.Text.Contains("AirLift")),
+            "an install challenge cannot show a RESET warning");
         sheet.Dismiss();
         await wait(()=>!busy&&decision==""&&connected!=null,5000);
         await pause(200);
@@ -366,10 +440,17 @@ internal sealed partial class ShellWindow
         await shot("refused-plan",1);
         if(sheet.Active)sheet.Dismiss();
         await pause(150);
+        Lab.Require(connected==null&&adapterUncertain&&!CanChange&&chosenLines.Count==0&&plan.Count==0,
+            "mismatch invalidates the device and pending choices");
+        int beforeRefresh=fake.reads;
+        await RefreshExplicit();
+        Lab.Require(fake.reads==beforeRefresh+1&&connected!=null&&!adapterUncertain&&CanChange,
+            "fresh explicit device read is required before testing a new receipt");
         fake.earlyReceipt=new("reported","Сверка",new string('a',36));
         var noConsent=new DeviceIntent(connected!,"INSTALL",new(){["kOne"]="MobiCom_mn 73.0"});
         var early=await Run<DeviceResult>("bind","Проверка результата",new{},intent:noConsent);
-        Lab.Require(early==null&&adapterUncertain&&fake.answer==""&&lastError.Contains("подтвержден"),
+        Lab.Require(early==null&&adapterUncertain&&fake.answer==""&&lastError.Contains("подтвержден")&&
+            fake.reads==beforeRefresh+1&&!CanChange,
             "receipt before consent cannot trigger a follow-up read");
     }
     static int ReplayFrames(string folder,string name,string family,Action<string> receive)

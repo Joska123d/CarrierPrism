@@ -1,14 +1,14 @@
 <p align="center"><a href="README.md">Русский</a> · <strong>English</strong></p>
 
 <p align="center">
-  <img src="docs/portable/Cover.en.svg" width="100%" alt="CarrierPrism 8.13.1. Compare carrier profiles for iPhone and iPad on Windows 10 and 11 x64." />
+  <img src="docs/portable/Cover.en.svg" width="100%" alt="CarrierPrism 8.14.0. Compare carrier profiles for iPhone and iPad on Windows 10 and 11 x64." />
 </p>
 
-<h1 align="center">CarrierPrism 8.13.1</h1>
+<h1 align="center">CarrierPrism 8.14.0</h1>
 <p align="center"><b>Compare carrier settings for each SIM before you change profiles</b><br>Windows 10 and 11 x64 · Portable · English and Russian</p>
 <p align="center">
-  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-Portable-Windows-x64.zip"><b>Download from GitHub · Windows x64</b></a>
-  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.13.1">Release files</a>
+  <a href="https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/CarrierPrism-8.14.0-Portable-Windows-x64.zip"><b>Download from GitHub · Windows x64</b></a>
+  &nbsp; · &nbsp; <a href="https://github.com/Joska123d/CarrierPrism/releases/tag/v8.14.0">Release files</a>
   &nbsp; · &nbsp; <a href="#network">Offline use</a>
   &nbsp; · &nbsp; <a href="#upgrade">Upgrading</a>
   &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a>
@@ -22,32 +22,50 @@
 
 [First run](#first-run) · [Device support](#compatibility) · [Carrier guide](docs/portable/Operators.md) · [Windows guide](docs/portable/Windows.md) · [Recovery](docs/portable/Recovery.md#english)
 
-**Switch to English** under **Настройки → Язык интерфейса → English**. [See the language selector](docs/portable/screens8131/LanguageEN.png). Some linked guides and detailed examples are in Russian.
+**Switch to English** under **Настройки → Язык интерфейса → English**. [See the language selector](docs/portable/screens8140/LanguageEN.png). Some linked guides and detailed examples are in Russian.
 
-## What’s new in 8.13.1
+## What’s new in 8.14.0
 
-**30 December 2026** · [Full changelog](CHANGELOG.md) · [Changes since 8.13.0](docs/portable/Comparison.md#changes8131)
+**Before you change a profile**, open **Recovery → SIM history → Save snapshot**. Read the device again afterwards and compare two dates. If both lines use the same carrier, check how the lines are paired first.
 
-- **iPad Wi-Fi + Cellular.** The guide explains how to browse iPadOS catalogs, compare profiles and check the active assignment. Applying a profile requires one recognized line and the original package for recovery. [iPad requirements](docs/portable/iPad.md)
-- **Resetting an assignment on iPhone.** A reset asks iOS to select the profile automatically for the chosen line. It keeps your eSIM. An older assignment may remain, and the package version may change. [Check the result](docs/portable/Windows.md#assignment-reset)
-- **Glossary of terms.** Look for the labeled book button next to the connection status. In a narrow window, press **Ctrl + D** or use **F1 → Glossary**. [Look up VoWiFi](docs/portable/screens8131/GlossaryEN.png)
-- **Release candidates and betas.** The [two switches](docs/portable/Windows.md#preview-builds) control notifications and catalog comparisons in **OS releases**. A release candidate (RC) is a near-final build. A beta is an earlier test build. **Downloads** lists both even with the switches off. An RC and a final release with the same build number may share one entry. [Example build list](docs/portable/screens8131/BuildsEN.png)
-- **Offline ZIP checks.** Under **About**, CarrierPrism can now recognize the 8.13.0 portable ZIP without an internet connection.
+- **Updated your system?** Add profiles to favorites or read the connected device. Choose two releases for the same model under **OS releases → Compare releases**. In the results, open **My profiles**. Package files can change even when their version stays the same. Save both sets in advance for offline comparison.
+- **Used another app?** Select **Recovery → Check assignments → Read via USB**. A CarrierSIM file describes past actions. Neither an IPCC reset nor a match with the catalog proves that an AirLift rule is gone. [Check each line](docs/portable/Recovery.md#english)
+- **Connection lost?** If a transfer may have started, check both lines over USB. CarrierPrism distinguishes this from a stop before transfer and never automatically resends the command.
+- **Need help?** Review the support summary in the log before copying it. Use **Settings → Export for Cross…** to share a reference selection. The `.cprx` file excludes SIM history and recovery packages.
+
+[Upgrading from 8.13.1 or a preview](docs/portable/Comparison.md#upgrade8140) · [Version history](CHANGELOG.md)
 
 <details>
-<summary><b>What’s new in 8.13.0</b></summary>
+<summary><b>Two SIMs in the new views</b></summary>
 
-- **Check assignments.** Open **Recovery → Check assignments** to compare each SIM with the catalog and any local record in **Data**. [Check both lines before and after a reset](docs/portable/Windows.md#assignments)
-- **CarrierSIM history.** Read a [history file](#carriersim-history) without connecting a device. The summary describes a past operation.
-- **Built-in glossary.** Press **Ctrl + D** to look up terms such as IMS or SWB. You can also expand a definition in a comparison row without losing your selections.
-- **English interface.** Switch languages instantly under **Settings → Interface language**.
-- **App updates.** CarrierPrism checks GitHub at startup and every six hours while open. A banner announces new releases. You decide when to download and replace the files.
+Sample data. Select a screenshot to open it at full size.
 
-In **Settings**, turn off **Notify me about new versions** for silent checks. Turn off **Check for app updates** to check manually under **About → Check for updates**. The separate iOS and iPadOS settings control OS release checks. [Update settings](docs/portable/Windows.md#app-updates)
+**Two dates in SIM history**
+
+[![Two dates in SIM history · CarrierPrism 8.14.0](docs/portable/screens8140/SnapshotHistoryEN.png)](docs/portable/screens8140/SnapshotHistoryEN.png)
+
+**My profiles after comparing releases**
+
+[![My profiles after comparing releases · CarrierPrism 8.14.0](docs/portable/screens8140/MyProfilesEN.png)](docs/portable/screens8140/MyProfilesEN.png)
+
+**Changed package files**
+
+[![Changed package files · CarrierPrism 8.14.0](docs/portable/screens8140/PackageChangesEN.png)](docs/portable/screens8140/PackageChangesEN.png)
+
+**Reviewing a summary for 4PDA**
+
+[![Reviewing a summary for 4PDA · CarrierPrism 8.14.0](docs/portable/screens8140/SafeSummaryEN.png)](docs/portable/screens8140/SafeSummaryEN.png)
+
+**Exporting a reference set for Cross**
+
+[![Exporting a reference set for Cross · CarrierPrism 8.14.0](docs/portable/screens8140/ExportCrossEN.png)](docs/portable/screens8140/ExportCrossEN.png)
 
 </details>
 
 <a id="network"></a>
+
+If only one SIM was identified, check which line the reading belongs to. When the catalog is unavailable, the summary shows the USB reading and leaves the match unconfirmed. [Review the result](docs/portable/Recovery.md#english)
+
 <a id="updates-and-offline-use"></a>
 
 ## Internet access and USB
@@ -63,10 +81,10 @@ Select the status at the top of the window or open **Settings → Internet conne
 | **Offline** · manual | The app stays offline until you turn the setting off. USB remains available, even after restarting the app. |
 | **Files only** | Starting the app with `--offline` disables both internet access and USB for this session. |
 
-<a href="docs/portable/screens8131/NetworkAutoEN.png">
+<a href="docs/portable/screens8140/NetworkAutoEN.png">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/portable/screens8131/NetworkAutoDarkEN.png">
-    <img src="docs/portable/screens8131/NetworkAutoEN.png" alt="CarrierPrism 8.13.1 connection settings with automatic switching enabled" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/portable/screens8140/NetworkAutoDarkEN.png">
+    <img src="docs/portable/screens8140/NetworkAutoEN.png" alt="CarrierPrism 8.14.0 connection settings with automatic switching enabled" width="100%">
   </picture>
 </a>
 
@@ -75,20 +93,22 @@ Select the status at the top of the window or open **Settings → Internet conne
 
 Turn on **Offline mode** as shown below in the Russian interface. CarrierPrism remembers your choice when the network returns. Turn it off to resume online checks and downloads. If you see **Files only**, restart the app without the command-line option.
 
-[![Offline mode switched on manually in the Russian interface, dark theme](docs/portable/screens8131/NetworkManual.png)](docs/portable/screens8131/NetworkManual.png)
+[![Offline mode switched on manually in the Russian interface, dark theme](docs/portable/screens8140/NetworkManual.png)](docs/portable/screens8140/NetworkManual.png)
 
 [Offline features and resuming a download](docs/portable/Windows.md#network)
 
 </details>
 
+[Find an OS build](docs/portable/screens8140/BuildsEN.png) · [Look up a term](docs/portable/screens8140/GlossaryEN.png)
+
 ## Choosing a profile
 
 Open **Wizard** and choose what matters for each line. For example, you might want Wi-Fi calling and SMS on SIM 1 and Personal Hotspot on SIM 2. Compare the suggested profiles with the current one. Check each service on your own network before relying on it.
 
-<a href="docs/portable/screens8131/WizardEN.png">
+<a href="docs/portable/screens8140/WizardEN.png">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/portable/screens8131/WizardDarkEN.png">
-    <img src="docs/portable/screens8131/WizardEN.png" alt="CarrierPrism 8.13.1 Wizard with two example lines" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/portable/screens8140/WizardDarkEN.png">
+    <img src="docs/portable/screens8140/WizardEN.png" alt="CarrierPrism 8.14.0 Wizard with two example lines" width="100%">
   </picture>
 </a>
 
@@ -97,39 +117,39 @@ Open **Wizard** and choose what matters for each line. For example, you might wa
 
 Press **Ctrl + G** to open **Profile guide**. Try a sample device in the list shown below, or select **All models** to choose a device and OS release from the full archive. The archive covers 751 Apple catalogs for 65 hardware variants. Browsing it leaves your selection in **Downloads** and your installation plan unchanged.
 
-[![Sample iPhone and iPad models and OS builds in the profile guide](docs/portable/screens8131/ExamplesEN.png)](docs/portable/screens8131/ExamplesEN.png)
+[![Sample iPhone and iPad models and OS builds in the profile guide](docs/portable/screens8140/ExamplesEN.png)](docs/portable/screens8140/ExamplesEN.png)
 
-[Open the full archive picker in Russian](docs/portable/screens8131/Archive.png)
+[Open the full archive picker in Russian](docs/portable/screens8140/Archive.png)
 
 Open **Explanations → Search the archive** in the profile card. In this Russian-language example, the MegaFon profile has no explicit rule for SMS over IMS on Wi-Fi. You can see which other profiles in that build include one. Only a test on your line can confirm that messages arrive.
 
-[![Looking for an SMS over IMS setting in other profiles from the same build](docs/portable/screens8131/Search.png)](docs/portable/screens8131/Search.png)
+[![Looking for an SMS over IMS setting in other profiles from the same build](docs/portable/screens8140/Search.png)](docs/portable/screens8140/Search.png)
 
-[See how hardware limits affect iPad Air 4](docs/portable/screens8131/Tablet.png)
+[See how hardware limits affect iPad Air 4](docs/portable/screens8140/Tablet.png)
 
 </details>
 
 <details>
 <summary><b>Number transfers, SMS tests and recovery files</b></summary>
 
-**These CarrierPrism 8.13.1 examples use sample data.** The number transfer and SMS examples are in Russian. The connection status and test results describe the example devices.
+**These CarrierPrism 8.14.0 examples use sample data.** The number transfer and SMS examples are in Russian. The connection status and test results describe the example devices.
 
-[![Checks for a temporary t2 SIM while your number is being transferred](docs/portable/screens8131/Port.png)](docs/portable/screens8131/Port.png)
+[![Checks for a temporary t2 SIM while your number is being transferred](docs/portable/screens8140/Port.png)](docs/portable/screens8140/Port.png)
 
-[![Outgoing SMS failed and the incoming message arrived only after cellular service returned](docs/portable/screens8131/SMS.png)](docs/portable/screens8131/SMS.png)
+[![Outgoing SMS failed and the incoming message arrived only after cellular service returned](docs/portable/screens8140/SMS.png)](docs/portable/screens8140/SMS.png)
 
-Open **Recovery → Verify files** before applying a change. Check each line separately. [Example of recovery files for two lines in Russian](docs/portable/screens8131/Return.png)
+Open **Recovery → Verify files** before applying a change. Check each line separately. [Example of recovery files for two lines in Russian](docs/portable/screens8140/Return.png)
 
-[![Checking which SIM to select in Recovery before verifying files](docs/portable/screens8131/RecoveryEN.png)](docs/portable/screens8131/RecoveryEN.png)
+[![Recovery shows both SIMs and the Verify files button](docs/portable/screens8140/RecoveryEN.png)](docs/portable/screens8140/RecoveryEN.png)
 
-[Compact dark theme](docs/portable/screens8131/Compact.png) · [t2 profile guide](docs/portable/screens8131/GuideEN.png) · [Three profiles side by side](docs/portable/screens8131/T2.png) · [Source of a setting](docs/portable/screens8131/Source.png)
+[Compact dark theme](docs/portable/screens8140/Compact.png) · [t2 profile guide](docs/portable/screens8140/GuideEN.png) · [Three profiles side by side](docs/portable/screens8140/T2.png) · [Source of a setting](docs/portable/screens8140/Source.png)
 
 </details>
 
 ## First run
 
 1. Extract the entire ZIP into a writable folder on a local drive. Keep **CarrierPrism.exe**, **README.txt** and **Data** together. Run **CarrierPrism.exe**.
-2. **Without a device**, browse **Profile guide** or open **Downloads** and choose a model and OS build. To find the build number on your device, open **Settings → General → About** and tap the software version. Downloads stay on your PC. [Choose a device in Downloads](docs/portable/screens8131/DevicesEN.png)
+2. **Without a device**, browse **Profile guide** or open **Downloads** and choose a model and OS build. To find the build number on your device, open **Settings → General → About** and tap the software version. Downloads stay on your PC. [Choose a device in Downloads](docs/portable/screens8140/DevicesEN.png)
 3. **To check your SIM or eSIM**, connect one unlocked device by USB and trust your PC. Windows needs the Apple driver and device service supplied with Apple Devices or iTunes. Open **Wizard**, choose a line and review the differences. If the services you need already work, keep the current profile.
 
 > <img src="docs/portable/caution.svg" alt="" width="18" height="18" align="absmiddle"> **Before changing a profile**
@@ -138,13 +158,13 @@ Open **Recovery → Verify files** before applying a change. Check each line sep
 
 <a id="checking-an-existing-assignment"></a>
 
-**Used another tool before?** Open **Recovery → Check assignments → Read via USB**. This compares the active profile with the catalog and any local record without changing the device. The profile name alone cannot identify the original tool. [Recovery after CarrierSIM or AirLift](docs/portable/Recovery.md#english) · [Two-line example](docs/portable/screens8131/AssignmentsEN.png)
+**Used another tool before?** Open **Recovery → Check assignments → Read via USB**. This compares the active profile with the catalog and any local record without changing the device. The profile name alone cannot identify the original tool. [Recovery after CarrierSIM or AirLift](docs/portable/Recovery.md#english) · [Two-line example](docs/portable/screens8140/AssignmentsEN.png)
 
 <a id="carriersim-history"></a>
 
-**Have a CarrierSIM history file?** Select **CarrierSIM history…** to read `plan.json`, `result.json` or `journal.json` locally. [What each file can tell you](docs/portable/Recovery.md#carriersim-history). On iOS 27.2 and later, an IPCC reset does not remove a separate AirLift rule. [Why the old profile can return](docs/portable/Recovery.md#english)
+**Have a CarrierSIM history file?** Select **CarrierSIM history…** to read `plan.json`, `result.json` or `journal.json` locally. [What each file can tell you](docs/portable/Recovery.md#carriersim-history). An IPCC reset does not prove that an earlier AirLift rule was removed. [Why the old profile can return](docs/portable/Recovery.md#english)
 
-**No window after launch?** [Download from GitHub · StartCheck for Windows](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-StartCheck-x64.zip). The helper checks the release executable and runs a self-test in a temporary folder without USB. [Step-by-step guide](docs/portable/Windows.md#если-окно-программы-не-открывается)
+**No window after launch?** [Download from GitHub · StartCheck for Windows](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/CarrierPrism-8.14.0-StartCheck-x64.zip). The helper checks the release executable and runs a self-test in a temporary folder without USB. [Step-by-step guide](docs/portable/Windows.md#если-окно-программы-не-открывается)
 
 <a id="upgrade"></a>
 <a id="upgrading"></a>
@@ -155,7 +175,7 @@ Close CarrierPrism and back up its folder. Extract the new ZIP separately. Copy 
 
 After a write, keep the latest **Data** folder. Restoring an older copy can discard recovery information. New rollback points require CarrierPrism 8.10.0 or later. [Upgrading from older versions](docs/portable/Windows.md#обновление-без-потери-данных)
 
-The executable has no Authenticode publisher signature. Compare the ZIP’s SHA-256 checksum with [SHA256SUMS.txt on GitHub](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/SHA256SUMS.txt). CarrierPrism [checks Apple package signatures](docs/portable/Signatures.md) separately.
+The executable has no Authenticode publisher signature. Compare the ZIP’s SHA-256 checksum with [SHA256SUMS.txt on GitHub](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/SHA256SUMS.txt). CarrierPrism [checks Apple package signatures](docs/portable/Signatures.md) separately.
 
 ## Compatibility
 
@@ -166,7 +186,7 @@ The executable has no Authenticode publisher signature. Compare the ZIP’s SHA-
 | iPhone | iPhone 12 series (A14 Bionic), iPhone SE (3rd generation, A15 Bionic) and newer supported models. iOS 18.0 or later, subject to the model’s minimum version. |
 | iPad Wi-Fi + Cellular | iPadOS 18.0 or later. Starting with iPad 7 (A10 Fusion), mini 5 and Air 3 (A12 Bionic), 2018 11-inch and 12.9-inch Pro (A12X Bionic), and 13-inch Pro (M4). Wi-Fi-only models are excluded. |
 
-[Models and minimum OS versions](docs/portable/Compatibility.md) · [iPad support](docs/portable/iPad.md) · [5G on iPad in Russia](docs/portable/5G-iPad.md) · [Download from GitHub · 65 device variants](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-Compatibility.html) · [Download from GitHub · iPhone and iPad profile guide](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-Guide.html)
+[Models and minimum OS versions](docs/portable/Compatibility.md) · [iPad support](docs/portable/iPad.md) · [5G on iPad in Russia](docs/portable/5G-iPad.md) · [Download from GitHub · 65 device variants](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/CarrierPrism-8.14.0-Compatibility.html) · [Download from GitHub · iPhone and iPad profile guide](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/CarrierPrism-8.14.0-Guide.html)
 
 Both HTML guides work offline in a browser. The carrier guide covers 13 networks in Russia and Belarus. **All profiles** includes 41 catalogs, with 37 for iPhone and four for iPad. Use the Windows app to search all 751 catalogs.
 
@@ -191,7 +211,7 @@ The iPad tests used simulated devices. Writing and restoring a profile on a phys
 
 **Online** describes the PC’s connection. A specific Apple server or service on your line may still be unavailable. The interface tests simulate changes to Windows connectivity. Check calls, messaging and Personal Hotspot on your own plan.
 
-[8.13.1 test results](docs/portable/VERIFICATION.md) · [8.13.0](https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/docs/portable/VERIFICATION.md) · [8.12.0](https://github.com/Joska123d/CarrierPrism/blob/v8.12.0/docs/portable/VERIFICATION.md) · [8.11.0](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/docs/portable/VERIFICATION.md) · [Build guide](windows/BUILD.md) · [Windows interface](windows/app) · [Engine](windows/engine) · [Tests](windows/qa) · [Startup helper](windows/startup) · [Signature checks](docs/portable/Signatures.md)
+[8.14.0 test results](docs/portable/VERIFICATION.md) · [8.13.1](https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/docs/portable/VERIFICATION.md) · [8.13.0](https://github.com/Joska123d/CarrierPrism/blob/v8.13.0/docs/portable/VERIFICATION.md) · [8.12.0](https://github.com/Joska123d/CarrierPrism/blob/v8.12.0/docs/portable/VERIFICATION.md) · [8.11.0](https://github.com/Joska123d/CarrierPrism/blob/v8.11.0/docs/portable/VERIFICATION.md) · [Build guide](windows/BUILD.md) · [Windows interface](windows/app) · [Engine](windows/engine) · [Tests](windows/qa) · [Startup helper](windows/startup) · [Signature checks](docs/portable/Signatures.md)
 
 ## Help and credits
 

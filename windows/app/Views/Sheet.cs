@@ -25,6 +25,7 @@ internal sealed class Sheet:Grid
     readonly Border accent;
     IInputElement? prior;
     Action? closed;
+    ScrollChangedEventHandler? decisionScroll;
     long generation;
     public bool Active {get;private set;}
     internal bool Owns(UIElement content)=>Active&&IsEnabled&&ReferenceEquals(main.Child,content);
@@ -171,6 +172,7 @@ internal sealed class Sheet:Grid
         if(!Active)return;
         var version=++generation;
         Active=false;
+        if(decisionScroll!=null){viewport.ScrollChanged-=decisionScroll;decisionScroll=null;}
         foreach(ActionButton button in footer.Children)button.Retired=true;
         SmoothScroll.Cancel(viewport);
         bool fade=Palette.Animate&&IsVisible&&!Critical;
@@ -216,12 +218,36 @@ internal sealed class Sheet:Grid
         ShowContent(title,Body(text,14,"Secondary"),[close],icon,540,focus:close);
     }
     public Task<bool> Decide(string title,UIElement content,string positive,bool danger=false,
-                             string icon="shield",double width=590,bool critical=false)
+                             string icon="shield",double width=590,bool critical=false,UIElement? pinned=null)
     {
         var source=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var no=Btn("Отмена",Dismiss);
-        var yes=Btn(positive,()=>{Hide();source.TrySetResult(true);},style:danger?"AlertButton":"Primary");
-        ShowContent(title,content,[no,yes],icon,width,()=>source.TrySetResult(false),critical,no);
+        var yes=Btn(positive,style:danger?"AlertButton":"Primary");
+        yes.Click+=(_,_)=>{
+            if(yes.Retired||!yes.IsEnabled||!OwnsCommand(yes)||!Owns(content))return;
+            Hide();source.TrySetResult(true);
+        };
+        ScrollChangedEventHandler? listener=null;
+        if(pinned!=null)
+        {
+            var more=Text(Locale.Choose("↓ Ниже есть подробности","↓ More details below"),12,"Secondary",true,true);
+            more.Name="DecisionMore";
+            more.Visibility=Visibility.Collapsed;
+            void UpdateScroll(object? sender,ScrollChangedEventArgs args)
+            {
+                if(!Owns(content)||args.OriginalSource!=viewport)return;
+                more.Visibility=viewport.ScrollableHeight<=1?Visibility.Collapsed:
+                    viewport.ScrollableHeight-viewport.VerticalOffset>1?Visibility.Visible:Visibility.Hidden;
+            }
+            listener=UpdateScroll;
+            pinned=Stack(more,pinned);
+        }
+        ShowContent(title,content,[no,yes],icon,width,()=>source.TrySetResult(false),critical,no,note:pinned);
+        if(listener!=null)
+        {
+            decisionScroll=listener;
+            viewport.ScrollChanged+=listener;
+        }
         return source.Task;
     }
 }

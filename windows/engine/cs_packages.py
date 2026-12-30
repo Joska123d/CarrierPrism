@@ -105,6 +105,8 @@ def device_view(engine,view):
                 warning=warning,summary=view.get('cache_summary'),excluded=[])
     if ready and integration.enabled():
         catalog_notice(output,integration.provider())
+    from cs_snapshot import observe
+    observe(output,engine.rows)
     return output
 
 

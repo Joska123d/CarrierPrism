@@ -274,6 +274,12 @@
   <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Height" Value="12"/><Setter Property="Width" Value="Auto"/></Trigger></Style.Triggers>
  </Style>
  <ui:PickerCaption x:Key="PickerCaption"/>
+ <DataTemplate x:Key="CrossCaption">
+  <Grid>
+   <TextBlock Text="{Binding Caption}" ToolTip="{Binding Caption}" Margin="6,0,9,0"
+              VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+  </Grid>
+ </DataTemplate>
  <DataTemplate x:Key="GuideSourceChoice">
   <StackPanel>
    <TextBlock Text="{Binding Device}" TextWrapping="Wrap" FontWeight="SemiBold"/>

@@ -1,8 +1,9 @@
 """Build the public portable payload from a fresh publish; never copy a user's Data."""
+import tempfile
 import argparse,hashlib,zipfile,sys,json,shutil,os
 from pathlib import Path,PurePosixPath
 ROOT=Path(__file__).resolve().parents[1]
-NAME='CarrierPrism-8.13.1-Portable-Windows-x64.zip'
+NAME='CarrierPrism-8.14.0-Portable-Windows-x64.zip'
 STAMP=(2026,12,24,0,0,0)
 BINARY='CarrierPrism.exe'
 ORIGIN='7fbae4b4428484866701b15244394f0056943c43825158255731bafe60efb880'
@@ -43,6 +44,30 @@ def profile_counts(files, catalog_bytes):
                 profileNames=len({PurePosixPath(p).name for p in variants}))
 
 def prepare(exe,destination):
+    """Expose the release directory only after all checks and receipts succeed."""
+    dest = destination.absolute()
+    parent = dest.parent
+    if (parent.resolve(strict=True) != parent or
+            not parent.is_relative_to(ROOT / 'artifacts') or
+            dest.name in ('', '.', '..') or os.path.lexists(dest)):
+        raise ValueError('Use a new local artifacts subdirectory')
+    with tempfile.TemporaryDirectory(prefix='.packing-',dir=parent) as tmp:
+        pending = Path(tmp) / 'complete'
+        _prepare(exe,pending)
+        # Re-read the completed record. The ZIP can still have changed
+        # since it was unpacked (for example if another writer intervened).
+        receipt = json.loads((pending/'package.json').read_bytes())
+        if (receipt.get('package') != NAME or receipt.get('packageSha256') != digest(pending/NAME)
+                or receipt.get('exeSha256') != digest(exe) or
+                receipt.get('exeSha256') != digest(pending/'Portable'/BINARY)):
+            raise ValueError('Staged package changed')
+        if os.path.lexists(dest):
+            raise FileExistsError(dest)
+        pending.rename(dest)  # On Windows a concurrent new destination wins.
+    print(json.dumps(receipt,indent=2))
+
+
+def _prepare(exe,destination):
     exe=exe.resolve(strict=True)
     if exe.name!=BINARY or not exe.is_relative_to(ROOT/'artifacts') or any(p!=exe for p in exe.parent.iterdir()):
         raise RuntimeError('Expected a clean single-file publish in artifacts')
@@ -86,7 +111,7 @@ def prepare(exe,destination):
                 entries=len(sums),upstreamSha256=ORIGIN,**counts)
     (destination/'package.json').write_text(json.dumps(record,indent=2)+'\n','utf-8')
     (destination/'contents.sha256').write_text(''.join(f'{v}  {k}\n' for k,v in sums.items()),'utf-8')
-    print(json.dumps(record,indent=2))
+
 if __name__=='__main__':
     a=argparse.ArgumentParser()
     a.add_argument('exe',type=Path);a.add_argument('output',type=Path)

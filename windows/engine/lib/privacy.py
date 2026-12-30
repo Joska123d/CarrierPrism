@@ -209,7 +209,7 @@ def _log_number(token):
     return value
 
 
-def _tail_lines(path,limit):
+def _tail_lines(path,limit,consume=None):
     """Bound the read and skip a cut-through first line. Private input only."""
     from storage_safety import private_file
     if not private_file(path):
@@ -223,6 +223,8 @@ def _tail_lines(path,limit):
         stream.seek(max(0,start-1))
         partial=start>0 and stream.read(1)!=b'\n'
         tail=stream.read(limit)
+    if consume is not None:
+        consume(len(tail))
     if partial:tail=tail.partition(b'\n')[2]
     elif start==0:tail=tail.removeprefix(b'\xef\xbb\xbf')
     # JSONL uses LF or CRLF. U+0085 and U+2028 are legal within JSON strings.
@@ -268,10 +270,62 @@ def saved_tail(path,limit=512000):
     return '\n'.join(cleaned) if cleaned else 'В журнале нет полных записей.\n'
 
 
-def journal_rows(path):
+def journal_history(current):
+    """Newest 31 dated files combined under the original per-view budgets."""
+    import os
+    from datetime import date
+    from heapq import nlargest
+    from storage_safety import local_tree
+    def day_of(path):
+        match=re.fullmatch(r'carrierselector-([0-9]{4}-[0-9]{2}-[0-9]{2})\.log',path.name)
+        if match:
+            try:return date.fromisoformat(match[1])
+            except ValueError:pass
+        return None
+    today=day_of(current)
+    if today is None or current.parent.name!='logs':
+        return journal_rows(current)
+    if not local_tree(current.parent):
+        raise OSError('Не удалось проверить папку журнала.')
+    def previous():
+        try:
+            with os.scandir(current.parent) as entries:
+                for entry in entries:
+                    day=day_of(entry)
+                    if day and day<today:yield day,current.parent/entry.name
+        except FileNotFoundError:
+            return
+    left=512000
+    def consume(size):
+        nonlocal left
+        left-=size
+    groups=[]
+    count=0
+    def available():
+        yield today,current
+        yield from nlargest(30,previous())
+    for day,path in available():
+        try:
+            group=journal_rows(path,limit=left,maximum=900-count,consume=consume)
+        except OSError:
+            # A bad older file must not discard verified newer rows.
+            if path==current:raise
+            continue
+        if day!=today:
+            for r in group:
+                if re.fullmatch(r'[0-9]{2}:[0-9]{2}:[0-9]{2}',r['time']):
+                    r['time']=day.isoformat()+'T'+r['time']
+        groups.append(group)
+        count+=len(group)
+        if count>=900 or left<=0:
+            break
+    return [row for group in reversed(groups) for row in group]
+
+
+def journal_rows(path,*,limit=512000,maximum=900,consume=None):
     """Map only three display fields. Never expose the raw log dictionary."""
     result=[]
-    for line in reversed(_tail_lines(path,512000) or []):
+    for line in reversed(_tail_lines(path,limit,consume) or []):
         if not line.lstrip().startswith('{'):continue
         try:item=_log_entry(line)
         except (ValueError,RecursionError):continue
@@ -288,7 +342,7 @@ def journal_rows(path):
             stamp=''
         failed=bool(error) or isinstance(event,str) and 'error' in event.lower()
         result.append(dict(time=stamp,text=_log_text(msg)[:1800],kind='error' if failed else 'info'))
-        if len(result)==900:break
+        if len(result)==maximum:break
     result.reverse()
     return result
 

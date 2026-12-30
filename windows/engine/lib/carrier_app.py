@@ -98,7 +98,7 @@ def _cdn_integration():
 
 
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.13.1"
+APP_VERSION = "8.14.0"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -329,9 +329,9 @@ _LOG_UNUSABLE: set[str] = set()
 def _writable_dir(path: Path) -> bool:
     try:
         path.mkdir(parents=True, exist_ok=True)
-        probe = path / f".probe-{os.getpid()}"
-        probe.write_text("", encoding="utf-8")
-        probe.unlink()
+        # A predictable filename may already belong to an earlier run.
+        with tempfile.TemporaryFile(dir=path,prefix=".probe-"):
+            pass
         return True
     except OSError:
         return False
@@ -407,7 +407,11 @@ def log_dir() -> Path:
     return _LOG_DIRS[key]
 
 
-def log_path() -> Path:
+def log_path(*,for_read=False) -> Path:
+    if for_read and getattr(sys,"_carrier_home",None):
+        # The portable adapter has one Data folder. Reading its archive
+        # must not probe for write access or create today's file.
+        return Path(sys._carrier_home) / "logs" / _log_name()
     return log_dir() / _log_name()
 
 
@@ -454,9 +458,25 @@ def log(event: str, **fields: object) -> None:
                     # Today's file was replaced by a link into the bundle: never write there.
                     _forget_log_dir()
                     continue
+                from storage_safety import data_lock
                 make_private_dir(path.parent)
-                with path.open("a", encoding="utf-8") as handle:
-                    handle.write(line)
+                with data_lock(path.parent,"Events") as status:
+                    if status not in ("ok","abandoned"):
+                        continue
+                    if not _safe_log_file(path):
+                        _forget_log_dir()
+                        continue
+                    # Preserve a torn previous line verbatim. A separator
+                    # lets the next clean record survive the JSONL reader.
+                    with path.open("a+b") as handle:
+                        if os.fstat(handle.fileno()).st_nlink!=1:
+                            continue
+                        separate=False
+                        if handle.seek(0,2):
+                            handle.seek(-1,2)
+                            separate=handle.read(1)!=b"\n"
+                        data=(("\n" if separate else "")+line).replace("\n",os.linesep)
+                        handle.write(data.encode("utf-8"))
             return
         except Exception:
             if attempt:

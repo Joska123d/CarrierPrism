@@ -9,7 +9,39 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
     readonly HashSet<string> resume=new(alreadyReset??[],StringComparer.Ordinal);
     readonly HashSet<string> seen=new(StringComparer.Ordinal);
     Dictionary<string,string>? reviewed;
+    // A re-read can replace one row in the same CatalogData dictionary. A
+    // pending consent covers the whole observed set, including the other SIM.
+    readonly KeyValuePair<string,SimLine>[] original=device.Lines.ToArray();
+    internal bool ContextMatches(CatalogData? current)=>ReferenceEquals(device,current)&&
+        current.Lines.Count==original.Length&&
+        original.All(p=>ReferenceEquals(p.Value,current.Lines.GetValueOrDefault(p.Key)));
+    Dictionary<string,string>? pendingServers;
     Notification? pending;
+    internal void Invalidate()=>Mismatch=true;
+
+    // The receipt does not override the visible rows. An unselected SIM
+    // must keep its profile. Only reset allows a newer native version.
+    internal bool AgreesWith(CatalogData current)
+    {
+        if(!confirmed||declined||Mismatch||pending!=null||reviewed==null||
+           device.Target?.Same(current.Target)!=true)return false;
+        foreach(var (slot,before) in original)
+        {
+            if(before.Identified!=true&&!reviewed.ContainsKey(slot))continue;
+            if(!current.Lines.TryGetValue(slot,out var now)||now.Identified!=true||
+                now.Mcc!=before.Mcc||now.Mnc!=before.Mnc||
+                !ConfirmationCheck.ValidPackageLabel(now.Now)||ConfirmationCheck.General(now.Profile))return false;
+            if(!reviewed.TryGetValue(slot,out var selected))
+            {
+                if(now.Profile!=before.Profile||now.Version!=before.Version)return false;
+            }
+            else if(now.Now!=selected &&
+                (action!="RESET"||selected.Split(' ') is not [string name,string version]||
+                 name!=now.Profile||ConfirmationCheck.CompareVersions(version,now.Version) is not >=0))return false;
+        }
+        return current.Lines.All(row=>row.Value.Identified!=true||
+            original.Any(old=>old.Key==row.Key&&old.Value.Identified==true));
+    }
     bool confirmed,foreignAccepted,declined;
     internal bool Mismatch {get;private set;}
 
@@ -44,7 +76,7 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
 
     bool Matches(string op,CatalogData? current,Notification msg)
     {
-        if(!ReferenceEquals(device,current) || declined || Mismatch ||
+        if(!ContextMatches(current) || declined || Mismatch ||
            (op,action) is not (("bind","INSTALL") or ("restore","RESTORE") or ("reset","RESET")
                or ("apply","UPDATE") or ("apply","ROLLBACK")))return false;
         if(confirmed)
@@ -62,8 +94,23 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
         foreach(var (slot,pair) in msg.Targets)
         {
             if(!chosen.TryGetValue(slot,out var expected) ||
-               !device.Lines.TryGetValue(slot,out var line) || !line.Usable)return false;
+               !device.Lines.TryGetValue(slot,out var line) || !line.Usable || line.Identified==false ||
+               pair is not [string,string])return false;
             string value=string.Join(' ',pair);
+            if(action=="RESTORE")
+            {
+                if(line.HistoryState is "pending" or "unreadable"||
+                   line.BaselineState=="unreadable")return false;
+                if(device.Target?.Tablet==true&&(line.BaselineState!="saved"||
+                    !string.Equals(line.Original,value,StringComparison.Ordinal)))return false;
+                if(line.BaselineState=="saved")
+                {
+                    if(!ConfirmationCheck.ValidPackageLabel(line.Original)||
+                       line.Original.Split(' ') is not [string name,string version]||
+                       name!=pair[0]||ConfirmationCheck.General(name)||
+                       ConfirmationCheck.CompareVersions(version,pair[1]) is not >=0)return false;
+                }
+            }
             if((expected!=null && expected!=value) || (reviewed!=null && reviewed.GetValueOrDefault(slot)!=value))
                 return false;
             foreign|=line.Mcc is not ("250" or "257");
@@ -76,6 +123,7 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
         if(pending==null && Matches(op,current,msg) && seen.Add(msg.Nonce))
         {
             pending=msg;
+            pendingServers=new(msg.Servers,StringComparer.Ordinal);
             reviewed??=msg.Targets.ToDictionary(p=>p.Key,p=>string.Join(' ',p.Value),StringComparer.Ordinal);
             return true;
         }
@@ -88,7 +136,9 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
         if(!approved){pending=null;declined=true;return false;}
         var asked=pending;
         pending=null;
-        if(!ReferenceEquals(asked,msg)||!Matches(op,current,msg))
+        if(!ReferenceEquals(asked,msg)||!Matches(op,current,msg)||pendingServers==null||
+           msg.Servers.Count!=pendingServers.Count||
+           pendingServers.Any(p=>p.Value!=msg.Servers.GetValueOrDefault(p.Key)))
         {
             Mismatch=true;
             return false;

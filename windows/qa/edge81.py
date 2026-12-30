@@ -23,10 +23,26 @@ R3=dict(build='24C65',version='27.3',released='',channel='stable')
 def unused(*a,**kw):raise AssertionError('No real device or network operations in this test')
 def req():return SimpleNamespace(stopped=lambda:False,log=Mock(),meter=Mock(),received=Mock(),amount=0,item=Mock())
 
+# Only this synthetic pair contends. Assert the production name before
+# translating it to a unique real Windows mutex shared by parent and child.
+def test_pair(pair):
+    import uuid
+    if str(uuid.UUID(pair))!=pair:
+        raise ValueError('bad pair id')
+    original=st.session_mutex
+    def named(name,*args,**kwargs):
+        if name!=r'Local\CarrierSelector.Portable.Usb':
+            raise AssertionError('unexpected session scope')
+        return original(name+'.QA.'+pair,*args,**kwargs)
+    return patch.object(st,'session_mutex',named)
+
 class Session(unittest.TestCase):
     def test_mutex_new_process_and_released_after_exception(self):
+        import uuid
+        pair=str(uuid.uuid4())
+        self.enterContext(test_pair(pair))
         def other():
-            p=subprocess.run([sys.executable,'-B',__file__,'--compete'],capture_output=True,timeout=30,creationflags=subprocess.CREATE_NO_WINDOW)
+            p=subprocess.run([sys.executable,'-B',__file__,'--compete',pair],capture_output=True,timeout=30,creationflags=subprocess.CREATE_NO_WINDOW)
             self.assertEqual(p.returncode,0,p.stderr[-300:])
             return p.stdout.strip()
         with self.assertRaisesRegex(RuntimeError,'local'):
@@ -1072,9 +1088,9 @@ class ReturnReference(unittest.TestCase):
 if __name__=='__main__':
     if sys.argv[1:2]==['--folder']:
         with st.data_lock(Path(sys.argv[2]),'settings',0) as status:print(status)
-    elif sys.argv[1:]==['--compete']:
+    elif sys.argv[1:2]==['--compete'] and len(sys.argv)==3:
         try:
-            with obs.device_session(op.core):print('free')
+            with test_pair(sys.argv[2]),obs.device_session(op.core):print('free')
         except op.core.BuildError as exc:
             if 'другая копия' not in str(exc):raise
             print('busy')

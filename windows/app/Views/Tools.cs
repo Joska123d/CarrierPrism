@@ -142,14 +142,23 @@ internal sealed partial class ShellWindow
             contents.Margin=new Thickness(0,10,0,1);
             var icon=contents.Put(Glyph(i==0?"devicepc":i==1?"sun":"moon",17).Pad(2,0,8));
             var title=themeTexts[id]=contents.Put(Text(label,13.5,"Ink",true,true),1);
-            view.SizeChanged+=(_,args)=>{
-                double width=args.NewSize.Width;
+            // The localized title may wrap. Height changes must never write the source
+            // language back to the control and start a translation/layout loop.
+            Locale.Preserve(title);
+            void UpdateThemeChoice()
+            {
+                double width=view.ActualWidth;
                 bool small=width<132;
+                string caption=id=="system"?Locale.Choose(small?"Система":label,"System"):
+                    Locale.Choose(label,id=="light"?"Light":"Dark");
                 icon.Show(!small);
-                title.Text=small&&id=="system"?"Система":label;
+                if(title.Text!=caption)title.Text=caption;
                 title.TextAlignment=small?TextAlignment.Center:TextAlignment.Left;
                 block.Height=width<100?62:85;
-            };
+            }
+            view.SizeChanged+=(_,args)=>{if(args.WidthChanged)UpdateThemeChoice();};
+            view.Loaded+=(_,_)=>{Locale.Changed+=UpdateThemeChoice;UpdateThemeChoice();};
+            view.Unloaded+=(_,_)=>Locale.Changed-=UpdateThemeChoice;
             b.Hint(label);
             row.Put(b,i*2);
         }
@@ -191,6 +200,7 @@ internal sealed partial class ShellWindow
         local.Put(networkZipHint.Pad(0,6));
         networkZipButton=local.Put(Btn("Проверить ZIP",()=>_=CheckOriginalArchive(),"verified","Basic").Pad(0,12));
         networkZipButton.HorizontalAlignment=HorizontalAlignment.Left;
+        local.Put(CrossExportButton().Pad(0,8)).HorizontalAlignment=HorizontalAlignment.Left;
         stack.Put(Card(local,21).Pad(0,14));
 
         return Scroll(stack);
