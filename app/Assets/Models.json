@@ -1,0 +1,327 @@
+[
+  {
+    "Product": "iPad11,2",
+    "Hardware": "J211AP",
+    "Name": "iPad mini 5"
+  },
+  {
+    "Product": "iPad11,4",
+    "Hardware": "J218AP",
+    "Name": "iPad Air 3"
+  },
+  {
+    "Product": "iPad11,7",
+    "Hardware": "J172aAP",
+    "Name": "iPad 8"
+  },
+  {
+    "Product": "iPad12,2",
+    "Hardware": "J182AP",
+    "Name": "iPad 9"
+  },
+  {
+    "Product": "iPad13,10",
+    "Hardware": "J523AP",
+    "Name": "iPad Pro 12,9″ (M1) · до 512 ГБ"
+  },
+  {
+    "Product": "iPad13,11",
+    "Hardware": "J523xAP",
+    "Name": "iPad Pro 12,9″ (M1) · 1–2 ТБ"
+  },
+  {
+    "Product": "iPad13,17",
+    "Hardware": "J408AP",
+    "Name": "iPad Air 5"
+  },
+  {
+    "Product": "iPad13,19",
+    "Hardware": "J272AP",
+    "Name": "iPad 10"
+  },
+  {
+    "Product": "iPad13,2",
+    "Hardware": "J308AP",
+    "Name": "iPad Air 4"
+  },
+  {
+    "Product": "iPad13,6",
+    "Hardware": "J518AP",
+    "Name": "iPad Pro 11″ (M1) · до 512 ГБ"
+  },
+  {
+    "Product": "iPad13,7",
+    "Hardware": "J518xAP",
+    "Name": "iPad Pro 11″ (M1) · 1–2 ТБ"
+  },
+  {
+    "Product": "iPad14,11",
+    "Hardware": "J538AP",
+    "Name": "iPad Air 13″ (M2)"
+  },
+  {
+    "Product": "iPad14,2",
+    "Hardware": "J311AP",
+    "Name": "iPad mini 6"
+  },
+  {
+    "Product": "iPad14,4",
+    "Hardware": "J618AP",
+    "Name": "iPad Pro 11″ (M2)"
+  },
+  {
+    "Product": "iPad14,6",
+    "Hardware": "J621AP",
+    "Name": "iPad Pro 12,9″ (M2)"
+  },
+  {
+    "Product": "iPad14,9",
+    "Hardware": "J508AP",
+    "Name": "iPad Air 11″ (M2)"
+  },
+  {
+    "Product": "iPad15,4",
+    "Hardware": "J608AP",
+    "Name": "iPad Air 11″ (M3)"
+  },
+  {
+    "Product": "iPad15,6",
+    "Hardware": "J638AP",
+    "Name": "iPad Air 13″ (M3)"
+  },
+  {
+    "Product": "iPad15,8",
+    "Hardware": "J482AP",
+    "Name": "iPad (A16)"
+  },
+  {
+    "Product": "iPad16,11",
+    "Hardware": "J738AP",
+    "Name": "iPad Air 13″ (M4)"
+  },
+  {
+    "Product": "iPad16,2",
+    "Hardware": "J411AP",
+    "Name": "iPad mini (A17 Pro)"
+  },
+  {
+    "Product": "iPad16,4",
+    "Hardware": "J718AP",
+    "Name": "iPad Pro 11″ (M4)"
+  },
+  {
+    "Product": "iPad16,6",
+    "Hardware": "J721AP",
+    "Name": "iPad Pro 13″ (M4)"
+  },
+  {
+    "Product": "iPad16,9",
+    "Hardware": "J708AP",
+    "Name": "iPad Air 11″ (M4)"
+  },
+  {
+    "Product": "iPad17,2",
+    "Hardware": "J818AP",
+    "Name": "iPad Pro 11″ (M5)"
+  },
+  {
+    "Product": "iPad17,4",
+    "Hardware": "J821AP",
+    "Name": "iPad Pro 13″ (M5)"
+  },
+  {
+    "Product": "iPad19,2",
+    "Hardware": "J511AP",
+    "Name": "iPad mini (A20 Pro)"
+  },
+  {
+    "Product": "iPad7,12",
+    "Hardware": "J172AP",
+    "Name": "iPad 7"
+  },
+  {
+    "Product": "iPad8,10",
+    "Hardware": "J418AP",
+    "Name": "iPad Pro 11″ (2020)"
+  },
+  {
+    "Product": "iPad8,12",
+    "Hardware": "J421AP",
+    "Name": "iPad Pro 12,9″ (2020)"
+  },
+  {
+    "Product": "iPad8,3",
+    "Hardware": "J318AP",
+    "Name": "iPad Pro 11″ (2018) · до 512 ГБ"
+  },
+  {
+    "Product": "iPad8,4",
+    "Hardware": "J318xAP",
+    "Name": "iPad Pro 11″ (2018) · 1 ТБ"
+  },
+  {
+    "Product": "iPad8,7",
+    "Hardware": "J321AP",
+    "Name": "iPad Pro 12,9″ (2018) · до 512 ГБ"
+  },
+  {
+    "Product": "iPad8,8",
+    "Hardware": "J321xAP",
+    "Name": "iPad Pro 12,9″ (2018) · 1 ТБ"
+  },
+  {
+    "Product": "iPhone13,1",
+    "Hardware": "D52gAP",
+    "Name": "iPhone 12 mini"
+  },
+  {
+    "Product": "iPhone13,2",
+    "Hardware": "D53gAP",
+    "Name": "iPhone 12"
+  },
+  {
+    "Product": "iPhone13,3",
+    "Hardware": "D53pAP",
+    "Name": "iPhone 12 Pro"
+  },
+  {
+    "Product": "iPhone13,4",
+    "Hardware": "D54pAP",
+    "Name": "iPhone 12 Pro Max"
+  },
+  {
+    "Product": "iPhone14,2",
+    "Hardware": "D63AP",
+    "Name": "iPhone 13 Pro"
+  },
+  {
+    "Product": "iPhone14,3",
+    "Hardware": "D64AP",
+    "Name": "iPhone 13 Pro Max"
+  },
+  {
+    "Product": "iPhone14,4",
+    "Hardware": "D16AP",
+    "Name": "iPhone 13 mini"
+  },
+  {
+    "Product": "iPhone14,5",
+    "Hardware": "D17AP",
+    "Name": "iPhone 13"
+  },
+  {
+    "Product": "iPhone14,6",
+    "Hardware": "D49AP",
+    "Name": "iPhone SE (3-го поколения)"
+  },
+  {
+    "Product": "iPhone14,7",
+    "Hardware": "D27AP",
+    "Name": "iPhone 14"
+  },
+  {
+    "Product": "iPhone14,8",
+    "Hardware": "D28AP",
+    "Name": "iPhone 14 Plus"
+  },
+  {
+    "Product": "iPhone15,2",
+    "Hardware": "D73AP",
+    "Name": "iPhone 14 Pro"
+  },
+  {
+    "Product": "iPhone15,3",
+    "Hardware": "D74AP",
+    "Name": "iPhone 14 Pro Max"
+  },
+  {
+    "Product": "iPhone15,4",
+    "Hardware": "D37AP",
+    "Name": "iPhone 15"
+  },
+  {
+    "Product": "iPhone15,5",
+    "Hardware": "D38AP",
+    "Name": "iPhone 15 Plus"
+  },
+  {
+    "Product": "iPhone16,1",
+    "Hardware": "D83AP",
+    "Name": "iPhone 15 Pro"
+  },
+  {
+    "Product": "iPhone16,2",
+    "Hardware": "D84AP",
+    "Name": "iPhone 15 Pro Max"
+  },
+  {
+    "Product": "iPhone17,1",
+    "Hardware": "D93AP",
+    "Name": "iPhone 16 Pro"
+  },
+  {
+    "Product": "iPhone17,2",
+    "Hardware": "D94AP",
+    "Name": "iPhone 16 Pro Max"
+  },
+  {
+    "Product": "iPhone17,3",
+    "Hardware": "D47AP",
+    "Name": "iPhone 16"
+  },
+  {
+    "Product": "iPhone17,4",
+    "Hardware": "D48AP",
+    "Name": "iPhone 16 Plus"
+  },
+  {
+    "Product": "iPhone17,5",
+    "Hardware": "V59AP",
+    "Name": "iPhone 16e"
+  },
+  {
+    "Product": "iPhone18,1",
+    "Hardware": "V53AP",
+    "Name": "iPhone 17 Pro"
+  },
+  {
+    "Product": "iPhone18,2",
+    "Hardware": "V54AP",
+    "Name": "iPhone 17 Pro Max"
+  },
+  {
+    "Product": "iPhone18,3",
+    "Hardware": "V57AP",
+    "Name": "iPhone 17"
+  },
+  {
+    "Product": "iPhone18,4",
+    "Hardware": "D23AP",
+    "Name": "iPhone Air"
+  },
+  {
+    "Product": "iPhone18,5",
+    "Hardware": "V159AP",
+    "Name": "iPhone 17e"
+  },
+  {
+    "Product": "iPhone19,2",
+    "Hardware": "V63AP",
+    "Name": "iPhone 18 Pro"
+  },
+  {
+    "Product": "iPhone19,3",
+    "Hardware": "V64AP",
+    "Name": "iPhone 18 Pro Max"
+  },
+  {
+    "Product": "iPhone19,4",
+    "Hardware": "V68AP",
+    "Name": "iPhone Duo"
+  },
+  {
+    "Product": "iPhone19,7",
+    "Hardware": "V64sAP",
+    "Name": "iPhone 18 Pro Max"
+  }
+]

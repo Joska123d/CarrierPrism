@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ru" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@@HASH@@'; style-src 'sha256-@@STYLEHASH@@'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>CarrierPrism Cross · 8.14.1</title>
+<link rel="icon" href="data:image/png;base64,@@BRAND@@">
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="icons">
+<symbol id="i-world" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M3 5q5-2 9 1q4-3 9-1v14q-5-2-9 1q-4-3-9-1zM12 6v14"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="i-dev" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="3"/><path d="M10 18h4"/></symbol>
+<symbol id="i-compare" viewBox="0 0 24 24"><path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.6 4.6 6 6m12 12 1.4 1.4m0-14.8L18 6M6 18l-1.4 1.4"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/></symbol>
+<symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h4"/></symbol>
+<symbol id="i-prev" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="i-next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+</svg>
+<header>
+ <div class="frame bar">
+  <div class="brand"><img width="38" height="38" alt="" src="data:image/png;base64,@@BRAND@@"><div>CarrierPrism <b>Cross</b><small id="brand-note"></small></div></div>
+  <div class="tools">
+   <button id="help"><svg><use href="#i-book"/></svg><span></span></button>
+   <button id="language"><svg><use href="#i-world"/></svg><span></span></button>
+   <button id="palette"><svg><use href="#i-sun"/></svg><span></span></button>
+   <button id="about" aria-label="О справочнике"><svg><use href="#i-info"/></svg></button>
+  </div>
+ </div>
+</header>
+<main class="frame">
+ <div role="status" id="loading">Открываю локальные каталоги… · Loading local catalogs…</div>
+ <div id="view" hidden>
+  <section class="context" aria-labelledby="devices-label">
+    <div class="control"><label for="device" id="devices-label"></label><select id="device"></select></div>
+    <div class="control"><label for="release" id="releases-label"></label><select id="release"></select></div>
+    <button id="all" class="tint"><svg><use href="#i-cal"/></svg><span></span></button>
+  </section>
+  <div class="workspace">
+   <aside class="card" id="listcard">
+    <div class="listTop">
+     <div class="headRow"><h2 id="list-title"></h2><span class="count" id="found" aria-live="polite"></span></div>
+     <label class="find"><svg><use href="#i-search"/></svg><input id="query" type="search" autocapitalize="off" autocomplete="off" spellcheck="false" maxlength="96"></label>
+    </div>
+    <div id="results"></div>
+    <nav class="paging"><button id="prev"><svg><use href="#i-prev"/></svg></button><span id="range"></span><button id="next"><svg><use href="#i-next"/></svg></button></nav>
+   </aside>
+   <article class="card" id="detail">
+    <div class="headRow owner"><div><h1 id="profile" tabindex="-1"></h1><p id="region"></p></div><div class="tools">
+     <button id="history"><svg><use href="#i-cal"/></svg><span></span></button>
+     <button id="compare" class="solid"><svg><use href="#i-compare"/></svg><span></span></button>
+    </div></div>
+    <div id="compare-row" hidden>
+     <div class="headRow"><strong id="diff" aria-live="polite"></strong><label class="check"><input type="checkbox" id="changes"><span id="changes-label"></span></label></div>
+    </div>
+    <p id="warning"></p>
+    <p id="paper-title"></p>
+    <div id="rows" role="table" aria-labelledby="profile"></div>
+    <p id="same" class="empty" role="status" hidden></p>
+    <div id="hint"></div>
+   </article>
+  </div>
+  <footer><span id="local"></span><span id="numbers"></span></footer>
+ </div>
+</main>
+<dialog id="modal" aria-labelledby="topic">
+ <div class="headRow dialog-title"><h2 id="topic"></h2><button id="dismiss" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+ <div id="modal-tools"></div><div id="modal-body"></div>
+</dialog>
+<script type="application/json" id="book">@@JSON@@</script>
+<script>@@JS@@</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>CarrierPrism</RootNamespace>
+    <AssemblyName>CrossExport</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../app/Library.cs"/>
+    <Compile Include="../app/Domain/CatalogArchive.cs;../app/Domain/Glossary.cs;../app/Domain/Model.cs;../app/Domain/CatalogSearch.cs;../app/Domain/PickerSearch.cs;../app/Domain/ProfileSearch.cs"/>
+    <EmbeddedResource Include="../app/Assets/*.json;../app/Assets/*.png;../app/Assets/*.gz" LogicalName="CarrierPrism.Assets.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

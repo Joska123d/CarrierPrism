@@ -1,0 +1,1145 @@
+{
+  "project": "CarrierPrism Cross",
+  "original": {
+    "name": "CarrierSelector",
+    "author": "yvl86",
+    "licenseFile": "ORIGINAL-LICENSE"
+  },
+  "targetRuntimes": [
+    "linux-arm64",
+    "linux-x64",
+    "osx-arm64",
+    "osx-x64",
+    "win-arm64",
+    "win-x64"
+  ],
+  "runtimeFrameworkVersion": "10.0.16",
+  "lockFileSha256": "80b1efd7c298172ead600cd0b7d7997f82cc8df05949eb67cdedaefd6f88e817",
+  "packages": [
+    {
+      "id": "Avalonia",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.12.2.2.nupkg",
+      "archiveSha512": "9mB+8NJzN8j5ci0ZAzPp+HxbbSBoLAiN6r4IeSN6ndtFfC8gVUnoAOVJIL98eEGMScAENJsd9m+ehqC6vBXU4g==",
+      "lockContentHash": "QQqkyzVA9f/jr01WP502B/2qIK77BVAGwW76Rzi2D4RgTO+0QOcN1udbmE2wCDxUg1yE1sko7xSQXBxqTyLd+A==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.Angle.Windows.Natives",
+      "version": "2.1.27548.20260419",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "avalonia.angle.windows.natives.2.1.27548.20260419.nupkg",
+      "archiveSha512": "j3QyVAPEDkI4/jp3rEpbvi5Q4CwBRJLV0jO/QlRuDU8t7415herWcNxcjh7VZ6xTpTx4gZvz+unnBe4h86PdyA==",
+      "lockContentHash": "l17nI3XVDN3oMnpjf2pnmJg0YTwK4m6NLsn/itAjDMdObTFxN77D5F1M9sRMSfViSY3KKcse1ROczwgoWLJsnA==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE",
+          "file": "licenses/angle-LICENSE-54aff7276217.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "file",
+        "value": "LICENSE"
+      },
+      "repository": "https://github.com/AvaloniaUI/angle/",
+      "commit": "1c89805903c1482166356d3b950d474973180e61"
+    },
+    {
+      "id": "Avalonia.BuildServices",
+      "version": "12.0.0",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.buildservices.12.0.0.nupkg",
+      "archiveSha512": "TlCc85skVX4ibhgfWCO97Mmki5J8FsSuluZwovhKedCKMtvE4haqKi7NASToVGa4tfVAqBNxNWymwG3FbUA6UA==",
+      "lockContentHash": "mHSNmYzSl5TyclIJYDGqygGTTIf6tWOTr0ugKZ76kgRJT65JjmaWyzCB+tfVDVAIgMqpGY2hhQmkBM4rebqf4Q==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia.BuildServices/blob/685c3525eec51a4e96903c1b163b5a0c6aaf2709/LICENSE",
+          "file": "licenses/Avalonia-BuildServices-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2023-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia.BuildServices",
+      "commit": "685c3525eec51a4e96903c1b163b5a0c6aaf2709"
+    },
+    {
+      "id": "Avalonia.Desktop",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Direct"
+      ],
+      "archive": "avalonia.desktop.12.2.2.nupkg",
+      "archiveSha512": "FR9WKwpfTGQGGCPRSRbovpb/z5AM/UCKAlDkDYIyGm1KK7PpHPnHF03yXjPDVndXKd0vNOPvTfPNuEGIYcLbqg==",
+      "lockContentHash": "0Zv6D3e2xFy/QDENdrvZjbEtTKhFwRyYKJBBLtoeMxrXuvBr/7S+QclIoIEQR2V7diGLfcZCQXpJ20tl3YLj4A==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.Fonts.Inter",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Direct"
+      ],
+      "archive": "avalonia.fonts.inter.12.2.2.nupkg",
+      "archiveSha512": "+/+KxdbyyAXyu4Tuf2GMrU5qsG3xZRAwVb3WipGJkTOoy3r/fx0J2UZPhuQxqauKTBEuwK0Q+pNQLN5EuNtNcw==",
+      "lockContentHash": "6soWy1h8qtxmfeB1PsSB1UPcQdCbTXCWOZlHGb3brSk+ePC6SzG9ROX7BLc4v2AqYAUw+IMnc8E2OXp1/AnW+Q==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        },
+        {
+          "source": "embedded-font",
+          "member": "lib/net10.0/Avalonia.Fonts.Inter.dll",
+          "metadata": [
+            "Version 3.019;git-0a5106e0b",
+            "Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)",
+            "licensed under the SIL Open Font License, Version 1.1"
+          ],
+          "url": "https://github.com/rsms/inter/blob/0a5106e0b/LICENSE.txt",
+          "file": "licenses/Inter-OFL.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.FreeDesktop",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.freedesktop.12.2.2.nupkg",
+      "archiveSha512": "xUi6JFqnYcQeZsiO5kyoIviTysmmMulvpFzR4f24UIPVMGYZNOjyZ/vV7uzhVSrqF15o7SG3UzKzcKQXw0ICCQ==",
+      "lockContentHash": "my9DqQcSdSCGEcS9Eyen8XWfrr/QCoNmiJ5ik8I2EBHtipDFhDAD0CrOJqj5gf2VeH6hPi1zs5yDxJZX4eJdDw==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.FreeDesktop.AtSpi",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.freedesktop.atspi.12.2.2.nupkg",
+      "archiveSha512": "euExMRlZtSBduU9CDJ9K6Bb03Q4WT06q7QMMfn7Lh8pUwQ76LTp48uBDlk+JO1pFKEtYgq7ST+iiSsuvvUg0Bw==",
+      "lockContentHash": "doDcfyIBqZdMK7JXaTV9GROykRbSSgi4x07A/cn+4I9qFHOXjWdQZyxdZ8G6uy3Kc81pnIizIljCptOd0uYrzA==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.HarfBuzz",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.harfbuzz.12.2.2.nupkg",
+      "archiveSha512": "3EZrI8+VMiwAo2mYjmM1r1RQ+KwO0IUAD74CeKTdBoIlDEYw5QYhelzOZVz4Vtw/Wdr/MNU5KSI1h/ySgW0ing==",
+      "lockContentHash": "sjAKlDSR7ja5KSTqqP82H5Uiio8CrH5Is0mThRZgsnvCj0B1pz0qNu7NHuDLK5L1to5KPhmzJoTKARZE44EfLQ==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.Native",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "avalonia.native.12.2.2.nupkg",
+      "archiveSha512": "4q0V32pXcnBDEgX+kFDcCm4Tk4HiKRzxcQRVXx+Gu4k832yGHkgm1hzaNRABvHRB5YtQDL49YHng+aKd52ZdmA==",
+      "lockContentHash": "IlhQHJfcuzU/kMPInk0HCOcFjgbkKKXuktbE1PZzTSswhb3vQi+CUU4LUhi7ZI4wMIqaPILIznG8zL9/IDD6zQ==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.Remote.Protocol",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.remote.protocol.12.2.2.nupkg",
+      "archiveSha512": "kggTK5R394QSlYqIW8XD12tO4X88qmYL+eh2SIHRD2j5YCwNVBr6J1iEg9yn38lxwnS7L2G0guxHfyVJOXeXkQ==",
+      "lockContentHash": "B9GkI3TUEINRPs+zUWSZP9Qw2U9GWRb4KYNgcvy/V5s4yuPUDRfWGFwc/eq72oYAAaWjOGO0LgXYZE7zoEyvgw==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.Skia",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.skia.12.2.2.nupkg",
+      "archiveSha512": "qS6gmHfm2vyAEMtPgGxySt3lpaFjpT5ZjK54HMj9kSnJW9OZMkS4aCZdVagld8pFUrI2wGKg0yLsMYjrlKtgBA==",
+      "lockContentHash": "6WOPZDozQJRd+HL+fKrFUMartftxMfx+1ArS0V3V+Hfc2XdKNS9lImk7VY4OoahJQUdANpW/3/gkaUg5ZCJE4g==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.Themes.Fluent",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Direct"
+      ],
+      "archive": "avalonia.themes.fluent.12.2.2.nupkg",
+      "archiveSha512": "BrgsLFYuFgjh3rtVcAbM41NRi1dwxbgXLck2z4lbJZsdhJYeZypV0eu5KQcR1rlp/LELkQ2sw/E0EQPUmNgKWg==",
+      "lockContentHash": "bK+BEe9eORVknbfNDcjk3XFHtgkIqTOnyT4SX5IMkvN/ZVV4eby3MclqpboZam32KJLpGxLteFll2CWmg5JddA==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.Win32",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.win32.12.2.2.nupkg",
+      "archiveSha512": "v+zJ+N3BstgKu96mww5hhbL/QdV8YGg6Yt4uv/1pPWh8ecqzb4mJjZMxWskbuTN6D6CSVYjhO74mfWTYAG3QlQ==",
+      "lockContentHash": "Hw5xSljFSFpvMM9eS4KDb5SyYIfUVhsHX4acsx0S1pyOZq+53Vvr2Mu3F0OPzoKsR22KVtK/vcKYjefuh6OO6A==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "Avalonia.X11",
+      "version": "12.2.2",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "avalonia.x11.12.2.2.nupkg",
+      "archiveSha512": "zrPIWUKQrqMPrjU0fb0498PZ0sX0wbvj1jKCN6ISw/lGS+ITWtWElkmcD/KAp0KEHjhUSYG/ymOEiwRfAhTn/Q==",
+      "lockContentHash": "GgONmCSD+gVj3WwCatYf0hPc/kue6AHoDpbZ2mR8z8BAwlXuhSaAsEOfRrffb3zRs/jy3ubJO9zWypSwwG9CQw==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/AvaloniaUI/Avalonia/blob/544998eebf83ef4682b3201b40118a5554f9a69d/licence.md",
+          "file": "licenses/Avalonia-MIT.txt"
+        }
+      ],
+      "authors": "Avalonia Team",
+      "copyright": "Copyright 2013-2026 © The AvaloniaUI Project",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/AvaloniaUI/Avalonia/",
+      "commit": "544998eebf83ef4682b3201b40118a5554f9a69d"
+    },
+    {
+      "id": "HarfBuzzSharp",
+      "version": "8.3.1.3",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "harfbuzzsharp.8.3.1.3.nupkg",
+      "archiveSha512": "hJOzboi+7fyA4S8T47mG+x5VYMTI34bmcsHK0kpiP6Nq3JoagvVm/aN4T3otWJddECc+plt7yxGa/BJrEaRSyA==",
+      "lockContentHash": "NGZ2+ZVNPM+NdHB/asW0/ykWngyHWwcqjrbN2nDeH1B/aptPGlCUl8wkQ2cSJxw5fdWgdmIPmNuTPWpLwNVXWg==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "2888c737ad016d584c74525e2d35db5097ea8576"
+    },
+    {
+      "id": "HarfBuzzSharp.NativeAssets.Linux",
+      "version": "8.3.1.3",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "harfbuzzsharp.nativeassets.linux.8.3.1.3.nupkg",
+      "archiveSha512": "xBOkJE8fzwyt3Y4Dn36WMkzuRewJcKriP8Mkv0CogIxfz54rOGvlqSD5XjfMLuA6aNPdcJL7kJHBVeUqcprI1w==",
+      "lockContentHash": "RI6A1LgmooU30+4QIyFt5rmBCzP0VzTR+587IJSGvYIsHHWlahFufihYxtraLfsIhW7I8dn6+xX+DZGygOPKWQ==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "2888c737ad016d584c74525e2d35db5097ea8576"
+    },
+    {
+      "id": "HarfBuzzSharp.NativeAssets.WebAssembly",
+      "version": "8.3.1.3",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "harfbuzzsharp.nativeassets.webassembly.8.3.1.3.nupkg",
+      "archiveSha512": "p5kdyZPkLvLhB4XUEZPN1zHAPBNejbTAnLSTo9NkpjSgf0erA1y2OtpB5kP/CJzUYfGrWERAL0zTDuzTrWiyAA==",
+      "lockContentHash": "w2QfdNm9Uz/sUa0B5D+OnVQhyq3G/fBq6ibQMdWBlQqqwh0g0/5j3RFvYqZAmRZ5+RzvjVe8o8SFFnWYUSkuxA==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "2888c737ad016d584c74525e2d35db5097ea8576"
+    },
+    {
+      "id": "HarfBuzzSharp.NativeAssets.Win32",
+      "version": "8.3.1.3",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "harfbuzzsharp.nativeassets.win32.8.3.1.3.nupkg",
+      "archiveSha512": "FWqyRqea61CWcrEMEJofop5Zs60euXE6wzHi8RtrrEt6lry3Zaji2k0/WbtU1bZI6HCurk0iVDusoosXywRvzw==",
+      "lockContentHash": "bx8CE8Js+XGX8PUxAHCBDEORt5aaBYtMN4Hr9QFs57Xithh6yjUyYqksizH6eRDhJkwsGI+SXWmPmMm8lZC9Pw==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "2888c737ad016d584c74525e2d35db5097ea8576"
+    },
+    {
+      "id": "HarfBuzzSharp.NativeAssets.macOS",
+      "version": "8.3.1.3",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "harfbuzzsharp.nativeassets.macos.8.3.1.3.nupkg",
+      "archiveSha512": "ZCIuEE+UXMKEwI/Zj+qk27NVuSmQ63eFjUF5q26hEtHmoScZgHXpJ0dFBE/UHpn2kcTGihON39Q4xevbsFcWAg==",
+      "lockContentHash": "KPTq0xnslkI6nAo0jh3ptcQPJvZZr7MWYXa2jUe4SnHc9q+JlHElmNXp0sfFoiTgoCX7WOYpYsurypuH9Gehxw==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "2888c737ad016d584c74525e2d35db5097ea8576"
+    },
+    {
+      "id": "MicroCom.Runtime",
+      "version": "0.11.7",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "microcom.runtime.0.11.7.nupkg",
+      "archiveSha512": "nyV9fBugIHTZy77hY/W9r45ADqaccQZ76eorEozGzR52ZV0pgDi2IZw6DJgxtPb+FOPHBEQPQvG5x7YKzVMY1Q==",
+      "lockContentHash": "zCwrbHqXE77aR5+fMh+WVDBfnAFSqwsC69pM9iutyuuxGWXAB0KeAhhX7akWsqRcXSbgRNvRsVweXP2zVeVaEg==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/kekekeks/MicroCom/blob/cd2fa3c89525fbe7b46bd13f9ec8c77bd829e815/LICENSE",
+          "file": "licenses/MicroCom-MIT.txt"
+        }
+      ],
+      "authors": "MicroCom.Runtime",
+      "copyright": "Copyright 2021 © Nikita Tsukanov",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/kekekeks/MicroCom",
+      "commit": "cd2fa3c89525fbe7b46bd13f9ec8c77bd829e815"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Host.linux-arm64",
+      "version": "10.0.16",
+      "scopes": [
+        "linux-arm64 Host"
+      ],
+      "archive": "microsoft.netcore.app.host.linux-arm64.10.0.16.nupkg",
+      "archiveSha512": "0NGDIEI+AAHlKlw244p1nUcI6rWLaFbglVZ9qqcKxv8i4Glbzx9ZtombY0l5QOdjk62Kc9F8ZEkGCv55grjcQw==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Host.linux-x64",
+      "version": "10.0.16",
+      "scopes": [
+        "linux-x64 Host"
+      ],
+      "archive": "microsoft.netcore.app.host.linux-x64.10.0.16.nupkg",
+      "archiveSha512": "EvWqpeBho5XLXDrTkxNO4T1op5wJi/cYjbPAKzVOlmAajPOzBMfHOFjyH2dk30FmqO1axFeUmLWhRe6mSY+2wg==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Host.osx-arm64",
+      "version": "10.0.16",
+      "scopes": [
+        "osx-arm64 Host"
+      ],
+      "archive": "microsoft.netcore.app.host.osx-arm64.10.0.16.nupkg",
+      "archiveSha512": "xRj/fvYazGsnjnSfp9rx1xus/cL2rXuCofUZejklymOFftV9YzowWzmf3K/8i1LQqLY6DpIs6JnKNqwt93O3qg==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Host.osx-x64",
+      "version": "10.0.16",
+      "scopes": [
+        "osx-x64 Host"
+      ],
+      "archive": "microsoft.netcore.app.host.osx-x64.10.0.16.nupkg",
+      "archiveSha512": "RM80CDHPiB5tY0ztKq7h9W7KaXHHvNu/8mUJx7QeaKJNzS+mSAAIINMEZzFS2D2WHOgQrE2wo+axg6onvU3KxQ==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Host.win-arm64",
+      "version": "10.0.16",
+      "scopes": [
+        "win-arm64 Host"
+      ],
+      "archive": "microsoft.netcore.app.host.win-arm64.10.0.16.nupkg",
+      "archiveSha512": "egQ5BxaVWQ3Z6dl7CLnTL/+lewNA3YmHppdlNT/B9libMjglYB0dhTilwY8MCaBBPE3+5xMPCkNyB9DdigqLtg==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-d7a68596ab69.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-30223b42688d.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Host.win-x64",
+      "version": "10.0.16",
+      "scopes": [
+        "win-x64 Host"
+      ],
+      "archive": "microsoft.netcore.app.host.win-x64.10.0.16.nupkg",
+      "archiveSha512": "FA8DSWVEJ9Skq8/aHvJjddf8/yeOthgNK0EO82vMq+y9vr7hlLAD8ZA3Nw6IQU0kyWF2aLfo2yt9eZL/U3IvZA==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-d7a68596ab69.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-30223b42688d.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.linux-arm64",
+      "version": "10.0.16",
+      "scopes": [
+        "linux-arm64 Runtime"
+      ],
+      "archive": "microsoft.netcore.app.runtime.linux-arm64.10.0.16.nupkg",
+      "archiveSha512": "cgiZx57xAHt/kON/o+oMkTA3EmaOM2YUSFaE4ON8TSLtZSjgUPhj6WOHYxDVyICwWNv6e+4Og5rnqwvn8HJi+w==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.linux-x64",
+      "version": "10.0.16",
+      "scopes": [
+        "linux-x64 Runtime"
+      ],
+      "archive": "microsoft.netcore.app.runtime.linux-x64.10.0.16.nupkg",
+      "archiveSha512": "tFgexTt0OITzUFtP2Ay4s6AMxQ5BU25M4p7iP5ZVd3ePo7qRx5IbOCSFeWKh37iQaWslmVBAG/+xYOp9eqfRMA==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.osx-arm64",
+      "version": "10.0.16",
+      "scopes": [
+        "osx-arm64 Runtime"
+      ],
+      "archive": "microsoft.netcore.app.runtime.osx-arm64.10.0.16.nupkg",
+      "archiveSha512": "zdQgoEF81lBuXQgXSptvLOsRXzdI9PEutv8uFX42NzilKP/Yaug+r20uA1CbrECxwZ/wMwhi6UdZ171cyhlnMg==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.osx-x64",
+      "version": "10.0.16",
+      "scopes": [
+        "osx-x64 Runtime"
+      ],
+      "archive": "microsoft.netcore.app.runtime.osx-x64.10.0.16.nupkg",
+      "archiveSha512": "xcuTfh9kXM/MKKrAVoC82w+ZykAc1NzIxb+e1lWvXmA0NvnXKeVXgaOagm78nj92vwyiQ4LVNwqZm427hLoegg==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-3f444ebe8821.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.win-arm64",
+      "version": "10.0.16",
+      "scopes": [
+        "win-arm64 Runtime"
+      ],
+      "archive": "microsoft.netcore.app.runtime.win-arm64.10.0.16.nupkg",
+      "archiveSha512": "BRPfBALf7C0/bu0KfVf9bDC5TSUcx+oLy3uBrSIKPQ7t6E7zAyUgEAysNI6M5xauTdqPqtTRRzHfDr1IxQsGxg==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-d7a68596ab69.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-30223b42688d.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "Microsoft.NETCore.App.Runtime.win-x64",
+      "version": "10.0.16",
+      "scopes": [
+        "win-x64 Runtime"
+      ],
+      "archive": "microsoft.netcore.app.runtime.win-x64.10.0.16.nupkg",
+      "archiveSha512": "gnVIqE78xDQTDYvgtPmXeD34YvMTOsNE31MFmnYTA3C+WtfW89ZOdaNaSsA44q5dKJwxEtxy1WKgVhJQmFxW9A==",
+      "lockContentHash": null,
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.TXT",
+          "file": "licenses/dotnet-LICENSE-d7a68596ab69.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.TXT",
+          "file": "licenses/dotnet-NOTICES-30223b42688d.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/dotnet/dotnet",
+      "commit": "70751fcf866e05a69b085a8d9e233b5da81aef80"
+    },
+    {
+      "id": "SkiaSharp",
+      "version": "3.119.4",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "skiasharp.3.119.4.nupkg",
+      "archiveSha512": "cSkl+6zfvTTF18Brzlsq4ZxQYtz0AAqlfsLERrS2zWgnxYFTAn4cYJDsJk8Jl7NH9EWZlciMIdsJTE2SQMqVpQ==",
+      "lockContentHash": "53NOSUZ1Us+91Sm0uCkIivh/k7jOowRErZT2sIWwPFN9mLUvdxnE6rS4sWo4255+Rd2MWUSF+j0NMZHD6Cke+Q==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "f568ac94dd768ef9a2f593537cfde2dd0d348ef5"
+    },
+    {
+      "id": "SkiaSharp.NativeAssets.Linux",
+      "version": "3.119.4",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "skiasharp.nativeassets.linux.3.119.4.nupkg",
+      "archiveSha512": "+DnMNYJrhlrUUYBCehbi13l76DgZIzWq/PPc/aixEMoE188a6/XzAMStv4dUVGONR2/oxE6bMrOIViveDVWPcg==",
+      "lockContentHash": "UAyVzbqNfZsZbKbzj68zXLyUyF/SbTKmzTfOO6qDu++dtIUMMTzPBe8oOuzU/DiewpfKoUUlOSsJmqWc6blxBw==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "f568ac94dd768ef9a2f593537cfde2dd0d348ef5"
+    },
+    {
+      "id": "SkiaSharp.NativeAssets.WebAssembly",
+      "version": "3.119.4",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "skiasharp.nativeassets.webassembly.3.119.4.nupkg",
+      "archiveSha512": "cpCijt2WNGNa0JjPg5SY0a1dQ37zq2ayK29MsmFkA9Lj0Fe/DcPZZTvOQTO0mjOW9JPbTaNQ/4uMHBFd1W4oUQ==",
+      "lockContentHash": "S1HOxtBbD4bYDtA2e9WH5TX+lxqRrTPvKjrjttRhxnHNNu7YY8VFo/LeCP7tNqoTA6PV+8vsvNbmRUEC2ip8RQ==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "f568ac94dd768ef9a2f593537cfde2dd0d348ef5"
+    },
+    {
+      "id": "SkiaSharp.NativeAssets.Win32",
+      "version": "3.119.4",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "skiasharp.nativeassets.win32.3.119.4.nupkg",
+      "archiveSha512": "RFv9fJMFUi44URCmcqQ/Fay/s2tcmFxa9UDbU0+ZzrOn3fkzogWH7gUnsU7fGxnLmxZ+eBvqJ1yis7d9mgJZzw==",
+      "lockContentHash": "XOpbx/4CReO2wYsq2s6rbvdauc6dntG4Zv499sHGTJ87bwZaFXszFkwql3+FIZMc8kUPeaj3Mx2ezIJmo8a1Kg==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "f568ac94dd768ef9a2f593537cfde2dd0d348ef5"
+    },
+    {
+      "id": "SkiaSharp.NativeAssets.macOS",
+      "version": "3.119.4",
+      "scopes": [
+        "net10.0 Transitive",
+        "net10.0/linux-arm64 Transitive",
+        "net10.0/linux-x64 Transitive",
+        "net10.0/osx-arm64 Transitive",
+        "net10.0/osx-x64 Transitive",
+        "net10.0/win-arm64 Transitive",
+        "net10.0/win-x64 Transitive"
+      ],
+      "archive": "skiasharp.nativeassets.macos.3.119.4.nupkg",
+      "archiveSha512": "UYhxM3U3o/ogRTDXAmW4/cyBvinejIhxtqIFJpgjcsxPVuIY5VLgxs83ePuOBfNBu7t/WehTF+w4EL5sdiBkDg==",
+      "lockContentHash": "fgBOWEqbY012x7gMfJU4ezgz6dfhJb30Z6YdW35h85Zoe39+a8YNbAAwL29ihPfWoppg5AjvyKNzD1oCvlqWwA==",
+      "files": [
+        {
+          "source": "nupkg",
+          "member": "LICENSE.txt",
+          "file": "licenses/graphics-LICENSE-89101e35a8c6.txt"
+        },
+        {
+          "source": "nupkg",
+          "member": "THIRD-PARTY-NOTICES.txt",
+          "file": "licenses/graphics-NOTICES-21504c46c4c5.txt"
+        }
+      ],
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://go.microsoft.com/fwlink/?linkid=868515",
+      "commit": "f568ac94dd768ef9a2f593537cfde2dd0d348ef5"
+    },
+    {
+      "id": "Tmds.DBus.Protocol",
+      "version": "0.94.1",
+      "scopes": [
+        "net10.0 Transitive"
+      ],
+      "archive": "tmds.dbus.protocol.0.94.1.nupkg",
+      "archiveSha512": "l6HQm/Ny4TygH7dxUpTj9G9WoiIGCQuceI3zN2gXBrKhSz2Spb5Jlxb9pARJrSPbxySW65hIy9kq6u1XZGU5jA==",
+      "lockContentHash": "11YMr7FnAbL83bQmVxlhbIKHvSLxjO81D12Ej0QMSGXMDTxNA9MTOa4MQxx43nv5el/efuPHwzyrj6a5ha2gug==",
+      "files": [
+        {
+          "source": "upstream",
+          "url": "https://github.com/tmds/Tmds.DBus/blob/b4a7fed0b878f74cb54f7cca84d2889af4e596ba/COPYING",
+          "file": "licenses/Tmds-DBus-MIT.txt"
+        }
+      ],
+      "authors": "Tom Deseyn",
+      "copyright": "Tom Deseyn",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "repository": "https://github.com/tmds/Tmds.DBus.git",
+      "commit": "b4a7fed0b878f74cb54f7cca84d2889af4e596ba"
+    }
+  ],
+  "sha256": {
+    "ORIGINAL-LICENSE": "806e93781de3a13eb393e1adcb826d98ee97669e138bd109f30b9c5f7cd98de3",
+    "README.md": "6cdc60ccdf999925d6cbdf54fc276050e9c91d80954c6da9f11001918ddfbdfb",
+    "licenses/Avalonia-BuildServices-MIT.txt": "94162c40c663bd96ec1b870e6aba6ef0a43f44c9eb500807e7965e7078f6dc47",
+    "licenses/Avalonia-MIT.txt": "213814d306090074d234d760239ff0f67eb9b8d20eefb4d5631bb39dbe0b769b",
+    "licenses/Inter-OFL.txt": "4d7d9c95e7d7f2f0ebf76d5e0b344826b74e903a34028ee18ab54bb639e45906",
+    "licenses/MicroCom-MIT.txt": "6ee769c9ac4dac9abb16b98b1341e9528ff9f4ab685481410d3376d14148f3a9",
+    "licenses/Tmds-DBus-MIT.txt": "aca3b49277abcc7886ccb2f115603a9f5b15fc3f96019a10c00f2974098b210c",
+    "licenses/angle-LICENSE-54aff7276217.txt": "54aff7276217df9f6b5181613999d208c9e40d2b1d51bf55217837e6871a4a63",
+    "licenses/dotnet-LICENSE-cfc21f5e8bd6.txt": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+    "licenses/dotnet-LICENSE-d7a68596ab69.txt": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b",
+    "licenses/dotnet-NOTICES-30223b42688d.txt": "30223b42688d7bd349b4dcf0008ee14b4f2364a6a7fc504ee2e4276f873c7e20",
+    "licenses/dotnet-NOTICES-3f444ebe8821.txt": "3f444ebe8821cd7f1ed6c574ac29fff8c5b13424da97f9b72894812b5c390d46",
+    "licenses/graphics-LICENSE-89101e35a8c6.txt": "89101e35a8c66fd4d6dffc1763259161d35cb564c169714ec227a768c89f2938",
+    "licenses/graphics-NOTICES-21504c46c4c5.txt": "21504c46c4c58aa64c1055bd2dcbc5f9a136b4b8c412ed3cc6740e22c5b127f5"
+  }
+}

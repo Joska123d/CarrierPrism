@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+**/__pycache__/
+**/.avalonia-build-tasks/
+**/ReferenceData/
+**/*.cprs
+**/*.cprs.*
+/dist/
+.vs/
+*.user
+.DS_Store

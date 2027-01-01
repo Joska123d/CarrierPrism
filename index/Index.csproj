@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <PublicGuide Condition="'$(PublicGuide)' == ''">$(MSBuildProjectDirectory)/../app/Assets</PublicGuide>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../app/Domain/ReferencePack.cs"/>
+    <EmbeddedResource Include="$(PublicGuide)/GuideExamples.json" LogicalName="CarrierSelector.GuideExamples.json"/>
+    <EmbeddedResource Include="$(PublicGuide)/Guides/*.json" LogicalName="CarrierSelector.Example.%(Filename).json"/>
+  </ItemGroup>
+</Project>

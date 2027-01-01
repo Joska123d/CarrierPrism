@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-arm64;osx-x64</RuntimeIdentifiers>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <ApplicationIcon>Assets/Brand.ico</ApplicationIcon>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>8.14.1</Version>
+    <FileVersion>8.14.1.0</FileVersion>
+    <Product>CarrierPrism Cross</Product>
+    <AssemblyName>CarrierPrismCross</AssemblyName>
+    <AssemblyTitle>CarrierPrism Cross</AssemblyTitle>
+    <RootNamespace>CarrierPrism</RootNamespace>
+    <Deterministic>true</Deterministic>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <PathMap>$(MSBuildProjectDirectory)=/_/CarrierPrism</PathMap>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <EmbeddedResource Include="Assets/*.json;Assets/*.png;Assets/*.gz" />
+    <EmbeddedResource Include="../check/Cases/Pair.cprx" LogicalName="CarrierPrism.Assets.Pair.cprx" />
+  </ItemGroup>
+</Project>
