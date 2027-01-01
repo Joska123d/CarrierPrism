@@ -2,7 +2,7 @@
 
 [На главную](../../README.md) · [Скачать](Downloads.md) · [Совместимость](Compatibility.md) · [Что изменилось](../../CHANGELOG.md)
 
-Для сравнения взяты [CarrierSelector 7.1.1 разработчика yvl86](https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1) и [CarrierPrism 8.14.1](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.14.1). Учитываются функции, заявленные в документации и доступные в коде конкретных версий.
+Для сравнения взяты [CarrierSelector 7.1.1 разработчика yvl86](https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1) и [CarrierPrism 8.14.2](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.14.2). Учитываются функции, заявленные в документации и доступные в коде конкретных версий.
 
 | Сценарий | CarrierPrism | CarrierSelector 7.1.1 |
 |---|---|---|
@@ -15,6 +15,30 @@
 | Среда | Интерфейс WPF на русском и английском языках. Выделенная переносимая версия для Windows 10 и 11 x64. | Avalonia. Русский и английский языки, Windows и Linux x64 и ARM64, macOS Intel и Apple Silicon. |
 
 У обеих программ есть графический интерфейс, загрузка оригинальных пакетов по сети, проверка подлинности, работа с кешем, обновление привязок и восстановление. Возможность вернуть профиль зависит от состояния линии и наличия подходящего файла. Поддержку звонков, доставки SMS, 5G и раздачи интернета оператором нельзя гарантировать по параметрам профиля.
+
+<a id="changes8142"></a>
+
+## Переход на 8.14.2
+
+| Ситуация | Что изменилось |
+|---|---|
+| После чтения известно только имя профиля | Ни одна версия не считается подтверждённой. После разблокировки обновите сведения по USB. |
+| Программа получила результат от устройства, но не смогла сохранить полную квитанцию на ПК | Отдельное предупреждение указывает на проблему в локальной истории. Сохраните папку Data. Не повторяйте запись на основании одного предупреждения. |
+| Нужно задать вопрос | Нажмите **Ctrl + F1 → Обратная связь**. Перед копированием виден текст. Все [34 ответа](FAQ.md) также доступны без подключения к интернету. |
+
+[Обновление с сохранением Data](Windows.md#обновление-без-потери-данных) · [Изменения в 8.14.1](#changes8141)
+
+<a id="upgrade8142"></a>
+
+## Upgrading to 8.14.2
+
+| Situation | What changed |
+|---|---|
+| The device reports only a profile name | No version is marked as confirmed. Unlock the device and refresh over USB. |
+| The PC could not save the full receipt | A local history warning is separate from the USB result. Keep your Data folder. A missing receipt is no reason to repeat the write. |
+| You need help | Press **Ctrl + F1 → Feedback** and review the summary before copying. All [34 answers](FAQ.en.md) are available offline. |
+
+[Keep your Data folder](../../README.en.md#upgrade) · [Changes in 8.14.1](#upgrade8141)
 
 <a id="changes8141"></a>
 
@@ -29,7 +53,7 @@
 
 В гиде для iPhone откройте, например, карточку t2 и нажмите **Три профиля рядом → Выбрать три**. Чтобы начать с пустого списка, нажмите **Снять все**. Первым отметьте тот профиль, с которым хотите сравнить два других. В «Загрузках» фильтр **Все** показывает пакеты Apple для выбранной сборки. Профили из набора программы доступны отдельно через **Комплект**. [Примеры на двух выпусках iOS](Operators.md#pickthree)
 
-**Ctrl + F1** открывает [20 частых вопросов](FAQ.md) на русском и английском языках. Отдельная справка доступна без интернета. [Порядок обновления](Windows.md#обновление-без-потери-данных) · [Проверки 8.14.1](VERIFICATION.md)
+**Ctrl + F1** открывает [20 частых вопросов](https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/docs/portable/FAQ.md) на русском и английском языках. Отдельная справка доступна без интернета. [Порядок обновления](Windows.md#обновление-без-потери-данных) · [Проверки 8.14.1](VERIFICATION.md)
 
 <a id="upgrade8141"></a>
 
@@ -44,7 +68,7 @@
 
 In the iPhone guide, open a carrier card such as t2 and select **Compare three profiles → Choose three**. Use **Clear all** to start with an empty selection. Pick a baseline, then the two profiles to compare it with. In Downloads, **All** shows Apple packages for the selected build. Select **Included** to see the profiles that come with the app. [Example screens in Russian](Operators.md#pickthree)
 
-**Ctrl + F1** opens [20 questions and answers](FAQ.en.md) offline. [Keep your Data folder](../../README.en.md#upgrade)
+**Ctrl + F1** opens [20 questions and answers](https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/docs/portable/FAQ.en.md) offline. [Keep your Data folder](../../README.en.md#upgrade)
 
 <a id="changes8140"></a>
 
@@ -83,7 +107,7 @@ Close all copies and back up the entire folder first. To return to the previous 
 | Задача | [8.12.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.12.0) | 8.13.0 |
 |---|---|---|
 | Проверить привязки | Сброс привязки на iPhone и проверка результата | Добавлена [сверка по каждой SIM](Windows.md#assignments) с каталогом и локальной историей. Без подключения можно открыть [историю CarrierSIM](Windows.md#carriersim-history) |
-| Переключить язык | Русский интерфейс | [Русский и английский](screens8141/LanguageEN.png). Переключение без перезапуска |
+| Переключить язык | Русский интерфейс | [Русский и английский](screens8142/LanguageEN.png). Переключение без перезапуска |
 | Разобраться в сокращениях | Пояснения в гиде | Словарь по **Ctrl + D** и пояснения в строках сравнения |
 | Узнать о новом выпуске для Windows | Проверка вручную в разделе «О программе» | Добавлена фоновая проверка при запуске и затем раз в шесть часов. [Уведомления можно отключить](Windows.md#app-updates) |
 | Проверить старый ZIP без сети | 17 архивов по 8.11.0 включительно | 18 архивов по 8.12.0 включительно |

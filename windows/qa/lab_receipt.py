@@ -51,8 +51,10 @@ class DesktopResult(unittest.TestCase):
     def test_published_archive_set_requires_each_revision(self):
         from archive_history import history,prism,validate_set
         rows=history()
-        self.assertEqual(len(prism()),17)
-        self.assertEqual(len(rows),21)
+        self.assertEqual(len(prism()),18)
+        self.assertEqual(len(rows),22)
+        self.assertEqual([x["sha256"] for x in rows if x["version"]=="8.14.1"],
+                         ["9ba2606ddacb53f900c531fc9671c3413770b1769611cf2e072c536491cde353"])
         self.assertEqual([x["sha256"] for x in rows if x["version"]=="8.14.0"],
                          ["8b73924ef968c6c5c9cbd9e301ea630f80f1e902240a58415914ca063410c41c"])
         self.assertEqual([x["sha256"] for x in rows if x["version"]=="8.13.1"],
@@ -64,7 +66,7 @@ class DesktopResult(unittest.TestCase):
                           ('version','8.6.1'),('url',rows[1]['url']),('state','pending')]:
             with self.subTest(key=key),self.assertRaises(ValueError):
                 history([{**rows[0],key:value},*rows[1:]])
-        for key in ('8.6.1','8.10.0','8.11.0','8.12.0','8.13.0','8.13.1','8.14.0'):
+        for key in ('8.6.1','8.10.0','8.11.0','8.12.0','8.13.0','8.13.1','8.14.0','8.14.1'):
             set_=[row for row in rows if row['version']==key]
             with self.assertRaises(FileNotFoundError):
                 validate_set(self.home,set_)

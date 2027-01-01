@@ -9837,5 +9837,11 @@
   "Названий — {0}. С учётом вариантов — {1} пакет.": "Distinct names — {0}. Total packages including variants — {1}.",
   "Названий — {0}. С учётом вариантов — {1} пакета.": "Distinct names — {0}. Total packages including variants — {1}.",
   "Названий — {0}. С учётом вариантов — {1} пакетов.": "Distinct names — {0}. Total packages including variants — {1}.",
-  "Другие поля файла  ·  22": "Other file fields  ·  22"
+  "Другие поля файла  ·  22": "Other file fields  ·  22",
+  "Обратная связь": "Feedback",
+  "Квитанция на ПК может быть неполной": "The receipt on this PC may be incomplete",
+  "Не удалось сохранить один из этапов операции в квитанции на ПК.": "One stage of the operation could not be saved to the receipt on this PC.",
+  "Профили сверены по USB": "Profiles checked over USB",
+  "Профили сверены, проверьте квитанцию": "Profiles verified. Check the receipt",
+  "Сохраните папку Data. Проверьте свободное место и права записи. Не повторяйте отправку ради квитанции.": "Keep the Data folder. Check free disk space and write permissions. Do not send the package again just to save a receipt."
 }

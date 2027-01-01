@@ -43,9 +43,9 @@
     "Id": "tablet",
     "Keywords": "ipad айпад планшет данные сотовая передача интернет APN раздача 5G модем cellular data hotspot calls vowifi voice",
     "QuestionRu": "Что можно проверить на iPad Cellular?",
-    "AnswerRu": "Сравните настройки мобильных данных, APN, раздачи интернета и 5G. Голосовые функции iPhone на iPad не оцениваются. Для записи нужна одна распознанная линия и исходный пакет для возврата. Запись и возврат на физическом iPad не проверялись.",
+    "AnswerRu": "Сначала проверьте мобильный интернет на штатном профиле. Если нужные услуги уже работают, менять его ради 5G не нужно. Значка 5G недостаточно. При наличии диагностики проверьте активную связь NR во время передачи данных. Результат зависит от модели, iPadOS, оператора и места. В гиде можно сравнить APN, раздачу и 5G. Голосовые функции iPhone здесь не оцениваются. Для записи нужна одна распознанная линия и исходный пакет возврата. Запись и возврат на физическом iPad не проверялись.",
     "QuestionEn": "What can I check on an iPad Cellular?",
-    "AnswerEn": "Compare mobile data, APN, Personal Hotspot and 5G settings. iPhone voice features are outside this comparison. Writing requires one recognized line and an original package for recovery. Writing and restoring on a physical iPad have not been tested."
+    "AnswerEn": "Test mobile data with the original profile first. If the services you need already work, there is no need to change the profile for 5G. The 5G icon alone is not conclusive. If diagnostics are available, check for an active NR connection while transferring data. Results depend on the model, iPadOS, carrier and location. Compare APN, tethering and 5G in the guide. iPhone voice features are not rated. Writing requires one recognized line and the original package for recovery. Writing and recovery have not been tested on a physical iPad."
   },
   {
     "Id": "lines",
@@ -70,6 +70,110 @@
     "AnswerRu": "CarrierPrism выбирает профиль целиком. Изменить только приоритет Wi-Fi в нём нельзя. Даже если Wi-Fi указан как предпочтительный, способ вызова зависит от устройства и сети. Перед сменой профиля сравните и остальные параметры.",
     "QuestionEn": "Can I switch only the Wi-Fi Calling preference?",
     "AnswerEn": "CarrierPrism selects an entire profile. You cannot edit just the Wi-Fi preference. Even if a profile prefers Wi-Fi, the device and network also affect how a call connects. Compare the other settings before switching profiles."
+  },
+  {
+    "Id": "volte",
+    "Keywords": "галка кнопка пропал тумблер нет volte пропал волте нет переключателя волте 4g разговор голос LTE switch missing toggle 4G voice",
+    "QuestionRu": "Нет переключателя VoLTE. Звонки через 4G отключены?",
+    "AnswerRu": "Отдельного переключателя может не быть. Например, на iPhone 17 Pro с iOS 27.3 (24C69) в MTN_cy 74.0 VoLTE включён по умолчанию, а переключатель скрыт. Проверьте обычный вызов без Wi-Fi с нужной SIM. Если на этой линии сохраняется LTE, это хороший признак. При двух SIM индикатор данных может относиться к другой линии.",
+    "QuestionEn": "There is no VoLTE switch. Are 4G calls disabled?",
+    "AnswerEn": "The switch can be hidden. For example, on iPhone 17 Pro with iOS 27.3 (24C69), MTN_cy 74.0 enables VoLTE by default and hides the switch. Try a regular call with Wi-Fi off on the line you want to test. LTE staying active on that line is a good sign. With two SIMs, the data indicator may refer to the other line."
+  },
+  {
+    "Id": "wificheck",
+    "Keywords": "проверить вайфай вызовы дома сигнал сильный авиарежим самолёт звонок самолета самолётик WiFi calling airplane flight mode test strong signal",
+    "QuestionRu": "Как проверить звонки по Wi-Fi при хорошем сигнале LTE?",
+    "AnswerRu": "Включите «Вызовы по Wi-Fi» для нужной линии. Когда не ждёте важных звонков, ненадолго включите авиарежим и снова включите Wi-Fi. В Пункте управления найдите Wi-Fi рядом с названием оператора этой линии. Проверьте обычный входящий и исходящий вызов. Затем выключите авиарежим. Не используйте для проверки экстренные номера.",
+    "QuestionEn": "How can I test Wi-Fi Calling when LTE is strong?",
+    "AnswerEn": "Turn on Wi-Fi Calling for the line you want to test. When you can afford to miss a call, briefly turn on Airplane Mode, then turn Wi-Fi back on. Check Control Center for Wi-Fi next to that carrier. Try a regular incoming and outgoing call. Turn Airplane Mode off afterwards. Never test with an emergency number."
+  },
+  {
+    "Id": "registration",
+    "Keywords": "звонки не работают не идут звонки нет регистрации серый не подключается не включается пропали не работает обрыв IMS оператор услуга звонки WiFi unavailable registration missing calls drops fails provisioning",
+    "QuestionRu": "Вызовы по Wi-Fi включены, но звонки не проходят. Что проверить?",
+    "AnswerRu": "Начните с другой сети Wi-Fi. Проверьте выбранную SIM и перезапустите iPhone. Если проблема повторяется, попросите оператора проверить VoLTE, вызовы по Wi-Fi и регистрацию номера в IMS, системе обслуживания звонков. Уточните, работает ли услуга на вашем тарифе и в этом регионе. Менять профиль или сбрасывать сеть первым делом не нужно.",
+    "QuestionEn": "Wi-Fi Calling is on but calls fail. What should I check?",
+    "AnswerEn": "Try a different Wi-Fi network, confirm the selected line and restart the iPhone. If calls still fail, ask your carrier to check VoLTE, Wi-Fi Calling and the line’s registration with IMS, the system that handles calls. Confirm that your plan and region are eligible. Start with these checks before changing profiles or resetting network settings."
+  },
+  {
+    "Id": "smswifi",
+    "Keywords": "нет смс смс по вайфай смс по wifi sms по вайфай не приходят смс смски коды банк не приходит входящие sms wifi сообщения авиарежим texts otp verification codes carrier messaging",
+    "QuestionRu": "Звонки по Wi-Fi работают. Почему не приходят SMS?",
+    "AnswerRu": "Оператор может поддерживать звонки и SMS по Wi-Fi по-разному. Попросите отправить обычное SMS, а не iMessage или сообщение в чате. Проверьте получение с сотовой связью и без неё. Если не доходят только коды одного сервиса, уточните это у отправителя. Перед важным входом оставьте доступ к сотовой сети.",
+    "QuestionEn": "Wi-Fi calls work. Why am I missing SMS messages?",
+    "AnswerEn": "Carriers may support calls and texts over Wi-Fi differently. Ask someone to send a regular SMS instead of an iMessage or chat message. Compare delivery with and without cellular service. If only codes from one service are missing, check with the sender. Keep cellular service available for important sign-ins."
+  },
+  {
+    "Id": "roaming",
+    "Keywords": "за границей поездка роуминг за рубежом VoWiFi roaming travel abroad Telia_dk Vodafone_ro Vodafone_tr",
+    "QuestionRu": "Будут ли работать вызовы по Wi-Fi за границей?",
+    "AnswerRu": "В гиде сравните «VoWiFi в роуминге» для нужной версии. В примере для iPhone 17 Pro с iOS 27.3 (24C69) параметр выключен в Telia_dk 68.0 из комплекта и Vodafone_ro 74.0, включён в Vodafone_tr 74.0. Даже при разрешении в профиле доступ и стоимость зависят от оператора, страны и тарифа. Уточните условия до поездки.",
+    "QuestionEn": "Will Wi-Fi Calling work abroad?",
+    "AnswerEn": "Compare the Wi-Fi Calling roaming setting in the guide for the exact version. In the iPhone 17 Pro example for iOS 27.3 (24C69), it is off in the included Telia_dk 68.0 and in Vodafone_ro 74.0, and on in Vodafone_tr 74.0. Even when allowed, availability and charges depend on the carrier, country and plan. Check before traveling."
+  },
+  {
+    "Id": "voicemail",
+    "Keywords": "голосовая почта автоответчик кнопка номер прослушать 600 0860 0861 voicemail number dial mailbox abroad international",
+    "QuestionRu": "Почему кнопка автоответчика набирает чужой номер?",
+    "AnswerRu": "Номер может быть задан в профиле, в том числе с зарубежным кодом. Сначала сверьте «Кнопку голосовой почты» в гиде и уточните у оператора номер и стоимость. Для абонентов t2 в Москве в домашней сети указан номер 600. Для МТС в Москве номера 0860 и 0861 относятся к разным вариантам услуги. Если сомневаетесь, откройте приложение оператора.",
+    "QuestionEn": "Why does the voicemail button dial an unfamiliar number?",
+    "AnswerEn": "A profile can specify the mailbox number, including a foreign country code. Check the voicemail button field in the guide and verify the number and charges with your carrier. In Moscow, t2 lists 600 for use in the home region. MTS lists 0860 and 0861 for different mailbox services. If unsure, use your carrier’s app."
+  },
+  {
+    "Id": "visualmail",
+    "Keywords": "визуальный автоответчик визуальная почта список сообщений МегаФон IMAP Visual Voicemail VVM MegaFon messages inbox",
+    "QuestionRu": "Как вернуть список голосовых сообщений на МегаФоне?",
+    "AnswerRu": "Обычный звонок на автоответчик и список записей в «Телефоне» работают по-разному. Сначала уточните у МегаФона, доступна ли визуальная почта для вашего номера. В гиде сравните её настройки IMAP с исходным профилем. Наличие параметров ещё не подтверждает работу услуги. Если список важен, заранее проверьте возможность возврата.",
+    "QuestionEn": "How can I get my MegaFon Visual Voicemail list back?",
+    "AnswerEn": "Dialing a mailbox and listing its recordings in the Phone app are separate features. Ask MegaFon whether Visual Voicemail is available on your line. Compare the IMAP settings in the guide with the original profile. Settings alone do not prove the service will work. If the list matters, check your recovery options first."
+  },
+  {
+    "Id": "evs",
+    "Keywords": "т2 теле2 t2 голос HD voice EVS AMR-WB SWB супер широкополосный качество кодек Vodafone_hu MTS_ua Magticom_ge codec speech quality wideband",
+    "QuestionRu": "На t2 есть HD-голос. Это точно EVS?",
+    "AnswerRu": "Нет. HD-голос возможен и с кодеком AMR-WB. В профиле может быть разрешён EVS, но кодек конкретного разговора зависит от сети, маршрута и обоих устройств. Отзыв о Magticom_ge, Vodafone_hu или MTS_ua относится к условиям того звонка. Для сравнения звоните одному абоненту из одного места. По значку HD определить кодек нельзя.",
+    "QuestionEn": "Does HD Voice on t2 prove that a call uses EVS?",
+    "AnswerEn": "No. HD Voice can also use AMR-WB. A profile may allow EVS, but the actual codec depends on the network, call path and both devices. A report about Magticom_ge, Vodafone_hu or MTS_ua only covers those call conditions. Compare calls to the same person from the same place. The HD label alone cannot identify the codec."
+  },
+  {
+    "Id": "carrierupdate",
+    "Keywords": "обновление настроек оператора не сейчас ок обновить предложение всплывает carrier settings prompt not now update mandatory",
+    "QuestionRu": "iPhone предлагает обновить настройки оператора. Что выбрать?",
+    "AnswerRu": "Это штатное обновление оператора. Оно может изменить набор функций. Если сейчас сравниваете профили и есть «Не сейчас», можно сначала сохранить снимок обеих SIM. Обязательное обновление устанавливается автоматически. После обновления перечитайте устройство по USB, сверьте профиль и проверьте нужные услуги.",
+    "QuestionEn": "Should I accept a carrier settings update on my iPhone?",
+    "AnswerEn": "This is a normal carrier update. It can change available features. If you are comparing profiles and Not Now is offered, you can save a snapshot of both lines first. Mandatory updates install automatically. Read the device over USB again after the update, compare the profile and check the services you rely on."
+  },
+  {
+    "Id": "imessage",
+    "Keywords": "аймесседж аймеседж активация ожидание списание международные сообщения FaceTime iMessage activation waiting text fee",
+    "QuestionRu": "Что проверить в iMessage и FaceTime перед сменой профиля?",
+    "AnswerRu": "Убедитесь, что для нужного номера уже завершена активация. Проверьте «Сообщения» → «Отправка/приём» и FaceTime в настройках приложений. Повторная активация номера может потребовать платного международного SMS и занять до 24 часов. Если идёт проверка, не выключайте и не включайте службу снова и снова.",
+    "QuestionEn": "What should I check in iMessage and FaceTime before switching profiles?",
+    "AnswerEn": "Confirm that your number is already active. In Settings, check Apps, Messages, Send & Receive, and the number in FaceTime. Reactivation may require a paid international SMS and can take up to 24 hours. If verification is pending, avoid switching the service off and on repeatedly."
+  },
+  {
+    "Id": "hotspot",
+    "Keywords": "горячая точка исчезла пропал модем раздача раздать интернет нет модем точка доступа APN tethering personal hotspot mobile data share internet",
+    "QuestionRu": "Пропал режим модема или не работает раздача. С чего начать?",
+    "AnswerRu": "Проверьте интернет на выбранной SIM без Wi-Fi и разрешена ли раздача на тарифе. Перезапустите оба устройства. В «APN и MMS» посмотрите параметры для своей SIM. Сверьте у оператора APN интернета и режима модема по отдельности. Меняйте только подтверждённые значения, если поля доступны. Перед сменой сохраните прежние.",
+    "QuestionEn": "Personal Hotspot is missing or not working. Where do I start?",
+    "AnswerEn": "Check mobile data on the selected line with Wi-Fi off and confirm your plan allows tethering. Restart both devices. Look up the line in APN and MMS. Verify the cellular data and hotspot APNs separately with your carrier. Keep the previous values and enter only confirmed settings if the fields are editable."
+  },
+  {
+    "Id": "networkreset",
+    "Keywords": "сброс сети сбросить настройки сети пароль VPN APN удалить вайфай reset network settings saved passwords",
+    "QuestionRu": "Нужно ли сбрасывать настройки сети, если пропали звонки или модем?",
+    "AnswerRu": "Сначала проверьте тариф, другую сеть Wi-Fi и APN, перезапустите устройство. Сброс сети удалит сохранённые сети Wi-Fi и пароли, сбросит настройки сотовой связи, VPN и APN. Сохраните нужные сведения. Если это необходимо, выберите «Основные» → «Перенос или сброс» → «Сбросить» → «Сбросить настройки сети». Не выбирайте стирание данных или удаление eSIM. Сброс сети не подтверждает снятие привязки.",
+    "QuestionEn": "Should I reset network settings if calls or Personal Hotspot stop working?",
+    "AnswerEn": "Check your plan, try another Wi-Fi network, verify APNs and restart first. A network reset clears saved Wi-Fi networks and passwords, and resets cellular, VPN and APN settings. Keep the details you need. If necessary, go to General, Transfer or Reset, Reset, then Reset Network Settings. Do not erase your device or delete eSIMs. A network reset does not prove a profile assignment was cleared."
+  },
+  {
+    "Id": "radio",
+    "Keywords": "5джи значок 5g в россии диапазон NR NSA SA n78 n79 n40 частота скорость мтс полоса LTE Field Test 5G icon bands throughput Russia",
+    "QuestionRu": "Значок 5G появился. Как понять, что работает именно 5G?",
+    "AnswerRu": "Проверьте поддержку тарифа, модели и зоны покрытия. Во время передачи данных ищите активную радиосвязь NR и её диапазон в диагностике, если она доступна. В режиме NSA одновременно видна и опорная сеть LTE. Одного значка или замера скорости мало. Профиль не добавляет модему частоты n78 или n79 и не открывает доступ к сети оператора.",
+    "QuestionEn": "The 5G icon appeared. How can I tell whether I am using 5G?",
+    "AnswerEn": "Check your plan, model and coverage. During data transfer, look for an active NR connection and band in network diagnostics, if available. NSA also shows an LTE anchor. An icon or a speed test alone is inconclusive. A profile cannot add n78 or n79 hardware support or grant access to the carrier’s network."
   },
   {
     "Id": "unknown",
@@ -102,6 +206,14 @@
     "AnswerRu": "На iPhone «Откатить обновление» возвращает сохранённую версию, которая стояла перед обновлением. Ранее вы уже могли сменить профиль. Для возврата исходного пакета проверьте данные для нужной SIM в «Восстановлении».",
     "QuestionEn": "How is rollback different from restoring the original profile?",
     "AnswerEn": "On iPhone, a rollback returns to the saved version in use just before the update. You might already have changed that profile. To restore the original package, check the recovery data for that SIM in Recovery."
+  },
+  {
+    "Id": "reset",
+    "Keywords": "сбросить привязку сбросил IPCC проверить снята ли сброс штатный совпадает reset assignment automatic selection verify same version",
+    "QuestionRu": "Как проверить, снялась ли привязка после сброса?",
+    "AnswerRu": "На iPhone дождитесь регистрации в сети. Откройте «Восстановление» → «Сверить привязки» → «Прочитать по USB». Проверьте результат для каждой SIM. Совпадение имени и версии само по себе ничего не доказывает. Если результат неясен, сохраните Data и не повторяйте запись. На iPad доступна сверка, сброс привязки отключён.",
+    "QuestionEn": "How can I check whether a reset removed the assignment?",
+    "AnswerEn": "Wait for the iPhone to register on the network. In Recovery, choose Check assignments, then Read via USB. Check each line separately. Matching names and versions alone are inconclusive. If the result is uncertain, keep Data and do not write again. On iPad you can compare assignments, but reset is unavailable."
   },
   {
     "Id": "airlift",
@@ -153,10 +265,10 @@
   },
   {
     "Id": "support",
-    "Keywords": "личные данные 4PDA помощь ошибка журнал отладка сводка поделиться форум конфиденциальность сообщить отчёт privacy report log copy summary error share support",
-    "QuestionRu": "Что отправить на 4PDA, если возникла ошибка?",
-    "AnswerRu": "В «Журнале» нажмите «Скопировать сводку». Проверьте текст, добавьте шаги и ожидаемый результат. Сводка не отправляется автоматически. Не публикуйте папку Data, полный журнал, номера телефонов и идентификаторы SIM или устройства.",
-    "QuestionEn": "What can I share on 4PDA if something goes wrong?",
-    "AnswerEn": "In Log, choose Copy summary. Review the text and add the steps and expected result. The app does not send anything in the summary automatically. Keep Data, full logs, phone numbers and SIM or device identifiers private."
+    "Keywords": "личные данные 4PDA помощь ошибка журнал отладка сводка поделиться форум конфиденциальность сообщить отчёт privacy report log copy summary error share support обратная связь отзыв написать разработчику feedback contact bug",
+    "QuestionRu": "Как отправить отзыв или сообщить об ошибке на 4PDA?",
+    "AnswerRu": "Откройте «Обратная связь» или «Журнал». Проверьте сводку и нажмите «Скопировать сводку». Вставьте её в тему CarrierPrism. Добавьте шаги, ожидаемый и фактический результат. Программа ничего не отправляет сама. Не прикладывайте папку Data, полный журнал, номера, идентификаторы SIM и устройства.",
+    "QuestionEn": "How can I send feedback or report a problem on 4PDA?",
+    "AnswerEn": "Open Feedback or the log. Review the summary, copy it and paste it into the CarrierPrism topic. Describe the steps, what you expected and what happened. Nothing is sent automatically. Leave out Data, full logs, phone numbers and SIM or device identifiers."
   }
 ]

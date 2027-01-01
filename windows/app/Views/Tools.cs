@@ -678,7 +678,7 @@ internal sealed partial class ShellWindow
         info.Put(Body($"Оформление {WindowsDesktop.Current.FrameName}   ·   Сборка ОС {WindowsDesktop.Current.Build}   ·   Системный масштаб",13,"Muted").Pad(0,11));
         info.Put(Body(BuildComponents.Summary).Pad(0,8));
         var quick=new WrapPanel();
-        quick.Put(Btn("Тема на 4PDA",()=>OpenProject("https://4pda.to/forum/index.php?showtopic=1131653"),"external").Pad(0,0,9,7));
+        quick.Put(Btn("Обратная связь",()=>ShowFaq(true),"journal").Pad(0,0,9,7)).Name="OpenFeedback";
         quick.Put(Btn("История версий",()=>OpenProject("https://github.com/Joska123d/CarrierPrism/blob/main/CHANGELOG.md"),"external").Pad(0,0,9,7));
         info.Put(quick.Pad(0,15));
         quick.Put(Btn("Сочетания клавиш · F1",KeyReference,"keyboard").Pad(0,0,9,7));

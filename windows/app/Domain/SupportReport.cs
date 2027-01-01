@@ -216,6 +216,16 @@ internal sealed partial class SupportReport
     }
     internal SupportReport WithService(AppleService.State state)=>new(this,state);
 
+    SupportReport(SupportReport basis)
+    {
+        Stage=basis.Stage;
+        Prompt=basis.Prompt;
+        Text=basis.Text+Environment.NewLine+"Квитанция на ПК может быть неполной";
+    }
+    internal SupportReport WithReceiptWarning()=>new(this);
+    internal static SupportReport CheckedProfiles(string op,Firmware? target)=>
+        new(op,target,"Профили сверены по USB");
+
     // Copy and preview use the same immutable output. Resolve only closed labels
     // from the shipped dictionary, never retranslate editable UI/tooltip content.
     static readonly Lazy<Dictionary<string,string>> Phrases=new(()=>{

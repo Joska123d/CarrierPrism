@@ -50,7 +50,15 @@ def check_downloads(version):
     for copy in (announcement,post,text('dev/readme82.txt')):
         assert 'Ctrl + F1' in copy and 'FAQ' in copy and 'на свой страх и риск' in copy
     assert 'на свой страх и риск' in text('dev/readme82.txt') and 'на свой страх и риск' in post
-    assert f'Все {len(entries)} ответов' in announcement
+    n=len(entries)
+    answer="ответов" if 11<=n%100<=14 else "ответ" if n%10==1 else "ответа" if 2<=n%10<=4 else "ответов"
+    # Check the displayed count and noun together. A substring check would
+    # incorrectly accept a stale or ungrammatical inflection.
+    assert re.search(rf"\bВсе {n} {answer}\b",announcement)
+    assert re.search(rf"\bВсе {n} {answer}\b",text("dev/readme82.txt"))
+    assert re.search(rf"\b{n} {answer}\b",post)
+    assert all("Обратная связь" in copy for copy in (post,announcement,text("dev/readme82.txt")))
+    assert "Feedback" in text("dev/readme82.txt")
     links=re.findall(r'\[url=([^\]]+)\]',post,flags=re.I)
     assert post.startswith(f'[size=3][b]CarrierPrism {version} ')
     assert sorted(re.findall(r'\{\{(\w+)\}\}',post))==['EXE_HASH','MB','ZIP_HASH']

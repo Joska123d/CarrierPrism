@@ -67,6 +67,17 @@ def identity(row):
     return Choice(str(row['identifier']), str(row['version']), str(row['path']))
 
 
+def active_choices(core, rows, slots):
+    """Match the unfiltered catalog. A line cannot identify either of two files."""
+    active = {}
+    for slot, line in slots.items():
+        matches = (identity(row) for row in rows if core.is_active_row(row, line))
+        match = next(matches, None)
+        if match is not None and next(matches, None) is None:
+            active[slot] = match
+    return active
+
+
 def update_disabled(identifier: str, version: str) -> bool:
     return identifier == 'com.apple.Telia_dk' and version in ('62.0', '68.0')
 
@@ -665,6 +676,7 @@ class Engine:
         board = re.sub('AP$', '', str(overview.get('hardware', '')), flags=re.I)
         cache_summary = self.count_cache(statuses.values()) if self.dynamic_rows else None
         latest = _latest_profiles(self.rows)
+        active = active_choices(c, self.rows, slots)
         for row in self.rows:
             check_read()
             key = identity(row)
@@ -675,7 +687,7 @@ class Engine:
             for slot,line in slots.items():
                 text = []
                 if key in rec[slot]: text.append('★ '+str(rec[slot][key]))
-                if c.is_active_row(row,line): text.append('Активен')
+                if active.get(slot) == key: text.append('Активен')
                 if note: text.append(note)
                 if row.get('compatibility'): text.append(str(row['compatibility']))
                 if cache in ('Проверен', 'В комплекте') and c.valid_line(line):

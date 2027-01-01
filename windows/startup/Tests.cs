@@ -274,7 +274,7 @@ internal static class Smoke
                 string oldTmp=Environment.GetEnvironmentVariable("TMP");
                 string oldNet=Environment.GetEnvironmentVariable("DOTNET_BUNDLE_EXTRACT_BASE_DIR");
                 var previousRoot=Probe.TestRoot;
-                foreach(string release in new[]{"8.6.5","8.10.0","8.11.0","8.12.0","8.13.0","8.13.1","8.14.0"})
+                foreach(string release in new[]{"8.6.5","8.10.0","8.11.0","8.12.0","8.13.0","8.13.1","8.14.0","8.14.1"})
                 {
                     var verifiedPath=Path.Combine(input,release,"CarrierPrism.exe");
                     if(!File.Exists(verifiedPath))continue;

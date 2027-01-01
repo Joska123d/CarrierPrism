@@ -616,7 +616,7 @@ public sealed record UsbObservation(string Token,[property:JsonRequired]bool Mat
             "profile-unknown" or "companion-unknown" or "companion-changed");
 }
 public sealed record DeviceResult(string Status,string Message,string Token="",bool TrustDenied=false,
-    bool LocalIssue=false,bool ReturnIssue=false,bool ProfileMismatch=false);
+    bool LocalIssue=false,bool ReturnIssue=false,bool ProfileMismatch=false,bool ReceiptIssue=false);
 public sealed record ProfileRemovalResult(Firmware Target,string Status,string Message,PackageData[] Items);
 public sealed record OriginalComparison(
     [property:JsonRequired]bool Same,[property:JsonRequired]bool Signed,

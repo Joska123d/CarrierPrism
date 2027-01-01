@@ -12,7 +12,7 @@ internal sealed partial class ShellWindow
                          Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
         var all=Faq.Find("").Items;
-        Lab.Require(all.Length>=20&&all.DistinctBy(e=>e.Id).Count()==all.Length,"complete FAQ and unique IDs");
+        Lab.Require(all.Length==34&&all.DistinctBy(e=>e.Id).Count()==all.Length,"complete FAQ and unique IDs");
         foreach(var a in all)
         {
             Lab.Require(a.QuestionRu.EndsWith('?')&&a.QuestionEn.EndsWith('?')&&
@@ -26,7 +26,14 @@ internal sealed partial class ShellWindow
             ("73.0.0","history"),("airlift","airlift"),("восстановить заводской","return"),
             ("бета rc","preview"),("резервная копия","backup"),("приоритет","priority"),
             ("eSIM","lines"),("StartCheck","windows"),("отправить 4PDA","support"),
-            ("offline","offline"),("verify zip","zip"),("USB disconnected","reboot")})
+            ("offline","offline"),("verify zip","zip"),("USB disconnected","reboot"),
+            ("нет переключателя volte","volte"),("airplane mode","wificheck"),
+            ("не приходят sms","smswifi"),("Wi-Fi Calling work abroad","roaming"),
+            ("0861","voicemail"),("visual voicemail","visualmail"),
+            ("t2 EVS","evs"),("обновить настройки оператора","carrierupdate"),
+            ("IMESSAGE","imessage"),("привязка после сброса","reset"),
+            ("нет смс","smswifi"),("смс по вай фай","smswifi"),("горячая точка","hotspot"),("tethering","hotspot"),("пароль VPN","networkreset"),
+            ("N79","radio"),("обратная связь","support"),("feedback","support")})
             Lab.Require(Faq.Find(query).Items.FirstOrDefault()?.Id==id,"FAQ search "+query);
         Lab.Require(Faq.Find("???").Items.Length==0&&Faq.Find(new string('щ',150)).Items.Length==0&&
                     Faq.Find("USB unknown_99988").Items.Length==0&&Faq.Find("мщцшаш").Layout&&
@@ -77,11 +84,70 @@ internal sealed partial class ShellWindow
                 Lab.Require(input.Text=="мщцшаш"&&Equals(Questions()[0].Tag,"service")&&input.IsKeyboardFocused,"alternate layout");
                 Press(input,Key.Enter);await wait(130);
                 Lab.Require(Contains(all.Single(e=>e.Id=="service").Answer(lang=="en")),"Enter opens best answer");
+                ActionButton Control(string id)=>BookVisual<ActionButton>(sheet).Single(b=>b.Name==id);
+                var contact=Control("FaqFeedbackTab");
+                var back=Control("FaqQuestionsTab");
+                var copy=Control("FeedbackCopy");
+                var oldSend=submitClipboard;
+                string copied="";int copyCount=0;
+                try
+                {
+                    publishToClipboard=text=>{copied=text;copyCount++;};
+                    var selectedAnswer=all.Single(e=>e.Id=="service").Answer(lang=="en");
+                    Lab.Require(!copy.IsVisible&&sheet.Title==FaqTitle,"copy is hidden on questions");
+                    contact.BringIntoView();await wait(85);click(contact);await wait(220);
+                    var review=BookVisual<TextBlock>(sheet).Single(t=>t.Name=="FeedbackSummary");
+                    string expected=(lastProblem??SupportReport.Session(connected?.Target)).InLanguage(lang=="en");
+                    Lab.Require(sheet.Title==FeedbackTitle&&sheet.OwnsCommand(copy)&&copy.IsVisible&&
+                                !input.IsVisible&&Questions().Length==0&&review.IsVisible&&review.Text==expected&&
+                                AutomationProperties.GetHelpText(copy)==expected&&copyCount==0&&
+                                Control("FeedbackTopic").IsVisible&&Control("FeedbackLog").IsVisible,
+                                "Feedback tab shows only the approved local preview "+width);
+                    await shot("feedback-"+lang+"-"+width,1);
+                    review.Text="unexpected content";
+                    click(copy);await wait(70);
+                    Lab.Require(copyCount==0&&review.Text==expected,"repair before copying changed review");
+                    click(copy);await wait(75);
+                    Lab.Require(copied==expected&&copyCount==1,"explicit copy of displayed report");
+                    back.BringIntoView();await wait(50);click(back);await wait(160);
+                    Lab.Require(sheet.Title==FaqTitle&&input.IsVisible&&input.IsKeyboardFocused&&input.Text=="мщцшаш"&&
+                                Contains(selectedAnswer)&&!copy.IsVisible,"FAQ preserves query, selection and focus on return");
+                    copy.RaiseEvent(new RoutedEventArgs(ActionButton.ClickEvent,copy));
+                    Lab.Require(copyCount==1,"hidden feedback action inert");
+                    input.Text="n79";await wait(90);
+                    Lab.Require(Questions().Length==1&&Contains(all.Single(e=>e.Id=="radio").Answer(lang=="en")),
+                                "5G single result expanded");
+                    input.Text="iMessage";await wait(105);
+                    Lab.Require(Questions().Any(b=>Equals(b.Tag,"imessage")),"activation is searchable");
+                }
+                finally{submitClipboard=oldSend;}
                 input.Focus();input.Text="QQQ777qqq";await wait(95);
                 Lab.Require(Questions().Length==0&&Contains(lang=="en"?"No matches":"Совпадений нет"),"old answer removed");
                 input.Clear();await wait(100);
                 Lab.Require(Questions().Length==all.Length&&Contains(all[0].Answer(lang=="en"))==(height>=640),"all questions after clearing");
+                if(width==1180)
+                {
+                    Press(input,Key.Tab,true);await wait(135);
+                    Lab.Require(sheet.Title==FeedbackTitle&&contact.IsKeyboardFocused&&copy.IsVisible,
+                                "keyboard can reach feedback without tabbing through 34 rows");
+                    Press(contact,Key.Tab,true);await wait(135);
+                    Lab.Require(sheet.Title==FaqTitle&&input.IsKeyboardFocused,"keyboard returns to search");
+                }
                 sheet.Dismiss();await wait(115);
+                if(width==1180||width==1110)
+                {
+                    Navigate(Section.About);await wait(195);
+                    var direct=BookVisual<ActionButton>(this).Single(b=>b.Name=="OpenFeedback"&&b.IsVisible);
+                    direct.BringIntoView();await wait(145);click(direct);await wait(210);
+                    Lab.Require(sheet.Title==FeedbackTitle&&Control("FeedbackCopy").IsVisible,
+                                "About opens feedback directly");
+                    var openLog=Control("FeedbackLog");
+                    openLog.BringIntoView();await wait(80);click(openLog);await wait(165);
+                    Lab.Require(current==Section.Journal&&!sheet.Active,"feedback opens log");
+                    Navigate(Section.Wizard);await wait(145);
+                    openLog.RaiseEvent(new RoutedEventArgs(ActionButton.ClickEvent,openLog));
+                    Lab.Require(current==Section.Wizard&&!sheet.Active,"stale button cannot navigate");
+                }
             }
         }
         finally{Locale.SetLanguage(priorEnglish?"en":"ru");}

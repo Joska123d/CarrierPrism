@@ -13,6 +13,8 @@ from client import Client, ROOT, sha
 from portable import unpack
 
 KNOWN = {
+    '9ba2606ddacb53f900c531fc9671c3413770b1769611cf2e072c536491cde353':
+        ('8.14.1', 'CarrierPrism.exe', '8c6707ab5f7b8baba8616de67445392b2f4c9f26bfdbde2ef79f77f14cb6bfdc'),
     '8b73924ef968c6c5c9cbd9e301ea630f80f1e902240a58415914ca063410c41c':
         ('8.14.0', 'CarrierPrism.exe', '96f436b751505d935005f3c6f236bcdf41d8258ee7bb837a6f55c9a990b7e412'),
     'f045bf260d56c26cb8a905f7bb3ba604134e7743c67518cba0ad958ef50db888':
@@ -146,10 +148,10 @@ def roundtrip(old,new,folder,version,filename,digest,receipt):
         assert sha(target)==sha(exe)
         with Client(home,False,target) as app:
             assert app.command('hello')['settings']==(new_settings if exe==current else config)
-            if exe==current:assert app.command('health')['release']=='8.14.1'
+            if exe==current:assert app.command('health')['release']=='8.14.2'
         now=inventory(data)
         assert not {f for f,d in baseline.items() if now.get(f)!=d},'Original Data changed'
-    print(f'PASS {version} -> 8.14.1 -> {version} -> 8.14.1, settings, favorites, 161 factory files, synthetic sentinels')
+    print(f'PASS {version} -> 8.14.2 -> {version} -> 8.14.2, settings, favorites, 161 factory files, synthetic sentinels')
     # Save the new settings and check that an older app still sees all
     # of its own preferences. Older builds must preserve the newer fields.
     extra=new_settings | dict(betas=True, autoPackages=False, forceOffline=True,

@@ -204,6 +204,30 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
         phone.absent_after_restart = 2
         pre = call("read")
         assert pre["ready"] and len(pre["lines"]) == 2, pre.get("warning")
+        if mode=='versionGap':
+            names=['com.apple.Telia_dk']*2
+            rows=[dict(identifier=name,version=ver)for name,ver in zip(names,('68.0','73.0'))]
+            line=dict(bundle_identifier=names[0],bundle_version='')
+            assert sum(core.is_active_row(row,line)for row in rows)==0
+            for invalid in (None, '', '0', '0.0', ' ', 'Unknown', '73.0 ', 73):
+                assert not core.is_active_row(dict(rows[0],version=invalid),dict(line,bundle_version=invalid))
+            for invalid in (None, '', 'com.apple.Unknown','com.apple.Carrier','com.apple.None','com.apple.Null'):
+                assert not core.is_active_row(dict(rows[0],identifier=invalid),dict(line,bundle_identifier=invalid,bundle_version='68.0'))
+            assert [core.is_active_row(row,dict(line,bundle_version='73.0'))for row in rows]==[False,True]
+            assert not core.is_active_row(rows[1],dict(line,bundle_version='73.0.0'))
+            from gui_backend import active_choices,identity
+            a=dict(rows[1],path='app');b=dict(rows[1],path='firmware')
+            exact={'kOne':dict(line,bundle_version='73.0'),'kTwo':line}
+            assert active_choices(core,[a],exact)=={'kOne':identity(a)}
+            assert active_choices(core,[a,b],exact)=={}
+            phone.sims[0].version=''
+            fresh=call('read')
+            assert not fresh['lines']['kOne']['version']
+            assert not any('Активен' in row['notes'].get('kOne','')for row in fresh['rows'])
+            assert not fresh['handle'] and not any(l['usable']for l in fresh['lines'].values())
+            assert not phone.sent_selectors and not phone.restarts
+            print('PASS versionGap no label for an incomplete identity, no write ticket')
+            return
         if mode in ('resetNoRecord','resetSameId'):
             selected=pre['lines']['kOne']
             sibling=pre['lines']['kTwo']
@@ -697,6 +721,31 @@ def exercise(home, test_cache, profiles, phone, mode, target_version, previous=N
                     assert first==core.BINDING_BOUND and result['status']=='reported'
                     assert call('read')['observation']['matched']
             print('PASS',mode,'real library response parser, synthetic transport, sends',len(phone.sent_selectors),flush=True)
+            return
+        if mode in ('receiptFinal','receiptTransient','receiptInterrupted'):
+            original=core.write_receipt
+            failures=[]
+            def refuse(path,record,*args,**kwargs):
+                if str(path).endswith('install-result.json') and phone.sent_selectors:
+                    phase=record.get('phase')
+                    final=phase=='verified'
+                    if (mode=='receiptFinal' and final or mode=='receiptTransient' and not failures and not final
+                            or mode=='receiptInterrupted'):
+                        failures.append(phase)
+                        raise OSError('PRIVATE-RECEIPT-ERROR')
+                return original(path,record,*args,**kwargs)
+            with patch.object(core,'write_receipt',refuse):
+                result=call('bind',handle=pre['handle'],choices=choice)
+            assert failures and len(set(phone.sent_selectors))==len(phone.sent_selectors)==2 and phone.restarts==1
+            assert 'PRIVATE-RECEIPT-ERROR' not in str(result) and phone.udid not in str(result)
+            assert result['status']=='reported' and result.get('token') and not result.get('localIssue')
+            assert result.get('receiptIssue') is True and 'квитанц' in result['message'], 'missing PC receipt warning'
+            fresh=call('read')
+            proof=fresh['observation']
+            assert proof['token']==result['token'] and proof['matched'] and not proof['reason']
+            assert len(phone.sent_selectors)==2 and phone.restarts==1
+            assert 'receiptIssue' not in fresh
+            print('PASS',mode,'warning and independent USB confirmation, no duplicate attempt')
             return
         if mode in ('afterAttempt','afterProof','afterMissing','afterEvidence','afterCheck'):
             line=ws.engine.snapshot['lines'][0]
@@ -1326,7 +1375,7 @@ UPDATE_MODES = tuple("""
     updateRoundBoth updateRoundFirst updateRoundSecond updateRoundResume
 """.split())
 
-MODES = DEFAULT_MODES + UPDATE_MODES + tuple("""
+MODES = DEFAULT_MODES + UPDATE_MODES + tuple("""versionGap receiptFinal receiptTransient receiptInterrupted
     resetTrustLog resetTrustRead resetOld resetGeneric resetNoRecord resetSameId legacyRollback
     rollbackGapRecord rollbackGapFile rollbackGapBaseline rollbackGapPending rollbackGapLate rollbackGapResume
     rollbackPairOK rollbackPairSpace rollbackPairFile

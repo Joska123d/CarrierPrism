@@ -51,25 +51,32 @@ internal sealed partial class ShellWindow
         return button;
     }
 
-    void ShowFaq()
+    static string FeedbackTitle=>Locale.Choose("Обратная связь","Feedback");
+    const string FeedbackTopic="https://4pda.to/forum/index.php?showtopic=1131653";
+    void ShowFaq(bool startOnFeedback=false)
     {
         if(sheet.Active||closing||writing)return;
         HideDrawer();
         bool english=Locale.English;
         var body=Stack();
-        body.Put(RiskNotice().Pad(0,0,0,14));
-        var searchArea=body.Put(new Border());
-        var chips=body.Put(new WrapPanel().Pad(0,8,0,0));
-        var summary=body.Put(Text("",12.8,"Muted",false,true).Pad(1,5,0,7));
+        var tabs=body.Put(new WrapPanel().Pad(0,0,0,7));
+        var questions=tabs.Put(Btn(Locale.Choose("Вопросы","Questions"),style:"QuietButton").Pad(0,0,5,5));
+        var contact=tabs.Put(Btn(FeedbackTitle,style:"QuietButton").Pad(0,0,0,5));
+        questions.Name="FaqQuestionsTab";contact.Name="FaqFeedbackTab";
+        var pane=body.Put(Stack());
+        pane.Put(RiskNotice().Pad(0,0,0,14));
+        var searchArea=pane.Put(new Border());
+        var chips=pane.Put(new WrapPanel().Pad(0,8,0,0));
+        var summary=pane.Put(Text("",12.8,"Muted",false,true).Pad(1,5,0,7));
         AutomationProperties.SetLiveSetting(summary,AutomationLiveSetting.Polite);
-        var list=body.Put(Stack());
+        var list=pane.Put(Stack());
         Locale.Preserve(list);
         var entries=new Dictionary<string,(StackPanel Panel,ActionButton Toggle,Action<bool,bool> Expand)>();
         ActionButton? first=null;
         string? selected=null;
         var search=Search(Locale.Choose("Вопрос или ключевое слово","Question or keyword"),out var input,s=>Filter(s));
         input.MaxLength=150;searchArea.Child=search;
-        foreach(string chip in new[]{"USB",Locale.Choose("Две SIM","Dual SIM"),"VoWiFi","AirLift","ZIP",Locale.Choose("Без интернета","Offline")})
+        foreach(string chip in new[]{"USB",Locale.Choose("Две SIM","Dual SIM"),"VoWiFi","5G","APN","AirLift","ZIP",Locale.Choose("Без интернета","Offline")})
         {
             var choice=chips.Put(Btn(chip,()=>{
                 if(!sheet.Owns(body))return;
@@ -146,10 +153,71 @@ internal sealed partial class ShellWindow
             first.Focus();
         };
         Filter("");
-        var close=Btn(Locale.Choose("Закрыть","Close"),sheet.Dismiss,style:"Primary");
-        sheet.ShowContent(FaqTitle,body,[GlossaryButton(),close],"question",695,query:input,height:744);
-        Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{
-            if(sheet.Owns(body))input.Focus();
+        var feedback=body.Put(Stack());
+        static string L(string ru,string en)=>Locale.Choose(ru,en);
+        feedback.Put(Text(L("Что произошло?","What happened?"),17,"Ink",true,true));
+        feedback.Put(Body(L("Укажите, что вы нажали, чего ожидали и что увидели. Если вопрос о связи, добавьте оператора, регион и название профиля.",
+            "Describe what you did, what you expected and what happened. For network issues, add your carrier, region and profile name."),14,"Secondary").Pad(0,5,0,15));
+        var card=Stack();
+        var previewTitle=card.Put(Text("",14,"Ink",true,true));
+        var preview=card.Put(Body("",13.8,"Secondary").Pad(0,7));
+        preview.Name="FeedbackSummary";
+        Locale.Preserve(preview);
+        preview.NameAs(L("Сводка для копирования","Summary to copy"));
+        AutomationProperties.SetLiveSetting(preview,AutomationLiveSetting.Polite);
+        feedback.Put(Card(card,16,"Subtle",12,null));
+        feedback.Put(Body(L("Проверьте текст перед копированием. В сводке нет номеров телефонов, идентификаторов SIM и устройства, путей или строк журнала.",
+            "Review the text before copying. The summary leaves out phone numbers, SIM and device IDs, file paths and log entries."),13.5,"Secondary").Pad(0,10,0,14));
+        var privacy=Stack();
+        privacy.Put(Text(L("Как написать на 4PDA","How to post on 4PDA"),14,"Ink",true,true));
+        privacy.Put(Body(L("Откройте тему CarrierPrism и вставьте сводку в сообщение. Программа ничего не отправит сама. Не прикладывайте папку Data, полный журнал и снимки с личными данными.",
+            "Open the CarrierPrism topic and paste your summary into a message. Nothing is sent automatically. Do not attach Data, full logs or screenshots containing personal information."),13.5,"Secondary").Pad(0,4));
+        feedback.Put(Card(privacy,14,"Tint",12,null));
+        var links=feedback.Put(new WrapPanel().Pad(0,14));
+        var topic=links.Put(Btn(L("Тема на 4PDA","4PDA topic"),icon:"external").Pad(0,0,8,7));
+        topic.Name="FeedbackTopic";
+        var journal=links.Put(Btn(L("Открыть журнал","Open log"),icon:"journal").Pad(0,0,0,7));
+        journal.Name="FeedbackLog";
+        bool OnPage()=>sheet.Owns(body)&&!sheet.Critical&&!closed&&!closing&&!writing&&feedback.IsVisible;
+        topic.Click+=(_,_)=>{if(OnPage())OpenProject(FeedbackTopic);};
+        journal.Click+=(_,_)=>{if(OnPage()){sheet.Hide();Navigate(Section.Journal);}};
+        var close=Btn(L("Закрыть","Close"),sheet.Dismiss,style:"Primary");
+        var dictionary=GlossaryButton();
+        var copy=CopyReportButton(lastProblem??SupportReport.Session(connected?.Target),true,preview);
+        copy.Name="FeedbackCopy";
+        bool showing=startOnFeedback;
+        void SelectPage(bool isContact,bool firstRun=false)
+        {
+            if(!firstRun&&(!sheet.Owns(body)||sheet.Critical||closing||closed||showing==isContact))return;
+            showing=isContact;
+            pane.Show(!showing);feedback.Show(showing);
+            dictionary.Show(!showing);copy.Show(showing);
+            close.Style=Style(showing?"Basic":"Primary");
+            OnOff(questions,!showing,"Tint","Subtle");OnOff(contact,showing,"Tint","Subtle");
+            var active=L("Выбрано","Selected");
+            AutomationProperties.SetItemStatus(questions,!showing?active:"");
+            AutomationProperties.SetItemStatus(contact,showing?active:"");
+            if(showing)
+            {
+                previewTitle.Text=lastProblem==null?L("Сводка сеанса","Session summary"):L("Последняя проблема","Most recent issue");
+                SetSupportSource(copy,lastProblem??SupportReport.Session(connected?.Target));
+                preview.Text=previews.GetOrCreateValue(copy).Text;
+            }
+            if(!firstRun)sheet.ChangePage(body,showing?FeedbackTitle:FaqTitle,showing?"journal":"question");
+            if(!firstRun)FocusPage();
+        }
+        void FocusPage()=>Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{
+            if(!sheet.Owns(body))return;
+            if(showing)contact.Focus();else input.Focus();
         });
+        questions.Click+=(_,_)=>SelectPage(false);
+        contact.Click+=(_,_)=>SelectPage(true);
+        body.PreviewKeyDown+=(_,e)=>{
+            if(e.Key==Key.Tab&&(Keyboard.Modifiers&ModifierKeys.Control)!=0&&sheet.Owns(body))
+            {e.Handled=true;SelectPage(!showing);}
+        };
+        SelectPage(startOnFeedback,true);
+        sheet.ShowContent(showing?FeedbackTitle:FaqTitle,body,[dictionary,copy,close],showing?"journal":"question",695,query:input,height:744);
+        FocusPage();
     }
 }

@@ -50,6 +50,8 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
     internal bool Accepts(DeviceResult result)
     {
         if(Mismatch||string.IsNullOrWhiteSpace(result.Message))return false;
+        // An auxiliary receipt never grants authority or confirms a transfer.
+        if(result.ReceiptIssue&&(action=="RESET"||!confirmed||result.Status is not ("reported" or "unconfirmed" or "failed")))return false;
         if(result.ProfileMismatch)
             return result is {Status:"unconfirmed",Token:"",TrustDenied:false,LocalIssue:false,ReturnIssue:false}
                 && action=="RESET" && confirmed && !declined && pending==null;

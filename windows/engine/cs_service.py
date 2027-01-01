@@ -285,6 +285,19 @@ class Request:
         return (note+' Команда уже отправлена. Изменения могли вступить в силу. '+
                 hint+' Нажмите «Прочитать по USB». До сверки не отправляйте пакет повторно.')
     def execute(self,args):
+        answer=self._execute(args)
+        # Keep a confirmed observation ticket usable. Never retry a transfer
+        # on account of failed local bookkeeping or expose the OS error.
+        if self.method in WRITES and self.observer.receipt_issue:
+            payload=answer.get('data') if answer.get('success') else answer
+            if isinstance(payload,dict):
+                if payload is not answer:
+                    payload['receiptIssue']=True
+                text='Не удалось сохранить один из этапов операции в квитанции на ПК.'
+                payload['message']=(payload.get('message','')+' '+text).strip()
+        return answer
+
+    def _execute(self,args):
         try:
             with self.ws.engine.callbacks(self.log,self.ask), reconnect.monitor(
                     self.observer if self.method in WRITES else None):

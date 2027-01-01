@@ -103,17 +103,22 @@ internal sealed partial class ShellWindow
         }
         catch(Exception ex)when(ex is not OutOfMemoryException){return false;}
     }
-    ActionButton CopyReportButton(SupportReport report,bool primary=false)
+    ActionButton CopyReportButton(SupportReport report,bool primary=false,TextBlock? review=null)
     {
         var b=Btn(CopyLabel,icon:"copy",style:primary?"Primary":"Basic");
         Locale.Preserve(b);
         var state=previews.GetOrCreateValue(b);
         SetSupportSource(b,report);
+        if(review!=null)review.Text=state.Text;
         AutomationProperties.SetLiveSetting(b,AutomationLiveSetting.Polite);
         void Refresh()
         {
             if(ReferenceEquals(b,journalCopy))UpdateSupport();
-            else SetSupportSource(b,state.Report);
+            else
+            {
+                SetSupportSource(b,state.Report);
+                if(review!=null)review.Text=state.Text;
+            }
         }
         b.Loaded+=(_,_)=>{Locale.Changed+=Refresh;Refresh();};
         b.Unloaded+=(_,_)=>{Locale.Changed-=Refresh;state.Generation++;};
@@ -126,14 +131,18 @@ internal sealed partial class ShellWindow
                 if(current!=Section.Journal||sheet.Active)return;
             }
             else if(!sheet.OwnsCommand(b))return;
-            var latest=journal?lastProblem??SupportReport.Session(connected?.Target):snapshot;
+            var latest=journal||review!=null?lastProblem??SupportReport.Session(connected?.Target):snapshot;
+            // A changed issue or display requires a second click. Never
+            // copy an unseen replacement, or use display text as input.
             if(state.English!=Locale.English||state.Text!=latest.InLanguage(Locale.English)||
+               review!=null&&(!review.IsVisible||review.Text!=state.Text)||
                !ReferenceEquals(b.Tag,snapshot)||journal&&supportSummary.Text!=state.Text||
                b.ToolTip is not TextBlock tip||tip.Text!=state.Text||AutomationProperties.GetHelpText(b)!=state.Text)
             {
                 // Source changed after display. Refresh and require a new explicit gesture.
                 SetSupportSource(b,latest);
                 if(journal)UpdateSupport();
+                if(review!=null)review.Text=state.Text;
                 SetButton(b,Locale.Choose("Проверьте текст","Review text"),"warning");
                 AutomationProperties.SetItemStatus(b,Locale.Choose("Сводка обновлена. Проверьте текст и нажмите ещё раз.",
                     "Summary refreshed. Review it and click again."));

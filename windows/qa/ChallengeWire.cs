@@ -321,6 +321,10 @@ internal sealed partial class ShellWindow
         var request=Prompt("INSTALL");
         Lab.Require(!claim.Accepts(receipt)&&claim.Begin("bind",device,request)&&!claim.Accepts(receipt)&&
             claim.Resolve("bind",device,request,true)&&claim.Accepts(receipt),"only explicit consent permits verification");
+        Lab.Require(claim.Accepts(receipt with{ReceiptIssue=true})&&
+            !claim.Accepts(receipt with{ReceiptIssue=true,Token=""})&&
+            !claim.Accepts(new("unchanged","Test",ReceiptIssue:true)),
+            "a receipt warning preserves but cannot replace a one-use ticket");
         Lab.Require(!claim.Accepts(mismatch)&&!claim.Accepts(receipt with{ProfileMismatch=true})&&
             !claim.Accepts(receipt with{TrustDenied=true})&&!claim.Accepts(receipt with{LocalIssue=true})&&
             !claim.Accepts(receipt with{Status="verified"})&&!claim.Accepts(receipt with{Token="invalid"})&&

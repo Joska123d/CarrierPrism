@@ -1,4 +1,4 @@
-CarrierPrism 8.14.1   •   Windows 10 и 11 x64   •   1 января 2027 года
+CarrierPrism 8.14.2   •   Windows 10 и 11 x64   •   Январь 2027
 
 Сравните настройки мобильной связи до замены профиля на SIM или eSIM.
 Для просмотра примеров телефон не нужен. Вы сможете увидеть, что меняется
@@ -35,7 +35,21 @@ CarrierPrism 8.14.1   •   Windows 10 и 11 x64   •   1 января 2027 г�
   повреждёнными. После записи на устройство не подменяйте текущую Data
   старой копией. Храните программу и данные для возврата вместе.
 
-ЧТО НОВОГО В 8.14.1
+ЧТО НОВОГО В 8.14.2
+
+• По Ctrl + F1 теперь доступны 34 вопроса. В 14 новых ответах объяснено,
+  как проверить звонки и SMS по Wi-Fi, почему может не быть переключателя
+  VoLTE, что происходит с автоответчиком и когда оправдан сброс сети.
+• «Обратная связь» открывается из справки или раздела «О программе».
+  Проверьте текст сводки и скопируйте его. Кнопка «Тема на 4PDA» открывает
+  форум без передачи сводки. Вставить и отправить сообщение можете только вы.
+• При переходе между вкладками запрос и открытый вопрос сохраняются.
+  Можно переключаться мышью и с клавиатуры.
+• При чтении без версии или при совпадении двух файлов программа не помечает ни один из этих файлов как активный.
+• Если квитанцию операции на ПК не удалось записать полностью, программа сообщит об этом отдельно от результата проверки по USB. Повторять отправку ради квитанции не нужно.
+• ZIP версии 8.14.1 можно распознать без подключения к интернету.
+
+ВЕРСИЯ 8.14.1
 
 • «Частые вопросы (FAQ)» открываются из «Мастера», раздела «О программе»
   и по Ctrl + F1. Можно искать на русском и английском без интернета.
@@ -110,7 +124,18 @@ CarrierPrism 8.14.1   •   Windows 10 и 11 x64   •   1 января 2027 г�
 папку Data, полный журнал, номера телефонов и идентификаторы SIM или
 устройства.
 
-Все 20 ответов доступны в программе по Ctrl + F1.
+Вызовы по Wi-Fi и SMS — одна услуга?
+Проверяйте их отдельно. Убедитесь, что рядом с названием нужного оператора
+в Пункте управления есть Wi-Fi. Проверьте обычные входящий и исходящий
+звонки, затем SMS. Доставка iMessage не подтверждает доставку SMS.
+
+Сеть, IPCC и возврат исходного профиля — это одно и то же?
+Сброс настроек сети может удалить пароли Wi-Fi и сбросить VPN и APN.
+Сброс IPCC запрашивает автоматический выбор профиля. Для возврата исходного
+пакета нужны проверенные данные именно вашей SIM. Сомневаетесь в результате —
+перечитайте обе линии по USB, сохраните Data и не повторяйте запись.
+
+Все 34 ответа доступны в программе по Ctrl + F1 без интернета.
 
 ВЕРСИЯ 8.14.0
 
@@ -228,7 +253,7 @@ iPad с iPadOS 18.0 и новее
 
 Откройте «О программе → Совместимость». Если у двух вариантов одно название,
 сверьте номер модели с буквой A. Для некоторых iPad важен объём памяти.
-https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/docs/portable/Compatibility.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.2/docs/portable/Compatibility.md
 
 КАК СРАВНИТЬ ПРОФИЛИ
 
@@ -351,8 +376,8 @@ SIM. В окне «Что изменилось на моих SIM» открой�
   файла с сервера могут потребовать нового выпуска программы.
 
 Программа CarrierPrism   •   «О программе → Как обновить»
-• Без сети «Распознать ZIP программы» проверяет 21 архив из истории
-  от 8.3.0 до 8.14.0, включая две редакции 8.6.1. Размер и SHA-256
+• Без сети «Распознать ZIP программы» проверяет 22 архива из истории
+  от 8.3.0 до 8.14.1, включая две редакции 8.6.1. Размер и SHA-256
   сравниваются на компьютере. Архив никуда не отправляется.
 • Чтобы проверить свежий комплект, нажмите «Проверить обновления» и затем
   «Сверить ZIP программы». Для этого GitHub должен передать размер и SHA-256.
@@ -414,7 +439,7 @@ SIM. В окне «Что изменилось на моих SIM» открой�
   Сверьте SHA-256 архива с опубликованной суммой.
 • В отдельном архиве есть CarrierPrism.StartCheck.exe. Выберите распакованный
   CarrierPrism.exe и нажмите «Проверить». Помощник узнаёт версии 8.6.4,
-  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0, 8.13.0, 8.13.1, 8.14.0 и 8.14.1. Для проверки он
+  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0, 8.13.0, 8.13.1, 8.14.0, 8.14.1 и 8.14.2. Для проверки он
   запускает EXE в отдельной временной папке без подключения устройства.
 • При успехе можно нажать «Открыть CarrierPrism». По умолчанию выбран режим
   без USB. Каталоги и пакеты доступны через интернет. С 8.10.0 доступен
@@ -437,7 +462,7 @@ SIM. В окне «Что изменилось на моих SIM» открой�
 Выпуски и контрольные суммы
 https://github.com/Joska123d/CarrierPrism/releases
 Инструкция для Windows
-https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/docs/portable/Windows.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.2/docs/portable/Windows.md
 Обсуждение и помощь на 4PDA
 https://4pda.to/forum/index.php?showtopic=1131653
 
@@ -455,7 +480,7 @@ cryptography 51.0.1, ecdsa 0.19.2. Лицензия MIT и сведения о �
 
 ENGLISH   •   QUICK START
 
-CarrierPrism 8.14.1 for Windows 10 and 11 x64
+CarrierPrism 8.14.2 for Windows 10 and 11 x64
 
 You make changes to your iPhone or iPad at your own risk. The author
 accepts no responsibility for the consequences.
@@ -473,7 +498,18 @@ System requirements
   at iPad 7 (A10 Fusion), mini 5 and Air 3 (A12 Bionic), the 2018 11-inch
   and 12.9-inch Pro (A12X Bionic), and the 13-inch Pro (M4).
 
-What changed in 8.14.1
+What changed in 8.14.2
+Ctrl + F1 opens 34 offline answers in Russian and English. New topics
+include testing calls and SMS over Wi-Fi separately, missing VoLTE switches,
+carrier updates, voicemail, roaming and the consequences of a network reset.
+Open Feedback from the FAQ or About. Review and copy the summary, then open
+the CarrierPrism topic on 4PDA. No summary is sent to the browser. You decide
+what to paste and post. Switching back keeps the search and open answer.
+A missing version or two matching files no longer mark a row as active.
+An incomplete local receipt is now reported separately from the result of the USB check. Do not send the package again just to save a receipt.
+The ZIP for version 8.14.1 can now be identified offline.
+
+Version 8.14.1
 Versions like 73.0 and 73.0.0 now compare as equal in SIM history.
 Changes to the profile files still appear in file comparisons.
 A restart request alone does not confirm that the device restarted.
@@ -553,4 +589,4 @@ Replace only CarrierPrism.exe and README.txt. Keep your own Data folder.
 Do not post it or your full logs in public.
 
 English guide on GitHub
-https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/README.en.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.2/README.en.md

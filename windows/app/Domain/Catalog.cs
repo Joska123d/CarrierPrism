@@ -260,6 +260,10 @@ public sealed class ProfileRow:Observable
         }
         return changed;
     }
+    bool MatchesActive(SimLine? sim)=>
+        sim is not null && sim.Profile==Name && sim.Version==Version &&
+        !ConfirmationCheck.General(Name) && ConfirmationCheck.ValidPackageLabel(Name+" "+Version);
+
     public bool Rank(CatalogData feed,bool? ambiguous=null)
     {
         if(ambiguous.HasValue)multipleOrigins=ambiguous.Value;
@@ -268,7 +272,7 @@ public sealed class ProfileRow:Observable
         string? active=null;
         foreach(var (id,line) in feed.Lines)
         {
-            if(multipleOrigins||line.Profile!=Name||line.Version!=Version)continue;
+            if(multipleOrigins||!MatchesActive(line))continue;
             if(active!=null){active="Обе SIM";break;}
             active=Ui.Slot(id);
         }
@@ -281,7 +285,7 @@ public sealed class ProfileRow:Observable
     {
         string previous=Marker;
         var old=(Current,OtherLine,InPlan,Recommended,AmbiguousCurrent);
-        bool matches=sim is not null && sim.Profile==Name && sim.Version==Version;
+        bool matches=MatchesActive(sim);
         AmbiguousCurrent=matches&&multipleOrigins;
         Current=matches&&!multipleOrigins;
         showingLines=sim!=null;

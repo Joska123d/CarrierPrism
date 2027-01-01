@@ -311,6 +311,7 @@ internal sealed partial class ShellWindow
         var note=result?.Message??lastError;
         string status=result?.Status??"failed";
         bool awaiting=status=="reported";
+        bool receiptIssue=result?.ReceiptIssue==true;
         bool cancelled=status=="cancelled";
         if(result?.TrustDenied==true)trustPaused=true;
         bool returnIssue=result?.ReturnIssue==true&&!trustPaused;
@@ -393,14 +394,23 @@ internal sealed partial class ShellWindow
         if(op=="reset"&&!cancelled&&uncertain&&!trustPaused&&!localIssue)
             note+="\n\n"+Locale.Choose("Сброс IPCC не подтверждает снятие AirLift. Сохраните историю исходной программы и сверьте обе SIM по USB. Не удаляйте eSIM и не повторяйте сброс вслепую.",
                 "An IPCC reset does not confirm AirLift removal. Keep the original app’s history and check both lines over USB. Do not delete the eSIM or keep retrying.");
-        string color=matched?"Good":uncertain?"Warning":status is "unchanged" or "cancelled"?"Muted":"Danger";
+        if(receiptIssue)
+        {
+            // The follow-up read can replace the original message. Show the
+            // local result independently, including when USB confirmed a match.
+            const string failedStep="Не удалось сохранить один из этапов операции в квитанции на ПК.";
+            if(!note.Contains(failedStep,StringComparison.Ordinal))note+="\n\n"+failedStep;
+            note+="\nСохраните папку Data. Проверьте свободное место и права записи. Не повторяйте отправку ради квитанции.";
+        }
+        string color=receiptIssue?"Warning":matched?"Good":uncertain?"Warning":status is "unchanged" or "cancelled"?"Muted":"Danger";
         Say(note,color);
         SupportReport? problem=null;
-        if(!cancelled&&!matched&&result!=null&&status!="unchanged")
+        if(!cancelled&&(!matched||receiptIssue)&&result!=null&&status!="unchanged")
         {
-            problem=RememberProblem(uncertain
-                ?SupportReport.Unconfirmed(action??op,previous?.Target,checkPhase,stoppedObservation)
-                :SupportReport.Rejected(action??op,previous?.Target,note));
+            var report=matched ?SupportReport.CheckedProfiles(action??op,previous?.Target)
+                :uncertain?SupportReport.Unconfirmed(action??op,previous?.Target,checkPhase,stoppedObservation)
+                :SupportReport.Rejected(action??op,previous?.Target,note);
+            problem=RememberProblem(receiptIssue?report.WithReceiptWarning():report);
             if(uncertain)deviceProblem=problem;
         }
         if(!cancelled&&!sheet.Active)
@@ -410,7 +420,10 @@ internal sealed partial class ShellWindow
                 var content=Stack(Body(note,14,"Secondary"));
                 if(op=="reset"&&matched)content.Put(ResetScope(true).Pad(0,14));
                 if(matched)content.Put(ServiceCheck(ConnectedTablet).Pad(0,14));
-                if(matched)
+                if(matched&&receiptIssue&&problem!=null)
+                    sheet.ShowContent("Профили сверены, проверьте квитанцию",content,
+                        [CopyReportButton(problem),Btn("Закрыть",sheet.Dismiss,style:"Primary")],"warning",640);
+                else if(matched)
                     sheet.ShowContent("Профили сверены по USB",content,
                         [Btn("Закрыть",sheet.Dismiss,style:"Primary")],"verified",640);
                 else

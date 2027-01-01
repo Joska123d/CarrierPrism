@@ -46,14 +46,14 @@ internal sealed partial class Demo
             "contradiction"=>new(usbToken,true,"Нужна сверка","identity"),
             _=>new(reconnectResult=="wrong"?"invalid-token":usbToken,true,"SIM 1 · MTN_cy 73.0")
         };
-        return new("reported","Сверяем профили по USB.",usbToken);
+        return new("reported","Сверяем профили по USB.",usbToken,ReceiptIssue:reconnectResult is "receipt" or "receipt-other");
     }
     internal CatalogData FollowUpRead()
     {
         var observation=followUp;
         followUp=null;
         var view=PhoneRead() with{Observation=observation};
-        if(observation is {Matched:true,Reason:""}&&reconnectResult=="matched")
+        if(observation is {Matched:true,Reason:""}&&reconnectResult is ("matched" or "receipt"))
             view.Lines["kOne"]=view.Lines["kOne"] with{Profile="MTN_cy",Version="73.0"};
         return view;
     }
@@ -382,6 +382,34 @@ internal sealed partial class ShellWindow
         await Until(()=>CanChange&&!busy,"one manual read after receipt failure");
         Lab.Require(demo.readAttempts==previous+1&&!adapterUncertain&&demo.bindCount==9,"no repeat on local issue");
 
+        // An optimistic ticket with a stale profile must still fail closed.
+        demo.reconnectResult="receipt-other";
+        previous=demo.readAttempts;
+        await ExecuteDevice("bind","Проверка квитанции",new{},ObservedChoice("bind"));
+        await wait(180);
+        Lab.Require(adapterUncertain&&!CanChange&&sheet.Title=="Проверка пока не завершена"&&
+            demo.readAttempts==previous+1&&demo.bindCount==10,
+            "a receipt warning cannot turn an unexpected profile into a match");
+        click(RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle));
+        Lab.Require(copied.Contains("Квитанция на ПК может быть неполной")&&!copied.Contains("Профили сверены по USB"),
+            "summary must not claim USB success for a stale device result");
+        sheet.Dismiss();
+        await Detect();
+        Lab.Require(CanChange&&!busy&&demo.bindCount==10,"fresh read, no automatic write");
+
+        demo.reconnectResult="receipt";
+        previous=demo.readAttempts;
+        await ExecuteDevice("bind","Проверка квитанции",new{},ObservedChoice("bind"));
+        await wait(180);
+        Lab.Require(sheet.Active&&sheet.Title=="Профили сверены, проверьте квитанцию"&&
+            !adapterUncertain&&demo.readAttempts==previous+1&&demo.bindCount==11,
+            "a receipt failure does not consume, bypass or repeat a USB observation");
+        click(RenderedItems<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==CopyTitle));
+        Lab.Require(copied.Contains("Профили сверены по USB")&&copied.Contains("Квитанция на ПК может быть неполной")&&
+            !copied.Contains("MTN_cy")&&!copied.Contains("Data"),"both independent results in a redacted report");
+        await shot("partial-pc-receipt",1);
+        sheet.Dismiss();
+
         // The adapter already owns a final observation when Close wins on
         // screen. A pending shutdown may not start a fresh read or dialog.
         System.Windows.Application.Current.ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown;
@@ -405,7 +433,7 @@ internal sealed partial class ShellWindow
         for(int i=0;i<100&&!closed;i++)await Task.Delay(30);
         Lab.Log($"Close during observation closed={closed} attempts={demo.readAttempts-previous} sheet={sheet.Active} stops={demo.stopCount}");
         Lab.Require(closed&&demo.readAttempts==previous&&demo.stopCount==2&&!sheet.Active&&
-                    !waitingForClose&&!busy&&!writing&&demo.bindCount==10,
+                    !waitingForClose&&!busy&&!writing&&demo.bindCount==12,
                     "no new read or modal after closing during a restart");
     }
 }

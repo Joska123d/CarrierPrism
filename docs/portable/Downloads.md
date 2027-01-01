@@ -4,33 +4,33 @@
 
 **Сравнение без USB** · [Cross для Linux x64, Linux ARM64 и Windows x64](https://github.com/Joska123d/CarrierPrism/releases/tag/cross-v8.14.1) · [Справочник в браузере](https://github.com/Joska123d/CarrierPrism/releases/download/cross-v8.14.1/CarrierPrism-Cross-8.14.1-Guide.zip) · [Проверенные системы](https://github.com/Joska123d/CarrierPrism/blob/cross-v8.14.1/CHECKS.md)
 
-## Версия 8.14.1 · Windows x64
+## Версия 8.14.2 · Windows x64
 
 Для Windows 10 и 11 нужен процессор x64, совместимый с вашей версией Windows. В CarrierPrism уже есть .NET 10 и Python. С версии 8.10.0 встроенная .NET не требует SSE4.2. [Требования к компьютеру и список совместимых устройств](Compatibility.md)
 
 | Файл | Загрузка | Когда нужен |
 |---|---|---|
-| **CarrierPrism** | **[Скачать с GitHub · Windows x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/CarrierPrism-8.14.1-Portable-Windows-x64.zip)** | Для первого запуска и обновления |
-| Помощник запуска | [Скачать с GitHub · StartCheck](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/CarrierPrism-8.14.1-StartCheck-x64.zip) | Если окно программы не появляется |
+| **CarrierPrism** | **[Скачать с GitHub · Windows x64](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.2/CarrierPrism-8.14.2-Portable-Windows-x64.zip)** | Для первого запуска и обновления |
+| Помощник запуска | [Скачать с GitHub · StartCheck](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.2/CarrierPrism-8.14.2-StartCheck-x64.zip) | Если окно программы не появляется |
 
-[Как проверить запуск](Windows.md#если-окно-программы-не-открывается) · [Все файлы выпуска на GitHub](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.14.1)
+[Как проверить запуск](Windows.md#если-окно-программы-не-открывается) · [Все файлы выпуска на GitHub](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.14.2)
 
 **Первый запуск.** Распакуйте ZIP целиком и запустите **CarrierPrism.exe**. Программа хранит данные в соседней папке **Data**. Подключать телефон для просмотра гида и загрузки пакетов не нужно.
 
 **Обновление.** Закройте приложение, сделайте копию рабочей папки и замените только **CarrierPrism.exe** и **README.txt**. Свою **Data** оставьте на месте. [Подробности обновления и возврата](Windows.md#обновление-без-потери-данных)
 
-**Проверка ZIP.** Сравните SHA-256 с записью для этого файла в SHA256SUMS.txt того же выпуска. В 8.14.1 также можно распознать без интернета 21 прежний архив программы от 8.3.0 до 8.14.0.
+**Проверка ZIP.** Сравните SHA-256 с записью для этого файла в SHA256SUMS.txt того же выпуска. В 8.14.2 также можно распознать без интернета 22 прежних архива программы от 8.3.0 до 8.14.1.
 
 Если сумма отличается, не запускайте программу. У EXE нет цифровой подписи издателя.
 
-[Скачать с GitHub · SHA256SUMS.txt](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/SHA256SUMS.txt) · [Проверка в PowerShell](Windows.md#проверка-архива-и-запуск)
+[Скачать с GitHub · SHA256SUMS.txt](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.2/SHA256SUMS.txt) · [Проверка в PowerShell](Windows.md#проверка-архива-и-запуск)
 
 [Частые вопросы (FAQ)](FAQ.md) · [Язык и уведомления](Windows.md#app-updates) · [Как пользоваться автономным режимом с USB](Windows.md#network) · [Что изменилось](../../CHANGELOG.md) · [Проверки и ограничения](VERIFICATION.md)
 
 ### Дополнительные файлы
 
-- [Скачать с GitHub · справка по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/CarrierPrism-8.14.1-Compatibility.html) · [Скачать с GitHub · гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/CarrierPrism-8.14.1-Guide.html). Обе страницы работают в браузере без интернета. В гиде для браузера 41 каталог. Для поиска по всему архиву из 751 каталога откройте [гид в программе для Windows](Windows.md#как-найти-настройку-в-архиве).
-- [Скачать с GitHub · исходники и тесты](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/CarrierPrism-8.14.1-source-and-tests.zip)
+- [Скачать с GitHub · справка по 65 вариантам устройств](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.2/CarrierPrism-8.14.2-Compatibility.html) · [Скачать с GitHub · гид по профилям iPhone и iPad](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.2/CarrierPrism-8.14.2-Guide.html). Обе страницы работают в браузере без интернета. В гиде для браузера 41 каталог. Для поиска по всему архиву из 751 каталога откройте [гид в программе для Windows](Windows.md#как-найти-настройку-в-архиве).
+- [Скачать с GitHub · исходники и тесты](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.2/CarrierPrism-8.14.2-source-and-tests.zip)
 
 ## Предыдущие версии
 
@@ -38,6 +38,8 @@
 
 | Версия | GitHub | 4PDA | Основное изменение |
 |---|---|---|---|
+| **8.14.1** | [Скачать с GitHub](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/CarrierPrism-8.14.1-Portable-Windows-x64.zip) | [CarrierPrism-8.14.1-Portable-Windows-x64.zip](https://4pda.to/forum/dl/post/36902865/CarrierPrism-8.14.1-Portable-Windows-x64.zip) (88.86 МБ) | Сверка истории SIM, три профиля рядом и справка без интернета. [Результаты](https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/docs/portable/VERIFICATION.md) |
+| 8.14.1 · помощник | [Скачать с GitHub · StartCheck](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.1/CarrierPrism-8.14.1-StartCheck-x64.zip) | [CarrierPrism-8.14.1-StartCheck-x64.zip](https://4pda.to/forum/dl/post/36902854/CarrierPrism-8.14.1-StartCheck-x64.zip) (106.0 КБ) | Диагностика запуска Windows |
 | **8.14.0** | [Скачать с GitHub](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/CarrierPrism-8.14.0-Portable-Windows-x64.zip) | [CarrierPrism-8.14.0-Portable-Windows-x64.zip](https://4pda.to/forum/dl/post/36888228/CarrierPrism-8.14.0-Portable-Windows-x64.zip) (88.80 МБ) | История SIM и сравнение профилей в разных выпусках ОС. [Результаты](https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/docs/portable/VERIFICATION.md) |
 | 8.14.0 · помощник | [Скачать с GitHub · StartCheck](https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/CarrierPrism-8.14.0-StartCheck-x64.zip) | [CarrierPrism-8.14.0-StartCheck-x64.zip](https://4pda.to/forum/dl/post/36888221/CarrierPrism-8.14.0-StartCheck-x64.zip) (106.0 КБ) | Диагностика запуска Windows |
 | **8.13.1** | [Скачать с GitHub](https://github.com/Joska123d/CarrierPrism/releases/download/v8.13.1/CarrierPrism-8.13.1-Portable-Windows-x64.zip) | [CarrierPrism-8.13.1-Portable-Windows-x64.zip](https://4pda.to/forum/dl/post/36885714/CarrierPrism-8.13.1-Portable-Windows-x64.zip) (88.53 МБ) | Уточнены сброс IPCC, настройка RC и бета-версий и работа с iPad. [Результаты](https://github.com/Joska123d/CarrierPrism/blob/v8.13.1/docs/portable/VERIFICATION.md) |
@@ -69,6 +71,7 @@
 <summary>Контрольные суммы SHA-256 предыдущих архивов GitHub</summary>
 
 ```text
+9ba2606ddacb53f900c531fc9671c3413770b1769611cf2e072c536491cde353  CarrierPrism-8.14.1-Portable-Windows-x64.zip
 8b73924ef968c6c5c9cbd9e301ea630f80f1e902240a58415914ca063410c41c  CarrierPrism-8.14.0-Portable-Windows-x64.zip
 f045bf260d56c26cb8a905f7bb3ba604134e7743c67518cba0ad958ef50db888  CarrierPrism-8.13.1-Portable-Windows-x64.zip
 36ab8e3af745ccb19aa80d42988de357ba3b2d435bb869f25d6c87518edc0e03  CarrierPrism-8.13.0-Portable-Windows-x64.zip

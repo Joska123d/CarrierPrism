@@ -122,6 +122,13 @@ def pairing_stopped():
     return bool(observer and observer.declined)
 
 
+def receipt_not_saved():
+    """Only mark this request. A PC receipt never replaces a USB observation."""
+    observer = _current.get()
+    if observer is not None:
+        observer.receipt_issue = True
+
+
 def local_record_failed(slot):
     """Only keep the affected display slot, never paths or driver text."""
     observer = _current.get()
@@ -228,6 +235,7 @@ class Observer:
         self._cancelled = threading.Event()
         self.declined = False
         self.local_slots = set()
+        self.receipt_issue = False
         self.return_slot = ""
         self.retire = False
         self.used = False

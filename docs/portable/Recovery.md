@@ -38,6 +38,17 @@
 2. Сравните обе линии. Допустим, для первой ожидался `Tele2_ru`, для второй — `MegaFon_ru`. Вторая должна остаться без изменений. Если совпали только названия и версии, происхождение профилей всё ещё неизвестно.
 3. При следующей обычной перезагрузке можно ещё раз прочитать устройство по USB без повторной записи. Если старый профиль вернулся или результат не подтверждён, сохраните историю и остановитесь. Не удаляйте eSIM для проверки.
 
+### Название совпало, версия неизвестна
+
+Если iPhone сообщил по USB только название профиля, по нему нельзя выбрать между двумя версиями. Например, по строке `MTN_cy` нельзя определить, стоит ли на устройстве версия 72.0 или 74.0. В 8.14.2 в таком случае ни одна из строк каталога не помечается как активная. Разблокируйте устройство и повторите **чтение по USB**.
+
+### Профиль сверили, но появилась надпись о неполной квитанции
+
+Квитанция хранит на компьютере сведения об этапах операции. Если одну из записей сохранить не удалось, результат проверки устройства и предупреждение о файле показываются отдельно.
+
+- Когда новое чтение подтвердило профиль, не отправляйте его ещё раз ради записи в журнале. Проверьте свободное место и доступ к папке Data.
+- Когда результат не подтверждён, сначала прочитайте устройство по USB без записи. Сравните обе SIM с исходным снимком. Если по-прежнему есть расхождение, откройте [обратную связь](FAQ.md#help) сочетанием **Ctrl + F1**. Не публикуйте папку Data и файлы квитанций.
+
 ## Ограничение CarrierSIM
 
 **Что делает «Вернуть штатные» в CarrierSIM для macOS?** В [сообщении разработчика на 4PDA](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146341524) эта кнопка упоминается и для тех, кто пользовался старой версией. В окне подтверждения [CarrierSIM 1.5.1 (12) и 1.5.6 (18)](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145284237) уточняется, что при сбросе IPCC старое правило AirLift остаётся. На iOS 27.2 и новее программа указывает именно IPCC. Поэтому после сброса может снова появиться профиль, назначенный через AirLift. Повторять сброс ради удаления этого правила не стоит.
@@ -74,6 +85,17 @@ On iPhone, the plan can show a newer copy of the same profile previously verifie
 **What does “Вернуть штатные” do in CarrierSIM for macOS?** The [developer’s announcement](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=146341524) mentions the button for people who used an earlier release. The confirmation text in [CarrierSIM 1.5.1 (12) and 1.5.6 (18)](https://4pda.to/forum/index.php?showtopic=1055886&view=findpost&p=145284237) explains the limit. On iOS 27.2 and later the app uses IPCC. Resetting that assignment leaves an older AirLift rule in place, so the earlier profile may reappear. Repeating the IPCC reset will not remove that rule.
 
 On iOS 27.2.1 (24B156), we have no verified way to remove a legacy AirLift rule while keeping the same SIM and all device data intact. Restoring a saved carrier package is a separate operation. A matching profile name alone cannot prove that the old rule is gone.
+
+### The name matches but the version is missing
+
+If the iPhone reports only `MTN_cy` over USB, you cannot tell whether it is running 72.0 or 74.0. In 8.14.2 neither version gets the active label in that case. Unlock the device and **read it over USB** again.
+
+### The profile was verified but the receipt may be incomplete
+
+The receipt records the steps of the operation on the PC. If one step could not be saved, CarrierPrism shows the file warning separately from the result of reading the device again.
+
+- If a fresh USB check confirmed the profile, do not send it again just to regenerate the receipt. Check free disk space and write access to Data.
+- If the result is still uncertain, read the device over USB without writing to it. Compare both SIMs with the original snapshot. If the discrepancy remains, press **Ctrl + F1** for [Feedback](FAQ.en.md#help). Keep Data and receipt files private.
 
 ### CarrierSIM history
 

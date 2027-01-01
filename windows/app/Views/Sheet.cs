@@ -195,6 +195,17 @@ internal sealed class Sheet:Grid
         Motion.To(this,OpacityProperty,0,fade?115:0,finished:Detach);
         if(cancelled)action?.Invoke();
     }
+    // Owned tabs share a single sheet so that the original focus, search
+    // and close semantics are not replaced with a second modal dialog.
+    internal void ChangePage(UIElement owner,string title,string symbol)
+    {
+        if(Critical||!Owns(owner))return;
+        heading.Text=title;
+        this.NameAs(title);
+        accent.Child=Glyph(symbol,20,"Accent").Center();
+        SmoothScroll.Cancel(viewport);
+        viewport.ScrollToTop();
+    }
     public void Dismiss()=>Hide(true);
 #if QA
     internal void TrackLabContent(List<WeakReference> bodies,List<WeakReference> actions)

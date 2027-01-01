@@ -1,13 +1,13 @@
-# Как собрать CarrierPrism 8.14.1 для Windows
+# Как собрать CarrierPrism 8.14.2 для Windows
 
 Для работы с программой достаточно [архива Portable](https://github.com/Joska123d/CarrierPrism/releases/latest). Ниже описаны сборка из исходников и независимая проверка результата. Все команды приведены для PowerShell в папке `windows` репозитория или в корне распакованного архива исходников.
 
 ## Как сверить архив с исходниками на GitHub
 
-На компьютере с Python 3.12 или новее можно проверить исходники без установки зависимостей. Возьмите чистую папку `windows` из тега `v8.14.1` и отдельно скачайте файл `CarrierPrism-8.14.1-source-and-tests.zip` в другую папку. Выполните из чистой копии следующую команду.
+На компьютере с Python 3.12 или новее можно проверить исходники без установки зависимостей. Возьмите чистую папку `windows` из тега `v8.14.2` и отдельно скачайте файл `CarrierPrism-8.14.2-source-and-tests.zip` в другую папку. Выполните из чистой копии следующую команду.
 
 ```powershell
-python -I -B dev/verify_tree.py --archive "D:\Downloads\CarrierPrism-8.14.1-source-and-tests.zip"
+python -I -B dev/verify_tree.py --archive "D:\Downloads\CarrierPrism-8.14.2-source-and-tests.zip"
 ```
 
 Команда сверяет состав, размер и SHA-256 каждого файла архива с локальной копией, включая `Source.sha256`. Затем она сверяет содержимое папки с самим списком. Архив не распаковывается, код из него не запускается. Одинаковые файлы подтверждают совпадение двух копий. Для проверки происхождения важен и источник, из которого получен тег.
@@ -74,7 +74,7 @@ pwsh -NoProfile -File .\dev\startcheck.ps1 -App $app -OutputDirectory .\artifact
 
 ## Независимая сверка с Apple
 
-Контрольные данные версии 8.14.1 охватывают 751 сочетание модели, платы и выпуска. В 372 920 записях встречается 84 756 уникальных отпечатков. В перечне 708 образов IPSW и 43 полных обновления OTA. Для них используются разные способы чтения. Исключение одного пакета в историческом каталоге iPad описано в [проверке неполного набора](qa/partial_survey.py). Для каждого нужны точные данные модели, платы и сборки.
+Контрольные данные версии 8.14.2 охватывают 751 сочетание модели, платы и выпуска. В 372 920 записях встречается 84 756 уникальных отпечатков. В перечне 708 образов IPSW и 43 полных обновления OTA. Для них используются разные способы чтения. Исключение одного пакета в историческом каталоге iPad описано в [проверке неполного набора](qa/partial_survey.py). Для каждого нужны точные данные модели, платы и сборки.
 
 Следующие проверки запускаются отдельно. Первая команда показывает список встроенных каталогов без интернета. Вторая по сети сверяет два примера для iOS 27.4 beta 1 (24D5036h) и iPadOS 27.4 beta 1 (24D5036h). Она повторно получает файлы из образа Apple, проверяет манифест, состав каталога, отпечатки и каждую группу подписи по встроенным открытым ключам. Данные из пользовательского кеша при этом не используются.
 
@@ -194,7 +194,7 @@ $app = 'artifacts/rebuilt/CarrierPrism.exe'
 $sha = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
 & $py -B qa/endurance_samples.py benchdata $app $sha
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить образцы' }
-& $py -B qa/endurance.py longtest $app $sha 8.14.1 tmp/benchdata --seconds 5580 --step 4.08
+& $py -B qa/endurance.py longtest $app $sha 8.14.2 tmp/benchdata --seconds 5580 --step 4.08
 if ($LASTEXITCODE -ne 0) { throw 'Не завершено испытание EXE' }
 ```
 
@@ -233,7 +233,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Состав или контрольная с�
 После штатной сборки укажите путь к одному из официальных для этого проекта ZIP. `qa/upgrade.py` сверит SHA-256 старого архива и EXE. Он использует отдельную папку, тестовые настройки и искусственные данные, проверяет переход на новую версию, запуск предыдущей и повторное обновление.
 
 ```powershell
-$zip = 'artifacts/package/CarrierPrism-8.14.1-Portable-Windows-x64.zip'
+$zip = 'artifacts/package/CarrierPrism-8.14.2-Portable-Windows-x64.zip'
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.11.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.9.0-Portable-Windows-x64.zip' $zip
 & $py -B qa/upgrade.py 'D:\Downloads\CarrierPrism-8.8.0-Portable-Windows-x64.zip' $zip

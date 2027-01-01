@@ -98,7 +98,7 @@ def _cdn_integration():
 
 
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.14.1"
+APP_VERSION = "8.14.2"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -3010,10 +3010,12 @@ def line_status(line: dict[str, object]) -> str:
 def is_active_row(row: dict[str, object], line: dict[str, object]) -> bool:
     """«активен» only for the exact version on the SIM (v6.2: before, both
     Telia_dk 68.0 and 73.0 were marked active when 68.0 was installed)."""
-    if str(row.get("identifier")) != str(line.get("bundle_identifier")):
+    name = line.get("bundle_identifier")
+    if row.get("identifier") != name or not profile_name(name) or generic_profile(name):
         return False
-    active_version = str(line.get("bundle_version") or "")
-    return not active_version or str(row.get("version")) == active_version
+    # An absent version is never a wildcard, even with one visible candidate.
+    version = profile_version(line.get("bundle_version"))
+    return bool(version) and row.get("version") == version
 
 
 def is_mts_russia(line: dict[str, object]) -> bool:
@@ -3946,6 +3948,7 @@ async def execute_plan(
         try:
             save(phase, **extra)
         except (OSError, BuildError):
+            reconnect.receipt_not_saved()
             log("receipt", result="not-saved", phase=phase)
 
     def _save_after_send(phase: str, **extra: object) -> None:
