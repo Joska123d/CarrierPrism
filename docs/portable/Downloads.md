@@ -2,6 +2,8 @@
 
 [На главную](../../README.md) · [Что изменилось](../../CHANGELOG.md) · [Совместимость](Compatibility.md) · [Инструкция](Windows.md) · [Обсуждение на 4PDA](https://4pda.to/forum/index.php?showtopic=1131653)
 
+**Сравнение без USB** · [Cross для Linux x64, Linux ARM64 и Windows x64](https://github.com/Joska123d/CarrierPrism/releases/tag/cross-v8.14.1) · [Справочник в браузере](https://github.com/Joska123d/CarrierPrism/releases/download/cross-v8.14.1/CarrierPrism-Cross-8.14.1-Guide.zip) · [Проверенные системы](https://github.com/Joska123d/CarrierPrism/blob/cross-v8.14.1/CHECKS.md)
+
 ## Версия 8.14.1 · Windows x64
 
 Для Windows 10 и 11 нужен процессор x64, совместимый с вашей версией Windows. В CarrierPrism уже есть .NET 10 и Python. С версии 8.10.0 встроенная .NET не требует SSE4.2. [Требования к компьютеру и список совместимых устройств](Compatibility.md)

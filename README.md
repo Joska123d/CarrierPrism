@@ -19,6 +19,8 @@
 
 **Перед скачиванием** проверьте, что процессор и Windows поддерживают x64. В ZIP уже есть .NET 10 и Python. С версии 8.10.0 поддержка SSE4.2 для встроенной .NET не обязательна. [Если программа не открылась](docs/portable/Windows.md#если-окно-программы-не-открывается)
 
+**Нужно только сравнить профили?** Откройте [CarrierPrism Cross для Linux и Windows](https://github.com/Joska123d/CarrierPrism/releases/tag/cross-v8.14.1) или [скачайте автономный справочник для браузера](https://github.com/Joska123d/CarrierPrism/releases/download/cross-v8.14.1/CarrierPrism-Cross-8.14.1-Guide.zip). В нём можно сравнить профили без подключения устройства. Для установки и возврата профилей по USB подходит основная программа Windows x64 выше.
+
 **Хотите звонить по Wi-Fi и сохранить раздачу интернета?** Без телефона можно сравнить до трёх профилей из каталога. Откройте строку, чтобы увидеть источник настройки. Это может быть файл оператора или правило iOS для модели и региона. Чтобы сравнить варианты с профилем своей SIM, подключите iPhone и откройте **Мастер**.
 
 [Подойдёт ли моё устройство?](docs/portable/Compatibility.md) · [Моя сеть](docs/portable/Operators.md) · [Инструкция для Windows](docs/portable/Windows.md) · [Если окно не открывается](docs/portable/Windows.md#если-окно-программы-не-открывается)
@@ -77,6 +79,8 @@
 [![Сводка для 4PDA до копирования · CarrierPrism 8.14.1](docs/portable/screens8141/SafeSummary.png)](docs/portable/screens8141/SafeSummary.png)
 
 **Справочник для Cross**
+
+Выберите примеры в основной программе и сохраните файл CPRX. В [Cross](https://github.com/Joska123d/CarrierPrism/blob/cross-v8.14.1/README.md) откройте его через «Профили → Справочник…» и проверьте содержимое до применения. Профили на устройстве останутся прежними.
 
 [![Справочник для Cross · CarrierPrism 8.14.1](docs/portable/screens8141/ExportCross.png)](docs/portable/screens8141/ExportCross.png)
 

@@ -19,6 +19,8 @@
 
 **Before downloading**, check that both your processor and Windows support x64. The ZIP includes .NET 10 and Python. Since CarrierPrism 8.10.0, the bundled .NET runtime works without SSE4.2. [Troubleshoot startup](docs/portable/Windows.md#если-окно-программы-не-открывается)
 
+**Just comparing profiles?** Use [CarrierPrism Cross for Linux and Windows](https://github.com/Joska123d/CarrierPrism/releases/tag/cross-v8.14.1) or [download the offline browser guide](https://github.com/Joska123d/CarrierPrism/releases/download/cross-v8.14.1/CarrierPrism-Cross-8.14.1-Guide.zip). You can compare profiles without connecting a device. For installation and recovery over USB, use the main Windows x64 app above.
+
 **Want Wi-Fi Calling and a working hotspot?** Compare up to three catalog profiles without connecting a phone. Open a row to see whether a setting comes from the carrier, the device model or a regional rule in iOS. To compare alternatives with the profile reported for your SIM, connect your iPhone and open **Wizard**.
 
 [First run](#first-run) · [Device support](#compatibility) · [Carrier guide](docs/portable/Operators.md) · [Windows guide](docs/portable/Windows.md) · [Recovery](docs/portable/Recovery.md#english)
@@ -79,6 +81,8 @@ Sample data. Select a screenshot to open it at full size.
 [![Reviewing a summary for 4PDA · CarrierPrism 8.14.1](docs/portable/screens8141/SafeSummaryEN.png)](docs/portable/screens8141/SafeSummaryEN.png)
 
 **Exporting a reference set for Cross**
+
+Export your selected examples to a CPRX file. Open it under Profiles → Reference… in [Cross](https://github.com/Joska123d/CarrierPrism/blob/cross-v8.14.1/README.en.md) and review the contents before applying. This leaves profiles on your device untouched.
 
 [![Exporting a reference set for Cross · CarrierPrism 8.14.1](docs/portable/screens8141/ExportCrossEN.png)](docs/portable/screens8141/ExportCrossEN.png)
 
