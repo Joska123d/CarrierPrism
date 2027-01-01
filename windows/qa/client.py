@@ -19,11 +19,28 @@ def _isolated_environment(home,online=False,*,runtime=None):
     # Keep test-only extractions out of the signed-in user's .net tree.
     # One component cache per checkout is enough, even with many clients.
     runtime=ROOT/'tmp'/'client-runtime' if runtime is None else Path(runtime)
-    for path in (runtime,runtime/'bundles'):
-        if (not path.is_absolute() or path.is_symlink() or path.is_junction()
-                or not path.resolve().is_relative_to(ROOT/'tmp')):
-            raise ValueError('Expected test runtime inside tmp')
-    runtime.mkdir(exist_ok=True,parents=True)
+    # A different process can create the parent of a missing path while
+    # Windows resolves it. Build one level at a time and resolve only existing
+    # directories. Keep the requested 8.3 spelling for check_release.py.
+    tmp=ROOT/'tmp'
+    depth=len(tmp.parts)
+    error='Expected test runtime inside tmp'
+    if (not runtime.is_absolute() or '..' in runtime.parts
+            or runtime.drive.casefold()!=tmp.drive.casefold() or len(runtime.parts)<depth):
+        raise ValueError(error)
+    path=Path(*runtime.parts[:depth])
+    if (path.is_symlink() or path.is_junction() or not path.is_dir()
+            or path.resolve(strict=True)!=tmp):
+        raise ValueError(error)
+    for name in (*runtime.parts[depth:],'bundles'):
+        path=path/name
+        if path.is_symlink() or path.is_junction():
+            raise ValueError(error)
+        if not path.is_dir():
+            path.mkdir(exist_ok=True)
+        if (path.is_symlink() or path.is_junction()
+                or not path.resolve(strict=True).is_relative_to(tmp)):
+            raise ValueError(error)
     env={k:v for k,v in os.environ.items() if not k.startswith(('CARRIER_','PYTHON','CS_','_CARRIERPRISM_',
               'COREHOST_TRACE','DOTNET_HOST_TRACE','DOTNET_ROOT','DOTNET_HOST_PATH','DOTNET_ADDITIONAL_DEPS',
               'DOTNET_SHARED_STORE','DOTNET_STARTUP_HOOKS'))}

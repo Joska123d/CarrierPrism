@@ -34,7 +34,23 @@ def check_downloads(version):
     prefix=f'/releases/download/v{version}/CarrierPrism-{version}-'
     required={prefix+asset for asset in ('Portable-Windows-x64.zip','StartCheck-x64.zip','Guide.html')}
     allowed=required|{prefix+asset for asset in ('Compatibility.html','source-and-tests.zip')}
-    post=text('dev/post82.txt')
+    post=text('dev/details82.txt')
+    announcement=text('dev/post82.txt')
+    header='https://4pda.to/forum/index.php?showtopic=1131653&view=findpost&p=146515540'
+    release=project+f'/releases/tag/v{version}'
+    assert announcement.startswith(f'[size=3][b]CarrierPrism {version} ')
+    assert re.findall(r'\[url=([^\]]+)\]([^\[]+)\[/url\]',announcement,re.I)==[
+        (header,'Шапка темы'),(release,f'Релиз v{version} на GitHub')]
+    assert announcement.lower().count('http')==2 and '/download/' not in announcement.lower()
+    assert not re.search(r'\[attachment|/dl/post/|\{\{|\[img',announcement,re.I)
+    entries=json.loads(text('app/Assets/Faq.json'))
+    assert len(entries)==len({e['Id'] for e in entries})>=20
+    assert all(e['QuestionRu'].endswith('?') and e['QuestionEn'].endswith('?') and
+               min(len(e['AnswerEn']),len(e['AnswerRu']))>60 for e in entries)
+    for copy in (announcement,post,text('dev/readme82.txt')):
+        assert 'Ctrl + F1' in copy and 'FAQ' in copy and 'на свой страх и риск' in copy
+    assert 'на свой страх и риск' in text('dev/readme82.txt') and 'на свой страх и риск' in post
+    assert f'Все {len(entries)} ответов' in announcement
     links=re.findall(r'\[url=([^\]]+)\]',post,flags=re.I)
     assert post.startswith(f'[size=3][b]CarrierPrism {version} ')
     assert sorted(re.findall(r'\{\{(\w+)\}\}',post))==['EXE_HASH','MB','ZIP_HASH']
@@ -42,6 +58,9 @@ def check_downloads(version):
     assert all(url.startswith(project+'/') or url=='https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1' for url in links)
     previous={item['version'] for item in json.loads(text('app/Assets/PublishedArchives.json'))}
     listed=re.findall(r'^\[b\](\d+\.\d+\.\d+)\[/b\]',post,re.M)
+    # A correct URL can still sit beside a stale visible version label.
+    buttons=re.findall(r'^\[b\]Версия: ([^\[]+)\[/b\] +\[url=([^\]]+)\]',post,re.M)
+    assert buttons==[(version,project+prefix+'Portable-Windows-x64.zip')],buttons
     assert listed==sorted(previous|{version},key=lambda v:tuple(map(int,v.split('.'))),reverse=True)
     assert '«Проверить файлы»' in post or 'Восстановление → Проверить файлы' in post
     assert 'Возврат' in post or 'возврат' in post
@@ -138,7 +157,10 @@ def check_quick_start(version):
     history=json.loads(text('app/Assets/PublishedArchives.json'))
     versions=sorted({h['version'] for h in history}, key=lambda v:tuple(map(int,v.split('.'))))
     assert f"ЧТО НОВОГО В {version}" in doc
-    assert f"{len(history)} архивов" in doc and f"от {versions[0]} до {versions[-1]}" in doc
+    count=len(history)
+    form='архивов' if 11<=count%100<=14 else (
+        'архив' if count%10==1 else 'архива' if count%10 in (2,3,4) else 'архивов')
+    assert re.search(rf'(?<!\d){count} {form}\b',doc) and f"от {versions[0]} до {versions[-1]}" in doc
     with zipfile.ZipFile(ROOT/'engine/AppleCatalogs.zip') as archive:
         catalogs=len(json.loads(archive.read('sources.json')))
     assert f"{catalogs} каталог" in doc
@@ -203,12 +225,12 @@ def check():
         assert marker in text(path),f'{path}: expected {marker}'
     assert f"app.command('health')['release']=='{version}'" in text('qa/upgrade.py')
     assert text('dev/readme82.txt').startswith(prefixes['dev/readme82.txt'])
-    for path in ('dev/post82.txt','dev/preview82.py'):
+    for path in ('dev/details82.txt','dev/preview82.py'):
         data=text(path)
         assert f'/releases/download/v{version}/{name}' in data,path
         refs=re.findall(r'/(?:download|blob|tree|releases/tag)/v(\d+\.\d+\.\d+)',data)
         assert set(refs)=={version,'7.1.1'},(path,refs)
-    for path in ('dev/readme82.txt','dev/post82.txt'):
+    for path in ('dev/readme82.txt','dev/details82.txt'):
         data=text(path)
         assert '4\u041f\u0414\u0410' not in data and '4PDA' in data and 'yvl86' in data,path
     print('PASS',version,name,'versions, binary, links and documentation')

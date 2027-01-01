@@ -65,15 +65,19 @@ internal static class ComparisonText
     // A reference to the same public address has the same letter within one
     // comparison. Redact even a short intranet name and never share the URL.
     internal static string[] Values(string key,params (GuideFile? File,string Raw)[] fields)
+        =>Readings(key,null,fields);
+
+    internal static string[] Readings(string key,Func<string,string>? display,
+        params (GuideFile? File,string Raw)[] fields)
     {
         var result=new string[fields.Length];
         Dictionary<string,string>? letters=null;
         for(int i=0;i<fields.Length;i++)
         {
             var (file,raw)=fields[i];
-            if(file==null){result[i]=Value(key,raw);continue;}
+            if(file==null){result[i]=Share(Value(key,raw),display);continue;}
             var cell=FieldReading.For(file,key,raw);
-            result[i]=cell.ForCopy;
+            result[i]=cell.CopyFor(display);
             if(key!="Адрес центра MMS"||!cell.Direct||cell.Secondary==""||
                Handbook.Center(FileTrace.Read(file).Trace) is not {} center||center.Summary!=cell.Secondary)continue;
             letters??=new(StringComparer.Ordinal);
@@ -83,46 +87,63 @@ internal static class ComparisonText
                 mark="АБВ"[letters.Count].ToString();
                 letters[center.Address]=mark;
             }
-            result[i]=Value(key,result[i]+" · адрес "+mark+
-                (center.Size is >0 and <=16777216?" · "+center.Size.ToString("N0",CultureInfo.InvariantCulture).Replace(',','\u202f')+" Б":""));
+            string alias=Share("адрес "+mark,display);
+            string size=center.Size is >0 and <=16777216?
+                " · "+center.Size.ToString("N0",CultureInfo.InvariantCulture).Replace(',','\u202f')+" "+Share("Б",display):"";
+            result[i]=Value(key,result[i]+" · "+alias+size);
         }
         return result;
     }
 
-    internal static string Format(string source,string left,string right,string status,
-        string note,ComparisonGroup[] groups,bool table,GuideFile? first=null,GuideFile? second=null)
+    // Redact the source before giving it to a formatter. Validate its output too:
+    // a translated string cannot create another cell, formula or unredacted value.
+    internal static string Share(string text,Func<string,string>? display)
     {
-        string[] Pair(ComparedValue field)=>Values(field.Name,(first,field.Left),(second,field.Right));
-        string Line(params string[] cells)=>string.Join('\t',cells.Select(Cell));
+        string safe=Cell(text);
+        if(display==null)return safe;
+        if(safe=="Скрыто"||(!text.Contains('\n')&&!text.Contains('\r')))return Cell(display(safe));
+        // A heading and a provenance note are independent phrases. Flatten
+        // after localization so a cell stays on one line in either format.
+        var lines=text.ReplaceLineEndings("\n").Split('\n',StringSplitOptions.RemoveEmptyEntries);
+        return Cell(string.Join(" · ",lines.Select(line=>Cell(display(Cell(line))))));
+    }
+
+    internal static string Format(string source,string left,string right,string status,
+        string note,ComparisonGroup[] groups,bool table,GuideFile? first=null,GuideFile? second=null,
+        Func<string,string>? display=null)
+    {
+        string Print(string text)=>Share(text,display);
+        string[] Pair(ComparedValue field)=>Readings(field.Name,display,(first,field.Left),(second,field.Right));
+        string Line(params string[] cells)=>string.Join('\t',cells.Select(Print));
         List<string> lines=[];
         if(table)
         {
             lines.Add(Line("Источник","Раздел","Параметр",left,right));
             foreach(var group in groups)
                 foreach(var field in group.Items)
-                    lines.Add(Line([source,group.Title,field.Name,..Pair(field)]));
+                    lines.Add(Line(source,group.Title,field.Name)+"\t"+string.Join('\t',Pair(field)));
         }
         else
         {
-            lines.Add(Cell(source));
-            lines.Add(Cell(left)+" → "+Cell(right));
-            lines.Add(Cell(status));
+            lines.Add(Print(source));
+            lines.Add(Print(left)+" → "+Print(right));
+            lines.Add(Print(status));
             foreach(var group in groups)
             {
                 lines.Add("");
-                lines.Add(Cell(group.Title));
+                lines.Add(Print(group.Title));
                 foreach(var field in group.Items)
                 {
                     var pair=Pair(field);
                     var a=pair[0];var b=pair[1];
-                    var values=field.Changed||a!=b?a+" → "+b:
+                    var values=field.Changed||pair[0]!=pair[1]?a+" → "+b:
                         field.HasGap||field.Left is Handbook.Absent or "Есть"
-                            ?a+" (в обоих файлах)":a+" (одинаково)";
-                    lines.Add("• "+Cell(field.Name)+" — "+values);
+                        ?a+" "+Print("(в обоих файлах)"):a+" "+Print("(одинаково)");
+                    lines.Add("• "+Print(field.Name)+" — "+values);
                 }
             }
             lines.Add("");
-            lines.Add(Cell(note));
+            lines.Add(Print(note));
         }
         return string.Join(Environment.NewLine,lines);
     }

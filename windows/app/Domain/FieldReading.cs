@@ -18,6 +18,15 @@ internal readonly record struct FieldReading(string Label,string Value,string So
     internal string Short=>Indirect?Source+" · "+Value:Value;
     internal string Display=>Summaries==""?Short:Short+"\n"+Summaries;
     internal string ForCopy=>ComparisonText.Value(Label,Direct?Value+" · "+Source:Summaries==""?Short:Short+" · "+Summaries.Replace("\n"," · ",StringComparison.Ordinal));
+    // Keep compound screen labels intact. Flatten them only after translating
+    // each line, and never pass a personal field or value to a formatter.
+    internal string CopyFor(Func<string,string>? display)
+    {
+        string safe=ForCopy;
+        if(display==null||safe=="Скрыто")return ComparisonText.Share(safe,display);
+        string[] labels=Direct?[Value,Source]:Display.Split('\n');
+        return ComparisonText.Cell(string.Join(" · ",labels.Select(s=>ComparisonText.Share(s,display))));
+    }
     internal string Search=>ProfileRow.Normalize(string.Join(' ',Label,Path,Source,Value,Summaries));
     internal string Help=>string.Join("\n",new[]{Source+(Path==""?"":"  ·  "+Path),Secondary,Detail,Handbook.Tip(Label)}
         .Where(x=>x!="").Distinct());

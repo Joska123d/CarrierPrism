@@ -69,6 +69,8 @@ internal sealed partial record ProfileSnapshot(string Format,DateTimeOffset Take
     [JsonIgnore] public string SystemLabel=>(Tablet?"iPadOS ":"iOS ")+(Find(Product,Version,Build)?.ToString()??(Build==""?Version:$"{Version} ({Build})"));
     internal static string SafePackage(string? value)=>Name(value);
     internal static bool SafeNumber(string? value)=>Numeric(value);
+    // Display comparison only. Keep the original reading, file checks and write guards exact.
+    internal static bool SameVersion(string a,string b)=>ConfirmationCheck.CompareVersions(a,b)==0;
     public bool IsValid()=>ValidHistory()&&(Build==""||Find(Product,Version,Build)!=null)&&Lines.Any(x=>x.Known);
     internal bool ValidHistory()
     {
@@ -159,7 +161,7 @@ internal sealed partial record ProfileSnapshot(string Format,DateTimeOffset Take
             used.Add(before.Slot);
             var outcome=!line.Known||!before.Known?LineOutcome.Unknown:
                 before.Profile!=line.Profile?LineOutcome.Profile:
-                before.Version!=line.Version?LineOutcome.Version:LineOutcome.Match;
+                SameVersion(before.Version,line.Version)?LineOutcome.Match:LineOutcome.Version;
             result.Add(new(before,line,outcome,bySlot));
         }
         foreach(var missing in old.Lines.Where(l=>!used.Contains(l.Slot)))

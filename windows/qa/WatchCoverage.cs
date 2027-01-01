@@ -27,6 +27,28 @@ internal sealed partial class ShellWindow
         var inconsistent=same with{New=same.New with{Evidence=same.New.Evidence! with{Facts=stats}}};
         Lab.Require(!ReleaseFocus.Valid([inconsistent],true)&&ReleaseFocus.Valid([same],true)&&
                 !ReleaseFocus.Valid([fresh with{New=new("absent")}],true),"WATCH invariant rejects impossible content and phantom item");
+        foreach(string value in new[]{"73","073.0","73.000000000.0.0.0.0"})
+        {
+            var number=same with{Old=same.Old with{Version="73.0"},New=same.New with{Version=value}};
+            var filesChanged=baseFile with{Old=baseFile.Old with{Version="73.0"},New=baseFile.New with{Version=value}};
+            Lab.Require(ReleaseFocus.Valid([number],true)&&!number.Differs&&!number.NeedsReview&&
+                ReleaseFocus.Valid([filesChanged],true)&&!filesChanged.NumberChanged&&filesChanged.Differs&&
+                filesChanged.NeedsReview&&filesChanged.Parts.Length>0,"WATCH: normalized version preserves file differences");
+        }
+        var withGaps=baseFile with{
+            Old=baseFile.Old with{Evidence=baseFile.Old.Evidence! with{Facts=[0,2,0,1,3,0,0,2,0,6,0]}},
+            New=baseFile.New with{Evidence=baseFile.New.Evidence! with{Facts=[1,0,0,2,3,4,0,1,0,0,0]}}};
+        Lab.Require(ReleaseFocus.Valid([withGaps],true)&&
+            withGaps.ComparedFields(false,false).SequenceEqual(new[]{3,7})&&
+            withGaps.ComparedFields(false,true).SequenceEqual(new[]{0,1,5,9})&&
+            withGaps.ComparedFields(true,false).SequenceEqual(new[]{7})&&
+            withGaps.ComparedFields(true,true).SequenceEqual(new[]{5}),
+            "WATCH: one-sided values never count as switches, iPad only compares data fields");
+        var high=same with{Old=same.Old with{Version="999999999.0"},New=same.New with{Version="999999999.0.0.0.0.1"}};
+        Lab.Require(ReleaseFocus.Valid([high],true)&&high.NumberChanged&&high.NeedsReview&&
+            !ReleaseFocus.Valid([high with{New=high.New with{Version="9999999999.0"}}],true)&&
+            ConfirmationCheck.CompareVersions("999999999.0","999999999.0.0")==null,
+            "WATCH: full read-only range, validation and separate write boundary");
         Lab.Require(fresh.ListedChange&&removed.ListedChange&&fresh.Differs&&removed.Differs&&
             !uncertain.ListedChange&&uncertain.NeedsReview&&!uncertain.Differs&&
             ShortVerdict(fresh).Contains("Появился")&&ShortVerdict(removed).Contains("Больше нет"),

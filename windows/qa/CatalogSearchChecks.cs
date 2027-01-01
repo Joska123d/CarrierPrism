@@ -3,10 +3,54 @@ namespace CarrierSelector;
 
 internal sealed partial class ShellWindow
 {
+    static void CheckBetaCatalogSource()
+    {
+        var set=Handbook.Examples.Snapshots.Single(x=>x.Target.Product=="iPhone18,1"&&x.Target.Build=="24D5036h");
+        var apple=set.Files.Where(x=>!x.Bundled).Select((x,i)=>new PackageData{
+            Key="beta-"+i,Name=x.Name,Version=x.Version,State="cloud",Source="apple"}).ToArray();
+        Lab.Require(apple.Length==680&&apple.Length==set.Files.Length,"27.4 beta 1 Apple reference for iPhone18,1");
+        // These two app rows are synthetic. One collides in both name and version.
+        var old=new PackageData{Key="kit-old",Name="MTN_cy",Version="72.0",State="included",Source="app"};
+        var same=old with{Key="kit-same",Name="Telia_dk",Version="74.5.1"};
+        var feed=new CatalogData{Target=set.Target,Rows=[old,..apple,same]};
+        var m=new CatalogModel([]);
+        m.Update(feed);
+        Lab.Require(m.Total==682&&m.View.Count==680&&m.View.Cast<ProfileRow>().All(x=>x.Data.Source=="apple"),
+            "beta keeps the full inventory internally");
+        foreach(var kit in new[]{old,same})
+        {
+            m.Query("="+kit.Name,ProfileFilter.All);
+            var row=m.View.Cast<ProfileRow>().Single();
+            Lab.Require(row.Data.Source=="apple"&&row.Version=="74.5.1","beta release "+kit.Name);
+            m.Query("="+kit.Name,ProfileFilter.Included);
+            Lab.Require(m.View.Cast<ProfileRow>().Single().Key==kit.Key,"explicit source "+kit.Name);
+        }
+        m.Query("",ProfileFilter.All);
+        m.Update(feed with{Rows=feed.Rows.Select(x=>x with{State="checking"}).ToArray()});
+        Lab.Require(m.View.Count==680&&m.View.Cast<ProfileRow>().All(x=>x.Data.Source=="apple"),
+            "outline uses source before file states are known");
+        m.Update(feed with{Rows=apple});
+        m.Query("",ProfileFilter.Included);
+        Lab.Require(m.View.IsEmpty&&m.Total==680,"no stale kit after a source disappears");
+    }
+
     static void CheckCatalogSearch(CatalogData catalog)
     {
-        var model=new CatalogModel([]);
+        var model=new CatalogModel(["MTN_cy","Telia_dk"]);
         model.Update(catalog);
+        foreach(var filter in Enum.GetValues<ProfileFilter>())
+        {
+            model.Query("",filter);
+            string source=filter==ProfileFilter.Included?"app":"apple";
+            var shown=model.View.Cast<ProfileRow>().ToArray();
+            Lab.Require(shown.All(x=>x.Data.Source==source),"source of "+filter);
+            if(filter is ProfileFilter.All or ProfileFilter.Included)
+                Lab.Require(shown.Select(x=>x.Key).ToHashSet().SetEquals(
+                    catalog.Rows.Where(x=>x.Source==source).Select(x=>x.Key)),"full source "+filter);
+            if(filter==ProfileFilter.Starred)
+                Lab.Require(shown.Length==2&&shown.All(x=>x.Version=="73.0"),"favorites do not add included editions");
+        }
+        CheckBetaCatalogSource();
         var cases=new (string Term,string Expected,ProfileFilter Filter)[]
         {
             ("MobiCom Mongolia","MobiCom_mn 73.0",ProfileFilter.All),
@@ -16,9 +60,11 @@ internal sealed partial class ShellWindow
             ("Vodafone HUN","Vodafone_hu 73.0",ProfileFilter.All),
             ("@us =ATT_US","ATT_US 73.0.3",ProfileFilter.All),
             ("@GB =O2_UK","O2_UK 73.0",ProfileFilter.All),
-            ("эпик Кипр 72.0","MTN_cy 72.0",ProfileFilter.All),
+            ("эпик Кипр 72.0","",ProfileFilter.All),
+            ("эпик Кипр 72.0","MTN_cy 72.0",ProfileFilter.Included),
             ("Tele2,Россия;73.0","Tele2_Sberbank_ru 73.0|Tele2_ru 73.0",ProfileFilter.All),
-            ("72.0/MTN|Cyprus","MTN_cy 72.0",ProfileFilter.All),
+            ("72.0/MTN|Cyprus","",ProfileFilter.All),
+            ("72.0/MTN|Cyprus","MTN_cy 72.0",ProfileFilter.Included),
             ("1&1 Germany =1and1_de","1and1_de 73.0",ProfileFilter.All),
             ("250-20","Tele2_ru 73.0",ProfileFilter.All),
             ("25002","MegaFon_ru 73.0",ProfileFilter.All),
@@ -30,7 +76,11 @@ internal sealed partial class ShellWindow
             ("25050","Tele2_Sberbank_ru 73.0",ProfileFilter.All),
             ("25001 @BY","",ProfileFilter.All),
             ("=Tele2_ru","Tele2_ru 73.0",ProfileFilter.All),
-            ("=MTN_cy","MTN_cy 72.0|MTN_cy 73.0",ProfileFilter.All),
+            ("=MTN_cy","MTN_cy 73.0",ProfileFilter.All),
+            ("=MTN_cy","MTN_cy 73.0",ProfileFilter.Saved),
+            ("=MTN_cy","MTN_cy 72.0",ProfileFilter.Included),
+            ("=Telia_dk","Telia_dk 73.0",ProfileFilter.All),
+            ("=Telia_dk","Telia_dk 68.0",ProfileFilter.Included),
             ("ьщишсщь_ьт","MobiCom_mn 73.0",ProfileFilter.All),
             ("Т2","Tele2_ru 73.0",ProfileFilter.All),
             ("Cyprus","MTN_cy 72.0",ProfileFilter.Included),
@@ -64,7 +114,7 @@ internal sealed partial class ShellWindow
             var old=new ProfileSearch(shortQuery);
             model.Query(shortQuery,ProfileFilter.All);
             var keys=model.View.Cast<ProfileRow>().Select(r=>r.Key).ToHashSet();
-            Lab.Require(model.Rows.All(r=>old.Match(r.Index)==keys.Contains(r.Key)),
+            Lab.Require(model.Rows.All(r=>(r.Data.Source=="apple"&&old.Match(r.Index))==keys.Contains(r.Key)),
                 "short query and punctuation parity "+shortQuery);
         }
         foreach(var invalid in new[]{"@","=","@RU @BY","@US @GB","25000","25799",

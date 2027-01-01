@@ -98,7 +98,7 @@ def _cdn_integration():
 
 
 UPSTREAM_VERSION = "7.0.1"
-APP_VERSION = "8.14.0"
+APP_VERSION = "8.14.1"
 MIN_SUPPORTED_IOS = (18, 0)
 
 # Waiting limits (seconds).  Module-level so the offline test-suite can shorten them.
@@ -2523,11 +2523,30 @@ def _saved_package_path(root: Path, relative: object, digest: str) -> Path:
     return candidate
 
 
+def _valid_baseline_package_version(state, original, identifier, version, *, prepared=False):
+    """Only an existing, independently verified iPhone return may be newer.
+
+    Never pick a replacement version from a catalog. As in the transfer
+    guard, equal sorting keys are not proof of an identical version string.
+    """
+    if (not _carrier_observed(original) or identifier != original["bundle_identifier"]
+            or not profile_version(version)):
+        return False
+    saved = original["bundle_version"]
+    if version == saved:
+        return True
+    return (prepared and str(state.get("product", "")).startswith("iPhone")
+            and _version_key(version) > _version_key(saved))
+
+
 def save_rollback_package(
     state: dict[str, object], original: dict[str, object],
     profile: dict[str, object], package_dir: Path,
 ) -> None:
     """Attach an immutable prepared rollback package to this SIM baseline."""
+    # Do this before archiving or replacing any earlier return pointer.
+    if not _valid_baseline_package_version(state, original, profile.get("identifier"), profile.get("version")):
+        raise BuildError("Подготовленный возврат не совпадает с исходным профилем.")
     path = baseline_path(state)
     data = _baseline_record(state)
     if not data or data.get("original") != original:
@@ -2572,6 +2591,8 @@ class _PreparedReturn:
         self.receipt = _baseline_record(state)
         if not self.receipt or self.receipt.get("original") != original:
             raise BuildError("Исходный профиль изменился при подготовке возврата.")
+        if not _valid_baseline_package_version(state, original, donor.get("identifier"), donor.get("version"), prepared=True):
+            raise BuildError("Подготовленный возврат не совпадает с исходным профилем.")
         self.directory = directory.absolute()
         self.manifest = load_manifest(directory)
         self.reference = for_preparation(donor)
@@ -2671,7 +2692,8 @@ def cached_rollback_package(
     rollback = data.get("rollback")
     if not isinstance(rollback, dict) or not isinstance(rollback.get("package"), str):
         return None
-    if not valid_original_identity(rollback):
+    if not _valid_baseline_package_version(state, original, rollback.get("bundle_identifier"),
+                           rollback.get("bundle_version"), prepared=True):
         return None
     try:
         package_dir = _saved_package_path(state_root(),rollback["package"],selector_digest(state))
@@ -2687,18 +2709,6 @@ def cached_rollback_package(
         entry = package_entry_for(manifest, "forward")
         if (str(entry.get("bundle_identifier")) != str(rollback.get("bundle_identifier"))
                 or str(entry.get("bundle_version")) != str(rollback.get("bundle_version"))):
-            return None
-        # The baseline is the authority: the cached package must BE the saved
-        # original carrier, not merely match its own attachment metadata.  The
-        # version may be newer (the catalog offers a later build of the same
-        # carrier), never older: iOS refuses a lower version of the same
-        # carrier over a user package.
-        if str(rollback.get("bundle_identifier")) != str(original.get("bundle_identifier")):
-            return None
-        original_key = _version_key(original.get("bundle_version"))
-        if not original_key:  # версию исходного профиля сравнить нельзя
-            return None
-        if _version_key(rollback.get("bundle_version")) < original_key:
             return None
     except (BuildError, OSError, ValueError):
         return None
@@ -2721,33 +2731,16 @@ def cached_rollback_package(
 
 
 def exact_profile(profiles: list[dict[str, object]], original: dict[str, object]) -> dict[str, object] | None:
-    identifier = str(original.get("bundle_identifier", ""))
-    version = str(original.get("bundle_version", ""))
-    matches = [
-        profile for profile in profiles
-        if str(profile.get("identifier")) == identifier
-        and str(profile.get("version") or audit_entry(profile)) == version
-    ]
-    # Returning to the SIM's own original carrier must stay possible, so an
-    # other-board variant is only a last resort, never a reason to refuse.
-    return next((p for p in matches if is_suitable(p)), matches[0] if matches else None)
-
-
-def compatible_original_profile(
-    profiles: list[dict[str, object]], original: dict[str, object],
-) -> dict[str, object] | None:
-    """Choose the newest signed same-carrier bundle not newer than baseline."""
-    identifier = str(original.get("bundle_identifier", ""))
-    target = version_tuple(original.get("bundle_version"))
-    candidates = []
+    """An index entry must name the exact original for a compatible board."""
+    if not _carrier_observed(original):
+        return None
     for profile in profiles:
-        if str(profile.get("identifier")) != identifier:
+        if profile.get("identifier") != original["bundle_identifier"] or not is_suitable(profile):
             continue
-        actual = version_tuple(profile.get("version") or audit_entry(profile))
-        if actual <= target:
-            candidates.append((is_suitable(profile), actual, profile))
-    # Suitable board variants first, then the newest version not above the original.
-    return max(candidates, key=lambda item: (item[0], item[1]))[2] if candidates else None
+        version = profile.get("version") or audit_entry(profile)
+        if version == original["bundle_version"]:
+            return profile if profile.get("version") else dict(profile, version=version)
+    return None
 
 
 CACHE_NAMES = ("packages",) + tuple(f"packages-{n}" for n in range(2, 10))
@@ -4283,32 +4276,20 @@ def build_plan(
         if original is None:
             raise BuildError(f"для {slot_label(line.get('slot'))} не удалось сохранить исходный профиль")
         rollback_profile = exact_profile(profiles, original)
-        if str(line.get("product", "")).startswith("iPad"):
-            if rollback_profile is None:
-                raise BuildError("Нет точного исходного пакета для этой сборки iPadOS. Установка не начата.")
-            require_suitable(rollback_profile, line)
-        elif rollback_profile is None:
-            rollback_profile = compatible_original_profile(profiles, original)
+        if rollback_profile is None and str(line.get("product", "")).startswith("iPad"):
+            raise BuildError("Нет точного исходного пакета для этой сборки iPadOS. Установка не начата.")
         if rollback_profile is None:
             name = str(original.get("bundle_identifier", "?")).removeprefix("com.apple.")
             raise BuildError(
                 f"для {slot_label(line.get('slot'))} нельзя заранее подготовить откат "
                 f"{name} {original.get('bundle_version', '')}; установка не начата"
             )
+        require_suitable(rollback_profile, line)
         audit_entry(rollback_profile)
         rollback_dir = prepare_package(rollback_profile, line)
         save_rollback_package(line, original, rollback_profile, rollback_dir)
         profile = dict(profile, _return_point=_PreparedReturn(line, original, rollback_profile, rollback_dir))
-        if (str(rollback_profile.get("identifier")) != str(original.get("bundle_identifier"))
-                or str(rollback_profile.get("version")) != str(original.get("bundle_version"))):
-            print(
-                f"{slot_label(line.get('slot'))}: точного исходного пакета "
-                f"{str(original.get('bundle_identifier', '?')).removeprefix('com.apple.')} "
-                f"{original.get('bundle_version', '')} нет; для безопасного отката подготовлен "
-                f"{rollback_profile['label']}."
-            )
-        else:
-            print(f"{slot_label(line.get('slot'))}: обратный пакет {rollback_profile['label']} подготовлен.")
+        print(f"{slot_label(line.get('slot'))}: обратный пакет {rollback_profile['label']} подготовлен.")
         plan.append((line, profile, forward))
     return plan
 
@@ -4516,17 +4497,17 @@ def build_restore_plan(
                 "исходный пакет; без него безопасный возврат невозможен"
             )
         profile = exact_profile(profiles, original)
-        exact = profile is not None
-        if str(line.get("product", "")).startswith("iPad"):
+        tablet = str(line.get("product", "")).startswith("iPad")
+        if tablet:
             # Never substitute a different build or an older unscoped receipt.
             # prepare_package uses the verified, board-specific bundle cache.
-            if not exact:
+            if profile is None:
                 raise BuildError("Для возврата на iPad нужна точная версия исходного пакета.")
+            # Equal identifiers and versions do not prove which iPad board
+            # or OS build a file is for. Check before the no-op shortcut.
             require_suitable(profile, line)
             cached = None
         else:
-            if profile is None:
-                profile = compatible_original_profile(profiles, original)
             cached = cached_rollback_package(line, original)
         if cached is not None and (profile is None or _version_key(cached[0]["version"])
                                    >= _version_key(profile["version"])):
@@ -4545,12 +4526,8 @@ def build_restore_plan(
         if already_active(line, profile, restore=True):
             continue
         refuse_unresolved_attempt(line, profile.get("label"))
-        if not exact:
-            notes.append(
-                f"{slot_label(line.get('slot'))}: точной версии "
-                f"{original.get('bundle_version', '')} нет; будет отправлен "
-                f"Apple-подписанный {profile['label']}."
-            )
+        if not tablet:
+            require_suitable(profile, line)
         audit_entry(profile)
         package_dir = prepare_package(profile, line)
         save_rollback_package(line, original, profile, package_dir)

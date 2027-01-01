@@ -128,7 +128,7 @@ internal sealed partial class ShellWindow
         transferring=catalog.Target;
         foreach(var row in samples)row.Busy=true;
         IndicateTransfer([new(samples[0].Key,"saved"),new(samples[0].Key,"saved"),new(samples[1].Key,"saved"),new("unknown","saved")]);
-        Lab.Require(totals.Select(x=>x.Text).SequenceEqual(new[]{catalog.Total,old.Saved+2,catalog.Included,
+        Lab.Require(totals.Select(x=>x.Text).SequenceEqual(new[]{catalog.Rows.Count(r=>r.Data.Source=="apple"),old.Saved+2,catalog.Included,
             old.Cloud-1,old.Errors-1}.Select(i=>i.ToString()))&&samples.All(x=>!x.Available),
             "cloud and repair counted once without offering unverified rows");
         foreach(var row in samples){row.ReadBack=false;row.Busy=false;}

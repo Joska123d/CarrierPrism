@@ -241,4 +241,42 @@ class TabletSupport(unittest.TestCase):
             with self.assertRaises(core.BuildError):core.build_restore_plan([sample()],[LINE])
             self.assertEqual(core.build_restore_plan([sample('MegaFon_ru')],[LINE]),([],[]))
             check.assert_called_once()
+    def test_ipad_restore_checks_source_before_reporting_active(self):
+        # The selected profile name and version already match the reported SIM.
+        # Neither an exact match nor an optimistic catalog score proves scope.
+        import tempfile
+        good=sample('MegaFon_ru')
+        with contextlib.ExitStack() as stack:
+            folder=Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            stack.enter_context(patch.object(core,'load_binding',return_value=None))
+            stack.enter_context(patch.object(core,'remember_baseline',return_value=ORIGINAL))
+            stack.enter_context(patch.object(core,'cached_rollback_package',side_effect=AssertionError('phone-only cache')))
+            stack.enter_context(patch.object(core,'bundle_path',return_value=folder))
+            active=stack.enter_context(patch.object(core,'already_active',return_value=True))
+            prepare=stack.enter_context(patch.object(core,'prepare_package',side_effect=AssertionError('wrote package')))
+            save=stack.enter_context(patch.object(core,'save_rollback_package',side_effect=AssertionError('changed backup')))
+            def plan(profile):
+                return core.build_restore_plan([profile],[LINE])
+            fields=good['cdn']
+            for name,change in (
+                    ('model',dict(cdn=dict(fields,device='iPad17,4'))),
+                    ('board',dict(cdn=dict(fields,hardware='J821AP'))),
+                    ('build',dict(cdn=dict(fields,build='24B156'))),
+                    ('os',dict(cdn=dict(fields,index_ios='27.2.1'))),
+                    ('version',dict(cdn=dict(fields,version='74.0.0'))),
+                    ('no source',dict(cdn=None)),
+                    ('no file',dict(path=''))):
+                with self.subTest(case=name),self.assertRaises(core.BuildError):
+                    plan(good|change)
+            target=folder/'supported_devices.plist'
+            target.write_bytes(plistlib.dumps(dict(SupportedDevicesExactMatch=['J821AP'])))
+            with self.assertRaises(core.BuildError):
+                plan(good)
+            active.assert_not_called()
+            target.write_bytes(plistlib.dumps(dict(SupportedDevicesExactMatch=['J818AP'])))
+            self.assertEqual(plan(good),([],[]))
+            active.assert_called_once_with(LINE,good,restore=True)
+            prepare.assert_not_called()
+            save.assert_not_called()
+
 if __name__=='__main__':unittest.main()

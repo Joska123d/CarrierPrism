@@ -94,7 +94,7 @@ def device_view(engine,view):
     warning=view.get('warning') or ''
     if not ready:
         reason=source_problem(warning) or export_text(warning)[:330] or 'Сведения о прошивке недоступны.'
-        warning=('Каталог системы не получен. Показаны только встроенные пакеты. ' if rows else 'Каталог системы не получен. ')+reason
+        warning=('Каталог системы не получен. Встроенные профили доступны в разделе «Комплект». ' if rows else 'Каталог системы не получен. ')+reason
     extra=[]
     if ready:
         for src,status in view.get('download_only',()):

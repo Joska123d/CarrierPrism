@@ -7,7 +7,7 @@ namespace CarrierSelector;
 internal sealed record ReturnFact(string State,string Name="",string Version="")
 {
     internal string Caption=>Name+" "+Version;
-    internal bool Shaped()=>State is "record" or "prepared" or "listed" or "draft" or "stored"
+    internal bool Shaped()=>State is "record" or "prepared" or "listed" or "included" or "both" or "draft" or "stored"
         ? !string.IsNullOrEmpty(Name)&&!string.IsNullOrEmpty(Version)&&
           !ConfirmationCheck.General(Name)&&ConfirmationCheck.ValidPackageLabel(Caption)
         : Name==""&&Version=="";
@@ -38,6 +38,7 @@ internal sealed record ReturnLine(ReturnFact Baseline,ReturnFact Package,ReturnF
         return Package.State switch
         {
             "listed"=>Baseline.Caption==Package.Caption,
+            "included" or "both"=>Point.State!="tablet"&&Baseline.Caption==Package.Caption,
             "prepared"=>Point.State!="tablet"&&Baseline.Name==Package.Name&&
                         ConfirmationCheck.CompareVersions(Baseline.Version,Package.Version) is >=0,
             "unconfirmed"=>Point.State!="tablet",

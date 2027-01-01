@@ -108,10 +108,10 @@ internal sealed record SnapshotPair(WatchedProfile? Old,WatchedProfile? New,Snap
     internal bool Paired=>Old!=null&&New!=null&&Link!=SnapshotLink.Unpaired;
     internal bool Moved=>Paired&&Old!.Slot!=New!.Slot;
     internal bool ChangedName=>Paired&&Old!.Profile!=""&&New!.Profile!=""&&Old.Profile!=New.Profile;
-    internal bool ChangedVersion=>Paired&&Old!.Known&&New!.Known&&Old.Version!=New.Version;
+    internal bool ChangedVersion=>Paired&&Old!.Known&&New!.Known&&!ProfileSnapshot.SameVersion(Old.Version,New.Version);
     internal bool SameProfile=>Paired&&Old!.Known&&New!.Known&&!ChangedName&&!ChangedVersion;
     internal bool CatalogChanged=>Paired&&OldContext is {CatalogName.Length:>0} a&&NewContext is {CatalogName.Length:>0} b&&
-        (a.CatalogName!=b.CatalogName||a.CatalogVersion!=""&&b.CatalogVersion!=""&&a.CatalogVersion!=b.CatalogVersion);
+        (a.CatalogName!=b.CatalogName||a.CatalogVersion!=""&&b.CatalogVersion!=""&&!ProfileSnapshot.SameVersion(a.CatalogVersion,b.CatalogVersion));
     internal bool DifferentCatalogCoverage=>Paired&&
         ((OldContext?.CatalogName is {Length:>0})!=(NewContext?.CatalogName is {Length:>0})||
          (OldContext?.CatalogVersion is {Length:>0})!=(NewContext?.CatalogVersion is {Length:>0}));

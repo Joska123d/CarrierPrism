@@ -41,13 +41,16 @@ internal sealed partial class ShellWindow
         "unknown"=>RText("версия неизвестна","unknown version"),
         _=>RText("нет каталога","no catalog")
     };
-    static string ShortVerdict(ReleaseFocus f)
+    static string ShortVerdict(ReleaseFocus f,bool tablet=false)
     {
+        bool settings=f.ComparedFields(tablet,false).Length!=0;
+        bool oneSide=f.ComparedFields(tablet,true).Length!=0;
         if(f.NumberChanged)
         {
             string v=f.Old.Version+" → "+f.New.Version;
             if(!f.Pair)return v+RText("   ·   Файлы сверены не полностью","   ·   Incomplete file check");
-            if(f.Different.Length>0)return v+RText("   ·   Изменились параметры","   ·   Settings changed");
+            if(settings)return v+RText("   ·   Изменились параметры","   ·   Settings changed");
+            if(oneSide)return v+RText("   ·   Часть полей видна только в одном выпуске","   ·   Some fields appear in just one release");
             if(f.OnlyMetadata)return v+RText("   ·   Изменились только сведения о пакете или подписи","   ·   Only metadata or signatures changed");
             if(f.Sections is {Length:>0})return v+RText("   ·   Изменился carrier.plist","   ·   carrier.plist changed");
             return v+RText("   ·   Другая версия в каталоге","   ·   Catalog version changed");
@@ -58,7 +61,8 @@ internal sealed partial class ShellWindow
             _ when f.New.State=="absent"&&f.Old.Version!=null=>RText("Больше нет в каталоге","No longer listed"),
             _=>RText("Сравнение неполное","Partial comparison")
         };
-        if(f.Different.Length>0)return RText("Изменились параметры","Settings changed");
+        if(settings)return RText("Изменились параметры","Settings changed");
+        if(oneSide)return RText("Часть полей видна только в одном выпуске","Some fields appear in just one release");
         if(f.Parts.Length==0)return RText("Версия и файлы совпали","Same version and files");
         if(f.OnlyMetadata)
             return RText("Изменились только сведения о пакете или подписи","Only package metadata or signatures changed");
@@ -137,9 +141,9 @@ internal sealed partial class ShellWindow
             var line=Cols(-1,0);
             var label=line.Put(Stack());
             label.Put(Text(item.Name,14,"Ink",true,true));
-            label.Put(Body(ShortVerdict(item),13.5,item.Pair?"Secondary":"Warning").Pad(0,3,7));
+            label.Put(Body(ShortVerdict(item,pair.Target.Tablet),13.5,item.Pair?"Secondary":"Warning").Pad(0,3,7));
             line.Put(Glyph("chevron",14,"Muted"),1).VerticalAlignment=VerticalAlignment.Center;
-            var button=top.Put(Btn(item.Name+" · "+ShortVerdict(item),()=>{
+            var button=top.Put(Btn(item.Name+" · "+ShortVerdict(item,pair.Target.Tablet),()=>{
                 if(current==Section.Releases&&ReferenceEquals(paintedFocus,pair)&&line.IsVisible&&!sheet.Active&&
                     !closing&&!busy&&checking==null)ShowFocusDetails(pair,item);
             },style:"QuietButton").Pad(0,2));
@@ -162,7 +166,7 @@ internal sealed partial class ShellWindow
     void ShowFocusDetails(ReleaseDiff pair,ReleaseFocus item)
     {
         var content=Stack();
-        content.Put(Text(ShortVerdict(item),17,"Ink",true,true).Pad(0,0,0,9));
+        content.Put(Text(ShortVerdict(item,pair.Target.Tablet),17,"Ink",true,true).Pad(0,0,0,9));
         void Row(Firmware? os,ReleaseSample sample)
         {
             if(os==null)return;
@@ -184,10 +188,21 @@ internal sealed partial class ShellWindow
         if(item.Pair)
         {
             var a=item.Old.Evidence!;var b=item.New.Evidence!;
-            var changes=item.Different;
+            bool tablet=pair.Target.Tablet;
+            var changes=item.ComparedFields(tablet,false);
+            var oneSide=item.ComparedFields(tablet,true);
             if(changes.Length>0)content.Put(Text(RText("Параметры профиля","Profile settings"),15,"Ink",true,true).Pad(0,15,0,4));
             foreach(int i in changes)
                 content.Put(Body(PropertyName(i)+"  ·  "+PropertyValue(a.Facts[i])+"  →  "+PropertyValue(b.Facts[i]),14,"Secondary").Pad(0,3));
+            if(oneSide.Length>0)
+            {
+                content.Put(Text(RText("Значение есть только в одном выпуске","Value available in one release only"),15,"Ink",true,true).Pad(0,15,0,4));
+                content.Put(Body(RText("Прочерк означает, что сравнить значение нельзя. Проверьте услугу у оператора.",
+                    "A dash means there is no value to compare. Check service availability with your carrier."),13,"Muted").Pad(0,0,0,5));
+                static string Known(int fact)=>fact==0?"—":PropertyValue(fact);
+                foreach(int i in oneSide)
+                    content.Put(Body(PropertyName(i)+"  ·  "+Known(a.Facts[i])+"  →  "+Known(b.Facts[i]),14,"Secondary").Pad(0,3));
+            }
             if(item.Sections is {Length:>0} sections)
             {
                 content.Put(Text(RText("Изменённые разделы carrier.plist","Changed sections in carrier.plist"),15,"Ink",true,true).Pad(0,15,0,4));

@@ -68,7 +68,7 @@ internal sealed partial class ShellWindow
     {
         if(bookPackages&&bookUnavailable!="")
         {
-            if(BookSet.Selected(bookUnavailable) is {} f&&BookMatches(f)&&BookTextMatches(f,new(bookQuery.Text)))
+            if(BookView.Selected(bookUnavailable) is {} f&&BookMatches(f)&&BookTextMatches(f,new(bookQuery.Text)))
             {
                 bookKey=f.Id;bookUnavailable="";
             }
@@ -79,21 +79,24 @@ internal sealed partial class ShellWindow
     }
     void BookFilterDialog()
     {
+        if(closing||sheet.Active||current!=Section.Library||!bookPackages)return;
         var source=bookActive;
+        var view=BookView;
         var active=bookSelected.ToHashSet();
         var criteria=CriteriaFor(source.Set.Target);
         string initial=bookQuery.Text;
         var query=new ProfileSearch(initial);
-        var searched=source.Set.Files.Where(f=>BookTextMatches(f,query)).ToArray();
+        var searched=view.Files.Where(f=>BookTextMatches(f,query)).ToArray();
         var body=Stack();
-        body.Put(Body(BookSet.Title,13.8,"Secondary"));
+        body.Put(Body(bookKits?"Комплект CarrierPrism":BookSet.Title,13.8,"Secondary"));
         body.Put(Body("Должны выполняться все выбранные условия. Для фильтров по серверу учитываются только прочитанные файлы. Услуги на SIM не проверяются.",13.5).Pad(0,6,0,8));
         var count=body.Put(Text("",15,"AccentInk",true,true).Pad(0,3,0,10));
         bool clearSearch=false;
         var checks=new List<CheckBox>();
         var confirm=Btn("Показать",()=>{
+            if(closing||!sheet.Owns(body))return;
             sheet.Hide();
-            if(current!=Section.Library||!bookPackages||!source.Set.Target.Same(BookSet.Target)||
+            if(current!=Section.Library||!bookPackages||!ReferenceEquals(view,BookView)||!source.Set.Target.Same(BookSet.Target)||
                bookActive.Pane!=source.Pane||initial!=bookQuery.Text)
             {
                 Say("Источник изменился. Откройте фильтры ещё раз.","Warning");
@@ -104,7 +107,7 @@ internal sealed partial class ShellWindow
         },style:"Primary");
         void Recount()
         {
-            var scope=clearSearch?source.Set.Files:searched;
+            var scope=clearSearch?view.Files:searched;
             int n=scope.Count(f=>active.All(x=>x.Accept(f)));
             count.Text=query.Length==0||clearSearch?$"Подходит по параметрам   {n} из {scope.Length}":
                 $"С учётом поиска   {n} из {scope.Length}";
@@ -114,9 +117,9 @@ internal sealed partial class ShellWindow
         if(query.Length!=0)
         {
             var any=body.Put(new CheckBox{
-                Content=Body("Очистить поиск и применить фильтры ко всему каталогу",13.3,"Secondary").Pad(6),
+                Content=Body(bookKits?"Очистить поиск и применить фильтры ко всему комплекту":"Очистить поиск и применить фильтры ко всему каталогу",13.3,"Secondary").Pad(6),
                 HorizontalAlignment=HorizontalAlignment.Left
-            }.NameAs("Применить фильтры ко всему каталогу").Pad(1,0,1,10));
+            }.NameAs(bookKits?"Применить фильтры ко всему комплекту":"Применить фильтры ко всему каталогу").Pad(1,0,1,10));
             any.Checked+=(_,_)=>{clearSearch=true;Recount();};
             any.Unchecked+=(_,_)=>{clearSearch=false;Recount();};
         }

@@ -551,6 +551,8 @@ internal sealed partial class ShellWindow : Window
     {
         if(sheet.Active||e.Handled||e.IsRepeat||modifiers is not (ModifierKeys.None or ModifierKeys.Control))return;
         if(modifiers!=ModifierKeys.None&&e.Key is Key.Escape or Key.F5 or Key.F6)return;
+        if(e.Key==Key.F1&&modifiers==ModifierKeys.Control)
+        {e.Handled=true;ShowFaq();return;}
         if(e.Key==Key.F1&&modifiers==ModifierKeys.None)
         {e.Handled=true;KeyReference();return;}
         if(drawer&&e.Key==Key.Escape){HideDrawer();e.Handled=true;return;}

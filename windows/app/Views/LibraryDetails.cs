@@ -67,6 +67,9 @@ internal sealed partial class ShellWindow
         Topic("package","Откуда берутся параметры","Where the settings come from",
             "В «Все модели» можно выбрать устройство и выпуск без интернета. Архив показывает настройки файлов, встроенные примеры добавляют сведения о прошивке. «Профили SIM» и «Загрузки» показывают открытые каталоги. После проверки прошивки можно сравнить параметры ещё до сохранения файла. Версия у каждого пакета своя.",
             "Choose a device and release offline under All models. The archive shows file settings. Built-in examples add information about the firmware. SIM profiles and Downloads show open catalogs. Once the firmware is verified, you can compare settings before saving a file. Each package has its own version.");
+        Topic("storage","Профили из комплекта","Included profiles",
+            "В разделе «Профили» по умолчанию видны пакеты Apple выбранной сборки. Если в источнике есть комплектные профили, выберите «Комплект», чтобы посмотреть их отдельно. Для возврата к каталогу нажмите Apple.",
+            "By default, the Profiles tab shows Apple packages for the selected build. If the source also contains bundled profiles, select Included to view them separately. Select Apple to return to the catalog.");
         Topic("search","Поиск по архиву","Search the archive",
             "Включите «Пояснения» и нажмите «Найти в архиве» под нужной строкой. Можно найти другие профили той же сборки или проследить изменения в выпусках для этой модели. Другие модели вынесены отдельно.",
             "Turn on explanations and choose the archive search below a field. Look up other profiles in this build or track the setting across releases for this model. Other models are listed separately.");
@@ -136,7 +139,7 @@ internal sealed partial class ShellWindow
 
     void BookCompare(GuideFile first,GuideFile second,string focusField="",Action? returnToSearch=null)
     {
-        var collection=BookSet.Comparable().OrderBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)
+        var collection=BookView.Comparable().OrderBy(f=>f.Name,StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(f=>f.SortKey,StringComparer.Ordinal).Select(f=>new BookRevision(f)).ToArray();
         var a=Array.FindIndex(collection,x=>ReferenceEquals(x.File,first));
         var b=Array.FindIndex(collection,x=>ReferenceEquals(x.File,second));
@@ -210,8 +213,10 @@ internal sealed partial class ShellWindow
         string model=product??BookSet.Target.Product;
         bool isPad=model.StartsWith("iPad",StringComparison.Ordinal);
         var radio=NetworkGuide.For(model);
-        var headline=origin??(history?collection[0].File.Name+" · "+ModelName(BookSet.Target.Product,models):bookActive.Label);
-        if(origin==null&&!history&&bookActive.Evidence is {Length:>0} evidence)headline+="\n"+evidence;
+        bool included=!history&&collection.Length>0&&collection.All(x=>x.File.Bundled);
+        var headline=origin??(history?collection[0].File.Name+" · "+ModelName(BookSet.Target.Product,models):
+            included?"Комплект CarrierPrism":bookActive.Label);
+        if(origin==null&&!history&&!included&&bookActive.Evidence is {Length:>0} evidence)headline+="\n"+evidence;
         body.Put(Body(headline,13.7,"Secondary").Pad(0,0,0,12));
         if(intro!=null)body.Put(intro);
         var controls=body.Put(Cols(-1,0,-1));
@@ -281,7 +286,7 @@ internal sealed partial class ShellWindow
             string originNote=GuideFile.PreviewNote(l.File,r.File);
             bool preview=originNote!="";
             context.Show(history||preview);
-            if(!history&&preview)context.Text=originNote+" Для установки нужен скачанный пакет.";
+            if(!history&&preview)context.Text=originNote+Environment.NewLine+"Для установки нужен скачанный пакет.";
             if(history)context.Text=l.Origin!=r.Origin?$"Первый источник — {l.Origin}. Второй — {r.Origin}.":
                 preview?"Оба профиля прочитаны из проверенных прошивок Apple без сохранения пакетов.":
                 l.Source?.Set.Match!=null?$"У обоих выпусков подтверждено {l.Origin}.":
@@ -394,8 +399,8 @@ internal sealed partial class ShellWindow
             if(left.SelectedItem is not BookRevision l||right.SelectedItem is not BookRevision r||
                 l==r||result==null||visibleGroups.Length==0)return;
             int request=++attempts;
-            var source=headline+(context.Visibility==Visibility.Visible?" · "+context.Text:"");
-            bool copied=TryCopy(ComparisonText.Format(source,l.Title,r.Title,countLabel,limit,visibleGroups,asTable,l.File,r.File));
+            var source=headline+(context.Visibility==Visibility.Visible?Environment.NewLine+context.Text:"");
+            bool copied=TryCopy(ComparisonText.Format(source,l.Title,r.Title,countLabel,limit,visibleGroups,asTable,l.File,r.File,Locale.English?Locale.Display:null));
             summary.Text=copied?(asTable?"Скопировано по столбцам":"Скопировано для сообщения"):
                 "Буфер обмена занят. Повторите копирование.";
             summary.Ink(copied?"Good":"Warning");

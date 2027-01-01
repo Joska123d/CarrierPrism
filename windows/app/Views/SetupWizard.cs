@@ -191,6 +191,8 @@ internal sealed partial class ShellWindow
             }
         }
         else SetupDevice(content,connected);
+        var help=content.Put(FaqLink().Pad(0,8,0,4));
+        help.HorizontalAlignment=HorizontalAlignment.Left;
         if(setupStep!=2)hideReviewMatches=false;
         StepBar(content,transition);
         setupPage.Child=content;

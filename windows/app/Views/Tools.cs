@@ -668,6 +668,7 @@ internal sealed partial class ShellWindow
         appPage=links.Put(Btn("Открыть выпуск",()=>OpenProject(publicRelease?.ReleasePage??
             "https://github.com/Joska123d/CarrierPrism/releases/latest"),"external","Primary").Pad(0,10,9,0));
         appPage.Visibility=Visibility.Collapsed;
+        links.Put(FaqLink().Pad(0,10,9,0));
         MakeProgramCheck(summary,links);
         stack.Put(Card(summary,22));
         stack.Put(Text("Возможности и помощь",18,"Ink",true,true).Pad(1,18));

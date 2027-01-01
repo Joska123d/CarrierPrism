@@ -27,7 +27,7 @@ internal sealed partial class ShellWindow
     // comparison status, a download marker or new eligibility.
     void SelectArchive(GuideSet set,bool historical,string? id=null)
     {
-        if(id!=null&&set.Selected(id)==null)return;
+        if(closing||id!=null&&set.Selected(id)==null)return;
         if(historical)archiveSelection=new(set,null,"Архив · "+set.Title,Archive:true);
         if(current!=Section.Library)Navigate(Section.Library);
         if(current!=Section.Library)return;
@@ -37,7 +37,7 @@ internal sealed partial class ShellWindow
         bookSource.SelectedItem=source;
         if(id==null)
         {
-            if(!bookPackages)BookTab(true);
+            if(!bookPackages||bookKits)BookTab(true);
             return;
         }
         bookReturn="";

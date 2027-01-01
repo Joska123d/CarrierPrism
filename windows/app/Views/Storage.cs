@@ -230,7 +230,7 @@ internal sealed partial class ShellWindow
             string scope=$"{name} · {release}";
             details.Put(Text(name+"   ·   "+release,16,"Ink",true,true));
             string count=!s.HasPackages?"":s.Count==0&&s.Incomplete>0?$"Неполных копий — {s.Incomplete}":
-                s.Matched is {} m?$"{m} из {s.Total} по каталогу":s.Count+" "+Files(s.Count);
+                s.Matched is {} m?$"{m} из {s.Total} по каталогу":s.Count+" "+Files(s.Count)+" на диске";
             string amount=s.Bytes is {} b?SizeString(b):"Размер недоступен";
             var measure=details.Put(Text(count+"   ·   "+amount,13.4,"Secondary",false,true).Pad(0,4)).Show(s.HasPackages);
             if(s.Bytes.HasValue)measure.Hint($"{s.Bytes.Value:N0} байт с описаниями пакетов");

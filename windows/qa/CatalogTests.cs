@@ -61,7 +61,7 @@ internal sealed partial class ShellWindow
                 pane.Reset();await wait(140);
                 double x=AtStage(pane.QueryBox).Left,top=AtStage(pane.List).Top;
                 foreach(var (filter,title) in new[]{(ProfileFilter.Global,"Международные"),
-                    (ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Included,"В комплекте")})
+                    (ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Included,"Комплект")})
                 {
                     if(filter==ProfileFilter.Included)pane.QueryBox.Text="MTN_cy";
                     pane.Filter(filter);await wait(82);
@@ -89,7 +89,7 @@ internal sealed partial class ShellWindow
         chosen.Marked=true;downloads.Touch();SelectedCount();
         int failures=0;
         ActionButton[] buttons=bins.Children.Cast<ActionButton>().ToArray();
-        var count=new[]{m.Total,m.Saved,m.Rows.Count(r=>r.Bundled),m.Cloud,m.Errors};
+        var count=new[]{m.Rows.Count(r=>r.Data.Source=="apple"),m.Saved,m.Rows.Count(r=>r.Data.Source=="app"),m.Cloud,m.Errors};
         bool Active(int index)=>buttons.Select((b,i)=>b.ChoiceIndicator==(i==index)&&
             (System.Windows.Automation.AutomationProperties.GetItemStatus(b)=="Выбрано")==b.ChoiceIndicator).All(a=>a);
         for(int i=1;i<5;i++)
@@ -102,7 +102,7 @@ internal sealed partial class ShellWindow
             if(i==2)downloads.QueryBox.Text="MTN_cy";
             if(i<=2)await shot($"stat-{i}",1);
             click(buttons[i]);await wait(130);
-            bool reset=m.Filter==ProfileFilter.All&&m.View.Count==(i==2?m.Rows.Count(r=>r.Name=="MTN_cy"):m.Total)&&
+            bool reset=m.Filter==ProfileFilter.All&&m.View.Count==m.Rows.Count(r=>r.Data.Source=="apple"&&(i!=2||r.Name=="MTN_cy"))&&
                 Active(0)&&chosen.Marked&&!saved.RemoveMarked&&!downloads.SelectingCached;
             if(!filtered||!reset)failures++;
             Lab.Log($"counter {i} selected {filtered}, toggle {reset}");
@@ -132,12 +132,22 @@ internal sealed partial class ShellWindow
             bool fits=true;
             foreach(var r in new[]{local,cloud,kit})
             {
+                downloads.Filter(r.Data.Source=="app"?ProfileFilter.Included:ProfileFilter.All);
                 downloads.Select(r);await wait(85);
-                var button=r==local?eraseDownloaded:getMarked;
-                var first=AtStage(getAll);var last=AtStage(button);
-                positions.Add(first.Left);
-                fits&=first.Width>=getAll.ActualWidth-1&&last.Width>=button.ActualWidth-1&&
-                    AtStage(getDetails).Width>=26&&!first.IntersectsWith(last)&&button.IsEnabled==(r!=kit);
+                Lab.Require(downloads.Selected==r&&m.View.Contains(r),"selected row belongs to the shown source");
+                var button=r==local?eraseDownloaded:r==kit?kitDetails:getMarked;
+                var first=AtStage(r==kit?showCatalog:getAll);var last=AtStage(button);
+                if(r!=kit)
+                {
+                    positions.Add(first.Left);
+                    Lab.Require(downloads.LabAll.IsVisible&&getDetails.IsVisible&&!kitDetails.IsVisible&&
+                        !kitDetails.IsEnabled&&AtStage(getDetails).Width>=26,"restore selection and details action on Apple rows");
+                }
+                else Lab.Require(showCatalog.IsVisible&&!getAll.IsVisible&&!getMarked.IsEnabled&&!getMarked.IsVisible&&
+                    !downloads.LabAll.IsVisible&&!getDetails.IsVisible&&kitDetails.IsVisible&&m.InKit&&
+                    BookVisual<CheckBox>(downloads.List).All(x=>!x.IsVisible),"kit offers details but no disabled selection or concealed download");
+                fits&=first.Width>=(r==kit?showCatalog:getAll).ActualWidth-1&&last.Width>=button.ActualWidth-1&&
+                    !first.IntersectsWith(last)&&button.IsEnabled;
                 if(w is 430 or 1230)await shot($"action-{w}-{r.State}",1);
             }
             double drift=positions.Max()-positions.Min();
@@ -145,6 +155,103 @@ internal sealed partial class ShellWindow
             Lab.Log($"Download footer width {w}, drift {drift:F2}, fit {fits}");
         }
         Lab.Require(failures==0&&m.Marked.Count==0&&m.RemovalSelection.Count==0,"stable target while changing rows");
+        var paired=m.Rows.Single(r=>r.Data.Source=="app"&&r.Name=="MTN_cy");
+        resize(1180,737);downloads.QueryBox.Text=paired.Name;downloads.Filter(ProfileFilter.All);
+        var appleRow=m.View.Cast<ProfileRow>().Single();
+        Lab.Require(appleRow.Data.Source=="apple"&&appleRow.Name==paired.Name,"one Apple release in default search");
+        downloads.Select(appleRow);await wait(175);await shot("versions-side-by-side",1);
+        downloads.Filter(ProfileFilter.Included);await wait(120);
+        Lab.Require(m.View.Cast<ProfileRow>().Single()==paired,"separate included release");
+        downloads.Select(paired);await wait(175);await shot("versions-included",1);
+        kitDetails.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,kitDetails));await wait(130);
+        Lab.Require(sheet.Active&&BookVisual<TextBlock>(sheet).Any(t=>t.Text==paired.OriginNote)&&
+            BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("хранятся отдельно")),
+            "properties explain companion copies without a transfer or device operation");
+        await shot("versions-explained",1);
+        sheet.Dismiss();await wait(120);
+
+        // Render the exact embedded release through the normal Downloads UI.
+        // The keys and cache state belong to this isolated QA session. No fetch, USB or write.
+        var target=new Firmware("iPhone17,1","D93AP","27.4","24D5036h");
+        var roster=Handbook.Exact(target)??throw new InvalidOperationException("Missing iPhone17,1 24D5036h guide");
+        // QA package manifest for D93AP: three explicit donors and the common MTS return package.
+        var includedFiles=Handbook.Kits.Where(k=>k.Product==target.Product&&
+            StringComparer.OrdinalIgnoreCase.Equals(k.Hardware,target.Hardware)).ToArray();
+        Lab.Require(includedFiles.Length==4&&includedFiles.Select(k=>k.Name+"@"+k.Version).ToHashSet().SetEquals(
+            new[]{"MTN_cy@72.0","MTS_ru@73.0","Telia_dk@62.0","Telia_dk@68.0"}),"D93AP kit manifest");
+        var origin=includedFiles.Single(k=>k.Name=="MTN_cy");
+        Lab.Require(roster.Target.Same(target)&&roster.Files.Length==680&&roster.Files.All(f=>!f.Bundled)&&
+            roster.Files.DistinctBy(f=>f.Name,StringComparer.OrdinalIgnoreCase).Count()==680&&
+            roster.Selected("MTN_cy@74.5.1")!=null&&roster.Selected("MTN_cy@72.0")==null&&
+            origin.Build=="24A437"&&origin.Os=="27.0","exact beta roster and separate kit provenance");
+        var packages=roster.Files.Select(f=>new PackageData{
+            Key=target.Build+"/"+f.Id,Name=f.Name,Version=f.Version,Source="apple",GlobalFlag=f.International,State="cloud"
+        });
+        var bundled=includedFiles.Select(k=>new PackageData{
+            Key="kit/"+k.Name+"/"+k.Version,Name=k.Name,Version=k.Version,Source="app",State="included"
+        });
+        var data=new CatalogData{Target=target,Ready=true,Rows=[..packages,..bundled],Summary=new(680,0,680,0)};
+        CatalogModel.ValidateInventory(data);
+
+        lastState="empty";lastUsb="";
+        Disconnect("Не подключён","Подключите iPhone или iPad по USB.");
+        var phone=models.Single(p=>Fits(p,target));
+        pickerSettled.Stop();pendingCatalog=null;
+        loadingPickers=true;
+        try{iphone.SelectedItem=phone;manualFirmware=true;}
+        finally{loadingPickers=false;}
+        releases[target.Product]=BuiltInReleases.All[target.Product].ToArray();
+        LoadReleaseChoices(target);ChangedFirmware();ShowPickedTarget();
+        Lab.Require(phone.Name=="iPhone 16 Pro"&&target.Same(SelectedTarget)&&
+            ios.SelectedItem is IosChoice {DisplayLabel:"27.4 beta 1",Channel:"beta"},
+            "iPhone 16 Pro D93AP, iOS 27.4 beta 1 (24D5036h) in both pickers");
+        Lab.Require(AcceptDownloads(data),"accept the exact D93AP beta catalogue");
+        downloads.Reset();await wait(140);
+        Lab.Require(m.View.Count==680&&m.View.Cast<ProfileRow>().All(row=>row.Data.Source=="apple"),
+            "before search all and only the 680 Apple packages are shown");
+        downloads.QueryBox.Text=origin.Name;downloads.Filter(ProfileFilter.All);
+
+        void SwitchSource(ProfileFilter filter)
+        {
+            var tile=bins.Children.OfType<ActionButton>().Single(b=>b.Tag is ProfileFilter f&&f==filter);
+            Lab.Require(tile.IsVisible&&tile.IsEnabled,"source tile available "+filter);
+            tile.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent,tile));
+        }
+        async Task CheckFrame(bool included,string? look)
+        {
+            await wait(155);
+            string expected=included?"72.0":"74.5.1",other=included?"74.5.1":"72.0";
+            var row=m.View.Cast<ProfileRow>().Single();
+            Lab.Require(!Connected&&target.Same(SelectedTarget)&&m.Filter==(included?ProfileFilter.Included:ProfileFilter.All)&&
+                m.Search==origin.Name&&downloads.QueryBox.Text==origin.Name&&downloads.List.Items.Count==1&&
+                downloads.Selected==row&&m.Row(row.Key)==row&&row.Name==origin.Name&&row.Version==expected&&
+                row.Data.Source==(included?"app":"apple")&&row.Bundled==included,
+                "MTN_cy search and selection follow the visible source "+expected);
+            var labels=BookVisual<TextBlock>(downloads.List).Where(t=>t.IsVisible).Select(t=>t.Text).ToArray();
+            Lab.Require(labels.Any(t=>t.Contains(expected))&&!labels.Any(t=>t.Contains(other))&&
+                labels.Any(t=>t.Contains(included?"Комплект":"Apple")),
+                "only "+expected+" rendered in the list");
+            Lab.Require(m.Total==684&&m.Dynamic==680&&m.Included==4&&m.Cloud==680&&m.Saved==0&&m.Errors==0&&
+                totals.Select(t=>t.Text).SequenceEqual(new[]{"680","0","4","680","0"})&&
+                m.ScopeTotal==(included?4:680)&&downloads.LabCounter==(included?"1 из 4":"1 из 680"),
+                "Apple counts exclude all four D93AP kit packages and the search counter follows the source");
+            Lab.Require(!busy&&!writing&&!sheet.Active&&m.Marked.Count==0&&m.RemovalSelection.Count==0&&
+                showCatalog.IsVisible==included&&getAll.IsVisible!=included&&(!included||!getMarked.IsEnabled),
+                "source-specific actions and no transfer");
+            if(look==null)return;
+            Lab.Require(Math.Round(stage.ActualWidth)==1180&&Math.Round(stage.ActualHeight)==737&&preferences.Theme==look,
+                "1180x737 Downloads capture in "+look);
+            await shot($"iphone16pro-24d5036h-{(included?"kit":"apple")}-{look}",1);
+        }
+        foreach(var look in new[]{"dark","light"})
+        {
+            resize(1180,737);theme(look,false,false);await wait(150);
+            if(Math.Round(stage.ActualWidth)!=1180||Math.Round(stage.ActualHeight)!=737)
+                resize(Width+1180-stage.ActualWidth,Height+737-stage.ActualHeight);
+            await CheckFrame(false,look);
+            SwitchSource(ProfileFilter.Included);await CheckFrame(true,look);
+            SwitchSource(ProfileFilter.All);await CheckFrame(false,null);
+        }
     }
 
     async Task DownloadMixed(Demo demo,Func<int,Task> wait,Func<string,double,Task> shot,
@@ -193,8 +300,8 @@ internal sealed partial class ShellWindow
             click(getAll);await wait(155);
             string text=string.Join(" ",BookVisual<TextBlock>(sheet).Where(t=>t.IsVisible).Select(t=>t.Text));
             int hidden=m.OutsideView(all);
-            bool valid=sheet.Active&&m.Search==term&&text.Contains($"В каталоге {m.Total}")&&
-                text.Contains($"В комплекте {m.Included}")&&text.Contains($"На компьютере {m.Saved}")&&
+            bool valid=sheet.Active&&m.Search==term&&text.Contains($"В каталоге {m.Dynamic}")&&
+                !text.Contains($"В комплекте {m.Included}")&&text.Contains($"На компьютере {m.Saved}")&&
                 text.Contains($"Нужно скачать {all.Length}")&&
                 (hidden==0?!text.Contains("Вне текущего фильтра"):text.Contains($"Вне текущего фильтра — {hidden} из {all.Length}"));
             Lab.Log($"Downloads total {m.Total} saved {m.Saved} kit {m.Included} missing {all.Length} hidden {hidden} filter {m.Search} valid {valid}");
@@ -259,6 +366,25 @@ internal sealed partial class ShellWindow
         Lab.Require(cloud.Favorite==fav&&downloads.Selected==null&&demo.saveAttempts==0&&
                     downloads.Model.View.IsEmpty,"late row commands cannot escape the current view");
         Navigate(Section.Profiles);profiles.Reset();profiles.Select(available);
+        await wait(100);
+        Lab.Require(attachedDetails&&profiles.Selected==available,"profile inspector is attached");
+        var oldHeart=Ui.Descendant<ActionButton>(detailHeader)??throw new InvalidOperationException("Missing inspector favorite");
+        var oldDetails=((Panel)inspectorBody.Child).Children.OfType<ActionButton>().Last();
+        bool beforeHeart=available.Favorite;
+        profiles.QueryBox.Text=noMatch;
+        click(oldHeart);
+        Lab.Require(available.Favorite==beforeHeart&&profiles.Selected==null&&profiles.Model.View.IsEmpty,
+            "the inspector cannot change a now-hidden favorite during a pending query");
+        click(oldDetails);
+        Lab.Require(!sheet.Active&&plan.Count==0,"a retired inspector must not open its old package");
+        profiles.Reset();profiles.Select(available);
+        await wait(100);
+        var freshDetails=((Panel)inspectorBody.Child).Children.OfType<ActionButton>().Last();
+        profiles.QueryBox.Text=noMatch;
+        click(freshDetails);
+        Lab.Require(!sheet.Active&&profiles.Selected==null&&profiles.Model.View.IsEmpty&&plan.Count==0,
+            "the inspector must commit a pending query before opening details");
+        profiles.Reset();profiles.Select(available);
         profiles.QueryBox.Text=available.Name;
         click(primaryAction);
         Lab.Require(plan.Count==1&&plan[slot]==available.Key&&profiles.Model.Search==available.Name,
@@ -309,7 +435,7 @@ internal sealed partial class ShellWindow
         Lab.Require(!hasZero&&pane.Model.Rows.All(r=>!r.Marked&&!r.RemoveMarked),"no false zero or marks from previous target");
         FinishOutline(next,data);
         Lab.Require(AcceptDownloads(data)&&pane.Model.View.Count==1&&pane.Selected?.Name=="MobiCom_mn"&&
-            pane.LabCounter=="1 из 681","same result after file verification");
+            pane.LabCounter=="1 из 679","same result after file verification");
         pane.Filter(ProfileFilter.Cached);pane.Model.MarkAll(true);
         Switch(original);
         Lab.Require(pane.Model.Filter==ProfileFilter.All&&pane.QueryBox.Text==""&&
@@ -333,12 +459,12 @@ internal sealed partial class ShellWindow
                     "cached filter takes effect after a successful retry");
         Switch(original);theme("dark",false,false);resize(560,640);
         Query("no-match-845",ProfileFilter.Pending);
-        Lab.Require(AcceptDownloads(source)&&pane.Model.View.Count==0&&pane.LabCounter=="0 из 681"&&
+        Lab.Require(AcceptDownloads(source)&&pane.Model.View.Count==0&&pane.LabCounter=="0 из 679"&&
                     pane.Model.Filter==ProfileFilter.Pending&&pane.LabEmptyText.Contains("Совпадений нет"),
                     "real zero after filtering is distinct from an unopened catalog");
         await wait(165);await shot("none",1);
         pane.Reset();await wait(140);
-        Lab.Require(pane.Model.View.Count==681&&pane.Model.Search==""&&pane.LabCounter=="681"&&
+        Lab.Require(pane.Model.View.Count==679&&pane.Model.Search==""&&pane.LabCounter=="679"&&
                     pane.Model.RemovalSelection.Count==0&&plan.Count==0,
                     "reset shows the complete, unmarked original catalog");
     }
@@ -469,6 +595,36 @@ internal sealed partial class ShellWindow
     {
         var feed=demo.Read<CatalogData>("device");
         CheckCatalogSearch(feed);
+        // Companion versions come from the same complete inventory only.
+        var siblings=new CatalogModel([]);
+        var kit=new PackageData{Key="kit-72",Name="MTN_cy",Version="72.0",State="included",Source="app"};
+        var remote=new PackageData{Key="apple-74",Name="MTN_cy",Version="74.5.1",State="cloud",Source="apple"};
+        var otherName=remote with{Key="apple-cm",Name="MTN_cm"};
+        var both=feed with{Rows=[remote,kit,otherName],Summary=null};
+        siblings.Update(both);
+        var bundled=siblings.Row(kit.Key)!;var offered=siblings.Row(remote.Key)!;
+        Lab.Require(bundled.VersionSource=="Комплект"&&offered.VersionSource=="Apple"&&
+            bundled.InlineRelease=="72.0 · Комплект"&&offered.InlineRelease=="74.5.1 · Apple"&&
+            offered.OriginNote=="Каталог Apple · 74.5.1"&&bundled.OriginNote=="Комплект CarrierPrism · 72.0"&&
+            siblings.Row(otherName.Key)!.VersionSource==""&&bundled.Available&&!bundled.CanRemove&&!bundled.CanFetch&&offered.CanFetch,
+            "do not collapse separate package sources or change actions");
+        siblings.Query("MTN_cy",ProfileFilter.Saved);
+        Lab.Require(siblings.View.IsEmpty&&!bundled.Description.Contains("74.5.1")&&!offered.Description.Contains("72.0"),"a cache search cannot show or announce a different source");
+        siblings.Update(both with{Rows=[kit,otherName,remote with{State="saved"}]});
+        Lab.Require(siblings.View.Cast<ProfileRow>().Single()==offered&&offered.CanRemove&&!bundled.CanRemove&&offered.VersionSource=="Apple",
+            "the downloaded file coexists with the bundled copy");
+        siblings.Query("MTN_cy",ProfileFilter.Included);
+        Lab.Require(siblings.View.Cast<ProfileRow>().Single()==bundled,"app row retained in its own filter");
+        siblings.Update(both with{Rows=[kit,otherName]});
+        Lab.Require(ReferenceEquals(bundled,siblings.Row(kit.Key))&&bundled.InlineRelease=="72.0"&&
+            !bundled.Description.Contains("74.5.1")&&bundled.OriginNote=="","stale source cleared on row reuse");
+        siblings.Update(both with{Rows=[kit,remote with{Version=kit.Version}]});
+        Lab.Require(bundled.InlineRelease=="72.0 · Комплект"&&siblings.Row(remote.Key)!.InlineRelease=="72.0 · Apple",
+            "identical versions, distinct sources");
+        Lab.Require(siblings.View.Cast<ProfileRow>().Single()==bundled,"same-version kit stays explicit");
+        siblings.Query("MTN_cy",ProfileFilter.All);
+        Lab.Require(siblings.View.Cast<ProfileRow>().Single().Key==remote.Key,"same-version Apple row stays visible");
+
         var first=feed.Rows.First(d=>d.State=="cloud");
         var second=feed.Rows.Last(d=>d.State=="cloud");
         var m=new CatalogModel([]);

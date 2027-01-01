@@ -2,11 +2,11 @@
 
 [На главную](../../README.md) · [Скачать](Downloads.md) · [Совместимость](Compatibility.md) · [Что изменилось](../../CHANGELOG.md)
 
-Для сравнения взяты [CarrierSelector 7.1.1 разработчика yvl86](https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1) и [CarrierPrism 8.14.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.14.0). Учитываются функции, заявленные в документации и доступные в коде конкретных версий.
+Для сравнения взяты [CarrierSelector 7.1.1 разработчика yvl86](https://github.com/carrierselector/CarrierSelector/releases/tag/v7.1.1) и [CarrierPrism 8.14.1](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.14.1). Учитываются функции, заявленные в документации и доступные в коде конкретных версий.
 
 | Сценарий | CarrierPrism | CarrierSelector 7.1.1 |
 |---|---|---|
-| Работа с iPad | Для Wi-Fi + Cellular доступны каталоги iPadOS, 9 параметров мобильных данных и справка ещё по 22 полям, когда известен источник файла. Для записи нужны одна распознанная линия и подходящий файл для возврата. | В [каталоге выбора](https://github.com/carrierselector/CarrierSelector/blob/v7.1.1/engine/core/embedded_catalog/catalog.json) указан 31 аппаратный вариант iPhone. |
+| Работа с iPad | Для Wi-Fi + Cellular доступны каталоги iPadOS, 9 параметров мобильных данных и справка ещё по 22 полям, когда известен источник файла. Для записи нужны одна распознанная линия и точный исходный пакет этой же сборки iPadOS. | В [каталоге выбора](https://github.com/carrierselector/CarrierSelector/blob/v7.1.1/engine/core/embedded_catalog/catalog.json) указан 31 аппаратный вариант iPhone. |
 | Выбор варианта телефона | 31 вариант модели и платы. Есть поиск по номеру Axxxx и подсказки для разных рынков. | Те же пары модели и платы в поставке. |
 | До установки | Мастер уточняет цель для конкретной SIM и позволяет оставить всё как есть. В гиде можно сравнить до трёх профилей, проверить источник настройки и найти другие пакеты той же сборки по одному параметру. | Русская локализация содержит собственные рекомендации и справку APN. Есть проверка совместимости и план установки. |
 | Загрузка без записи на телефон | Один пакет, выбранные строки или весь каталог. Выборочная очистка скачанных профилей. | В [отдельном разделе загрузки](https://github.com/carrierselector/CarrierSelector/blob/v7.1.1/ui/CarrierSelector.Avalonia/MainWindow.axaml.cs#L4020) команда получает весь набор по модели и сборке. При установке нужный профиль также может загружаться отдельно. |
@@ -15,6 +15,36 @@
 | Среда | Интерфейс WPF на русском и английском языках. Выделенная переносимая версия для Windows 10 и 11 x64. | Avalonia. Русский и английский языки, Windows и Linux x64 и ARM64, macOS Intel и Apple Silicon. |
 
 У обеих программ есть графический интерфейс, загрузка оригинальных пакетов по сети, проверка подлинности, работа с кешем, обновление привязок и восстановление. Возможность вернуть профиль зависит от состояния линии и наличия подходящего файла. Поддержку звонков, доставки SMS, 5G и раздачи интернета оператором нельзя гарантировать по параметрам профиля.
+
+<a id="changes8141"></a>
+
+## Переход на 8.14.1
+
+| Что вы использовали | Что проверить после обновления |
+|---|---|
+| 8.14.0 | Откройте те же два снимка SIM. Дополнительный нулевой компонент в номере версии, например 73.0.0 вместо 73.0, больше не вызывает предупреждение. В «Моих профилях» проверьте файлы и значения, доступные только с одной стороны. При откате обновления сразу видно, какую SIM затронет сброс и когда разблокировать iPhone. |
+| 8.13.1 | Сохраните первый снимок в «Истории SIM». После повторного чтения можно сравнить обе линии. В «Выпусках ОС» есть отдельный отчёт по избранному и профилям устройства. |
+| Preview 100 | Сравните готовность к возврату для каждой SIM. Проверьте вторую линию в плане и сохраните снимок перед изменением. |
+| Recovery Preview | Если связь прервалась, прочитайте устройство по USB. В сводке различаются подтверждённое завершение и результат, который ещё нужно проверить. |
+
+В гиде для iPhone откройте, например, карточку t2 и нажмите **Три профиля рядом → Выбрать три**. Чтобы начать с пустого списка, нажмите **Снять все**. Первым отметьте тот профиль, с которым хотите сравнить два других. В «Загрузках» фильтр **Все** показывает пакеты Apple для выбранной сборки. Профили из набора программы доступны отдельно через **Комплект**. [Примеры на двух выпусках iOS](Operators.md#pickthree)
+
+**Ctrl + F1** открывает [20 частых вопросов](FAQ.md) на русском и английском языках. Отдельная справка доступна без интернета. [Порядок обновления](Windows.md#обновление-без-потери-данных) · [Проверки 8.14.1](VERIFICATION.md)
+
+<a id="upgrade8141"></a>
+
+## Upgrading to 8.14.1
+
+| Your previous build | What to check |
+|---|---|
+| 8.14.0 | Compare the same two SIM snapshots. Trailing zero components no longer trigger a version warning. Check files and one-sided values in My profiles. The rollback dialog shows the affected SIM and the unlock instructions above the SIM cards. |
+| 8.13.1 | Save a first snapshot in SIM history. Compare it with a later reading. OS releases can show changes for favorites and profiles on your device. |
+| Preview 100 | Check recovery readiness for each line. Review the second line in the plan and save a snapshot before making changes. |
+| Recovery Preview | Read both lines over USB after an interruption. The summary distinguishes confirmed completion from an unverified outcome. |
+
+In the iPhone guide, open a carrier card such as t2 and select **Compare three profiles → Choose three**. Use **Clear all** to start with an empty selection. Pick a baseline, then the two profiles to compare it with. In Downloads, **All** shows Apple packages for the selected build. Select **Included** to see the profiles that come with the app. [Example screens in Russian](Operators.md#pickthree)
+
+**Ctrl + F1** opens [20 questions and answers](FAQ.en.md) offline. [Keep your Data folder](../../README.en.md#upgrade)
 
 <a id="changes8140"></a>
 
@@ -53,7 +83,7 @@ Close all copies and back up the entire folder first. To return to the previous 
 | Задача | [8.12.0](https://github.com/Joska123d/CarrierPrism/releases/tag/v8.12.0) | 8.13.0 |
 |---|---|---|
 | Проверить привязки | Сброс привязки на iPhone и проверка результата | Добавлена [сверка по каждой SIM](Windows.md#assignments) с каталогом и локальной историей. Без подключения можно открыть [историю CarrierSIM](Windows.md#carriersim-history) |
-| Переключить язык | Русский интерфейс | [Русский и английский](screens8140/LanguageEN.png). Переключение без перезапуска |
+| Переключить язык | Русский интерфейс | [Русский и английский](screens8141/LanguageEN.png). Переключение без перезапуска |
 | Разобраться в сокращениях | Пояснения в гиде | Словарь по **Ctrl + D** и пояснения в строках сравнения |
 | Узнать о новом выпуске для Windows | Проверка вручную в разделе «О программе» | Добавлена фоновая проверка при запуске и затем раз в шесть часов. [Уведомления можно отключить](Windows.md#app-updates) |
 | Проверить старый ZIP без сети | 17 архивов по 8.11.0 включительно | 18 архивов по 8.12.0 включительно |

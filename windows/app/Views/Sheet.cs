@@ -66,7 +66,7 @@ internal sealed class Sheet:Grid
         main.GotKeyboardFocus+=RevealFocus;
         PreviewKeyDown+=PageFromFooter;
         PreviewKeyDown+=(_,e)=>{
-            if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control&&search!=null)
+            if(e.Key==Key.F&&Keyboard.Modifiers==ModifierKeys.Control&&search is {IsVisible:true})
             {
                 e.Handled=true;
                 search.BringIntoView();search.Focus();search.SelectAll();return;

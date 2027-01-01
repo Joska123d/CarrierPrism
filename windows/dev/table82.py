@@ -23,13 +23,17 @@ def integrity(text):
 
 def resolved(files, key):
     """Only an explicit version may refer to a separately bundled copy."""
-    name, _, version = key.partition("@")
-    if not name:
+    kit = key.endswith("@kit")
+    if kit:
+        key = key[:-4]
+    name, separator, version = key.partition("@")
+    if not name or ((kit or separator) and not version) or "@" in version:
         return None
     indices = [i for i, f in enumerate(files) if f["name"] == name
                and (not version or f["version"] == version)]
     live = [i for i in indices if not files[i]["bundled"]]
-    hits = live or (indices if version else [])
+    hits = ([i for i in indices if files[i]["bundled"]] if kit
+            else live or (indices if version else []))
     return hits[0] if len(hits) == 1 else None
 
 
@@ -180,21 +184,29 @@ def generate(out):
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="{policy}">
 <meta name="referrer" content="no-referrer">
-<title>Профили и услуги для iPhone и iPad · CarrierPrism 8.14.0</title>
+<title>Профили и услуги для iPhone и iPad · CarrierPrism 8.14.1</title>
 <style>{style}</style></head>
-<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.14.0</b></div><div class="day">{checked} г.</div></div></header>
+<body><header><div class="wrap"><div class="brand">CarrierPrism <b>8.14.1</b></div><div class="day">{checked} г.</div></div></header>
 <main class="wrap">
 <nav class="cpmod" aria-label="Раздел гида">
 <button type="button" id="ops" aria-pressed="true" aria-controls="opsView">Операторы</button>
 <button type="button" id="atlas" aria-pressed="false" aria-controls="atlasView">Все профили</button>
 <button type="button" id="market" aria-pressed="false" aria-controls="marketView">Услуги в сети</button>
 </nav>
+<p id="missingProfile" class="tips warn note" role="status" hidden></p>
 <section id="atlasView" hidden>
 <h1>Профили по моделям и выпускам ОС</h1>
-<p class="lead">Выберите до трёх профилей из одной сборки. Выпусков для iPhone и iPad — {len(sets)}. Настройки и пояснения из CarrierPrism работают без интернета.</p>
+<p class="lead">Выберите до трёх профилей из одного источника. Выпусков для iPhone и iPad — {len(sets)}. Настройки и пояснения из CarrierPrism работают без интернета.</p>
 <div class="apanel">
 <label class="selcap">Устройство и выпуск<select id="catalog"></select></label>
 <label class="selcap">Поиск профиля<input id="filterFile" type="search" placeholder="Например, t2, MTN или Кипр"></label>
+<div class="source-row">
+<div id="sources" role="group" aria-label="Источник профилей" hidden>
+<button type="button" aria-pressed="true" id="sourceApple" aria-controls="picks allFacts">Каталог Apple</button>
+<button type="button" aria-pressed="false" id="sourceKit" aria-controls="picks allFacts">Комплект</button>
+</div>
+<p class="note" role="status" id="sourceInfo"></p>
+</div>
 <div class="pickhelper"><p class="note" id="pickStatus" role="status" aria-live="polite"></p>
 <div id="quickFiles" hidden></div></div>
 <div class="pickers" id="picks"></div>
@@ -236,7 +248,7 @@ def generate(out):
 <div class="foot">
 <p><b>Как читать таблицу.</b> В таблице 31 параметр. Цвет выделяет отличия от штатного профиля. Чтобы добавить третий столбец, откройте оператора с двумя доступными вариантами. Число отличий не показывает качество связи. Для каждого значения можно открыть источник. Если параметр отсутствует, в строке указано, что именно проверено. Это не означает, что услуга отключена. Встроенный пример не подтверждает совместимость с вашим iPhone.</p>
 <p><b>Где взять APN.</b> Под штатным пакетом указан адрес из файла. Для четырёх сетей без своего пакета в примерах приведён справочный адрес. Уточните его у оператора. В карточках есть инструкции для ручного ввода, когда их удалось подтвердить. Перед изменениями сохраните настройки интернета и раздачи для нужной SIM.</p>
-<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Профили сверены с данными CarrierPrism 8.14.0. Справочник на {checked} года. Ссылки на отзывы и инструкции находятся в карточках. Таблица работает без интернета.</p>
+<p>Подборка по <a href="{book['sources']['f6415']['url'].replace('&','&amp;')}" target="_blank" rel="noopener noreferrer">обзору yvl86 и обсуждению на 4PDA</a>. Профили сверены с данными CarrierPrism 8.14.1. Справочник на {checked} года. Ссылки на отзывы и инструкции находятся в карточках. Таблица работает без интернета.</p>
 </div></section></main>
 <dialog id="research" aria-labelledby="researchTitle">
 <div class="research-head"><h2 id="researchTitle"></h2><button type="button" class="shut" id="endResearch" autofocus>Закрыть</button></div>

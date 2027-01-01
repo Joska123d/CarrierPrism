@@ -216,7 +216,7 @@ internal sealed partial class ShellWindow
                 var model=origin.Model;
                 var pending=model.Rows.Where(row=>row.CanFetch).ToArray();
                 int outside=model.OutsideView(pending);
-                review.Put(Body($"В каталоге {model.Total}   ·   В комплекте {model.Included}   ·   На компьютере {model.Saved}",13.5,"Secondary").Pad(0,10));
+                review.Put(Body($"В каталоге {model.Dynamic}   ·   На компьютере {model.Saved}",13.5,"Secondary").Pad(0,10));
                 review.Put(Text($"Нужно скачать {pending.Length}",18,"AccentInk",true,true).Pad(0,12));
                 if(outside>0)
                     review.Put(BoxedInfo($"Вне текущего фильтра — {outside} из {pending.Length}. Команда охватывает весь каталог. Для одного пакета нажмите «Скачать» в его строке.",

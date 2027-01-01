@@ -152,6 +152,18 @@ class Inventory(unittest.TestCase):
         first,second=self.call().values()
         self.assertEqual(first['package'],dict(state='unconfirmed'))
         self.assertEqual(second['package'],dict(state='absent'))
+        # A local receipt without a prepared rollback can match just the
+        # included version, the Apple version, both, or neither.
+        app=dict(identifier=B['bundle_identifier'],version=B['bundle_version'],compatibility_score=400)
+        apple=dict(app,cdn=dict(device=B['product'],build=B['build']))
+        for state,rows in [('included',[app]),('listed',[apple]),('both',[apple,app]),('both',[app,apple]),
+                           ('listed',[dict(app,version='72.0'),apple]),('included',[app,dict(apple,identifier='com.apple.Other')])]:
+            self.engine.rows=rows
+            one,two=self.call().values()
+            self.assertEqual(one['package'],dict(state='unconfirmed'))
+            self.assertEqual(two['package'],dict(state=state,name='MTN_cy',version=B['bundle_version']))
+        self.engine.rows=[dict(app,version='72.0')]
+        self.assertEqual(self.call()['kTwo']['package'],dict(state='absent'))
 
     def test_no_partial_results_or_target_injection(self):
         for fields in (dict(slots=['kOne']),dict(ticket='item'),dict(handle='stale')):

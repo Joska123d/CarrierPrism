@@ -2604,6 +2604,33 @@ class RecoveryReceipts(unittest.TestCase):
                 current=core.read_private_receipt(path)
                 destination=self.home/'packages'/'demo2'/self.digest[:16]
                 destination.mkdir(parents=True)
+                if event=='same':
+                    # A different version must not replace the only usable
+                    # pointer, even when the numeric ordering key is equal.
+                    original_bytes=path.read_bytes()
+                    known=list(self.home.rglob('*'))
+                    original_file=path.stat().st_ino
+                    for name,v in [('Example_xy','69.9'),('Example_xy','70.0.0'),
+                                   ('Example_xy','71.0'),('Example_xy','70.0b'),
+                                   ('Other_xy','70.0'),('example_xy','70.0')]:
+                        with self.subTest(donor=name,version=v):
+                            alternate=dict(profile,identifier='com.apple.'+name,version=v,compatibility_score=400)
+                            self.assertIsNone(core.exact_profile([alternate],self.original))
+                            with self.assertRaises(core.BuildError):
+                                core.save_rollback_package(self.line,self.original,alternate,destination)
+                            self.assertEqual(path.read_bytes(),original_bytes)
+                            self.assertEqual(path.stat().st_ino,original_file)
+                            self.assertCountEqual(self.home.rglob('*'),known)
+                    verified=dict(profile,compatibility_score=400)
+                    incompatible=dict(verified,compatibility_score=0)
+                    self.assertIsNone(core.exact_profile([incompatible],self.original))
+                    self.assertEqual(core.exact_profile([incompatible,verified],self.original),verified)
+                    for product in ('iPhone18,1','iPad13,2'):
+                        for version in ('69.9','70.0','70.0.0','71.0','71.0b',None):
+                            expected=(version=='70.0' or version=='71.0' and product.startswith('iPhone'))
+                            with self.subTest(device=product,saved=version):
+                                self.assertEqual(core._valid_baseline_package_version(dict(product=product),self.original,
+                                    profile['identifier'],version,prepared=True),expected)
                 applied=self.home/'packages'/'demo'/self.digest[:16] if event=='same' else destination
                 modified=dict(current,extra={'retain':29})
                 if event=='newer-baseline':modified['original']=dict(self.original,bundle_version='76.1')

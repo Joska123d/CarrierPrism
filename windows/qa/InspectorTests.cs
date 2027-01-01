@@ -165,6 +165,32 @@ internal sealed partial class ShellWindow
         var originalPlan=plan.ToArray();
         try
         {
+            // Simulate an already queued click before the text-input timer fires.
+            // Neither the old row nor the first result is a valid new target.
+            ActionButton SideHeart()=>BookVisual<ActionButton>(detailHeader).Single();
+            var hiddenHeart=SideHeart();
+            var hiddenDetails=Links("Все сведения").Single();
+            bool wasStar=chosen.Favorite;
+            profiles.QueryBox.Text="=MTN_cy";
+            Press(hiddenHeart);
+            Lab.Require(chosen.Favorite==wasStar&&profiles.Selected!=chosen&&profiles.Model.Search=="=MTN_cy"&&
+                profiles.Selected?.Data.Source=="apple","delayed heart cannot edit a filtered-out favorite or retarget another profile");
+            Press(hiddenDetails);
+            Lab.Require(!sheet.Active&&profiles.Selected!=chosen,"detached information button is inert");
+            profiles.Reset();profiles.Select(chosen);RenderDetail();
+            Press(hiddenHeart);Press(hiddenDetails);
+            Lab.Require(!sheet.Active&&chosen.Favorite==wasStar,"old inspector stays retired on reselecting the same row");
+            var pendingDetails=Links("Все сведения").Single();
+            profiles.QueryBox.Text="=MTN_cy";
+            Press(pendingDetails);
+            Lab.Require(!sheet.Active&&profiles.Selected?.Name=="MTN_cy","pending search supersedes the details action");
+            profiles.Reset();profiles.Select(chosen);RenderDetail();
+            Press(SideHeart());
+            Lab.Require(chosen.Favorite!=wasStar,"visible inspector heart works");
+            RenderDetail();Press(SideHeart());RenderDetail();
+            Lab.Require(chosen.Favorite==wasStar&&profiles.Selected==chosen&&plan.SequenceEqual(originalPlan),
+                "visible heart toggles back on its own row without plan changes");
+
             // Derive the expectation from the fixture and file identity, not from the
             // predicate used by RenderDetail. A different version is tested below.
             Lab.Require(reference?.Selected(id) is {Values.Length:31,Bundled:false} known&&known.Id==id,

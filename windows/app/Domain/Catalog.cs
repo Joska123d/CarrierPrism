@@ -98,6 +98,18 @@ public sealed class ProfileRow:Observable
     public string Key=>Data.Key;
     public string Name=>Data.Name;
     public System.Windows.Media.ImageSource? OperatorImage=>OperatorIdentity.Image(OperatorIdentity.Profile(Data.Name));
+    // A package can be in the portable distribution as well as in Apple's
+    // catalog. Different origins are not updates and have distinct row keys.
+    public string OriginNote {get;private set;}="";
+    public string VersionSource=>OriginNote==""?"":Data.Source=="app"?"Комплект":"Apple";
+    public string InlineRelease=>OriginNote==""?Version:Version+" · "+VersionSource;
+    internal void ShowOrigins(string note)
+    {
+        if(note==OriginNote)return;
+        OriginNote=note;
+        Changed(nameof(VersionSource));Changed(nameof(InlineRelease));
+        Changed(nameof(OriginNote));Changed(nameof(Description));
+    }
     public string Version=>Data.Version;
     public string Caption=>Name+" "+Version;
     public string State=>Data.State;
@@ -139,7 +151,7 @@ public sealed class ProfileRow:Observable
         _ when offline=>"Пакет не сохранён. Открыть сведения.",
         _=>"Скачать только "+Caption+" на компьютер"
     };
-    public string FavoriteAction=>(Favorite?"Убрать из избранного · ":"В избранное · ")+Caption;
+    public string FavoriteAction=>(Favorite?"Убрать из избранного · ":"В избранное · ")+Name+" · все версии";
     public bool Favorite
     {
         get;
@@ -176,7 +188,7 @@ public sealed class ProfileRow:Observable
     public string Marker=>AmbiguousCurrent?"Уточнить":InPlan?"В плане":showingLines&&onLine.Length>0?onLine:Recommended?"Выбор":"";
     public string Description=>$"{Caption}, {Region.Name}, {Badge}"+
         (AmbiguousCurrent?", название и версия совпадают у нескольких файлов":Current?", активен на выбранной SIM":OtherLine?", активен на другой SIM":"")+
-        (InPlan?", в плане":"")+(Recommended?", рекомендован":"")+(Favorite?", в избранном":"");
+        (InPlan?", в плане":"")+(Recommended?", рекомендован":"")+(Favorite?", в избранном":"")+(OriginNote==""?"":"\n"+OriginNote);
     static readonly Dictionary<string,string> aliases=new(StringComparer.OrdinalIgnoreCase)
     {
         ["MobiCom_mn"]="мобиком мобикоммн монголия",["Tele2_ru"]="теле2 t2 т2 теледва",
@@ -296,12 +308,12 @@ public enum OrderByProfile { Name, Region, Version, Status, Smart }
 internal sealed class CatalogTotalsStamp
 {
     int counted=-1;
-    (int Saved,int Included,int Cloud,int Errors) counts;
+    (int Saved,int Included,int Cloud,int Errors,int Portable) counts;
     internal void Invalidate()=>counted=-1;
 #if QA
     internal int Scans {get;private set;}
 #endif
-    internal (int Saved,int Included,int Cloud,int Errors) Read(List<ProfileRow> rows)
+    internal (int Saved,int Included,int Cloud,int Errors,int Portable) Read(List<ProfileRow> rows)
     {
         if(counted==rows.Count)return counts;
 #if QA
@@ -309,6 +321,9 @@ internal sealed class CatalogTotalsStamp
 #endif
         counts=default;
         foreach(var row in rows)
+        {
+            // The preview has no cache states yet. Origin is known from the first frame.
+            if(row.Data.Source=="app")counts.Portable++;
             switch(row.State)
             {
                 case "saved":counts.Saved++;break;
@@ -316,6 +331,7 @@ internal sealed class CatalogTotalsStamp
                 case "cloud":counts.Cloud++;break;
                 case "error":counts.Errors++;break;
             }
+        }
         counted=rows.Count;
         return counts;
     }
@@ -375,7 +391,12 @@ public sealed class CatalogModel
     public int Cloud=>totals.Read(rows).Cloud;
     public int Errors=>totals.Read(rows).Errors;
     public int Total=>rows.Count;
-    public int Dynamic=>rows.Count-Included;
+    // Total and Rows are the complete inventory used by recovery and cache validation.
+    // ScopeTotal includes only one source, before applying search and state filters.
+    internal int Portable=>totals.Read(rows).Portable;
+    internal bool InKit=>Filter==ProfileFilter.Included;
+    public int Dynamic=>rows.Count-Portable;
+    internal int ScopeTotal=>InKit?Portable:Dynamic;
 
     bool offline;
     internal void SetOffline(bool value)
@@ -394,11 +415,13 @@ public sealed class CatalogModel
 
     bool Match(object o)
     {
-        if(o is not ProfileRow r)return false;
+        // The firmware view must never acquire a row just because a package with
+        // a matching name is shipped with the app, even while the cache is being read.
+        if(o is not ProfileRow r||r.Data.Source!=(InKit?"app":"apple"))return false;
         bool keep=Filter switch{
             ProfileFilter.Suggested=>r.Recommended,ProfileFilter.Saved=>r.Available,
             ProfileFilter.Starred=>r.Favorite,ProfileFilter.Global=>r.Region.International,
-            ProfileFilter.Marked=>r.Marked&&r.CanFetch,ProfileFilter.Pending=>r.Missing,ProfileFilter.Cached=>r.State=="saved",ProfileFilter.Remote=>r.State=="cloud",ProfileFilter.Included=>r.Bundled,ProfileFilter.Problems=>r.State=="error",_=>true};
+            ProfileFilter.Marked=>r.Marked&&r.CanFetch,ProfileFilter.Pending=>r.Missing,ProfileFilter.Cached=>r.State=="saved",ProfileFilter.Remote=>r.State=="cloud",ProfileFilter.Included=>true,ProfileFilter.Problems=>r.State=="error",_=>true};
         return keep&&tokens.Match(r);
     }
     void KeepVisibleRemoval(ProfileRow row)
@@ -522,6 +545,12 @@ public sealed class CatalogModel
     {
         Validate(feed);
         bool same=Target!=null&&Target.Same(feed.Target);
+        if(!same&&Target!=null&&InKit)
+        {
+            Filter=ProfileFilter.All;
+            Search="";
+            tokens=new("");
+        }
         Target=feed.Target;
         var source=feed.Rows;
         // HasSameRows compares wire order. Reconcile a permutation once, so
@@ -539,6 +568,10 @@ public sealed class CatalogModel
             // A device reports a name/version but no local source or row key.
             // Keys cannot change identity in-place. Rebuild only on inventory changes.
             var seen=new HashSet<(string,string)>(source.Length);
+            // This information is scoped to the entire inventory, not the
+            // active filter. Build it only when membership or order changes.
+            var paired=source.Where(x=>x.Source=="app").Select(x=>x.Name).ToHashSet(StringComparer.Ordinal);
+            if(paired.Count>0)paired.IntersectWith(source.Where(x=>x.Source=="apple").Select(x=>x.Name));
             var duplicates=new HashSet<(string,string)>();
             // Most rows in a firmware share one version. This index lives
             // only while building the current table, never across sessions.
@@ -556,6 +589,8 @@ public sealed class CatalogModel
                 }
                 if(!row.CanFetch)row.Marked=false;
                 KeepVisibleRemoval(row);
+                row.ShowOrigins(paired.Contains(data.Name)
+                    ?(data.Source=="app"?"Комплект CarrierPrism · ":"Каталог Apple · ")+data.Version:"");
                 row.Rank(feed,duplicates.Contains((data.Name,data.Version)));
                 row.Favorite=favorites.Contains(row.Name);
                 byKey.Add(data.Key,row);

@@ -159,7 +159,41 @@ public sealed record ReleaseFeed(string Product,string Hardware,IosChoice? Lates
         return Fresh&&Number(requested.Version) is {} prior&&Number(Latest.Version) is {} next&&next>=prior;
     }
 }
-public sealed record PackageChange(string Name,string Old,string New,string State);
+public sealed record PackageChange(string Name,string Old,string New,string State)
+{
+    // One visible label may cover several physical packages. Compare their
+    // displayed numbers only. The reader accounts for each file separately.
+    internal bool SameNumbers()
+    {
+        if(Old.Length==0||New.Length==0)return false;
+        if(Old==New)return true;
+        static HashSet<string>? Keys(string field)
+        {
+            // At most 2,500 packages. A catalog version is at most 7 x 6 digits.
+            if(field.Length>2500*51)return null;
+            var numbers=new HashSet<string>(StringComparer.Ordinal);
+            var labels=field.Split(" / ",StringSplitOptions.None);
+            if(labels.Length>2500)return null;
+            foreach(string label in labels)
+            {
+                if(label.Length is 0 or >48)return null;
+                var parts=label.Split('.');
+                if(parts.Length>7)return null;
+                for(int i=0;i<parts.Length;i++)
+                {
+                    if(parts[i].Length is 0 or >6||!parts[i].All(char.IsAsciiDigit))return null;
+                    parts[i]=parts[i].TrimStart('0');
+                }
+                int length=parts.Length;
+                while(length>0&&parts[length-1].Length==0)length--;
+                if(length==0)return null;
+                numbers.Add(string.Join(".",parts,0,length));
+            }
+            return numbers;
+        }
+        return Keys(Old) is {} a&&Keys(New) is {} b&&a.SetEquals(b);
+    }
+}
 public sealed record SignatureAnalysis(string Layout,string Fields,string Key,string Comparison,string Report,string[] Samples)
 {
     // Explanatory material is optional. Its absence cannot strengthen a
@@ -266,11 +300,11 @@ public sealed record ReleaseDiff(Firmware Target,Firmware? Baseline,int Total,in
             // rows consume a distinct slot on each side that they name.
             if(row.State!="files"&&((a&&++before>Previous)||(b&&++after>Total)))return false;
             if(!(row.State switch{
-                "files"=>a&&row.New==row.Old&&++changedFiles<=FilesCompared,
+                "files"=>a&&b&&row.SameNumbers()&&++changedFiles<=FilesCompared,
                 "unresolved"=>a||b,
                 "absent"=>a&&!b,
                 "added"=>!a&&b,
-                "newer" or "changed"=>a&&b&&row.New!=row.Old,
+                "newer" or "changed"=>a&&b&&!row.SameNumbers(),
                 _=>false
             }))return false;
         }

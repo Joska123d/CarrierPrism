@@ -120,10 +120,10 @@ internal sealed partial class ShellWindow
             "numeric order, patch levels and equivalent versions");
         model.Order(OrderByProfile.Version);
         Lab.Require(model.View.Cast<ProfileRow>().Select(r=>r.Sortable)
-            .SequenceEqual(model.Rows.Select(r=>r.Sortable).OrderByDescending(x=>x,StringComparer.Ordinal)),"descending version table");
+            .SequenceEqual(model.Rows.Where(r=>r.Data.Source=="apple").Select(r=>r.Sortable).OrderByDescending(x=>x,StringComparer.Ordinal)),"descending version table");
         model.Order(OrderByProfile.Version);
         Lab.Require(model.View.Cast<ProfileRow>().Select(r=>r.Sortable)
-            .SequenceEqual(model.Rows.Select(r=>r.Sortable).OrderBy(x=>x,StringComparer.Ordinal)),"ascending version table");
+            .SequenceEqual(model.Rows.Where(r=>r.Data.Source=="apple").Select(r=>r.Sortable).OrderBy(x=>x,StringComparer.Ordinal)),"ascending version table");
         int objects=original.Select(r=>r.Sortable).Distinct(ReferenceEqualityComparer.Instance).Count();
         Lab.Require(objects==groups.Count,"one order key per distinct version at cold start "+objects+" / "+groups.Count);
     }
@@ -300,7 +300,7 @@ internal sealed partial class ShellWindow
         main.Query("",ProfileFilter.All);
         Bench("counters",()=>seed+=main.Saved+main.Included+main.Cloud+main.Errors+main.Available);
         Bench("view",()=>main.View.Refresh());
-        Lab.Require(main.Total==main.View.Count&&main.Total==main.Available+main.Cloud+main.Errors&&seed>0,"totals after stress");
+        Lab.Require(main.Rows.Count(r=>r.Data.Source=="apple")==main.View.Count&&main.Total==main.Available+main.Cloud+main.Errors&&seed>0,"totals after stress");
         File.WriteAllText(Path.Combine(folder,"cost.json"),JsonSerializer.Serialize(new{size=wire.Length,rows=main.Total,parsed}));
     }
 }

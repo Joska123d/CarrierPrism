@@ -33,6 +33,18 @@ internal sealed partial class ShellWindow
         Check(35,Models("18 Pro Max USA","iPhone19,3")&&Models("18 Pro Max international","iPhone19,7"),"English market names");
         Check(36,Models("SE 3","iPhone14,6"),"SE generation");
         Check(37,Models("iPad Pro 12.9","iPad13,10","iPad13,11"),"two capacities remain separate");
+        Lab.Require(Models("Up to 512 GB","iPad13,10")&&Models("iPad Pro 12.9″ · up to 512 GB","iPad13,10")&&
+            Models("iPad Pro 12,9″ до 512 ГБ","iPad13,10")&&Models("1–2 TB","iPad13,11")&&
+            Models("iPad Pro 12,9″ · ≤512 ГБ","iPad13,10")&&Models("up to 515 GB"),
+            "localized capacity, complete and compact names, wrong storage");
+        PhoneModel[] olderTablets=[
+            new("iPad8,7","J321AP","iPad Pro 12,9″ (2018) · до 512 ГБ"),
+            new("iPad8,8","J321xAP","iPad Pro 12,9″ (2018) · 1 ТБ")];
+        Lab.Require(PickerSearch.Models(olderTablets,"iPad Pro 12.9").Length==2&&
+            PickerSearch.Models(olderTablets,"iPad Pro 12.9″ (2018) Up to 512 GB") is [{Product:"iPad8,7"}]&&
+            PickerSearch.Models(olderTablets,"2018").Length==2&&
+            PickerSearch.Models(olderTablets,"iPad8,1").Length==0,
+            "a year must not become part of a diagonal, identifier, or capacity");
         Check(38,Models("A3473 A3717")&&Models("17\nPro")&&Models(new string(' ',81)+"17")&&
             !PickerSearch.Models([new("iPhone19,3","V64sAP","iPhone 18 Pro Max")],"18 Pro Max").Any(),
             "conflicting or malformed query, invalid board");
@@ -63,6 +75,11 @@ internal sealed partial class ShellWindow
             Versions("27.4 (24D5036h)",2)&&Versions("27.4 beta 1 (24D5036h")&&Versions("27.4 beta 1 (24D5036h) · OTA")&&
             !PickerSearch.ExactVersion(closeVersions[1],"iOS","27.1")&&!PickerSearch.ExactVersion(releases[2],"iOS","24D5036"),
             "version families, exact channels, letter suffixes, mismatched labels and incomplete matches");
+        Lab.Require(Versions("iOS 2/7.2.1 (24B156)")&&Versions("27.2.1 (24B1+56)")&&
+            Versions("24B1/56")&&Versions("24B1#56")&&Versions("24B–156")&&Versions("27.2.1 (24B156)?")&&
+            Versions("27.5 (24E10) ·")&&Versions("27.5 (24E10) · · OTA")&&
+            Versions("27.5 (24 E 10) · ota",5)&&Versions("27.5 (24E10) OTA",5)&&
+            Versions("27,2,1 (24 B 156)",0),"pasted separators cannot join unrelated build digits");
         int checkedLabels=0;
         foreach(var pair in BuiltInReleases.All)
         {

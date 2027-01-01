@@ -29,7 +29,7 @@
       <StackPanel VerticalAlignment="Center">
        <TextBlock Text="{Binding Name}" FontSize="14" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
                  ToolTip="{Binding Description}" VerticalAlignment="Center"/>
-       <TextBlock Text="{Binding Version}" Visibility="{DynamicResource InlineVersion}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,1,0,0"
+       <TextBlock Text="{Binding InlineRelease}" Visibility="{DynamicResource InlineVersion}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,1,0,0"
                   Typography.NumeralAlignment="Tabular" TextTrimming="CharacterEllipsis" ToolTip="{Binding Description}"/>
       </StackPanel>
     </DockPanel>
@@ -49,8 +49,13 @@
       MaxHeight="36" LineHeight="18" TextWrapping="WrapWithOverflow" LineStackingStrategy="BlockLineHeight"
       ToolTip="{Binding Country}" Foreground="{DynamicResource Secondary}"/>
    </Grid>
-   <TextBlock Grid.Column="3" Margin="4,0,0,0" Visibility="{DynamicResource VersionVisibility}" VerticalAlignment="Center" Text="{Binding Version}" FontSize="13.5"
-       Foreground="{DynamicResource Secondary}" TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+   <StackPanel Grid.Column="3" Margin="4,0,0,0" Visibility="{DynamicResource VersionVisibility}" VerticalAlignment="Center"
+               ToolTip="{Binding Description}">
+    <TextBlock Text="{Binding Version}" FontSize="13.5" Foreground="{DynamicResource Secondary}"
+         TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+    <TextBlock x:Name="releaseSource" Text="{Binding VersionSource}" FontSize="11.5" Foreground="{DynamicResource Muted}"
+         TextTrimming="CharacterEllipsis"/>
+   </StackPanel>
    <!-- A transparent but enabled action is a trap on a touchscreen. Keep
         the outline visible; only the selected heart is solid. -->
    <ui:ActionButton Grid.Column="4" x:Name="star" Tag="star" Style="{DynamicResource IconButton}" Padding="4" Width="32" Height="32"
@@ -85,6 +90,7 @@
    <DataTrigger Binding="{Binding CanRemove}" Value="True">
     <Setter TargetName="removeMark" Property="ToolTip" Value="{Binding Caption,StringFormat='Отметить копию {0} для удаления с ПК'}"/>
    </DataTrigger>
+   <DataTrigger Binding="{Binding VersionSource}" Value=""><Setter TargetName="releaseSource" Property="Visibility" Value="Collapsed"/></DataTrigger>
    <DataTrigger Binding="{Binding OperatorImage}" Value="{x:Null}"><Setter TargetName="operatorImage" Property="Visibility" Value="Collapsed"/></DataTrigger>
    <DataTrigger Binding="{Binding Region.Flag}" Value="{x:Null}">
     <Setter TargetName="flag" Property="Visibility" Value="Collapsed"/><Setter TargetName="earth" Property="Visibility" Value="Visible"/>

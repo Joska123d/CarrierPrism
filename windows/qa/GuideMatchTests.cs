@@ -250,7 +250,7 @@ internal sealed partial class ShellWindow
                 Lab.Require(picked?.Bundled==row.Bundled&&
                     (row.Bundled?picked.Field("EVS")=="From kit":picked.Values.Length==0),
                     "same name and version retain source");
-                Lab.Require(bookRows.Select(r=>r.Id).Distinct().Count()==2,"distinct accessible choices");
+                Lab.Require(bookRows.Count==1&&bookRows.Single().Id==bookKey&&BookSet.Files.Select(f=>f.Id).Distinct().Count()==2,"one visible source and two retained identities");
                 Lab.Require(BookSet.Find("MTN_cy@73.0")?.Bundled==false,"manual prefers Apple");
             }
         }

@@ -70,7 +70,7 @@ internal sealed partial class ShellWindow
         resize(482,619);Navigate(Section.Library);await wait(250);
         BookTab(true);BookFocus();await wait(90);
         int pages=0,missed=0;
-        while(bookLimit<BookSet.Files.Length&&pages<25)
+        while(bookLimit<BookSet.Files.Count(f=>!f.Bundled)&&pages<25)
         {
             var more=bookIndex.Children.OfType<ActionButton>().Last();
             int prior=bookRows.Count;more.Focus();await wait(44);
@@ -129,11 +129,31 @@ internal sealed partial class ShellWindow
         bool first=row.Favorite;
         if(first){click(Star());await wait(100);}
         click(Star());await wait(150);
-        Lab.Require(Star().ToolTip?.ToString()==Action()&&Action().Contains(row.Caption)&&Action().StartsWith("Убрать")&&
-            Item().Contains("в избранном"),"favorite action and row name");
+        // The star follows the profile name across releases. The accessible row
+        // still identifies the exact version, including when a second version exists.
+        var other=new PackageData{Key="24C69/test",Name=row.Name,Version=row.Version=="71.0"?"72.0":"71.0",
+            Source="apple",State="cloud"};
+        var another=new CatalogModel(favorites);
+        var feed=new CatalogData{Target=new Firmware("iPhone18,1","V53AP","27.3","24C69"),
+            Ready=true,Rows=[other],Summary=new(1,0,1,0)};
+        CatalogModel.ValidateInventory(feed);
+        another.Update(feed);
+        void CheckStar(bool marked)
+        {
+            another.SetLine("kOne",null,null);
+            var pair=another.Rows.Single();
+            var expected=(marked?"Убрать из избранного · ":"В избранное · ")+row.Name+" · все версии";
+            Lab.Require(Star().ToolTip?.ToString()==expected&&Action()==expected&&
+                Item().Contains(row.Caption)&&Item().Contains("в избранном")==marked&&row.Favorite==marked,
+                "star action has full scope and row retains the exact version");
+            Lab.Require(row.FavoriteKey==row.Name&&favorites.Contains(row.Name)==marked&&
+                pair.Version!=row.Version&&pair.Name==row.Name&&pair.Favorite==marked&&pair.FavoriteAction==expected,
+                "the same name in another release follows both star actions");
+        }
+        CheckStar(true);
         click(Star());await wait(130);
-        Lab.Require(Action().StartsWith("В избранное")&&!Item().Contains("в избранном"),"removed favorite");
-        if(first){click(Star());await wait(120);}
+        CheckStar(false);
+        if(first){click(Star());await wait(120);CheckStar(true);}
         int notices=0;
         row.PropertyChanged+=(_,ev)=>{if(ev.PropertyName==nameof(ProfileRow.Description))notices++;};
         row.ForSlot("kOne",null,row.Key,first);await wait(90);

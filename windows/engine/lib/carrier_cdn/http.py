@@ -18,7 +18,7 @@ APPLE_HOSTS = {
     "fcs-keys-pub-prod.cdn-apple.com",
 }
 METADATA_HOSTS = {"raw.githubusercontent.com"}
-USER_AGENT = "CarrierPrism/8.14.0"
+USER_AGENT = "CarrierPrism/8.14.1"
 
 
 def network_disabled() -> bool:

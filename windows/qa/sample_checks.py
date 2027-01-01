@@ -40,6 +40,14 @@ class DemoInputs(unittest.TestCase):
         def rows(data):
             return {(r["key"],r["name"],r["version"]) for r in data["rows"]}
         self.assertEqual(len(rows(dual)),681)
+        for feed in (single, dual, disk):
+            apple = [r for r in feed["rows"] if r["source"] == "apple"]
+            kit = [r for r in feed["rows"] if r["source"] == "app"]
+            self.assertEqual((len(apple),len(kit)), (679,2))
+            self.assertEqual({(r["name"],r["version"]) for r in kit},
+                             {("MTN_cy","72.0"),("Telia_dk","68.0")})
+            self.assertEqual({(r["name"],r["version"]) for r in apple if r["name"] in ("MTN_cy","Telia_dk")},
+                             {("MTN_cy","73.0"),("Telia_dk","73.0")})
         self.assertEqual(rows(single),rows(dual))
         self.assertEqual(rows(single),rows(disk))
         for line in dual["lines"].values():

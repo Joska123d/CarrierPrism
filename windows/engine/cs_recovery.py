@@ -25,12 +25,21 @@ def _package(engine, line, receipt, tablet):
             return _fact('prepared',dict(bundle_identifier=donor['identifier'],bundle_version=donor['version']))
         if 'rollback' in receipt:
             return _fact('unconfirmed')
+    sources=set()
     for row in engine.rows:
-        if (row.get('identifier')==original['bundle_identifier'] and
-                row.get('version')==original['bundle_version'] and
-                eligible_for_target(c,line,row)):
-            return _fact('listed',original)
-    return _fact('absent')
+        if row.get('identifier')!=original['bundle_identifier'] or row.get('version')!=original['bundle_version']:
+            continue
+        if not eligible_for_target(c,line,row):
+            continue
+        if row.get('cdn'):
+            sources.add('listed')
+        elif not tablet:
+            sources.add('included')
+    # An index match is not a prepared file. Never infer which copy was
+    # installed from the order of the rows or from an identical label.
+    if len(sources)>1:
+        return _fact('both',original)
+    return _fact(next(iter(sources)),original) if sources else _fact('absent')
 
 
 def _baseline(engine, line, tablet):

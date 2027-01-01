@@ -20,16 +20,36 @@ function textcell(c,t){return tag("span",c,t)}
 function button(c,t,call){const el=tag("button",c,t);el.type="button";el.onclick=call;return el}
 function press(b,on){b.setAttribute("aria-pressed",String(on))}
 function query(t){return (t||"").toLocaleLowerCase("ru").normalize("NFD").replace(/\p{M}/gu,"").replace(/[^\p{L}\p{N}]/gu,"")}
+// Use the two desktop keyboard layouts only for words. Short country codes,
+// versions and tokens already mixing scripts must remain literal.
+function profileTerms(text){
+ const english="\u0060qwertyuiop[]asdfghjkl;'zxcvbnm,.",russian="ёйцукенгшщзхъфывапролджэячсмитьбю";
+ return text.trim().split(/\s+/).filter(Boolean).map(token=>{
+  const literal=query(token),lower=token.toLowerCase(),latin=/[a-z]/.test(lower);
+  if(token.length>96||literal.length<3||latin===/[а-яё]/.test(lower)||(lower.match(/\p{L}/gu)||[]).length<3)return [literal];
+  const from=latin?english:russian,to=latin?russian:english;
+  const alt=query(Array.from(lower,c=>to[from.indexOf(c)]??c).join(""));
+  return alt.length>=3&&alt!==literal?[literal,alt]:[literal]
+ }).filter(pair=>pair[0])
+}
+function profileHit(value,terms){return terms.every(pair=>pair.some(word=>value.includes(word)))}
 const service=db.fields.indexOf("Сервер проверки услуг");
 function hosts(n){
  return [n.native,...n.choices.map(c=>c.key)].map(k=>file(k)?.values?.[service]).filter(v=>v?.includes("."))
 }
-function found(n){const data=[n.name,n.country,n.aliases,n.apn,n.native,n.goal,...hosts(n),n.manualApn?.cellular,n.manualApn?.modem,...(n.manualApn?.other||[]).map(x=>x.value),...n.choices.map(c=>c.key+" "+c.title),...db.brief[n.id]].map(query).join(" ");
- return (mode==="Все"||mode===n.country)&&$("q").value.split(/\s+/).every(t=>data.includes(query(t)))}
+function found(n,terms){const data=[n.name,n.country,n.aliases,n.apn,n.native,n.goal,...hosts(n),n.manualApn?.cellular,n.manualApn?.modem,...(n.manualApn?.other||[]).map(x=>x.value),...operatorChoices(n).map(c=>c.key+" "+c.title),...db.brief[n.id]].map(query).join(" ");
+ return (mode==="Все"||mode===n.country)&&profileHit(data,terms)}
 function ref(key){let src=db.sources[key],x=tag("a",null,src.label);x.href=src.url;x.target="_blank";x.rel="noopener noreferrer";return x}
-function file(key){
+function referencedFile(key){
  const sample=db.s[$("build").selectedIndex],index=sample.byKey[key];
  return Number.isInteger(index)?sample.files[index]:null
+}
+function file(key){
+ const result=referencedFile(key);
+ return result&&!result.bundled?result:null
+}
+function operatorChoices(op){
+ return op.choices.filter(c=>!c.key.includes("@")||file(c.key))
 }
 function caption(f){return f.name+" "+f.version+(f.bundled?" · В комплекте":"")}
 // Do not read edited markup as evidence. All indices were produced by the
@@ -142,20 +162,37 @@ function instructions(op,base){
 }
 function details(op,d){
  d.replaceChildren();
- const current=op.choices[choice[op.id]||0];
+ const alternatives=operatorChoices(op);
+ const current=alternatives.find(c=>c.key===choice[op.id])||alternatives[0];
  const a=file(op.native),b=file(current.key);
  const warning=op.alert;
  const top=tag("div","intro",op.base);d.append(top);
  if(warning)d.append(tag("div","tips red",warning));
  const tabs=tag("div","terms");
- op.choices.forEach((c,j)=>{
+ alternatives.forEach((c,j)=>{
   let label=c.key?c.key.replace("@"," "):c.title;
   const pick=button("opt",label,()=>{
-   choice[op.id]=j;details(op,d);d.querySelectorAll(".opt")[j].focus({preventScroll:true})
+   choice[op.id]=c.key;details(op,d);d.querySelectorAll(".opt")[j].focus({preventScroll:true})
   });
   pick.title=c.title;press(pick,c===current);tabs.append(pick)
  });
  d.append(tabs);
+ // A version-specific handbook reference may point to a portable file.
+ // Open its own source instead of inserting it into a firmware comparison.
+ for(const c of op.choices){
+  const f=referencedFile(c.key);
+  if(!f?.bundled||!c.key.includes("@"))continue;
+  const catalog=db.catalogs[db.s[$("build").selectedIndex].atlas];
+  if(catalog.tablet)continue;
+  const id=f.name+"@"+f.version+"@kit";
+  const link=tag("a","kit-action","Открыть в комплекте · "+f.name+" "+f.version);
+  link.href="#"+new URLSearchParams({catalog:catalog.key,profile:id});
+  link.onclick=e=>{
+   if(e.ctrlKey||e.shiftKey||e.altKey||e.metaKey)return;
+   e.preventDefault();openProfile(catalog,id)
+  };
+  d.append(link)
+ }
  const box=tag("div","pair"),pro=tag("div","tips"),con=tag("div","tips warn");
  pro.append(tag("b",null,current.title),document.createTextNode(current.benefit));
  con.append(tag("b",null,"Что учесть"),document.createTextNode(current.risk));box.append(pro,con);d.append(box);
@@ -236,10 +273,7 @@ function details(op,d){
   const ident=db.s[$("build").selectedIndex].title;
   title.textContent="Показано "+visible.length+" из "+relevant.length+
    (both&&!unknown?" · С отличиями "+changes.length:"");
-  const source=items.some(f=>f.bundled)?"Есть комплектный профиль, его версия указана отдельно.":"Значения взяты из одного каталога.";
-  const example=db.catalogs[db.s[$("build").selectedIndex].atlas];
-  const origins=items.map(f=>kitOrigin(example,[f.name,f.version,"",f.bundled])).filter(Boolean);
-  firmware.textContent=ident+" · "+(origins.length?origins.join(" "):source)+" Работа услуг зависит от устройства и сети.";
+   firmware.textContent=ident+" · Значения взяты из каталога Apple. Работа услуг зависит от устройства и сети.";
   radio.hidden=op.id!=="mts"||section!=="5G";
   hostsNote.hidden=!visible.includes(service)||!items.some(f=>f.values[service]?.includes("."));
   caveat.hidden=!unknown&&visible.length>0;
@@ -275,7 +309,8 @@ function details(op,d){
 function render(){
  comparison.replaceChildren();
  let hits=0;
- db.ops.filter(found).forEach(op=>{
+ const terms=profileTerms($("q").value);
+ db.ops.filter(op=>found(op,terms)).forEach(op=>{
   const [rec,why,caution]=db.brief[op.id];
   const base=file(op.native),alt=file(rec),qty=count(base,alt);
   const el=tag("div","net");el.dataset.id=op.id;
@@ -314,7 +349,14 @@ for(const [i,s] of db.s.entries()){
 for(const b of document.querySelectorAll(".flagset button"))b.onclick=()=>{
  mode=b.textContent;for(const x of b.parentElement.children)press(x,b===x);selected="";render()
 };
-$("build").onchange=render;
+$("build").onchange=()=>{
+ $("missingProfile").hidden=true;
+ render();
+ if(atlasReady){
+  $("catalog").value=String(db.s[$("build").selectedIndex].atlas);
+  loadAtlas()
+ }
+};
 $("q").oninput=()=>{selected="";render()};
 $("reset").onclick=()=>{$("q").value="";document.querySelector(".flagset button").click();$("q").focus()};
 render();
@@ -322,6 +364,7 @@ render();
 // Full catalogue, with independent choices. No operator list is mutated.
 let atlasReady=false,marketReady=false;
 function switchGuide(id){
+ $("missingProfile").hidden=true;
  const fromAtlas=!$("atlasView").hidden;
  for(const el of ["ops","atlas","market"]){
   const on=el===id;$(el+"View").hidden=!on;press($(el),on)
@@ -339,7 +382,7 @@ function fullTitle(row){return row[0]+" "+row[1]+(row[3]?" · В комплек�
 function addOption(el,text,val){
  const opt=tag("option",null,text);opt.value=String(val);el.append(opt)
 }
-let activeRows=[],rowLists=[],catalogSearch=[],which=null;
+let activeRows=[],rowLists=[],catalogSearch=[],which=null,sourceRows=[],kitMode=false;
 const national=new Map(db.ops.filter(c=>c.native).map(c=>[c.native,c.name+" "+c.aliases]));
 function startAtlas(){
  const select=$("catalog");
@@ -349,12 +392,16 @@ function startAtlas(){
   const heading=tag("label","selcap",["Профиль","Сравнить с","Третий профиль"][slot]);
   const pick=tag("select");pick.id="reading"+slot;rowLists.push(pick);heading.append(pick);$("picks").append(heading);
   pick.onchange=()=>{
-   activeRows[slot]=pick.value===""?-1:Number(pick.value);
+    const id=pick.value===""?-1:Number(pick.value);
+    if(id===-1?slot===0:!sourceRows.includes(id))return;
+    activeRows[slot]=id;
    if(activeRows[1]<0)activeRows[2]=-1;
    renderPicks()
   }
  }
- select.onchange=loadAtlas;
+ select.onchange=()=>loadAtlas();
+ $("sourceApple").onclick=()=>{if(kitMode)loadAtlas(false)};
+ $("sourceKit").onclick=()=>{if(!kitMode)loadAtlas(true)};
  $("filterFile").oninput=()=>renderPicks(false);
  $("qField").oninput=renderMatrix;
  $("notes").onchange=()=>{
@@ -363,33 +410,77 @@ function startAtlas(){
  $("delta").onchange=renderMatrix;
  loadAtlas()
 }
-function loadAtlas(){
- const previous=which?activeRows.map(i=>which.rows[i]):[];
+function loadAtlas(kit=false,exact=-1){
+ $("missingProfile").hidden=true;
  const next=db.catalogs[Number($("catalog").value)];
+ const changed=which!==next;
+ const previous=which&&!kitMode&&!kit&&exact<0?activeRows.map(i=>which.rows[i]):[];
  if(which&&which.tablet!==next.tablet){
   // A phone-only field such as SMS over Wi-Fi cannot be shown on a tablet.
   $("qField").value="";$("delta").checked=false;
  }
  which=next;
+ const bundled=which.tablet?0:which.rows.filter(row=>row[3]).length;
+ kitMode=kit&&bundled>0;
+ // Keep original positions. Readings, topic links and geography use those indices.
+ sourceRows=which.rows.map((r,n)=>n).filter(n=>Boolean(which.rows[n][3])===kitMode);
+ $("sources").hidden=bundled===0;
+ press($("sourceApple"),!kitMode);press($("sourceKit"),kitMode);
+ if(changed||exact>=0)$("filterFile").value="";
+ if(exact>=0)$("qField").value="";
+ catalogSearch=which.rows.map(r=>query(fullTitle(r)+" "+r[2]+" "+(national.get(r[0])||"")));
  activeRows=[0,1,2].map(n=>{
   const before=previous[n];if(!before)return -1;
-  const exact=which.rows.findIndex(t=>fullTitle(t)===fullTitle(before));
-  // Kit entries are version-specific. The current example can use another
-  // official release of the same name only in the non-kit slot.
-  return exact>=0||before[3]?exact:which.rows.findIndex(t=>t[0]===before[0]&&!t[3])
+  const matches=sourceRows.filter(i=>which.rows[i][0]===before[0]);
+  return matches.find(i=>which.rows[i][1]===before[1])??(matches.length===1?matches[0]:-1)
  });
- if(activeRows[0]<0){
-  const standard=[...national.keys()].map(name=>which.rows.findIndex(r=>r[0]===name&&!r[3])).find(n=>n>=0)??-1;
-  activeRows=[standard<0?0:standard,-1,-1]
+ if(sourceRows.includes(exact))activeRows=[exact,-1,-1];
+ if(previous.length){
+  // When one of the compared profiles disappears, keep each remaining
+  // unique match in the user's order, even after a gap in the middle.
+  const available=[...new Set(activeRows.filter(i=>i>=0))];
+  activeRows=[...available,-1,-1,-1].slice(0,3)
  }
- if(activeRows[1]<0)activeRows[2]=-1;
- catalogSearch=which.rows.map(r=>query(fullTitle(r)+" "+r[2]+" "+(national.get(r[0])||"")));
- $("filterFile").value="";
- renderPicks()
+ if(activeRows[0]<0){
+   const terms=profileTerms($("filterFile").value);
+   const hit=terms.length?sourceRows.find(i=>profileHit(catalogSearch[i],terms)):undefined;
+   const standard=kitMode?undefined:[...national.keys()].map(name=>sourceRows.find(i=>which.rows[i][0]===name)).find(n=>n!==undefined);
+   activeRows=[hit??standard??sourceRows[0],-1,-1]
+ }
+ if(activeRows[1]===activeRows[0])activeRows[1]=-1;
+ if(activeRows[1]<0||activeRows.slice(0,2).includes(activeRows[2]))activeRows[2]=-1;
+ renderPicks(true,changed?previous:[])
 }
-function renderPicks(refresh=true){
- const terms=words($("filterFile").value);
- const available=which.rows.map((r,n)=>n).filter(n=>terms.every(t=>catalogSearch[n].includes(t)));
+// Retain a unique operator across releases, but make version changes and
+// dropped comparison slots visible in the existing live status region.
+function sourceSummary(previous){
+ const en=/^en(?:-|$)/i.test(document.documentElement.lang);
+ const count=sourceRows.length;
+ if(kitMode)return en?
+  "Profiles included with CarrierPrism — "+count+". Versions may differ from the firmware.":
+  "Профилей в комплекте CarrierPrism — "+count+". Их версии могут отличаться от файлов в прошивке.";
+ const notes=[(en?"Apple catalog profiles — ":"Профилей в каталоге Apple — ")+count+"."];
+ const versions=[],removed=[];
+ previous.forEach((old,slot)=>{
+  if(!old||old[3])return;
+  const now=activeRows.map(i=>which.rows[i]).find(r=>r&&r[0]===old[0]),label=old[0]+" "+old[1];
+  if(!now&&slot!==0){removed.push(label);return}
+  if(!now){
+   const initial=which.rows[activeRows[0]];
+   if(!initial){removed.push(label);return}
+   const next=initial[0]+" "+initial[1];
+   notes.push(en?label+" is unavailable in this build. Now showing "+next+".":
+    "В этой сборке нет "+label+". Выбран "+next+".");
+  }else if(now[1]!==old[1])versions.push(label+" → "+now[1])
+ });
+ if(versions.length)notes.push((en?"Versions changed in this build · ":"Версии в новой сборке изменились · ")+versions.join(", ")+".");
+ if(removed.length)notes.push((en?"Removed from the comparison · ":"Из сравнения убраны · ")+removed.join(", ")+".");
+ return notes.join(" ")
+}
+function renderPicks(refresh=true,previous=[]){
+ if(refresh)$("sourceInfo").textContent=sourceSummary(previous);
+ const terms=profileTerms($("filterFile").value);
+ const available=sourceRows.filter(n=>profileHit(catalogSearch[n],terms));
  // Filtering never silently replaces a selected file.
  for(const [k,pick] of rowLists.entries()){
   const idx=activeRows[k];pick.replaceChildren();
@@ -401,13 +492,13 @@ function renderPicks(refresh=true){
    addOption(pick,fullTitle(r)+" · "+r[2],n)
   }
   pick.value=idx<0?"":String(idx);
-  pick.disabled=k===2&&activeRows[1]<0
+  pick.disabled=k>=sourceRows.length||k===2&&activeRows[1]<0
  }
  const info=$("pickStatus"),quick=$("quickFiles");
  quick.hidden=!terms.length;quick.replaceChildren();
  if(terms.length){
-  info.textContent=available.length?"Найдено "+available.length+" из "+which.rows.length+". Выбранные профили сохранены.":
-   "Нет совпадений в этой сборке. Прежний выбор сохранён. Проверьте название или выберите другой выпуск.";
+  info.textContent=available.length?"Найдено "+available.length+" из "+sourceRows.length+". Выбранные профили сохранены.":
+   (kitMode?"Нет совпадений в комплекте.":"Нет совпадений в этой сборке.")+" Прежний выбор сохранён. Проверьте название или выберите другой источник.";
   const more=activeRows.indexOf(-1);
   const title=button("clearquery","Очистить поиск",()=>{$("filterFile").value="";renderPicks();$("filterFile").focus()});
   quick.append(title);
@@ -418,6 +509,7 @@ function renderPicks(refresh=true){
    if(activeRows.includes(id))line.append(tag("span","selectedfile","В таблице"));
    else {
     function pick(slot){
+      if(!quick.contains(line)||!sourceRows.includes(id))return;
      if(slot===0)activeRows=[id,-1,-1];else activeRows[slot]=id;
      $("filterFile").value="";$("qField").value="";renderPicks();rowLists[slot].focus({preventScroll:true})
     }
@@ -434,6 +526,49 @@ function renderPicks(refresh=true){
  // Changing the search alone must not tear down the displayed table,
  // close individual explanations or move the viewport to the top.
  if(refresh){scopeTools();renderMatrix()}
+}
+// Keys point to exact file versions. An explicit @kit suffix never falls back
+// to Apple. A legacy name@version reference prefers Apple if both exist.
+function exactProfile(catalog,key){
+ const parts=key.split("@");
+ if(!parts[0]||!parts[1]||!(parts.length===2||parts.length===3&&parts[2]==="kit"))return -1;
+ const matches=[];
+ catalog.rows.forEach((row,n)=>{
+  if(row[0]===parts[0]&&row[1]===parts[1]&&!(row[3]&&catalog.tablet))matches.push(n)
+ });
+ const desired=parts.length===3||!matches.some(n=>!catalog.rows[n][3]);
+ const ids=matches.filter(n=>Boolean(catalog.rows[n][3])===desired);
+ return ids.length===1?ids[0]:-1
+}
+function openProfile(catalog,key){
+ const id=exactProfile(catalog,key);
+ if(id<0){
+  if(!/^[A-Za-z0-9._+-]{1,96}@[0-9.]{1,32}(@kit)?$/.test(key))return;
+  const note=$("missingProfile");
+  const requested=key.replace(/@kit$/,"").replace("@"," ")+(key.endsWith("@kit")?" из комплекта":"");
+  note.textContent=catalog.title+" · В этом каталоге отсутствует "+requested+". Прежний выбор сохранён.";
+  note.hidden=false;note.scrollIntoView({block:"nearest"});return
+ }
+ switchGuide("atlas");
+ $("catalog").value=String(db.catalogs.indexOf(catalog));
+ loadAtlas(Boolean(catalog.rows[id][3]),id);
+ $("reading0").focus({preventScroll:true});
+ $("picks").scrollIntoView({block:"center"})
+}
+function profileLink(){
+ $("missingProfile").hidden=true;
+ const hash=location.hash.slice(1);
+ if(!hash||hash.length>320)return;
+ const fields=new URLSearchParams(hash);
+ const catalog=fields.has("catalog")?db.catalogs.find(c=>c.key===fields.get("catalog")):
+  which||db.catalogs[db.s[$("build").selectedIndex].atlas];
+ if(!catalog||fields.getAll("catalog").length>1||fields.getAll("profile").length>1)return;
+ let key=fields.get("profile");
+ if(key===null){
+  if(hash.includes("="))return;
+  try{key=decodeURIComponent(hash)}catch{return}
+ }
+ openProfile(catalog,key)
 }
 // The same compact topics are emitted by the desktop reader. They are
 // independent of the text filter and never change which columns are selected.
@@ -523,7 +658,8 @@ function renderMatrix(){
   });
   rows.push(line)
  }
- const summary=[which.title+" · Показано "+rows.length+" из "+indices.length+
+ const scope=kitMode?"Комплект CarrierPrism · "+which.title:which.title;
+ const summary=[scope+" · Показано "+rows.length+" из "+indices.length+
   (which.tablet?" · только функции мобильных данных":"")];
  if(byNote&&rows.length)summary.push("Совпадение в пояснениях");
  if(eligible)summary.push("Учитываются также источники и связанные настройки");
@@ -535,7 +671,7 @@ function renderMatrix(){
   host.append(tag("p","note",$("delta").checked?"В этом наборе нет отличий.":"По запросу нет совпадений."),reset);return
  }
  const table=tag("table"),body=tag("tbody");
- table.setAttribute("aria-label","Параметры · "+which.title);body.append(...rows);table.append(head,body);host.append(table)
+ table.setAttribute("aria-label","Параметры · "+scope);body.append(...rows);table.append(head,body);host.append(table)
 }
 function openResearch(title){
  const modal=$("research"),body=$("researchBody");
@@ -752,4 +888,7 @@ function startMarket(tablet=false){
  }
  $("mBack").onclick=()=>browse(-1);$("mNext").onclick=()=>browse(1);
  $("network").oninput=()=>{idx=0;browse(0)};browse(0)
+}
+if(typeof window!=="undefined"&&window.addEventListener){
+ window.addEventListener("hashchange",profileLink);profileLink()
 }

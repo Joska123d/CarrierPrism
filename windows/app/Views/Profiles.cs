@@ -164,7 +164,8 @@ internal sealed partial class ShellWindow
         ArrangePage();
         bool fresh=profiles.Model.Target?.Same(view.Target)!=true;
         var line=view.Lines.GetValueOrDefault(slot);
-        var active=view.Rows.FirstOrDefault(r=>r.SuggestedFor(slot,line))??view.Rows.FirstOrDefault(r=>r.Name==line?.Profile&&r.Version==line.Version);
+        var active=view.Rows.FirstOrDefault(r=>r.Source=="apple"&&r.SuggestedFor(slot,line))??
+            view.Rows.FirstOrDefault(r=>r.Source=="apple"&&r.Name==line?.Profile&&r.Version==line.Version);
         if(view.Rows.Length==0)
         {
             if(view.Restriction=="tablet-compatibility")
@@ -299,7 +300,7 @@ internal sealed partial class ShellWindow
             indexExplanation.Text=adapterUncertain?"Для продолжения заново прочитайте устройство.":
                 pocket?"Для изменений нужен точный каталог.":
                 connected!.Rows.Length==0?"Нет каталога для этой сборки. Изменения приостановлены.":
-                "Видны только пакеты из комплекта. Для изменения профилей нужен каталог этой сборки.";
+                "Откройте «Комплект», чтобы посмотреть встроенные профили. Для изменений нужен каталог этой сборки.";
             indexExplanation.Hint(connected!.Warning!=""?connected.Warning:indexExplanation.Text);
         }
         retryIndex.IsEnabled=ready&&!busy&&!closing;

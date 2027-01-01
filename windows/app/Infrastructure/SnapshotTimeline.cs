@@ -64,21 +64,39 @@ internal static class SnapshotTimeline
         TypeInfoResolver=new DefaultJsonTypeInfoResolver{Modifiers={SnapshotStore.PersistedFieldsOnly}},
         MaxDepth=12
     };
-    static byte[]? BytesOf(string path,int bound)
+    // Keep an open read handle until Replace. A sync client can replace a
+    // pathname without participating in our lock. Check its file identity
+    // after flushing the pending data, not only when the dialog was opened.
+    static FileStream? Hold(string path)
     {
         AdapterFiles.RequireLocal(path,false);
         try
         {
-            using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
-            AdapterFiles.RequirePrivate(input);
-            if(input.Length<1||input.Length>bound)throw new InvalidDataException();
-            byte[] data=new byte[(int)input.Length];
-            input.ReadExactly(data);
-            if(input.ReadByte()!=-1)throw new InvalidDataException();
-            return data;
+            var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+            try{AdapterFiles.RequirePrivate(stream);return stream;}
+            catch{stream.Dispose();throw;}
         }
         catch(FileNotFoundException){return null;}
         catch(DirectoryNotFoundException){return null;}
+    }
+    static byte[]? ReadHeld(FileStream? input,int bound)
+    {
+        if(input==null)return null;
+        if(input.Length<1||input.Length>bound)throw new InvalidDataException();
+        byte[] data=new byte[(int)input.Length];
+        input.ReadExactly(data);
+        if(input.ReadByte()!=-1)throw new InvalidDataException();
+        return data;
+    }
+    static byte[]? BytesOf(string path,int bound)
+    {
+        using var stream=Hold(path);
+        return ReadHeld(stream,bound);
+    }
+    static void CheckFile(FileStream? original,FileStream? current)
+    {
+        if(original==null?current!=null:current==null||!AdapterFiles.SameExecutable(original,current))
+            throw new SnapshotStore.Changed();
     }
     static SnapshotJournal Decode(byte[] data)
     {
@@ -100,7 +118,8 @@ internal static class SnapshotTimeline
         AdapterFiles.RequireLocal(LockName,false);
         return new FileStream(LockName,FileMode.CreateNew,FileAccess.Write,FileShare.None,1,FileOptions.DeleteOnClose);
     }
-    static void Write(string path,byte[] data,bool replace,bool legacy=false)
+    static void Write(string path,byte[] data,FileStream? original=null,
+                      bool legacy=false,FileStream? migrateFrom=null)
     {
         if(!legacy&&data.Length>MaxBytes)throw new InvalidDataException();
         string pending=Path.Combine(Folder,Guid.NewGuid().ToString("N")+".part");
@@ -117,8 +136,11 @@ internal static class SnapshotTimeline
             if(!restored.AsSpan().SequenceEqual(data))throw new InvalidDataException();
             if(legacy)_=Legacy(restored);
             else _=Decode(restored);
-            AdapterFiles.RequireLocal(path,false);
-            if(!replace)File.Move(pending,path);
+            using var current=Hold(path);
+            CheckFile(original,current);
+            using var previous=original==null&&!legacy?Hold(SnapshotStore.Location):null;
+            if(original==null&&!legacy)CheckFile(migrateFrom,previous);
+            if(original==null)File.Move(pending,path);
             else File.Replace(pending,path,null);
             own=false;
         }
@@ -140,15 +162,16 @@ internal static class SnapshotTimeline
         {
             using var gate=Lock();
             if(BytesOf(PathName,MaxBytes) is {} ready)return Decode(ready);
-            if(BytesOf(SnapshotStore.Location,4096) is not {} fresh||!fresh.AsSpan().SequenceEqual(bytes))
+            using var source=Hold(SnapshotStore.Location);
+            if(ReadHeld(source,4096) is not {} fresh||!fresh.AsSpan().SequenceEqual(bytes))
                 throw new SnapshotStore.Changed();
             if(BytesOf(LegacyCopy,4096) is {} copy)
             {
                 if(!copy.AsSpan().SequenceEqual(bytes))return new(book,"legacy-"+Convert.ToHexString(SHA256.HashData(bytes)),bytes.Length,true);
             }
-            else Write(LegacyCopy,bytes,false,true);
+            else Write(LegacyCopy,bytes,legacy:true);
             byte[] output=JsonSerializer.SerializeToUtf8Bytes(book,Strict);
-            Write(PathName,output,false);
+            Write(PathName,output,migrateFrom:source);
             return Decode(output);
         }
         catch(SnapshotStore.Changed){throw;}
@@ -162,7 +185,8 @@ internal static class SnapshotTimeline
     {
         if(expected.LegacyOnly)throw new InvalidOperationException();
         using var gate=Lock();
-        var original=BytesOf(PathName,MaxBytes);
+        using var held=Hold(PathName);
+        var original=ReadHeld(held,MaxBytes);
         var live=original!=null?Decode(original):new SnapshotJournal(SnapshotBook.Empty(),"",0);
         if(live.RevisionTag!=expected.RevisionTag||original==null&&BytesOf(SnapshotStore.Location,4096)!=null)
             throw new SnapshotStore.Changed();
@@ -170,7 +194,7 @@ internal static class SnapshotTimeline
         if(!next.Valid()||next.Revision!=checked(live.Book.Revision+1))throw new InvalidDataException();
         byte[] output=JsonSerializer.SerializeToUtf8Bytes(next,Strict);
         var saved=Decode(output);
-        Write(PathName,output,original!=null);
+        Write(PathName,output,held);
         return saved;
     }
 }

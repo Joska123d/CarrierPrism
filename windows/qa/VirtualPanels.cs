@@ -65,7 +65,7 @@ internal sealed partial class ShellWindow
                 Lab.Log($"VIEW {w} {length} max {peak} pool {cells.Count} blank {worst:F1}");
                 order.Add(new{w,h,dense,unit=unit.ToString(),length,times,allocations,peak,unique=cells.Count,height,worst,
                     at=view.VerticalOffset,items=model.View.Count,extent=view.ExtentHeight});
-                Lab.Require(peak>0&&peak<model.View.Count/4&&model.View.Count==681,"bounded realized children");
+                Lab.Require(peak>0&&peak<model.View.Count/4&&model.View.Count==679,"bounded realized children");
                 Lab.Require(view.VerticalOffset<1,"returned to first row");
             }
         }

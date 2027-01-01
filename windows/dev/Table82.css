@@ -185,6 +185,17 @@ button:disabled{opacity:.57;cursor:default}
 @media (max-width:900px){#quickFiles{grid-template-columns:1fr}}
 @media (max-width:425px){.matchname{flex-basis:100%}.hitline button{flex-grow:1}}
 .apanel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin-top:21px}
+.source-row{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+#sources{display:flex;max-width:100%;padding:3px;gap:3px;background:var(--shade);border:1px solid var(--hair);border-radius:12px}
+#sources button{font-weight:600;font-size:14px;padding:8px 13px;min-height:39px}
+#sources button[aria-pressed=true]{color:var(--surface);background:var(--accent)}
+#sources button[aria-pressed=false]:hover{background:var(--tint)}
+#sourceInfo{flex:1 1 270px}
+.kit-action{display:block;width:fit-content;max-width:100%;border-radius:10px;color:var(--accent);font-weight:600;font-size:14px;padding:9px 12px;border:1px solid var(--hair);background:var(--shade);margin:10px 0;overflow-wrap:anywhere}
+.kit-action:hover{background:var(--tint)}
+@media(max-width:580px){#sources{width:100%}#sources button{flex:auto;font-size:13.5px;padding:8px 5px;min-height:42px}}
+@media(forced-colors:active){#sources button[aria-pressed=true]{border:2px solid ButtonText}}
+@media print{.kit-action{display:none}}
 .pickers,.atlas-tools,#howMany,#pickStatus{grid-column:1/-1}
 .pickers,#networks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 .apanel .note,.netcard .note,#mCount{font-size:13.6px;line-height:1.5;color:var(--muted);margin:0;overflow-wrap:anywhere}

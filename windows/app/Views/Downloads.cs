@@ -66,7 +66,7 @@ internal sealed partial class ShellWindow
     readonly Border firmwareCard=Card();
     readonly TextBlock unsupported=Body("",12.8,"Warning");
     readonly HashSet<string> reported=[];
-    ActionButton usePhone=null!,loadVersions=null!,openFirmware=null!,verifyDisk=null!,getAll=null!,getMarked=null!,uncheck=null!,getDetails=null!;
+    ActionButton usePhone=null!,loadVersions=null!,openFirmware=null!,verifyDisk=null!,getAll=null!,getMarked=null!,uncheck=null!,getDetails=null!,kitDetails=null!;
     bool loadingPickers,manualFirmware,compactTransfer;
     Firmware? transferring;
     ActionButton seeMarks=null!;
@@ -150,7 +150,7 @@ internal sealed partial class ShellWindow
         downloadsStats.Put(bins.Pad(0,14));
         (string Label,string Symbol,string Ink,string Fill)[] labels=[
             ("В каталоге","package","AccentInk","Tint"),("Скачано","verified","Good","GoodTint"),
-            ("В комплекте","storage","Purple","PurpleTint"),("Осталось","cloud","Secondary","Field"),
+            ("Комплект","storage","Purple","PurpleTint"),("Осталось","cloud","Secondary","Field"),
             ("Ошибки","warning","Warning","WarningTint")];
         for(int i=0;i<5;i++)
         {
@@ -172,11 +172,15 @@ internal sealed partial class ShellWindow
                     downloads.Filter(ProfileFilter.All);
                 else
                 {
-                    downloads.QueryBox.Clear();
+                    if(f!=ProfileFilter.Included&&!downloads.Model.InKit)downloads.QueryBox.Clear();
                     downloads.Filter(f);
                 }
             };
-            bins.Put(stat,i);
+            // The very last tile opens a different source. It is not part of
+            // the firmware sum. Keep keyboard order aligned with the visual one.
+            int column=i switch{2=>4,3=>2,4=>3,_=>i};
+            stat.TabIndex=column;
+            bins.Put(stat,column);
         }
         root.Put(downloads,0,1);
         downloads.Empty("Выберите сборку","Выберите версию для своей модели и откройте каталог. Полная прошивка не нужна.","Обновить сборки");
@@ -210,7 +214,15 @@ internal sealed partial class ShellWindow
         }).Pad(0,0,8),2);
         getAll=actionRow.Put(Btn("Скачать все",()=>_=Fetch(downloads,[],true),"cloud").Pad(0,0,10),3);
         getMarked=actionRow.Put(Btn("Скачать выбранные",DownloadSelection,"download","Primary"),4);
-        showCatalog=actionRow.Put(Btn("Все профили",downloads.Reset,"back").Pad(0,0,10).Show(false),3);
+        showCatalog=actionRow.Put(Btn("Все профили",()=>{
+            if(downloads.Model.InKit)downloads.Filter(ProfileFilter.All);
+            else downloads.Reset();
+        },"back").Pad(0,0,10).Show(false),3);
+        kitDetails=actionRow.Put(Btn("Сведения",()=>{
+            if(!closing&&!writing&&!outlineVisible&&downloads.Model.InKit&&
+               downloads.CommandRow() is {Data.Source:"app"} r)ViewProfile(downloads,r);
+        },"info","Primary").Show(false),4);
+        kitDetails.Hint("Сведения о выбранном профиле");
         eraseDownloaded=actionRow.Put(RemovalButton(RemoveDownloaded).Show(false),4);
         return root;
     }
@@ -303,7 +315,11 @@ internal sealed partial class ShellWindow
             var statLabel=(TextBlock)((StackPanel)g.Children[1]).Children[1];
             statLabel.FontSize=w<515?11.8:12.5;
             if(Grid.GetColumn(s)==0)statLabel.Text=w<515?"Каталог":"В каталоге";
-            if(Grid.GetColumn(s)==2)statLabel.Text=w<515?"Встроено":"В комплекте";
+            if(s.Tag is ProfileFilter.Included)
+            {
+                statLabel.Text="Комплект";
+                s.Margin=new Thickness(w<515?1:w<775?5:10,0,0,0);
+            }
             s.Padding=new Thickness(w<775?5:10,low?2:6,3,low?2:6);
             s.MinHeight=low?31:45;
         }
@@ -407,7 +423,7 @@ internal sealed partial class ShellWindow
         {
             remainingSelection.Clear();previousList=null;
             referenceHint=false;unsupported.Show(false);
-            if(downloads.Model.Total>0)downloads.ClearCatalog();
+            if(downloads.Model.Total>0||downloads.OtherKitRetry(SelectedTarget))downloads.ClearCatalog();
             missingLocalCatalog=false;
             if(model==null)downloads.Empty("Выберите iPhone или iPad","В списке есть только iPad с сотовым модулем. Выберите модель и нужную сборку.","Выбрать модель");
             else if(LocalOnly)downloads.Empty(SelectedTarget==null?"Нет сохранённых версий":"Откройте каталог с ПК",
@@ -554,7 +570,7 @@ internal sealed partial class ShellWindow
             if(!silent)Say($"Проверено на ПК · скачано {counts.Saved}, ошибок {counts.Errors}. Для работы с устройством обновите его данные.","Warning");
             return true;
         }
-        Say($"{counts.Total} в каталоге   ·   Скачано {counts.Saved}   ·   В комплекте {counts.Included}   ·   Осталось {counts.Cloud}   ·   Ошибок {counts.Errors}",counts.Errors>0?"Warning":"Good");
+        Say($"{counts.Dynamic} в каталоге   ·   Скачано {counts.Saved}   ·   Осталось {counts.Cloud}   ·   Ошибок {counts.Errors}",counts.Errors>0?"Warning":"Good");
         return true;
     }
     void ReportExceptions(CatalogData data)
@@ -644,22 +660,25 @@ internal sealed partial class ShellWindow
             }
         }
         int progress=pending+repaired;
-        int[] values=[model.Total,model.Saved+progress,model.Included,model.Cloud-pending,model.Errors-repaired];
+        int[] values=[model.Dynamic,model.Saved+progress,model.Included,model.Cloud-pending,model.Errors-repaired];
+        bool kit=show&&model.Portable>0;
+        bins.ColumnDefinitions[4].Width=kit?new GridLength(1,GridUnitType.Star):new GridLength(0);
         for(int i=0;i<5;i++)
         {
             var stat=(ActionButton)bins.Children[i];
             totals[i].Text=show||outlineVisible&&i==0?values[i].ToString():"—";
-            stat.IsEnabled=show&&progress==0;
+            if(i==2)stat.Show(kit);
+            stat.IsEnabled=show&&progress==0&&(i!=2||kit);
             string help=i switch{
-                0=>"Все позиции каталога, включая комплект",
+                0=>"Только профили выбранной прошивки. Встроенные файлы в это число не входят.",
                 1=>progress>0?$"На диске. Ожидают итоговой сверки — {progress}":"Показать скачанные профили и выбрать копии для удаления с ПК",
-                2=>"Встроенные пакеты. Скачивать не нужно."+(show?"\n"+string.Join(", ",model.Rows.Where(r=>r.Bundled).Select(r=>r.Caption)):""),
+                2=>"Отдельный список встроенных профилей. Для возврата к прошивке нажмите «Все».",
                 3=>"Ещё не скачаны. Ошибки указаны отдельно.",
                 _=>"Пакеты с ошибками проверки или загрузки"
             };
             stat.Hint(help);stat.NameAs(help+" · "+totals[i].Text);
         }
-        if(show&&values[0]!=values.Skip(1).Sum())throw new InvalidDataException("Состав каталога изменился.");
+        if(show&&(values[0]!=(long)values[1]+values[3]+values[4]||model.Total!=(long)values[0]+values[2]))throw new InvalidDataException("Состав каталога изменился.");
     }
     void SelectedCount()
     {
@@ -672,7 +691,10 @@ internal sealed partial class ShellWindow
         }
         int n=picked.Count,hidden=model.HiddenMarks(picked);
         bool can=HasIndex&&ready&&!busy&&!closing;
-        getDetails.IsEnabled=!outlineVisible&&downloads.Selected!=null&&!writing;
+        getDetails.Show(!model.InKit);
+        getDetails.IsEnabled=!model.InKit&&!outlineVisible&&downloads.Selected!=null&&!writing;
+        kitDetails.Show(model.InKit);
+        kitDetails.IsEnabled=model.InKit&&!outlineVisible&&downloads.Selected is {Data.Source:"app"}&&!writing;
         getAll.IsEnabled=can&&model.Cloud+model.Errors>0;
         SetButton(getAll,compactTransfer?"Все":"Скачать все","cloud");
         getAll.Hint("Скачать все недостающие пакеты выбранной сборки");
@@ -689,9 +711,9 @@ internal sealed partial class ShellWindow
         }
         // Keep multi-file and details targets still while travelling between
         // included, stored and remote items with the arrow keys.
-        bool single=HasIndex&&n==0&&!downloads.SelectingCached&&!LocalOnly&&!CanQueue(downloads);
+        bool single=!model.InKit&&HasIndex&&n==0&&!downloads.SelectingCached&&!LocalOnly&&!CanQueue(downloads);
         actionRow.ColumnDefinitions[4].MinWidth=single?(compactTransfer?156:166):0;
-        bool smallGroup=n>0&&downloadPanelWidth<515&&!downloads.SelectingCached;
+        bool smallGroup=!model.InKit&&n>0&&downloadPanelWidth<515&&!downloads.SelectingCached;
         if(smallGroup)
         {
             // Give the hidden selection count room beside the longest resume label.
@@ -708,6 +730,23 @@ internal sealed partial class ShellWindow
             getMarked.ClearValue(PaddingProperty);
         }
         if(ShowRemovalActions(n,can))return;
+        if(model.InKit)
+        {
+            // Marks belong to Apple. They survive switching views, but a button
+            // in the included list must never download or remove a hidden file.
+            getAll.Show(false);getAll.IsEnabled=false;
+            getMarked.IsEnabled=false;
+            getMarked.Show(false);
+            showCatalog.Show(true);showCatalog.IsEnabled=true;
+            SetButton(showCatalog,"К прошивке","back");
+            showCatalog.Hint("Вернуться к профилям выбранной прошивки");
+            uncheck.Show(false);seeMarks.Show(false);markSummary.Show(true);
+            markSummary.Text=downloads.Selected?.Caption??"Комплект CarrierPrism";
+            markSummary.Hint("Встроенные файлы хранятся отдельно от профилей прошивки.");
+            getDetails.Hint("Сведения о выбранном профиле");
+            previousList=null;
+            return;
+        }
         if(LocalOnly)
         {
             uncheck.Show(false);seeMarks.Show(false);markSummary.Show(true);
@@ -736,13 +775,6 @@ internal sealed partial class ShellWindow
             one?downloads.Selected!.Caption:pocket?queue?"Облако добавит в очередь":"Выберите пакеты":queue?"Добавьте ещё пакеты в очередь кнопкой в строке":"Скачайте один пакет или отметьте несколько строк";
         if(split)getMarked.Hint("Отдельно выбрать загрузку в кеш или сохранение оригиналов в ZIP");
         if(saveZip)getMarked.Hint("Сохранить выбранные оригиналы Apple отдельно от проверенного кеша");
-        if(single&&downloads.Selected is {Bundled:true} included)
-        {
-            SetButton(getMarked,"В комплекте","package");
-            getMarked.IsEnabled=false;
-            markSummary.Text=included.Caption;
-            getMarked.Hint("Этот профиль входит в комплект. Скачивать его не нужно.");
-        }
         if(resume)
         {
             markSummary.Text=hidden==0?"Остались отмечены незавершённые пакеты":$"Осталось {n} · вне фильтра {hidden}";
@@ -763,10 +795,14 @@ internal sealed partial class ShellWindow
             seeMarks.Ink(!markedView&&hidden>0?"Warning":"Secondary");
             seeMarks.Hint(markedView?"Вернуться к исходному списку и поиску":$"Показать выбранные пакеты · {n}. Вне текущего фильтра — {hidden}.");
         }
-        markSummary.Hint(markSummary.Text);
+        var versions=downloads.Selected?.OriginNote;
+        string details=string.IsNullOrEmpty(versions)?"":"\n"+versions;
+        getDetails.Hint("Сведения о выбранном профиле"+details);
+        markSummary.Hint(markSummary.Text+details);
     }
     void DownloadSelection()
     {
+        if(downloads.Model.InKit)return;
         var group=downloads.Model.Marked;
         if(group.Count==0)
         {

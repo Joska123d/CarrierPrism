@@ -41,7 +41,9 @@ internal sealed partial class ShellWindow
         await Draw(variant with{Files=[gem with{Values=[]}]});
         Lab.Require(!Suggests()&&See("Сначала прочитайте")&&!See("В приоритете Wi-Fi"),"empty record");
         await Draw(variant with{Files=[gem,gem]});
-        Lab.Require(!Suggests()&&See("Точный вариант"),"ambiguous entry");
+        Lab.Require(!Suggests()&&See("Вариант недоступен в этом каталоге")&&
+            BookView.Find(gem.Name)==null&&ReferenceEquals(BookChoice(op),noBookChoice)&&
+            !op.CatalogChoices(BookView).Any(c=>c.Name==gem.Name),"ambiguous entry has no recommendation or action");
         await Draw(variant with{Target=variant.Target with{Hardware="V999AP"}});
         Lab.Require(!Suggests()&&See("нет точного примера"),"another board");
         var prior=Handbook.Examples.Snapshots.First(x=>x.Target.Version=="18.7.2");
@@ -105,7 +107,10 @@ internal sealed partial class ShellWindow
         var signals=cy.Values.ToArray();
         signals[Array.IndexOf(Handbook.Examples.Fields,"Приоритет звонков")]="Wi-Fi";
         signals[Array.IndexOf(Handbook.Examples.Fields,"VoWiFi в роуминге")]="Выключено";
-        var set=original with{Files=[cy with{Values=signals}]};
+        var kit=original.Selected("MTN_cy@72.0@kit")!;
+        var set=original with{Files=[cy with{Values=signals},kit]};
+        var prior=plan.ToArray();
+        int reads=fake.readAttempts;
         bookActive=new BookSource(set,null,set.Title);bookPackages=false;
         bookChoices["t2"]="Vodafone_hu";bookId="t2";
         resize(1360,890);
@@ -124,9 +129,17 @@ internal sealed partial class ShellWindow
         Lab.Require(op.Find(set,new("т2 3g.ge"))==null&&op.Find(original,new("т2 3g.ge"))?.Preview?.Name=="Magticom_ge",
             "missing alternative has no hidden description");
         bookQuery.Text="т2 MobiCom_mn";await wait(80);
-        Lab.Require(See("Точный вариант в этом каталоге не найден.")&&bookChoices["t2"]=="Vodafone_hu","a name still explains the missing package");
+        Lab.Require(op.Find(BookView,new("т2 MobiCom_mn"))==null&&bookRows.All(x=>x.Id!="t2")&&
+            !bookPreviews.ContainsKey("t2")&&bookChoices["t2"]=="Vodafone_hu","missing package never becomes a preview");
         bookQuery.Clear();
-        Lab.Require(BookChoice(op).Key=="Vodafone_hu"&&bookPreviews.Count==0,"manual choice remains");
+        Lab.Require(ReferenceEquals(BookChoice(op),noBookChoice)&&bookPreviews.Count==0&&
+            bookChoices["t2"]=="Vodafone_hu"&&BookView.Selected(kit.Id)==null&&BookView.Files.Length==1,
+            "a missing manual choice remains stored without falling back to a kit or another profile");
+        bookActive=new BookSource(original,null,original.Title);
+        bookId=op.Id;BookList(false);BookDraw(false);
+        Lab.Require(BookChoice(op).Key=="Vodafone_hu"&&bookPreviews.Count==0&&
+            BookView.Find("Vodafone_hu") is {Bundled:false}&&reads==fake.readAttempts&&prior.SequenceEqual(plan),
+            "restoring the catalog restores the exact manual choice without device changes");
     }
 
     async Task ScopeLinks(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
@@ -145,11 +158,14 @@ internal sealed partial class ShellWindow
         resize(1240,880);
         BookFile(kit.Id,false);await wait(120);
         await shot("kit-links",1);
-        Lab.Require(Button("t2")==null&&Button("МегаФон")==null,"kit links cannot open other release");
+        Lab.Require(bookPackages&&bookKits&&ReferenceEquals(BookView.Selected(bookKey),kit)&&
+            BookView.Files.All(f=>f.Bundled)&&Button("t2")==null&&Button("МегаФон")==null,
+            "kit links cannot open another release implicitly");
         string jump="Открыть "+apple.LongTitle;
         Lab.Require(Button(jump)!=null,"version transition is an explicit action");
         Press(Button(jump)!);await wait(125);
-        Lab.Require(bookKey==apple.Id&&Button("t2")!=null,"native edition has an exact link");
+        Lab.Require(!bookKits&&bookKey==apple.Id&&ReferenceEquals(BookView.Selected(bookKey),apple)&&
+            BookView.Files.All(f=>!f.Bundled)&&Button("t2")!=null,"explicit Apple transition has an exact link");
         var stale=Button("t2")!;
         BookFile(kit.Id,false);
         Press(stale);
@@ -157,12 +173,27 @@ internal sealed partial class ShellWindow
         var denmark=set.Find("Telia_dk@68.0")!;
         BookFile(denmark.Id,false);await wait(110);
         var ru=Handbook.Manual.ById("mts")!;
-        Lab.Require(Button(ru.Caption)!=null&&Button(Handbook.Manual.ById("mtsby")!.Caption)==null,"separate Russian and Belarusian variants");
-        Press(Button(ru.Caption)!);await wait(110);
-        Lab.Require(bookId=="mts"&&BookSet.Find(BookChoice(ru).Key)?.Id==denmark.Id,"version-specific link");
+        var by=Handbook.Manual.ById("mtsby")!;
+        var appleDk=set.ByOrigin(false).Find("Telia_dk")!;
+        Lab.Require(bookKits&&ReferenceEquals(BookView.Selected(bookKey),denmark)&&
+            Button(ru.Caption)==null&&Button(by.Caption)==null&&Button("Открыть "+appleDk.LongTitle)!=null,
+            "kit link does not route to a different edition through either operator");
+        Press(Button("Открыть "+appleDk.LongTitle)!);await wait(110);
+        Lab.Require(!bookKits&&ReferenceEquals(BookView.Selected(bookKey),appleDk)&&
+            Button(ru.Caption)==null&&Button(by.Caption)!=null,"only the matching Belarusian operator links to this Apple edition");
+        Press(Button(by.Caption)!);await wait(110);
+        Lab.Require(bookId==by.Id&&!bookPackages&&!bookKits&&ReferenceEquals(BookView.Find(BookChoice(by).Key),appleDk),
+            "returning to the operator preserves the exact catalog edition");
         bookActive=new BookSource(set with{Files=[kit]},null,set.Title);
         BookFile(kit.Id,false);await wait(85);
-        Lab.Require(Button("t2")!=null&&Button(jump)==null,"only kit present");
+        Lab.Require(bookKits&&bookKey==kit.Id&&BookView.Files.Length==1&&BookOrigin(false).Files.Length==0&&
+            Button("t2")==null&&Button(jump)==null,"a kit-only source cannot manufacture an Apple action");
+        Press(bookAppleTab);await wait(75);
+        Lab.Require(!bookKits&&bookKey==""&&bookRows.Count==0&&BookView.Files.Length==0&&bookKitTab.IsEnabled,
+            "empty catalog remains empty while explicit access to the kit stays available");
+        Press(bookKitTab);await wait(75);
+        Lab.Require(bookKits&&bookRows.Count==1&&bookKey==kit.Id&&ReferenceEquals(BookView.Selected(bookKey),kit),
+            "kit-only package is recoverable through the included tab");
         Lab.Require(before.SequenceEqual(plan)&&reads==fake.readAttempts,"navigation is local");
     }
 
@@ -186,29 +217,57 @@ internal sealed partial class ShellWindow
             BookForOperator("mts","Telia_dk@68.0");BookTab(true);
         }
         resize(1240,880);
+        const string included="Открыть в комплекте";
         Switch(partial);await wait(110);
         await shot("missing",1);
-        Lab.Require(bookPackages&&bookKey==""&&bookUnavailable==old.ReleaseId&&See("Telia_dk 68.0 недоступен")&&
-            bookRows.Count>0,"no implicit selection on missing target");
+        Lab.Require(bookPackages&&!bookKits&&bookKey==""&&bookUnavailable==old.ReleaseId&&
+            See("Telia_dk 68.0 недоступен")&&bookRows.Count>0&&Button(included)==null,
+            "no implicit selection or invented kit link on a missing target");
         var next=Button("Открыть "+alt.LongTitle)!;
         Press(next);
-        Lab.Require(bookKey==alt.Id&&bookUnavailable=="","explicit alternative");
+        Lab.Require(bookKey==alt.Id&&bookUnavailable==""&&!bookKits&&ReferenceEquals(BookView.Selected(alt.Id),alt),
+            "explicit alternative comes from the Apple catalog");
         Switch(full);await wait(110);
         Press(next);
-        Lab.Require(bookKey==old.Id&&bookUnavailable=="","old button cannot follow a new request");
-        var hidden=bookCriteria.First(c=>!c.Accept(old)&&full.Files.Any(c.Accept));
-        bookSelected.Add(hidden);
-        Switch(full);await wait(100);
+        Lab.Require(bookKey==""&&bookUnavailable==old.ReleaseId&&!bookKits&&
+            Button(included)!=null&&Button("Открыть "+alt.LongTitle)!=null&&BookView.Selected(old.Id)==null,
+            "stale button is ignored and both exact destinations require an explicit action");
+        var openKit=Button(included)!;
+        Press(openKit);await wait(90);
+        Lab.Require(bookKits&&bookKey==old.Id&&bookUnavailable==""&&ReferenceEquals(BookView.Selected(bookKey),old)&&
+            BookView.Selected(alt.Id)==null&&bookQuery.Text==old.Name,"explicit link reveals the exact kit version");
+
+        // Hide the exact Apple package before entering Profiles. Neither
+        // a different Apple row nor the included name is a fallback.
+        var hidden=bookCriteria.First(c=>!c.Accept(alt)&&!c.Accept(old)&&partial.Files.Any(c.Accept));
+        void HiddenApple()
+        {
+            BookForOperator("mtsby",alt.Name);
+            bookSelected.Add(hidden);
+            BookTab(true);
+        }
+        HiddenApple();await wait(100);
         await shot("filtered",1);
-        Lab.Require(bookKey==""&&bookUnavailable==old.Id&&See("скрыт фильтрами")&&bookSelected.Contains(hidden),
-            "filter does not switch to unrelated package");
+        Lab.Require(!bookKits&&bookKey==""&&bookUnavailable==alt.Id&&See("скрыт фильтрами")&&
+            bookSelected.SetEquals(new[]{hidden})&&Button(included)==null&&bookRows.Count>0,
+            "filter does not switch to a different edition in either source");
         Press(Button("Показать без фильтров")!);
-        Lab.Require(bookSelected.Count==0&&bookKey==old.Id&&bookUnavailable=="","reveal exact kit by choice");
-        bookSelected.Add(hidden);Switch(full);BookClearFilter();await wait(100);
-        Lab.Require(bookKey==old.Id&&bookUnavailable==""&&bookQuery.Text=="","sidebar reset also restores exact selection");
-        bookSelected.Add(hidden);Switch(partial);BookClearFilter();await wait(100);
-        Lab.Require(bookKey==""&&bookUnavailable==old.ReleaseId&&Button("Открыть "+alt.LongTitle)!=null,
-            "reset does not manufacture an absent target");
+        Lab.Require(bookSelected.Count==0&&bookKey==alt.Id&&bookUnavailable==""&&!bookKits&&
+            ReferenceEquals(BookView.Selected(bookKey),alt),"explicit reveal opens the exact catalog package");
+        HiddenApple();BookClearFilter();await wait(100);
+        Lab.Require(bookKey==alt.Id&&bookUnavailable==""&&bookQuery.Text==""&&!bookKits,
+            "sidebar reset also restores the exact filtered selection");
+
+        bookSelected.Add(hidden);Switch(full);await wait(75);
+        Lab.Require(!bookKits&&bookKey==""&&bookUnavailable==old.ReleaseId&&bookSelected.Contains(hidden)&&
+            Button(included)!=null,"an Apple filter cannot make an included row part of the catalog");
+        Press(Button(included)!);await wait(75);
+        Lab.Require(bookKits&&bookSelected.Count==0&&bookKey==old.Id&&ReferenceEquals(BookView.Selected(bookKey),old),
+            "changing source explicitly clears the other source's filter");
+        Switch(partial);bookSelected.Add(hidden);BookClearFilter();await wait(100);
+        Press(openKit);
+        Lab.Require(bookKey==""&&!bookKits&&bookUnavailable==old.ReleaseId&&Button(included)==null&&
+            Button("Открыть "+alt.LongTitle)!=null,"neither a reset nor a stale kit link revives an absent target");
         Lab.Require(plan0.SequenceEqual(plan)&&reads==fake.readAttempts,"navigation is local");
     }
 

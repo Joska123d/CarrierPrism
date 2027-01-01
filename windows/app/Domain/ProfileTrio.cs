@@ -45,6 +45,21 @@ internal sealed record ProfileTrio(GuideFile Native,GuideFile[] Options,int Firs
         return new(original,options,first,Array.IndexOf(options,other));
     }
 
+
+    // The operator card offers a short, frozen set of exact files. Changing
+    // the left column here must never reassign a SIM or a wizard baseline.
+    internal ProfileTrio? InOrder(IReadOnlyList<GuideFile> ordered)
+    {
+        if(FromSim||Manual||Tablet||ordered.Count!=3)return null;
+        GuideFile[] all=[Native,..Options];
+        if(all.Select(x=>x.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=all.Length||
+            ordered.Any(f=>!all.Any(item=>ReferenceEquals(item,f)))||
+            ordered.Distinct(ReferenceEqualityComparer.Instance).Count()!=3)return null;
+        var choices=all.Where(f=>!ReferenceEquals(f,ordered[0])).ToArray();
+        int At(int i)=>Array.FindIndex(choices,f=>ReferenceEquals(f,ordered[i]));
+        return new(ordered[0],choices,At(1),At(2)){Manual=!ReferenceEquals(Native,ordered[0])};
+    }
+
     internal const string UnknownNote="В основных ключах профилей нет явных значений. По ним нельзя определить, работает ли услуга. Общие правила ОС и дополнительные источники отмечены отдельно.";
     internal const string IncompleteNote="В основных ключах есть неполные данные. Связанные настройки помогают сравнить файлы. Работу услуги нужно проверить на своей SIM.";
     internal bool UsesPreview(int first,int second)=>Native.Preview||Options[first].Preview||Options[second].Preview;
@@ -82,11 +97,11 @@ internal sealed record ProfileTrio(GuideFile Native,GuideFile[] Options,int Firs
                     Options[first].Values[i],Options[second].Values[i]));
         return result.ToArray();
     }
-    internal string Export(string source,int first,int second,IReadOnlyList<Field> fields,bool table)
+    internal string Export(string source,int first,int second,IReadOnlyList<Field> fields,bool table,Func<string,string>? display=null)
     {
         if(fields.Count==0)return "";
-        string Clean(string s)=>ComparisonText.Cell(s);
-        string[] Content(Field r)=>ComparisonText.Values(r.Label,(Native,r.Baseline),
+        string Clean(string s)=>ComparisonText.Share(s,display);
+        string[] Content(Field r)=>ComparisonText.Readings(r.Label,display,(Native,r.Baseline),
             (Options[first],r.A),(Options[second],r.B));
         string Line(params string[] cells)=>string.Join('\t',cells.Select(Clean));
         string[] labels=[Native.LongTitle,Options[first].LongTitle,Options[second].LongTitle];
@@ -95,17 +110,17 @@ internal sealed record ProfileTrio(GuideFile Native,GuideFile[] Options,int Firs
         if(table)
         {
             output.Add(Line("Источник","Раздел","Параметр",labels[0],labels[1],labels[2]));
-            string origin=preview==""?source:source+" · "+preview;
+            string origin=preview==""?Clean(source):ComparisonText.Cell(Clean(source)+" · "+Clean(preview));
             foreach(var row in fields)
-                output.Add(Line([origin,row.Group,row.Label,..Content(row)]));
+                output.Add(origin+"\t"+Line(row.Group,row.Label)+"\t"+string.Join('\t',Content(row)));
         }
         else
         {
             output.Add(Clean(source));
             output.Add(string.Join("  /  ",labels.Select(Clean)));
-            output.Add(FromSim?"Сначала файл из каталога с названием и версией профиля SIM, затем два варианта.":
+            output.Add(Clean(FromSim?"Первый файл совпадает с профилем SIM по имени и версии. Далее приведены два варианта.":
                 Manual?"Основа сравнения — выбранный файл. Два других профиля приведены для сопоставления.":
-                "Сначала штатный профиль из каталога, затем два варианта.");
+                "Сначала штатный профиль из каталога, затем два варианта."));
             string? section=null;
             foreach(var row in fields)
             {
@@ -113,10 +128,10 @@ internal sealed record ProfileTrio(GuideFile Native,GuideFile[] Options,int Firs
                 output.Add("• "+Clean(row.Label)+" — "+string.Join("  /  ",Content(row)));
             }
             output.Add("");
-            if(fields.All(f=>f.Unspecified))output.Add(UnknownNote);
-            else if(fields.Any(f=>f.HasGap))output.Add(IncompleteNote);
-            if(preview!="")output.Add(preview);
-            output.Add("Сравнение файлов. Доступность услуг зависит от устройства и сети.");
+            if(fields.All(f=>f.Unspecified))output.Add(Clean(UnknownNote));
+            else if(fields.Any(f=>f.HasGap))output.Add(Clean(IncompleteNote));
+            if(preview!="")output.Add(Clean(preview));
+            output.Add(Clean("Сравнение файлов. Доступность услуг зависит от устройства и сети."));
         }
         return string.Join(Environment.NewLine,output);
     }

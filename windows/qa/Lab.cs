@@ -62,7 +62,7 @@ internal sealed partial class Demo(string dir) : IAdapter
     {
         reads++;
         var current=Read<CatalogData>(one?"one":"device");
-        return partialIndex?current with{Ready=false,Summary=null,Warning="Каталог iOS не получен. Показаны только встроенные пакеты.",
+        return partialIndex?current with{Ready=false,Summary=null,Warning="Каталог системы не получен. Встроенные профили доступны в разделе «Комплект».",
                            Rows=current.Rows.Where(r=>r.State=="included").ToArray()}:current;
     }
     internal AppRelease appRelease=new("ready",SupportReport.AppVersion);
@@ -390,7 +390,7 @@ internal sealed partial class ShellWindow
         if(mode=="recheckplan"){await CancelPlan(fake,Pause,Shot,recheck:true);return;}
         if(mode=="retireddetails"){await RetiredDetails(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="comparecontext"){await ComparisonContext(fake,Pause,Shot,Resize,Click);return;}
-        if(mode=="guidelines"){await GuideLines(fake,Pause,Shot,Theme,Resize,Click);return;}
+        if(mode=="guidelines"){await GuideLines(fake,Pause,Shot,Theme,Resize,Click);await GuideUserH(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="retiredrows"){await RetiredRows(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="filterscope"){await FilterChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="filtertoggle"){await FilterToggleChecks(Pause,Shot,Theme,Resize,Click);return;}
@@ -405,7 +405,7 @@ internal sealed partial class ShellWindow
         if(mode=="triogaps"){await TrioGaps(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="trio"){await TrioChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="triomodes"){TrioModes();return;}
-        if(mode=="originnote"){OriginNote();return;}
+        if(mode=="originnote"){Specific5036H();OriginNote();return;}
         if(mode=="journalspace"){await JournalSpace(Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="journaldata"){await ArchiveConsistency(fake,Pause,Click);return;}
         if(mode=="journalcount"){await JournalChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
@@ -458,6 +458,7 @@ internal sealed partial class ShellWindow
         if(mode=="aboutkeys"){await AboutKeys(fake,Pause,Shot,Resize,Click);return;}
         if(mode=="locale"){await LocaleChecks(Pause,Shot,Resize,Click,folder);return;}
         if(mode=="dialogs"){NativeDialogChecks(folder);return;}
+        if(mode=="faq"){await FaqChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="glossary"){await GlossaryChecks(fake,Pause,Shot,Theme,Resize,Click);return;}
         if(mode=="shortcuts"){await ShortcutReference(Pause,Shot,Theme,Resize);return;}
         if(mode=="cataloglife"){await CatalogLifetimes(fake,Pause,Theme);return;}
@@ -893,10 +894,10 @@ internal sealed partial class ShellWindow
             }
             if(mode=="actualcounts")
             {
-                int[] numbers=[681,1,2,678,0];
+                int[] numbers=[679,1,2,678,0];
                 var figures=totals.Select(t=>int.Parse(t.Text)).ToArray();
-                Lab.Require(figures.SequenceEqual(numbers),"exact 681 / 1 / 2 / 678 / 0");
-                Lab.Require(numbers[0]==numbers.Skip(1).Sum(),"visible counts add up");
+                Lab.Require(figures.SequenceEqual(numbers),"exact 679 / 1 / 2 / 678 / 0");
+                Lab.Require(numbers[0]==numbers[1]+numbers[3]+numbers[4],"Apple counts add up independently of included copies");
                 for(int i=0;i<4;i++)
                 {
                     Click((ActionButton)bins.Children[i]);
@@ -906,7 +907,7 @@ internal sealed partial class ShellWindow
                 downloads.Filter(ProfileFilter.Saved);
                 await Pause(110);
                 var names=downloads.Model.View.Cast<ProfileRow>().Select(v=>v.Name+" "+v.Version).Order().ToArray();
-                Lab.Require(names.SequenceEqual(new[]{"1and1_de 73.0","MTN_cy 72.0","Telia_dk 68.0"}.Order()),"three available and exact versions");
+                Lab.Require(names.SequenceEqual(new[]{"1and1_de 73.0"}),"downloaded Apple file only");
                 await Shot("my-cache");return;
             }
             if(mode=="actualqueue"||mode=="actualstop")
@@ -1146,7 +1147,7 @@ internal sealed partial class ShellWindow
             Lab.Require(plan.Count==1,"one unsent choice");
             fake.partialIndex=true;
             await RefreshExplicit();await Pause();
-            Lab.Require(Connected&&profiles.Model.Total==2&&profiles.Model.Included==2&&!CanChange&&missingIndex.IsVisible,"2 embedded only, change blocked");
+            Lab.Require(Connected&&profiles.Model.Total==2&&profiles.Model.Included==2&&profiles.Model.View.IsEmpty&&!CanChange&&missingIndex.IsVisible,"2 embedded only, change blocked");
             Lab.Require(!planButton.IsEnabled&&plan.Count==0&&repairs.Values.All(x=>!x.IsEnabled),"no stale writes or prior plan");
             Lab.Require(downloads.Model.Total==681,"full previously checked catalog kept separately");
             await Shot("partial");
@@ -1238,7 +1239,7 @@ internal sealed partial class ShellWindow
                 profiles.Filter(ProfileFilter.All);
                 UpdateLayout();
                 var ms=Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-                if(profiles.Model.View.Count!=(j==0?1:681))throw new Exception("wrong results");
+                if(profiles.Model.View.Count!=(j==0?1:679))throw new Exception("wrong results");
                 if(i>=2)times[j].Add(Math.Round(ms,3));
                 await Pause(20);
             }
@@ -1271,7 +1272,7 @@ internal sealed partial class ShellWindow
                 "Unknown is for download only, no install choice");
             Lab.Require(connected!.DownloadOnly.Length==1&&connected.ForDownloads().Rows.Length==681,
                 "device and downloads reuse one scan");
-            Lab.Require(strip.Message.Contains("Для выбора 680 из 681"),"two scopes explained");
+            Lab.Require(strip.Message.Contains("Для выбора 678 из 679"),"two scopes explained");
             foreach(var bad in new[]{generic.Data with{Key=connected.Rows[0].Key},
                 generic.Data with{Name="Tele2_ru",Eligible=true},generic.Data with{Source="app"},
                 generic.Data with{Recommended=["kOne"]}})

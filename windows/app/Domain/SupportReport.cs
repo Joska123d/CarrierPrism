@@ -305,10 +305,12 @@ internal sealed partial class SupportReport
             "catalog"=>"Не удалось повторно проверить каталог",
             "targets"=>"Не получены данные для сверки",
             "lines"=>"Сверка профилей по USB", "down"=>"Ожидание начала перезагрузки",
+            "boot"=>"После включения разблокируйте устройство",
+            "uncertain"=>"Не удалось зафиксировать перезагрузку",
             "retry"=>"Восстановление соединения по USB", _=>"Повторное чтение по USB"
         };
         return new(op,target,stopped?"Ожидание остановлено вручную · результат не подтверждён":
-            "Результат не подтверждён после перезагрузки","Последний этап · "+last);
+            "Результат не подтверждён","Последний этап · "+last);
     }
     internal static SupportReport Transfer(DownloadResult result,Func<string,PackageData?> resolve)
     {

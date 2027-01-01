@@ -73,7 +73,8 @@ internal sealed partial class ShellWindow
             new(old,"Разблокируйте устройство "+marker,"warn"),
             new(marker,"сверка "+marker,marker),new("12:00:00\n"+marker,marker+"\n"+marker,"good")
         };
-        for(int i=4;i<1000;i++)
+        lines.Add(new("13:59:59","Сверка архива ZIP с Apple "+marker,"good"));
+        for(int i=lines.Count;i<1000;i++)
             lines.Add(new(marker+i,$@"C:\Users\{marker}\{i}\file.log · SIM · IMEI 123456789012345",i%2==0?"error":"warn"));
         string before=string.Join(Environment.NewLine,lines.Select(record=>$"{record.Time}   {record.Text}"));
         string after=EventDigest.Format(lines);
@@ -85,6 +86,10 @@ internal sealed partial class ShellWindow
             after.Contains("Проверка подлинности")&&after.Contains("1000. —")&&
             after.Split(Environment.NewLine,StringSplitOptions.RemoveEmptyEntries).Length==1002,
             "1000 events keep order and only normalized times");
+        var items=after.Split(Environment.NewLine,StringSplitOptions.RemoveEmptyEntries);
+        Lab.Require(items[4]=="3. —   Событие   ·   Другое событие"&&
+            items[6]=="5. 13:59:59   Готово   ·   Проверка подлинности",
+            "ambiguous verification is not reported as a file check, explicit Apple ZIP comparison is");
         var invalid=EventDigest.Format([new(null!,null!,null!),null!,new("17:02:54","Проверка обновлений","good")]);
         Lab.Require(invalid.Contains("17:02:54")&&invalid.Contains("Другое событие"),"malformed rows do not reveal content");
         Navigate(Section.Journal);await wait(100);
@@ -107,6 +112,38 @@ internal sealed partial class ShellWindow
         var doc=new UpdatePlan("","rollback",[],["SIM недоступна"],[]);
         string plan=SupportReport.Plan("rollback",target,doc).Text;
         string problem=SupportReport.Issue("read",target,"space").Text;
+        foreach(var (input,ru,en) in new (string,string,string)[]{
+            ("SYNTH-USB-0000000 · Fixture-SIM-000","Другое событие","Other event"),
+            ("simulator","Другое событие","Other event"),
+            ("USB-кабель","Связь с устройством","Device connection"),
+            ("eSIM и SIM-карта","Сотовая линия","Cellular line"),
+            ("Ждём возврата устройства по USB","Связь с устройством","Device connection"),
+            ("Сверка профилей по USB","Профили","Profiles"),
+            ("Откат обновления","Восстановление","Recovery"),
+            ("Удаление скачанных профилей","Локальные данные","Local data"),
+            ("Сверка привязок","Привязки профилей","Profile assignments"),
+            ("Сверка SIM","Сотовая линия","Cellular line"),
+            ("Сверка","Другое событие","Other event"),
+            ("Сверка сторон","Другое событие","Other event"),
+            ("Сверка архива с Apple","Проверка подлинности","Authenticity check"),
+            ("Сверка файлов профиля","Проверка подлинности","Authenticity check"),
+            ("Проверка выпусков ОС","Проверка обновлений","Check for updates"),
+            ("Восстановление","Восстановление","Recovery")})
+        {
+            ArchiveLine[] events=[new("09:41:10",input,"info")];
+            Lab.Require(EventDigest.Format(events).TrimEnd().EndsWith("·   "+ru,StringComparison.Ordinal)&&
+                EventDigest.Format(events,true).TrimEnd().EndsWith("·   "+en,StringComparison.Ordinal),
+                "private tokens, transport retries and profile checks use different event topics");
+        }
+        foreach(var (phase,en) in new[]{("boot","Unlock the device after it starts up"),
+                                       ("uncertain","The restart was not detected")})
+        {
+            var pending=SupportReport.Unconfirmed("apply",target,phase,false);
+            Lab.Require(pending.Text.Contains("Результат не подтверждён")&&
+                !pending.Text.Contains("не подтверждён после перезагрузки")&&
+                pending.InLanguage(true).Contains("Result unconfirmed")&&pending.InLanguage(true).Contains(en)&&
+                !pending.InLanguage(true).Contains("Other event"),"a request alone is not proof of a restart");
+        }
         string unresolved=SupportReport.Unconfirmed("apply",target,"unlisted",false).Text;
         var partial=SupportReport.Unconfirmed("bind",target,"partial-return",false).Text;
         Lab.Require(partial.Contains("после начала отправки")&&partial.Contains("сверка обеих линий")&&

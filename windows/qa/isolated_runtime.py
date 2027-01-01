@@ -21,13 +21,51 @@ def check_shared_setup(base):
             assert first['CS_QA_HOME']!=second['CS_QA_HOME']
             assert first['TMP']==second['TMP']==str(target)
             assert target.resolve(strict=True)==target
+            assert (target/'bundles').resolve(strict=True)==target/'bundles'
     print('PASS 24 concurrent scratch directory initializations')
+
+def check_fresh_setup(base):
+    # Resolving a non-existent child on Windows can leave an extended path
+    # prefix when another process creates its parent during the lookup.
+    import _winapi
+    from temp_alias import short_name
+    home=base/'independent'
+    root=base/'Shared runtime paths'
+    target=root/'bundles'
+    original=Path.resolve
+    def resolve(path,*args,**kwargs):
+        if path in (root,target):
+            assert path.is_dir() and kwargs.get('strict') is True
+        return original(path,*args,**kwargs)
+    with patch.object(Path,'resolve',resolve):
+        env=isolate(home,runtime=root)
+    assert Path(env['DOTNET_BUNDLE_EXTRACT_BASE_DIR']).samefile(target)
+    alias=short_name(root)
+    if alias:
+        short=isolate(home,runtime=alias)
+        assert short['TEMP']==short['TMP']==str(alias)
+        assert short['DOTNET_BUNDLE_EXTRACT_BASE_DIR']==str(alias/'bundles')
+    other=base/'untouched'
+    other.mkdir()
+    link=base/'redirected'
+    _winapi.CreateJunction(str(other),str(link))
+    try:
+        for path in (link,link/'nested'):
+            try:isolate(home,runtime=path)
+            except ValueError:pass
+            else:raise AssertionError('Refuse a redirected runtime directory')
+        assert not list(other.iterdir())
+    finally:
+        assert link.is_junction()
+        link.rmdir()
+    print('PASS fresh test runtime and rejected junctions')
 
 def check(exe):
     exe=exe.resolve(strict=True)
     assert exe==ROOT/'artifacts/rebuilt/CarrierPrism.exe'
     with tempfile.TemporaryDirectory(prefix='isolated-',dir=ROOT/'tmp')as name:
         base=Path(name)
+        check_fresh_setup(base)
         check_shared_setup(base)
         foreign=base/'reserved'
         foreign.mkdir()

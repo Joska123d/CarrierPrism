@@ -346,7 +346,7 @@ internal sealed partial class ShellWindow
         if(mode=="uxsearch")
         {
             foreach(var (query,want) in new (string,string)[]{("МТС РФ","MTS_ru"),("МТС РБ","MTS_by"),("250-20","Tele2_ru"),("25002","MegaFon_ru"),
-                ("@CY =MTN_cy","MTN_cy|MTN_cy"),("25002 Yota",""),("25011 Yota","MegaFon_Yota_ru"),
+                ("@CY =MTN_cy","MTN_cy"),("25002 Yota",""),("25011 Yota","MegaFon_Yota_ru"),
                 ("25020 СберМобайл",""),("25050 СберМобайл","Tele2_Sberbank_ru")})
             {
                 downloads.FocusSearch();downloads.QueryBox.Text=query;Press(downloads.QueryBox,Key.Down);await wait(185);

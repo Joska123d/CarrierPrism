@@ -17,6 +17,12 @@ internal sealed partial class ShellWindow
         "changed"=>("Файл изменился во время проверки. Повторите чтение.","Warning"),
         "prepared"=>(fact.Caption+" · подпись и соответствие этой SIM проверены.","Good"),
         "listed"=>(fact.Caption+" есть в каталоге. При возврате может понадобиться интернет.","AccentInk"),
+        "included"=>(fact.Caption+" · "+Locale.Choose(
+            "Есть в комплекте CarrierPrism. Перед возвратом программа проверит файл и совместимость с SIM.",
+            "Included with CarrierPrism. The app will check the file and SIM compatibility before restoring it."),"AccentInk"),
+        "both"=>(fact.Caption+" · "+Locale.Choose(
+            "Есть в прошивке и в комплекте. По имени и версии нельзя определить источник исходного пакета.",
+            "Found in both the firmware and the included files. The name and version do not identify the original package’s source."),"Secondary"),
         "unconfirmed"=>("Копия не прошла проверку для этой SIM и сборки. Сохраните Data.","Warning"),
         "unchecked"=>("Для проверки нужна исходная запись.","Secondary"),
         "stored"=>(fact.Caption+" · файлы совпадают с записью для этого устройства.","Ink"),

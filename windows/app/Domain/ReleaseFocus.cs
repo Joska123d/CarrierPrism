@@ -37,14 +37,38 @@ public sealed record ReleaseFocus(string Name,ReleaseSample Old,ReleaseSample Ne
                 (r.Sections.Length==0||r.Old.Evidence!.Files["carrier.plist"]!=r.New.Evidence!.Files["carrier.plist"])));
     }
     internal bool Pair=>Old.Checked&&New.Checked;
-    internal bool NumberChanged=>Old.Version!=null&&New.Version!=null&&Old.Version!=New.Version;
+    // Display only. The transport accepts up to six 9-digit components.
+    // Number formatting must never suppress a separate file comparison.
+    internal bool NumberChanged=>Old.Version!=null&&New.Version!=null&&
+        Old.Version!=New.Version&&!EquivalentNumber(Old.Version,New.Version);
+    private static bool EquivalentNumber(string left,string right)
+    {
+        var a=left.Split('.');
+        var b=right.Split('.');
+        for(int i=0;i<Math.Max(a.Length,b.Length);i++)
+        {
+            var x=i<a.Length?a[i].TrimStart('0'):string.Empty;
+            var y=i<b.Length?b[i].TrimStart('0'):string.Empty;
+            if(x!=y)return false;
+        }
+        return true;
+    }
     internal SnapshotPart[] Parts=>Pair?SnapshotFiles.Changes(Old.Evidence!,New.Evidence!):[];
-    internal int[] Different=>!Pair?[]:Enumerable.Range(0,SnapshotFiles.Count).Where(i=>
-        Old.Evidence!.Facts[i]!=0&&New.Evidence!.Facts[i]!=0&&Old.Evidence.Facts[i]!=New.Evidence.Facts[i]).ToArray();
+    internal int[] Different=>ComparedFields(false,false);
+    // A missing value in the evidence is not an "off" value. Keep one-sided
+    // readings separate from actual changes and from unverified packages.
+    internal static bool VisibleField(int field,bool tablet)=>!tablet||field is 4 or 5 or 7 or 8;
+    internal int[] ComparedFields(bool tablet,bool oneSide)
+    {
+        if(!Pair)return [];
+        var a=Old.Evidence!.Facts;var b=New.Evidence!.Facts;
+        return Enumerable.Range(0,SnapshotFiles.Count).Where(i=>VisibleField(i,tablet)&&
+            a[i]!=b[i]&&((a[i]==0||b[i]==0)==oneSide)).ToArray();
+    }
     internal bool ListedChange=>Old.State=="absent"&&New.Version!=null||New.State=="absent"&&Old.Version!=null;
     internal bool Differs=>ListedChange||NumberChanged||Pair&&(Parts.Length>0||Different.Length>0);
     internal bool NeedsReview=>Differs||!Pair;
-    internal bool OnlyMetadata=>Pair&&Different.Length==0&&Parts.Length>0&&
+    internal bool OnlyMetadata=>Pair&&Old.Evidence!.Facts.SequenceEqual(New.Evidence!.Facts)&&Parts.Length>0&&
         Parts.All(x=>x.Label=="Info.plist"||x.Label.StartsWith("signatures/",StringComparison.Ordinal));
     internal int Rank=>Different.Length>0?0:Differs?1:!Pair?2:3;
 }

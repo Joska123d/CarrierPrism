@@ -1,6 +1,14 @@
 [
   {
     "state": "ready",
+    "version": "8.14.0",
+    "revision": 1,
+    "size": 93116229,
+    "sha256": "8b73924ef968c6c5c9cbd9e301ea630f80f1e902240a58415914ca063410c41c",
+    "url": "https://github.com/Joska123d/CarrierPrism/releases/download/v8.14.0/CarrierPrism-8.14.0-Portable-Windows-x64.zip"
+  },
+  {
+    "state": "ready",
     "version": "8.13.1",
     "revision": 1,
     "size": 92831576,

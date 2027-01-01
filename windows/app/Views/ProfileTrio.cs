@@ -40,15 +40,27 @@ internal sealed partial class ShellWindow
 
     void ShowTrio(ProfileTrio trio,GuideOperator? op,BookSource source)
     {
-        var panel=Stack();
+        var page=Stack();
         var reference=op==null?source.Label:op.Caption+" · "+source.Label;
-        if(source.Evidence.Length>0)reference+=" · "+source.Evidence;
-        panel.Put(Body(reference,13.4,"Secondary"));
-        var baseInfo=panel.Put(Cols(0,-1).Pad(0,12));
-        baseInfo.Put(Box(trio.Manual?"package":"sim","Accent","Tint",37,18).Pad(0,0,10));
-        baseInfo.Put(Stack(Text(trio.FromSim?"По данным SIM · совпадают название и версия":trio.Manual?
-            "Основа сравнения · выбранный файл":"Штатный профиль по каталогу",12.6,"Muted",false,true),
-            Text(trio.Native.LongTitle,15.2,"Ink",true,true)),1);
+        if(source.Evidence.Length>0)reference+=Environment.NewLine+source.Evidence;
+        page.Put(Body(reference,13.4,"Secondary"));
+        var editor=page.Put(Stack().Show(false));
+        var panel=page.Put(Stack());
+        var baseInfo=panel.Put(Cols(0,-1,0).Pad(0,12));
+        var baseSymbol=baseInfo.Put(new Border().Pad(0,0,10));
+        var baseType=Text("",12.6,"Muted",false,true);
+        var baseName=Text("",15.2,"Ink",true,true);
+        baseInfo.Put(Stack(baseType,baseName),1);
+        void Title()
+        {
+            baseSymbol.Child=Box(trio.Manual?"package":"sim","Accent","Tint",37,18);
+            baseType.Text=trio.FromSim?"По данным SIM · совпадают название и версия":trio.Manual?
+                "Основа сравнения · выбранный файл":"Штатный профиль по каталогу";
+            baseName.Text=trio.Native.LongTitle;
+        }
+        Title();
+        var original=trio;
+        bool editing=false;
         var pickers=panel.Put(Cols(-1,0,-1).Pad(0,11));
         pickers.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
         pickers.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -119,6 +131,7 @@ internal sealed partial class ShellWindow
         string count="";
         void PaintRows()
         {
+            if(editing)return;
             ++revision;
             rows.Children.Clear();
             void SetTag(ActionButton b,bool active)
@@ -146,13 +159,13 @@ internal sealed partial class ShellWindow
             bool incomplete=visible.Any(x=>x.HasGap);
             string preview=GuideFile.PreviewNote(trio.Native,trio.Options[left],trio.Options[right]);
             hint.Text=(unspecified?ProfileTrio.UnknownNote:gaps&&incomplete?ProfileTrio.IncompleteNote:trio.FromSim?
-                "Сравниваются файлы каталога. Параметры на устройстве могут отличаться. Работу услуг проверьте на своей SIM.":trio.Manual?
+                "Сравниваются параметры файлов. На устройстве они могут отличаться. Работу услуг проверьте на своей SIM.":trio.Manual?
                 "Выделены отличия от выбранного файла. Порядок вариантов не указывает на совместимость с вашей SIM.":
                 "Цвет выделяет отличия от штатного профиля. Услуги зависят от модели и сети.")+
-                (preview==""?"":" "+preview);
+                (preview==""?"":Environment.NewLine+preview);
             count=$"Показано {visible.Length} из {fields.Length}   ·   "+
                 (unspecified?"Нет явных значений":gaps?"Неполные данные":$"С отличиями {matches.Count(Differs)}");
-            if(!gaps&&incomplete&&!unspecified)hint.Text+=" "+ProfileTrio.IncompleteNote;
+            if(!gaps&&incomplete&&!unspecified)hint.Text+=Environment.NewLine+ProfileTrio.IncompleteNote;
             if(inNotes&&visible.Length>0)count+="   ·   В пояснениях";
             summary.Text=count;summary.Ink("AccentInk");
             copy.IsEnabled=table.IsEnabled=visible.Length!=0;
@@ -210,7 +223,7 @@ internal sealed partial class ShellWindow
         }
         void Pick(int a,int b,bool changedFirst)
         {
-            if(changing||a<0||b<0)return;
+            if(changing||editing||a<0||b<0)return;
             if(a==b){if(changedFirst)b=left;else a=right;}
             changing=true;
             try
@@ -230,12 +243,126 @@ internal sealed partial class ShellWindow
             if(compact==next)return;
             compact=next;PaintRows();
         };
+        Action<bool>? endDraft=null;
+        var close=Btn("Закрыть",sheet.Dismiss,style:"Primary");
+        var cancel=Btn("Отмена",()=>endDraft?.Invoke(false),style:"SecondaryButton").Show(false);
+        var confirm=Btn("Применить",()=>endDraft?.Invoke(true),style:"Primary").Show(false);
+        if(op!=null&&!original.Manual&&!original.FromSim&&!original.Tablet)
+        {
+            var choose=baseInfo.Put(Btn("Выбрать три",style:"SecondaryButton").Pad(8),2);
+            choose.VerticalAlignment=VerticalAlignment.Center;
+            choose.Hint("Отметьте три профиля в нужном порядке. Штатный профиль можно исключить.");
+            void Choose()
+            {
+                if(editing||!sheet.Active||!choose.IsVisible||!choose.IsEnabled)return;
+                editing=true;++revision;
+                editor.Children.Clear();panel.Show(false);editor.Show(true);
+                copy.Show(false);table.Show(false);close.Show(false);cancel.Show(true);confirm.Show(true);
+                var draft=editor.Put(Stack().Pad(0,12));
+                draft.MaxWidth=680;
+                draft.HorizontalAlignment=HorizontalAlignment.Stretch;
+                // Stale buttons from a previous edit cannot apply an obsolete draft.
+                bool Active()=>editing&&draft.IsVisible&&sheet.Active&&editor.Children.Contains(draft);
+                GuideFile[] choices=[original.Native,..original.Options];
+                var selected=new List<GuideFile>(3){trio.Native,trio.Options[left],trio.Options[right]};
+                var toggles=new List<(GuideFile File,CheckBox Box,TextBlock Index)>();
+                var intro=draft.Put(Text("Порядок столбцов",16,"Ink",true,true));
+                draft.Put(Body("Отметьте три профиля в нужном порядке. Первый станет основой сравнения. Чтобы заменить профиль, снимите с него галочку.",13.5,"Secondary").Pad(0,5,0,10));
+                var list=Stack();
+                draft.Put(Card(list,10,"Subtle",12,null));
+                var actions=draft.Put(new WrapPanel().Pad(0,12));
+                var clear=actions.Put(Btn("Снять все",style:"SecondaryButton").Pad(0,0,7,5));
+                var reset=actions.Put(Btn("Как в начале",style:"QuietButton").Pad(0,0,0,5));
+                bool updating=false;
+                void Sync()
+                {
+                    if(updating)return;
+                    updating=true;
+                    try
+                    {
+                        foreach(var (f,box,index) in toggles)
+                        {
+                            int pos=selected.FindIndex(it=>ReferenceEquals(it,f));
+                            box.IsChecked=pos>=0;
+                            box.IsEnabled=pos>=0||selected.Count<3;
+                            index.Text=pos<0?"":(pos+1).ToString();
+                            ((Border)index.Parent).Show(pos>=0);
+                            AutomationProperties.SetItemStatus(box,pos<0?"":(pos+1).ToString()+" / 3");
+                        }
+                        clear.IsEnabled=selected.Count>0;
+                        confirm.IsEnabled=original.InOrder(selected)!=null;
+                        summary.Text=Locale.Choose("Выбрано профилей","Selected profiles")+"   "+selected.Count+" / 3";
+                        summary.Ink("AccentInk");
+                    }
+                    finally{updating=false;}
+                }
+                foreach(var f in choices)
+                {
+                    var line=list.Put(Cols(-1,0).Pad(6,1,6,1));
+                    var name=f.LongTitle+(ReferenceEquals(f,original.Native)?" · "+Locale.Choose("Штатный","Stock"):"");
+                    var box=BookToggle(line,name,false,check=>{
+                        if(updating||!Active())return;
+                        if(check)
+                        {
+                            if(selected.Count<3&&!selected.Any(x=>ReferenceEquals(x,f)))selected.Add(f);
+                        }
+                        else selected.RemoveAll(x=>ReferenceEquals(x,f));
+                        Sync();
+                    });
+                    box.NameAs(f.LongTitle);
+                    box.MinHeight=36;
+                    var number=Text("",13,"AccentInk",true);
+                    number.TextAlignment=TextAlignment.Center;
+                    var order=line.Put(Card(number,0,"Tint",12,null).Pad(0,0,5),1);
+                    order.Width=order.Height=25;
+                    order.VerticalAlignment=VerticalAlignment.Center;
+                    toggles.Add((f,box,number));
+                }
+                void Finish(ProfileTrio? result)
+                {
+                    if(!Active())return;
+                    if(result!=null)
+                    {
+                        changing=true;
+                        try
+                        {
+                            trio=result;
+                            left=trio.First;right=trio.Second;
+                            first.ItemsSource=trio.Options;second.ItemsSource=trio.Options;
+                            first.SelectedIndex=left;second.SelectedIndex=right;
+                            Title();
+                        }
+                        finally{changing=false;}
+                    }
+                    editing=false;
+                    editor.Show(false);editor.Children.Clear();panel.Show(true);
+                    copy.Show(true);table.Show(true);close.Show(true);cancel.Show(false);confirm.Show(false);
+                    endDraft=null;
+                    PaintRows();
+                    choose.BringIntoView();choose.Focus();
+                }
+                clear.Click+=(_,_)=>{if(Active()){selected.Clear();Sync();toggles[0].Box.Focus();}};
+                reset.Click+=(_,_)=>{
+                    if(!Active())return;
+                    selected.Clear();
+                    selected.AddRange([original.Native,original.Options[original.First],original.Options[original.Second]]);
+                    Sync();
+                };
+                endDraft=save=>{
+                    if(!save)Finish(null);
+                    else if(original.InOrder(selected) is {} result)Finish(result);
+                };
+                Sync();
+                intro.BringIntoView();toggles.First(t=>t.Box.IsChecked==true).Box.Focus();
+            }
+            choose.Click+=(_,_)=>Choose();
+        }
         refresh=PaintRows;
         async Task Share(bool asTable)
         {
-            if(visible.Length==0)return;
+            if(editing||visible.Length==0)return;
             int request=++revision;
-            bool ok=TryCopy(trio.Export(reference,left,right,visible,asTable));
+            bool ok=TryCopy(trio.Export(reference,left,right,visible,asTable,Locale.English?Locale.Display:null));
             summary.Text=ok?(asTable?"Скопировано по столбцам":"Скопировано для сообщения"):
                 "Буфер обмена занят. Повторите копирование.";
             summary.Ink(ok?"Good":"Warning");
@@ -245,7 +372,7 @@ internal sealed partial class ShellWindow
         copy.Click+=async(_,_)=>await Share(false);
         table.Click+=async(_,_)=>await Share(true);
         PaintRows();
-        sheet.ShowContent("Три профиля рядом",panel,[copy,table,Btn("Закрыть",sheet.Dismiss,style:"Primary")],
+        sheet.ShowContent("Три профиля рядом",page,[copy,table,cancel,confirm,close],
             "compare",1024,query:search,note:summary);
     }
 }

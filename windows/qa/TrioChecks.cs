@@ -49,6 +49,268 @@ internal sealed partial class ShellWindow
         sheet.Dismiss();
     }
 
+    // Only the two embedded rosters are real. Cache states, keys and SIM are in-memory fixtures.
+    static void Specific5036H()
+    {
+        const string name="MTN_cy",query="=MTN_cy",version="74.5.1";
+        var target=new Firmware("iPhone17,1","D93AP","27.4","24D5036h");
+        var next=target with{Build="24D5036l"};
+        var first=Handbook.Exact(target)??throw new InvalidOperationException("Missing iPhone17,1 24D5036h example");
+        var second=Handbook.Reference(next)??throw new InvalidOperationException("Missing iPhone17,1 24D5036l reference");
+        var kit=new PackageData{Key="kit/MTN_cy/72.0",Name=name,Version="72.0",Source="app",State="included"};
+
+        CatalogData Inventory(GuideSet set)
+        {
+            Lab.Require(set.Files.Length==680&&set.Files.All(f=>!f.Bundled)&&
+                set.Files.DistinctBy(f=>f.Name,StringComparer.OrdinalIgnoreCase).Count()==680&&
+                set.Selected(name+"@"+version)!=null&&set.Selected("Ncell_np@74.5")!=null,
+                set.Target.Build+" has 680 distinct Apple profiles and the expected MTN and Ncell versions");
+            var apple=set.Files.Select(f=>new PackageData{
+                Key=set.Target.Build+"/"+f.Id,Name=f.Name,Version=f.Version,Source="apple",
+                GlobalFlag=f.International,State=f.Name switch{name=>"saved","Ncell_np"=>"error",_=>"cloud"}
+            });
+            var data=new CatalogData{Target=set.Target,Ready=true,Rows=[..apple,kit],Summary=new(680,1,678,1)};
+            CatalogModel.ValidateInventory(data);
+            return data;
+        }
+
+        static CatalogData Outline(CatalogData catalog)=>new(){
+            Target=catalog.Target,
+            Rows=catalog.Rows.Select(d=>new PackageData{
+                Key=d.Key,Name=d.Name,Version=d.Version,Source=d.Source,State="checking",Eligible=false
+            }).ToArray()
+        };
+
+        // Keep the existing shell, adapter, selection, favourites and plan untouched.
+        var pane=new CatalogPane([name],files:true);
+        var model=pane.Model;
+        void Filter(ProfileFilter filter,string text="")
+        {
+            pane.QueryBox.Text=text;
+            pane.Filter(filter); // Stop the UI debounce and commit this exact query.
+        }
+        void Whole(CatalogData data)
+        {
+            var visible=model.View.Cast<ProfileRow>().ToArray();
+            var expected=data.Rows.Where(d=>d.Source=="apple").Select(d=>d.Key).ToHashSet(StringComparer.Ordinal);
+            Lab.Require(model.Target?.Same(data.Target)==true&&model.HasSameRows(data)&&
+                model.Rows.Count==681&&model.Index.Count==681&&model.Row(kit.Key)?.Data.Source=="app"&&
+                model.Filter==ProfileFilter.All&&model.Search==""&&pane.QueryBox.Text==""&&
+                visible.Length==680&&visible.All(r=>r.Data.Source=="apple")&&
+                expected.SetEquals(visible.Select(r=>r.Key))&&pane.List.Items.Count==680&&pane.LabCounter=="680",
+                data.Target!.Build+(data.Ready?" final":" outline")+" shows exactly the Apple roster");
+            if(data.Ready)
+                Lab.Require(model.Dynamic==680&&model.Included==1&&model.Saved==1&&model.Cloud==678&&model.Errors==1&&
+                    model.Saved+model.Cloud+model.Errors==model.Dynamic&&model.Dynamic+model.Included==model.Rows.Count,
+                    "the three Apple states partition the firmware and the kit is counted separately");
+            else
+                Lab.Require(model.Rows.All(r=>r.State=="checking"&&!r.CanFetch&&!r.CanMark&&!r.CanRemove)&&
+                    !pane.LabAll.IsEnabled&&model.Saved+model.Cloud+model.Errors==0,
+                    "preview rows have no download, removal or cache result");
+        }
+        void One(string key,string why)
+        {
+            Lab.Require(model.View.Count==1&&model.View.GetItemAt(0) is ProfileRow row&&row.Key==key&&
+                ReferenceEquals(row,model.Row(key))&&ReferenceEquals(row,pane.Selected),why);
+        }
+
+        var full=Inventory(first);
+        var preview=Outline(full);
+        var appleKey=full.Rows.Single(d=>d.Source=="apple"&&d.Name==name).Key;
+        pane.Accept(preview);
+        Whole(preview);
+        Filter(ProfileFilter.All,query+" 72.0");
+        Lab.Require(model.View.IsEmpty&&pane.Selected==null,"the kit never flashes in an Apple preview search");
+        Filter(ProfileFilter.All,query);
+        One(appleKey,"preview search selects the firmware MTN version");
+        pane.Accept(full);
+        One(appleKey,"verification preserves the Apple selection");
+        Lab.Require(model.Search==query&&pane.Selected is {Version:version,State:"saved"},
+            "24D5036h keeps the exact query and resolves MTN 74.5.1");
+        Filter(ProfileFilter.All);
+        Whole(full);
+        var marked=model.Rows.First(r=>r.State=="cloud"&&r.CanMark);
+        marked.Marked=true;
+        foreach(var filter in Enum.GetValues<ProfileFilter>().Where(f=>f!=ProfileFilter.Included))
+        {
+            Filter(filter);
+            int count=filter switch{
+                ProfileFilter.All=>680,ProfileFilter.Suggested=>0,ProfileFilter.Pending=>679,
+                ProfileFilter.Remote=>678,ProfileFilter.Global=>model.Rows.Count(r=>r.Data.Source=="apple"&&r.Region.International),
+                ProfileFilter.Marked or ProfileFilter.Problems or ProfileFilter.Starred or ProfileFilter.Saved or ProfileFilter.Cached=>1,
+                _=>throw new InvalidOperationException("Unhandled filter "+filter)
+            };
+            Lab.Require(model.View.Count==count&&model.View.Cast<ProfileRow>().All(r=>r.Data.Source=="apple"),
+                "ordinary filter excludes app rows "+filter);
+        }
+        foreach(var filter in new[]{ProfileFilter.Starred,ProfileFilter.Saved,ProfileFilter.Cached})
+        {
+            Filter(filter);
+            One(appleKey,filter+" only shows the Apple MTN file");
+        }
+        var saved=model.Row(appleKey)!;
+        saved.RemoveMarked=true;
+        Lab.Require(model.RemovalSelection.SequenceEqual(new[]{saved}),"selection for removal targets the saved file");
+        Filter(ProfileFilter.All,query+" 72.0");
+        Lab.Require(model.View.IsEmpty&&!saved.RemoveMarked,"an Apple search cannot resolve kit 72.0 or retain hidden removal");
+        Filter(ProfileFilter.Included,query+" 72.0");
+        One(kit.Key,"the kit is explicitly accessible by version");
+        var portable=model.Row(kit.Key)!;
+        Lab.Require(portable.Bundled&&!portable.CanRemove&&!portable.CanFetch&&!portable.CanMark&&
+            model.RemovalSelection.Count==0,"the portable file cannot be downloaded or removed");
+        var reloaded=full with{Target=target with{},Rows=full.Rows.Reverse().Select(d=>d with{}).ToArray()};
+        CatalogModel.ValidateInventory(reloaded);
+        pane.Accept(reloaded);
+        One(kit.Key,"an independent same-build reload keeps the explicit kit choice");
+        Lab.Require(model.Filter==ProfileFilter.Included&&model.Search==query+" 72.0"&&
+            pane.QueryBox.Text==model.Search&&model.HasSameRows(reloaded),"same build preserves filter and search");
+        pane.Select(saved,reveal:false);
+        One(appleKey,"an explicit link to the Apple row leaves the kit");
+        pane.Select(portable,reveal:false);
+        One(kit.Key,"an explicit kit link selects the correct physical row");
+        Lab.Require(model.Filter==ProfileFilter.Included&&model.Marked.Count==1&&
+            model.Marked[0].Key==marked.Key&&model.HiddenMarks(model.Marked)==1,
+            "kit link opens its own filter and the marked Apple row remains outside the view");
+
+        // Both betas have the same displayed system version, board and Apple file names.
+        // Leave Included active. An explicit test-side reset would mask a target change bug.
+        var later=Inventory(second);
+        var laterPreview=Outline(later);
+        pane.Accept(laterPreview);
+        Whole(laterPreview);
+        Lab.Require(model.Row(appleKey)==null&&model.Marked.Count==0&&model.RemovalSelection.Count==0,
+            "a new build retires previous Apple identities");
+        pane.Accept(later);
+        Whole(later);
+        Filter(ProfileFilter.Included,query);
+        One(kit.Key,"the next build retains explicit access to the portable file");
+        pane.Accept(full); // Direct reply without an outline.
+        Whole(full);
+
+        // A failed refresh throws away the rows. A retry of this exact build may
+        // keep its explicit source, a different build must start at Apple.
+        Filter(ProfileFilter.Included,query+" 72.0");
+        pane.ClearCatalog(retry:true);
+        Lab.Require(model.Target==null&&model.Total==0&&model.Marked.Count==0&&
+            model.RemovalSelection.Count==0&&pane.Selected==null,"failed refresh leaves no live actions");
+        pane.Accept(preview);
+        One(kit.Key,"a failed refresh can be retried on the same target");
+        pane.Accept(full);
+        One(kit.Key,"an explicit kit selection survives the retry");
+        Lab.Require(model.Search==query+" 72.0"&&model.InKit,"retry keeps the query for this exact build");
+        pane.ClearCatalog(retry:true);
+        pane.Accept(laterPreview);
+        Lab.Require(!model.InKit&&string.IsNullOrEmpty(model.Search),"failed refresh cannot transfer a kit choice to another build");
+        Whole(laterPreview);
+        pane.Accept(later);
+        Whole(later);
+        Filter(ProfileFilter.Included,query);
+        pane.ClearCatalog(retry:true);
+        pane.Accept(full);
+        Whole(full);
+        Filter(ProfileFilter.Starred,query);
+        pane.ClearCatalog(retry:true);
+        pane.Accept(full);
+        One(appleKey,"an Apple favorites query survives a retry");
+        Lab.Require(model.Filter==ProfileFilter.Starred&&model.Search==query,"no loss of a pre-set Apple search");
+        Filter(ProfileFilter.All);
+
+
+        // A missing disk index removes the rows, even though a retry can keep its source.
+        Filter(ProfileFilter.Included,query+" 72.0");
+        var oldKit=pane.Selected!;
+        pane.ClearCatalog(retry:true);
+        Lab.Require(pane.Selected==null&&model.Total==0,"a failed read leaves no actionable row");
+        pane.Accept(full);
+        One(kit.Key,"retrying the same target keeps the explicitly selected kit");
+        Lab.Require(model.InKit&&model.Search==query+" 72.0"&&!ReferenceEquals(oldKit,pane.Selected),
+            "a retry resolves the same item on a fresh object");
+
+        // Same displayed OS, same build, same file keys, different device and board.
+        var otherSet=Handbook.Examples.Snapshots.Single(s=>s.Target.Product=="iPhone18,1"&&s.Target.Build==target.Build);
+        var otherModel=Inventory(otherSet);
+        var oldApple=model.Row(appleKey)!;
+        pane.ClearCatalog(retry:true);
+        pane.Accept(Outline(otherModel));
+        Whole(Outline(otherModel));
+        pane.Accept(otherModel);
+        Whole(otherModel);
+        var newSelection=pane.Selected;
+        pane.Select(oldApple,false);
+        pane.Select(oldKit,false);
+        Lab.Require(newSelection?.Data.Source=="apple"&&ReferenceEquals(newSelection,pane.Selected)&&
+            !ReferenceEquals(model.Row(appleKey),oldApple)&&!model.InKit&&model.Marked.Count==0,
+            "neither an old Apple object nor an old kit object can steal the new selection");
+
+        // A preloaded favorite with a kit-only version cannot choose its Apple namesake.
+        pane.ClearCatalog();
+        Filter(ProfileFilter.Starred,query+" 72.0");
+        pane.Accept(preview);
+        Lab.Require(pane.Selected==null&&model.View.IsEmpty,"no hidden favorite in the outline");
+        pane.Accept(full);
+        Lab.Require(pane.Selected==null&&model.View.IsEmpty&&model.Filter==ProfileFilter.Starred&&
+            pane.CommandRow()==null,"an empty favorite result cannot expose or act on a kit item");
+        pane.ClearCatalog();
+        pane.Filter(ProfileFilter.Starred);
+        pane.QueryBox.Text=query; // Final reply arrives ahead of the query timer.
+        pane.Accept(full);
+        One(appleKey,"an Apple favorite typed into an empty table resolves after loading");
+        Lab.Require(model.Filter==ProfileFilter.Starred&&model.Search==query,"preloaded favorite retained");
+        pane.Reset();
+        Whole(full);
+
+        // A new release may not expose any included files, including on a failed retry.
+        var onlyApple=later with{Rows=later.Rows.Where(p=>p.Source=="apple").ToArray()};
+        CatalogModel.ValidateInventory(onlyApple);
+        foreach(bool retrySource in new[]{false,true})
+        foreach(bool usePreview in new[]{false,true})
+        {
+            var emptyKit=new CatalogPane([name],files:true);
+            emptyKit.Accept(full);
+            emptyKit.QueryBox.Text=query+" 72.0";
+            emptyKit.Filter(ProfileFilter.Included);
+            var priorKit=emptyKit.Selected!;
+            Lab.Require(priorKit is {Data.Source:"app",Version:"72.0"}&&emptyKit.Model.InKit,
+                "transition to a kit-free build begins from a real selected kit row");
+            if(retrySource)emptyKit.ClearCatalog(retry:true);
+            void AssertAppleOnly(CatalogData incoming)
+            {
+                emptyKit.Accept(incoming);
+                var visible=emptyKit.Model;
+                var selectedNow=emptyKit.Selected;
+                emptyKit.Select(priorKit,false);
+                Lab.Require(visible.Target?.Same(next)==true&&visible.Filter==ProfileFilter.All&&
+                    visible.View.Count==680&&visible.Portable==0&&visible.Included==0&&
+                    visible.Search==""&&emptyKit.QueryBox.Text==""&&visible.Row(priorKit.Key)==null&&
+                    selectedNow?.Data.Source=="apple"&&ReferenceEquals(selectedNow,emptyKit.Selected)&&
+                    visible.View.Cast<ProfileRow>().Select(r=>r.Key).ToHashSet().SetEquals(onlyApple.Rows.Select(r=>r.Key)),
+                    $"zero-kit build uses only eligible Apple keys after retry={retrySource} ready={incoming.Ready}");
+            }
+            if(usePreview)AssertAppleOnly(Outline(onlyApple));
+            AssertAppleOnly(onlyApple);
+        }
+
+        // Equal names and versions still have two physical keys. The SIM reports no source.
+        var twin=new CatalogModel([name]);
+        var file=full.Rows.Single(d=>d.Key==appleKey);
+        var sameVersion=kit with{Key="kit/MTN_cy/"+version,Version=version};
+        var pair=new CatalogData{Target=target,Ready=true,Rows=[sameVersion,file],Summary=new(1,1,0,0)};
+        CatalogModel.ValidateInventory(pair);
+        twin.Update(pair);
+        twin.SetLine("kOne",new SimLine{Profile=name,Version=version},null);
+        Lab.Require(twin.Rows.Count==2&&twin.Dynamic==1&&twin.Included==1&&twin.Saved==1&&
+            twin.Rows.All(r=>r.AmbiguousCurrent&&!r.Current)&&twin.Row(file.Key)!.CanRemove&&
+            !twin.Row(sameVersion.Key)!.CanRemove,"identical versions keep separate keys and ambiguous SIM ownership");
+        foreach(var filter in new[]{ProfileFilter.All,ProfileFilter.Starred,ProfileFilter.Saved,ProfileFilter.Included})
+        {
+            twin.Query(query+" "+version,filter);
+            string expected=filter==ProfileFilter.Included?sameVersion.Key:file.Key;
+            Lab.Require(twin.View.Count==1&&ReferenceEquals(twin.View.GetItemAt(0),twin.Row(expected)),
+                "identical MTN versions resolve by explicit source "+filter);
+        }
+        Lab.Log("24D5036h and 24D5036l source isolation verified with 680 Apple files, one kit and an equal-version pair");
+    }
+
     void OriginNote()
     {
         var sample=Handbook.Examples.Snapshots.First(s=>!s.Target.Tablet);
@@ -96,7 +358,23 @@ internal sealed partial class ShellWindow
             pair[1].Title.Contains("В комплекте")&&pair[1].Header.Contains("В комплекте"),
             "same caption identifies shipped source in display and export");
         BookCompare(a,kit);
-        Lab.Require(sheet.Active,"two explicit origins remain comparable");
+        Lab.Require(!sheet.Active&&BookView.Selected(kit.Id)==null&&ReferenceEquals(BookView.Selected(a.Id),a)&&
+            BookView.Comparable().All(f=>!f.Bundled)&&ProfileTrio.Select(BookView,a,other)==null,
+            "same-name, same-version kit cannot complete an Apple pair or trio");
+        BookCompare(a,other);
+        Lab.Require(sheet.Active&&BookView.Comparable().Count()==2,"the two unique Apple files remain comparable");
+        sheet.Dismiss();
+
+        var otherKit=other with{Bundled=true};
+        bookActive=new BookSource(selection with{Files=[..selection.Files,otherKit]},null,selection.Title);
+        BookFile(kit.Id,false);
+        Lab.Require(bookKits&&ReferenceEquals(BookView.Selected(bookKey),kit)&&BookView.Selected(a.Id)==null&&
+            BookView.Comparable().Count()==2&&BookView.Comparable().All(f=>f.Bundled),
+            "explicit kit ID isolates the two included files even when Apple versions match");
+        BookCompare(kit,other);
+        Lab.Require(!sheet.Active,"mixed comparison is also rejected from the included view");
+        BookCompare(kit,otherKit);
+        Lab.Require(sheet.Active,"two selected included files remain comparable");
     }
     void TrioModes()
     {
@@ -127,6 +405,142 @@ internal sealed partial class ShellWindow
                              Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
     {
         void Require(bool good,string label)=>Lab.Require(good,"trio: "+label);
+        // Confirm both messages on the rendered wizard comparison and via its actual Copy action.
+        // Capture writes in memory only, even when an assertion fails.
+        var savedSink=submitClipboard;
+        string originalLanguage=Locale.English?"en":"ru";
+        var beforePlan=plan.ToArray();
+        int oldTransfers=fake.saveAttempts;
+        try
+        {
+            Navigate(Section.Wizard);
+            var comparisonSet=Handbook.Exact(new Firmware("iPhone18,1","V53AP","27.2.1","24B156"))!;
+            var basis=comparisonSet.Selected("MTN_cy@72.0@kit")!;
+            var one=comparisonSet.Selected("MobiCom_mn@73.0")!;
+            var two=comparisonSet.Selected("Vodafone_hu@73.0")!;
+            var fromSim=new ProfileTrio(basis,[one,two],0,1){FromSim=true};
+            string payload="";
+            publishToClipboard=text=>payload=text;
+            foreach(string code in new[]{"ru","en"})
+            {
+                bool en=code=="en";
+                Locale.SetLanguage(code);await wait(190);
+                Require(pageHeading.Text==(en?"Profile wizard":"Подбор профиля"),"wizard heading "+code);
+                ShowTrio(fromSim,Handbook.Manual.ById("t2"),new BookSource(comparisonSet,profiles,"SIM 1 · "+comparisonSet.Title));
+                await wait(290);
+                string expectedHint=en?
+                    "This comparison uses settings from the files. Your device may use different settings. Test the services on your SIM.":
+                    "Сравниваются параметры файлов. На устройстве они могут отличаться. Работу услуг проверьте на своей SIM.";
+                string expectedCopy=en?
+                    "The first file matches the SIM profile by name and version. The next two are alternatives.":
+                    "Первый файл совпадает с профилем SIM по имени и версии. Далее приведены два варианта.";
+                var hintLine=BookVisual<TextBlock>(sheet).FirstOrDefault(t=>t.IsVisible&&t.Text.Contains(expectedHint));
+                var realCopy=BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==(en?"Copy":"Скопировать"));
+                payload="";
+                click(realCopy);await wait(100);
+                bool shown=hintLine!=null&&(!en||!hintLine.Text.Any(c=>c>='\u0400'&&c<='\u04ff'));
+                bool validFromSimCopy=payload.Split(Environment.NewLine).Take(3).Contains(expectedCopy)&&
+                    payload.Contains(basis.Caption)&&payload.Contains(one.Caption)&&payload.Contains(two.Caption);
+                Lab.Log($"Wizard comparison {code} visible={shown} copied={validFromSimCopy}");
+                Require(shown&&validFromSimCopy&&plan.SequenceEqual(beforePlan)&&fake.saveAttempts==oldTransfers,
+                    "wizard comparison uses a source-neutral note on screen and in the real copy action "+code);
+                string[] cells=payload.Split(Environment.NewLine);
+                Require(cells[1].Contains(en?" · Included":" · В комплекте"),"kit label is explicit "+code);
+                Require(payload.Contains(en?"Calling preference":"Приоритет звонков"),"keys are localized "+code);
+                var asCells=BookVisual<ActionButton>(sheet).Single(b=>AutomationProperties.GetName(b)==(en?"Copy as table":"В таблицу"));
+                payload="";click(asCells);await wait(65);
+                var tabbed=payload.Split(Environment.NewLine);
+                Require(tabbed.Length>=2&&tabbed.All(s=>s.Split('\t').Length==6)&&
+                    tabbed[0].StartsWith(en?"Source\tSection\tSetting\t":"Источник\tРаздел\tПараметр\t")&&
+                    tabbed[0].Contains(en?" · Included":" · В комплекте")&&
+                    tabbed[0].Contains(basis.Caption)&&tabbed[0].Contains(one.Caption)&&tabbed[0].Contains(two.Caption),
+                    "all six output columns survive the language switch "+code);
+                // This fixture has Latin package IDs, English labels and no Cyrillic literals in the data.
+                // Keep this check scoped to its fixed model, build and profiles.
+                var shownNow=BookVisual<TextBlock>(sheet).Where(t=>t.IsVisible).Select(t=>t.Text).ToHashSet(StringComparer.Ordinal);
+                var pairedRows=tabbed.Skip(1).Select(line=>line.Split('\t')).ToArray();
+                Require(pairedRows.Length==34&&pairedRows.Select(row=>row[2]).Distinct().Count()==34&&
+                    cells.Count(line=>line.StartsWith("• ",StringComparison.Ordinal))==34&&
+                    pairedRows.All(row=>shownNow.Contains(row[2])&&
+                        cells.Contains("• "+row[2]+" — "+string.Join("  /  ",row.Skip(3)))),
+                    "all visible settings and all three values agree in both copy actions "+code);
+                if(en)
+                {
+                    bool NoCyrillic(string text)=>!text.Any(c=>c is >= '\u0400' and <= '\u04ff');
+                    Require(shownNow.All(NoCyrillic)&&cells.All(NoCyrillic)&&tabbed.All(NoCyrillic),
+                        "English wizard text, message and table have fully translated values");
+                    var marks=pairedRows.Single(row=>row[2]=="MMS centre address");
+                    Require(marks[3].Contains("address A")&&marks[4].Contains("address B")&&
+                        marks[5].Contains("address C")&&marks.Skip(3).All(value=>!value.Contains("://")),
+                        "MMS markers are distinct, ordered and contain no URL");
+                }
+                var gapNote=en?"Some key settings are missing. Related settings help you compare files. Test the service on your SIM.":ProfileTrio.IncompleteNote;
+                Require(hintLine!=null&&hintLine.Text.Contains(gapNote)&&cells.Contains(gapNote),
+                    "both the wizard and its copy preserve the full missing-settings note "+code);
+                Lab.Log($"Wizard comparison {code} rows={pairedRows.Length} columns=6 gap=True");
+                if(en)
+                {
+                    var proof="Файлы всех профилей совпали с образцом из iOS 18.7.2 (22H124) · OTA. Проверено пакетов — 680. Параметры взяты из этого образца.";
+                    var sourceLine=ComparisonText.Share("Архив · iPhone 16 Pro"+Environment.NewLine+proof,Locale.Display);
+                    Require(sourceLine.Contains("All profile files matched the reference from iOS 18.7.2 (22H124) · OTA.")&&
+                        sourceLine.Contains("Packages checked — 680.")&&!sourceLine.Any(char.IsControl),
+                        "copy keeps a full multi-line source note and OTA build in one cell");
+                    bool leaked=false;
+                    var masked=ComparisonText.Share("Series"+Environment.NewLine+"ICCID: 8900000000000000000",value=>{
+                        if(value.Contains("8900000000000000000"))leaked=true;
+                        return Locale.Display(value);
+                    });
+                    Require(!leaked&&masked=="Hidden","multi-line headings are redacted before translation");
+                }
+                bool translatedAll=Handbook.Manual.Entries.All(entry=>{
+                    string message="Выберите три профиля для "+entry.Caption+" из одного каталога. Первый служит основой сравнения. Данные на устройстве не меняются.";
+                    string expectedName=Locale.Display(entry.Name)+(entry.Id=="other"?"":" · "+Locale.Display(entry.Country));
+                    string actualHint=Locale.Display(message);
+                    return en?actualHint=="Choose three profiles for "+expectedName+" from one catalog. The first is the baseline. This does not change anything on the device."
+                        &&!actualHint.Any(c=>c is >= '\u0400' and <= '\u04ff'):actualHint==message;
+                });
+                Require(translatedAll,"carrier names and countries stay together in the three-profile help "+code);
+                foreach (var packageCount in new[]{1,2,4,5,11,21,31,101,111,121,681,1001})
+                {
+                    var packageReview=$"Программа проверит {packageCount} {Ui.Files(packageCount)}. Подходящие файлы возьмёт из кеша, остальные запросит у Apple. Для полного каталога может потребоваться время.";
+                    var enReview=$"CarrierPrism will check {packageCount} "+(packageCount==1?"package":"packages")+". It will use matching files from the cache and request the rest from Apple. A full catalog may take some time.";
+                    Require(Locale.Display(packageReview)==(en?enReview:packageReview),
+                        "package number agrees with the active language "+code+" "+packageCount);
+                    var counted=$"{packageCount} {Ui.Files(packageCount)}";
+                    var countedEn=packageCount+(packageCount==1?" package":" packages");
+                    var packagePlaces=new (string Ru,string En)[]{
+                        ($"В очереди · {counted}",$"Queued · {countedEn}"),
+                        ($"Проверяем и загружаем · {counted}",$"Checking and downloading · {countedEn}"),
+                        ($"Загружаем {counted}",$"Downloading {countedEn}"),
+                        ($"{counted} на диске",$"{countedEn} on disk"),
+                        ($"При продолжении программа проверит ещё {counted}. Готовые пакеты пропустит.",
+                            $"When you resume, CarrierPrism will check {countedEn}. Packages already downloaded will be skipped."),
+                        ($"Выбрана та же сборка. В каталоге Apple {counted}.",$"Same build selected. The Apple catalog contains {countedEn}."),
+                        ($"Названий — 1. С учётом вариантов — {counted}.",$"Distinct names — 1. Total packages including variants — {packageCount}.")
+                    };
+                    foreach(var place in packagePlaces)
+                        Require(Locale.Display(place.Ru)==(en?place.En:place.Ru),
+                            "nearby package counts agree "+code+" "+place.Ru);
+
+                }
+                var sampleCopy=fromSim.Export("ICCID: 8900000000000000000",0,1,fromSim.Rows(0,1),true,Locale.Display);
+                Require(!sampleCopy.Contains("8900000000000000000")&&sampleCopy.Contains(en?"Hidden":"Скрыто"),
+                    "sensitive source removed before translation "+code);
+                Require(ComparisonText.Share("123456789",Locale.Display)==(en?"Hidden":"Скрыто")&&
+                    ComparisonText.Share("label",_=>"=1\t2\n3")=="'=1 2 3"&&
+                    ComparisonText.Share("label",_=>"IMEI: 123456789")=="Скрыто",
+                    "localization cannot reintroduce a formula, extra columns or device identifiers");
+                sheet.Dismiss();await wait(110);
+            }
+        }
+        finally
+        {
+            if(sheet.Active)sheet.Dismiss();
+            submitClipboard=savedSink;
+            Locale.SetLanguage(originalLanguage);
+            await wait(150);
+        }
+
         Navigate(Section.Library);await wait(130);
         int reads=fake.readAttempts;
         var old=plan.ToArray();
@@ -144,6 +558,25 @@ internal sealed partial class ShellWindow
                 var ready=!set.Target.Tablet&&set.Find(op.Native)?.Values.Length==31&&offered.Length>=2;
                 if((trio!=null)!=ready)throw new Exception("inconsistent access "+op.Id);
                 if(trio==null)continue;
+                GuideFile[] choices=[trio.Native,..trio.Options];
+                int trials=0;
+                foreach(var baselinePick in choices)
+                foreach(var leftPick in choices.Where(item=>item!=baselinePick))
+                foreach(var rightPick in choices.Where(item=>item!=baselinePick&&item!=leftPick))
+                {
+                    var order=trio.InOrder([baselinePick,leftPick,rightPick])??throw new InvalidOperationException("three distinct choices");
+                    Require(ReferenceEquals(order.Native,baselinePick)&&ReferenceEquals(order.Options[order.First],leftPick)&&
+                        ReferenceEquals(order.Options[order.Second],rightPick)&&order.Options.Length==trio.Options.Length&&
+                        order.Manual==(baselinePick!=trio.Native)&&!order.FromSim&&!order.Tablet&&
+                        !order.Options.Contains(order.Native),"select the requested baseline and preserve all options");
+                    trials++;
+                }
+                Require(trials==choices.Length*(choices.Length-1)*(choices.Length-2)&&
+                    trio.InOrder(choices[..2])==null&&trio.InOrder([choices[0],choices[1],choices[1]])==null&&
+                    trio.InOrder([choices[0],choices[1],choices[2] with{}])==null&&
+                    (trio with{FromSim=true}).InOrder(choices[..3])==null&&
+                    (trio with{Manual=true}).InOrder(choices[..3])==null&&
+                    (trio with{Tablet=true}).InOrder(choices[..3])==null,"no duplicates, no foreign source, no wizard or tablet override");
                 opened++;ops.Add(op.Id);
                 for(int l=0;l<trio.Options.Length;l++)
                 for(int r=0;r<trio.Options.Length;r++)
@@ -272,6 +705,51 @@ internal sealed partial class ShellWindow
         Require(Visible("Показано 2 из 34")&&!Visible("Буфер обмена занят"),"new selection clears stale share feedback");
         sheet.Dismiss();
         publishToClipboard=text=>copied=text;
+        // Feedback 48. The stock package was locked as the baseline.
+        await Open(standard,"t2","MTN_cy");
+        click(ByName("Фильтр · VoWiFi"));await wait(80);
+        CheckBox Option(string name)=>BookVisual<CheckBox>(sheet)
+            .Single(t=>AutomationProperties.GetName(t)==name+" 74.0");
+        var chooser=ByName("Выбрать три");
+        click(chooser);await wait(120);
+        var apply=ByName("Применить");
+        Require(Option("Tele2_ru").IsChecked==true&&!Option("Vodafone_hu").IsEnabled&&apply.IsEnabled,
+            "three checked, a fourth cannot silently replace a selection");
+        click(ByName("Снять все"));
+        Require(!apply.IsEnabled&&!ByName("Снять все").IsEnabled,"empty draft cannot be used");
+        Option("Vodafone_hu").IsChecked=true;Option("MTN_cy").IsChecked=true;
+        Require(!apply.IsEnabled&&Option("Magticom_ge").IsEnabled,"must select a third column");
+        Option("Magticom_ge").IsChecked=true;await wait(110);
+        Require(apply.IsEnabled&&!Option("MobiCom_mn").IsEnabled&&!Option("Tele2_ru").IsEnabled&&
+            AutomationProperties.GetItemStatus(Option("Magticom_ge"))=="3 / 3","numbered order is visible and accessible");
+        await shot("t2-choose",1);
+        click(apply);await wait(135);
+        Require(Visible("Показано 6 из 34")&&Visible("Основа сравнения")&&Visible("Vodafone_hu 74.0"),
+            "applied selection keeps the original filter and its visible count");
+        await shot("t2-chosen-wifi",1);
+        click(ByName("Скопировать"));
+        string picked="Vodafone_hu 74.0  /  MTN_cy 74.0  /  Magticom_ge 74.0";
+        Require(copied.Contains(picked)&&!copied.Contains("штатный профиль")&&!copied.Contains("Tele2_ru")&&
+            copied.Contains("Основа сравнения")&&Visible("Скопировано для сообщения")&&!copied.Contains("APN"),
+            "filtered copy uses requested order, no stock or hidden rows");
+        click(ByName("В таблицу"));
+        Require(copied.Split(Environment.NewLine)[0].EndsWith("Vodafone_hu 74.0\tMTN_cy 74.0\tMagticom_ge 74.0",StringComparison.Ordinal)
+            &&copied.Split(Environment.NewLine).Length==7,"table order is exact");
+        resize(480,557);await wait(125);
+        click(chooser);await wait(105);
+        Option("MTN_cy").IsChecked=false;
+        Option("Tele2_ru").IsChecked=true;
+        Require(AtStage(ByName("Применить")).Width>70&&AtStage(ByName("Отмена")).Width>50&&
+            !AtStage(ByName("Применить")).IntersectsWith(AtStage(ByName("Отмена"))),
+            "narrow draft actions remain separate");
+        await shot("t2-choose-small",1);
+        click(ByName("Отмена"));await wait(120);click(ByName("Скопировать"));
+        Require(copied.Contains(picked),"cancel retains applied order");
+        click(chooser);await wait(80);click(ByName("Как в начале"));click(ByName("Применить"));
+        await wait(120);click(ByName("Скопировать"));
+        Require(copied.Contains("Tele2_ru 74.0  /  MTN_cy 74.0  /  MobiCom_mn 74.0")&&copied.Contains("штатный профиль"),
+            "restore initial comparison without changing the catalog or SIM");
+        sheet.Dismiss();await wait(90);
         foreach(var manual in new[]{standard,sources.First(s=>s.Set.Target.Tablet)})
         {
             bool tablet=manual.Set.Target.Tablet;
@@ -286,7 +764,10 @@ internal sealed partial class ShellWindow
             click(launch!);await wait(165);
             var combos=BookVisual<ComboBox>(sheet).ToArray();
             Require(Visible("Основа сравнения")&&Visible(baseFile.Caption)&&combos.Length==2&&
-                combos.All(c=>c.Items.Count==manual.Set.Files.Length-1&&!c.Items.Contains(baseFile))&&
+                combos.All(c=>c.Items.Count==manual.Set.Files.Count(f=>!f.Bundled)-1&&!c.Items.Contains(baseFile)&&
+                    c.Items.Cast<GuideFile>().All(f=>!f.Bundled)&&
+                    c.Items.Cast<GuideFile>().Select(f=>f.Id).ToHashSet().SetEquals(
+                        manual.Set.Files.Where(f=>!f.Bundled&&f.Id!=baseFile.Id).Select(f=>f.Id)))&&
                 !Visible("Штатный профиль"),"manual origin, exact catalog "+stem);
             combos[0].SelectedIndex=combos[0].Items.Count-2;combos[1].SelectedIndex=combos[1].Items.Count-1;
             await wait(135);click(ByName("Скопировать"));

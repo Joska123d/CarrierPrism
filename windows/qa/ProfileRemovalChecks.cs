@@ -297,7 +297,7 @@ internal sealed partial class ShellWindow
         Lab.Require(!actionRow.IsVisible,"no duplicate actions on empty saved list");
         click(BookVisual<ActionButton>(downloads).Single(b=>b.IsVisible&&AutomationProperties.GetName(b)=="Все профили"));
         await wait(100);
-        Lab.Require(m.View.Count==681&&getMarked.IsVisible&&other.Marked&&first.CanFetch,"can download again");
+        Lab.Require(m.View.Count==679&&getMarked.IsVisible&&other.Marked&&first.CanFetch,"can download again");
         Navigate(Section.Storage);await Until(()=>!busy&&sets.Length==0,"storage refreshed after last deletion");
     }
 }

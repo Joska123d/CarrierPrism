@@ -6,6 +6,101 @@ using System.Windows.Automation;
 namespace CarrierSelector;
 internal sealed partial class ShellWindow
 {
+    async Task GuideUserH(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
+        Action<string,bool,bool> theme,Action<double,double> resize,Action<ButtonBase> click)
+    {
+        int reads=fake.readAttempts,news=fake.newsCalls;
+        var prior=plan.ToArray();
+        void Check(bool ok,string detail)=>Lab.Require(ok,"guide sources: "+detail);
+        BookSource Example(string build)=>bookSource.Items.OfType<BookSource>().Single(s=>
+            !s.Snapshot&&!s.Archive&&s.Pane==null&&s.Set.Target.Product=="iPhone18,1"&&
+            s.Set.Target.Build==build&&Handbook.Examples.Snapshots.Any(x=>ReferenceEquals(x,s.Set)));
+        async Task Build(string build,int count,int bundled)
+        {
+            bookSource.SelectedItem=Example(build);
+            await wait(125);
+            Check(bookPackages&&!bookKits&&BookSet.Target.Build==build&&
+                BookView.Files.Length==count&&BookView.Files.All(f=>!f.Bundled)&&
+                BookSet.Files.Count(f=>f.Bundled)==bundled&&bookRows.All(r=>BookView.Selected(r.Id)!=null),
+                build+" only Apple rows");
+            Check((bookOrigins.Visibility==Visibility.Visible)==(bundled>0)&&bookKitTab.IsEnabled==(bundled>0),
+                build+" source control availability");
+        }
+        async Task<ActionButton> Search(string version,bool included)
+        {
+            bookQuery.Text="MTN_cy";await wait(95);
+            string id="MTN_cy@"+version+(included?GuideFile.KitSuffix:"");
+            Check(bookRows.Count==1&&bookRows[0].Id==id&&bookKey==id&&bookKits==included&&
+                BookView.Selected(id) is {} selected&&selected.Bundled==included&&
+                ReferenceEquals(selected,BookSet.Selected(id)),id+" exact identity");
+            return bookRows[0].Button;
+        }
+
+        theme("light",false,false);resize(1260,842);
+        Navigate(Section.Library);await wait(150);
+        BookShowList();
+        if(bookPackages)click(bookNetworks);
+        click(bookFiles);await wait(100);
+        await Build("24B156",679,2);
+        var apple=await Search("73.0",false);
+        Check(bookKitTab.IsVisible&&bookAppleTab.IsVisible&&BookView.Find("Telia_dk@68.0")==null,
+            "no implicit exact-version fallback");
+        await shot("guide-h-apple",1);
+        click(bookKitTab);await wait(120);
+        Check(bookKits&&BookView.Files.Length==2&&BookView.Files.All(f=>f.Bundled)&&
+            bookRows.Count==1&&bookQuery.Text=="MTN_cy"&&bookKey=="MTN_cy@72.0@kit"&&bookSelected.Count==0,"separate included list with the same search");
+        var kit=await Search("72.0",true);
+        click(apple);
+        Check(bookKits&&bookKey=="MTN_cy@72.0@kit","detached Apple row is inert");
+        await shot("guide-h-included",1);
+        click(bookAppleTab);await wait(110);
+        click(kit);
+        Check(!bookKits&&BookView.Files.Length==679&&bookQuery.Text=="MTN_cy"&&bookRows.Count==1&&bookKey=="MTN_cy@73.0"&&
+            bookRows.All(x=>BookView.Selected(x.Id) is {Bundled:false}),"return to Apple and ignore detached kit row");
+
+        BookFile("MTN_cy@72.0@kit",false);await wait(95);
+        Check(bookKits&&bookKey=="MTN_cy@72.0@kit","exact included link");
+        click(bookNetworks);await wait(95);
+        Check(!bookPackages&&!bookKits&&BookView.Files.Length==679,"operators use Apple");
+        click(bookRows.Single(x=>x.Id=="mts").Button);await wait(75);
+        Check(BookChoice(Handbook.Manual.ById("mts")!).Key!="Telia_dk@68.0"&&
+            BookView.Find("Telia_dk@68.0")==null,"carrier cannot pick included Telia silently");
+        click(bookFiles);await wait(75);
+        click(bookKitTab);await wait(70);
+        await Build("24C69",681,3);
+        Check(bookQuery.Text==""&&bookSelected.Count==0&&bookReturn==""&&
+            !bookKey.EndsWith(GuideFile.KitSuffix,StringComparison.OrdinalIgnoreCase),
+            "switching builds clears the included selection");
+        click(bookFilter);await wait(100);
+        var checks=BookVisual<CheckBox>(sheet).ToArray();
+        Check(checks.Length==bookCriteria.Length,"unfiltered Apple criteria");
+        checks[Array.FindIndex(bookCriteria,c=>c.Field=="Приоритет звонков")].IsChecked=true;
+        await wait(70);
+        Check(BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("58 из 681")||t.Text.Contains("58 of 681")),
+            "Apple home Wi-Fi count excludes the included MTS file");
+        sheet.Dismiss();await wait(90);
+        await Search("74.0",false);
+        click(bookKitTab);await wait(75);
+        Check(BookView.Files.Length==3&&BookView.Comparable().All(f=>f.Bundled),
+            "included comparisons use included profiles only");
+        theme("dark",false,false);resize(540,665);BookShowList();await wait(180);
+        Check(bookKitTab.IsVisible&&bookAppleTab.IsVisible,"source controls on narrow window");
+        await shot("guide-h-compact",1);
+        click(bookAppleTab);await wait(110);
+        Check(!bookKits&&BookView.Files.Length==681,"narrow switch returns to Apple");
+
+        resize(1260,842);await wait(120);
+        click(bookKitTab);await wait(70);
+        await Build("24D5036h",680,0);
+        await Search("74.5.1",false);
+        var beta=BookView;
+        BookFile("MTN_cy@72.0@kit",false);await wait(80);
+        Check(ReferenceEquals(beta,BookView)&&bookKey=="MTN_cy@74.5.1"&&!bookKits,
+            "absent kit ID never resolves to another build");
+        await shot("guide-h-beta",1);
+        Check(reads==fake.readAttempts&&news==fake.newsCalls&&plan.SequenceEqual(prior)&&!sheet.Active,
+            "browsing is local and leaves the plan intact");
+    }
     async Task RetiredDetails(Demo fake,Func<int,Task> wait,Func<string,double,Task> shot,
         Action<double,double> resize,Action<ButtonBase> click)
     {
@@ -56,7 +151,7 @@ internal sealed partial class ShellWindow
         bookSource.SelectedIndex=0;
         int failures=0;
         foreach(var (id,option,native) in new[]{("mega","MobiCom_mn","MegaFon_ru"),("mtsby","Vodafone_hu","MTS_by"),
-            ("t2","MTN_cy","Tele2_ru"),("mts","Telia_dk@68.0","MTS_ru")})
+            ("t2","MTN_cy","Tele2_ru"),("mts","Vodafone_tr","MTS_ru")})
         {
             var origin=BookSet.Find(native)!;var variant=BookSet.Find(option)!;
             Lab.Require(origin!=null&&variant!=null,"comparable pair "+id);
@@ -76,6 +171,30 @@ internal sealed partial class ShellWindow
                 sheet.Dismiss();await wait(90);
             }
         }
+        BookForOperator("mts","Telia_dk@68.0");await wait(80);
+        var nativeMts=BookView.Find("MTS_ru")!;
+        var includedMts=BookSet.Find("Telia_dk@68.0")!;
+        Lab.Require(!nativeMts.Bundled&&includedMts.Bundled&&BookView.Selected(includedMts.Id)==null,
+            "historical kit edition cannot stand in for the firmware recommendation");
+        BookFile(nativeMts.Id);await wait(100);
+        var available=BookVisual<ActionButton>(bookCanvas).Where(b=>b.IsVisible).ToArray();
+        Lab.Require(available.All(b=>AutomationProperties.GetName(b)!="Сравнить")&&
+            available.Any(b=>AutomationProperties.GetName(b)=="Выбрать пару"),
+            "an unavailable explicit edition asks for a pair instead of silently using the active SIM");
+        click(available.Single(b=>AutomationProperties.GetName(b)=="Выбрать пару"));await wait(120);
+        var picker=BookVisual<ComboBox>(sheet).Where(c=>c.SelectedItem is BookRevision).ToArray();
+        Lab.Require(picker.Length==2&&picker.All(c=>c.Items.OfType<BookRevision>().All(r=>!r.File.Bundled))&&
+            ((BookRevision)picker[1].SelectedItem).File.Id==nativeMts.Id,
+            "firmware comparator never includes a bundled edition");
+        sheet.Dismiss();await wait(80);
+        BookFile(includedMts.Id,false);await wait(100);
+        var kitCompare=BookVisual<ActionButton>(bookCanvas).Single(b=>AutomationProperties.GetName(b)=="Сравнить");
+        click(kitCompare);await wait(95);
+        picker=BookVisual<ComboBox>(sheet).Where(c=>c.SelectedItem is BookRevision).ToArray();
+        Lab.Require(bookKits&&picker.Length==2&&picker.All(c=>c.Items.Count>1&&c.Items.OfType<BookRevision>().All(r=>r.File.Bundled))&&
+            ((BookRevision)picker[1].SelectedItem).File.Id==includedMts.Id,
+            "the explicitly opened kit cannot pull a comparison peer from a SIM or a firmware catalog");
+        sheet.Dismiss();await wait(85);
         Lab.Require(failures==0&&reads==fake.readAttempts&&slot=="kOne"&&plan.Count==0,
             "operator and explicit edition retained independently of active SIM");
     }
@@ -180,13 +299,13 @@ internal sealed partial class ShellWindow
         Require(Has("С учётом поиска   0 из 1"),"incompatible criterion result count");
         await shot("count-query",1);
         Box(reset).IsChecked=true;
-        Require(Has("58 из 681"),"show catalog count while retaining criterion");
+        Require(Has("58 из 679"),"show catalog count while retaining criterion");
         sheet.Dismiss();await wait(110);
         Require(bookQuery.Text=="ьщишсщь"&&bookSelected.Count==0&&bookRows.Count==1,"cancel leaves text and filter intact");
         BookFilterDialog();await wait(110);
         Box(home).IsChecked=true;Box(reset).IsChecked=true;
         Apply();await wait(115);
-        Require(bookQuery.Text==""&&bookSelected.Count==1&&bookTotal.Text.Contains("58 из 681")&&
+        Require(bookQuery.Text==""&&bookSelected.Count==1&&bookTotal.Text.Contains("58 из 679")&&
             bookRows.All(x=>BookSet.Find(x.Id)!.Field("Приоритет звонков")=="Wi-Fi"),"clear on confirm only");
         BookClearFilter();
         Set("iPad17,2");BookFile("MTS_ru",false);bookQuery.Clear();await wait(140);
@@ -229,13 +348,14 @@ internal sealed partial class ShellWindow
             ReferenceEquals(bookIndex.Children[0],bookRows[0].Button)&&bookRows.Skip(1).All(x=>x.Id!="Zong_pk@73.0"),
             "a result from the last page is pinned");
         int pages=1;
-        while(bookLimit<BookSet.Files.Length&&pages<29)
+        while(bookLimit<BookSet.Files.Count(f=>!f.Bundled)&&pages<29)
         {
             click(bookIndex.Children.OfType<ActionButton>().Single(b=>AutomationProperties.GetName(b)=="Показать ещё"));
             pages++;
         }
         await wait(190);
-        Require(bookRows.Count==681&&bookRows.Select(x=>x.Id).Distinct().Count()==681&&pages==22&&bookKey.StartsWith("Zong_pk@")&&
+        Require(bookRows.Count==679&&bookRows.Select(x=>x.Id).ToHashSet().SetEquals(
+                    BookSet.Files.Where(f=>!f.Bundled).Select(f=>f.Id))&&pages==22&&bookKey.StartsWith("Zong_pk@")&&
                 bookRows.Select(x=>x.Button).SequenceEqual(bookIndex.Children.OfType<ActionButton>()),
             "pinned appears exactly once over 22 pages");
         Require(fake.reads==reads&&plan.Count==0&&!busy,"no USB or plan change");

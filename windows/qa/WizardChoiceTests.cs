@@ -264,9 +264,23 @@ internal sealed partial class ShellWindow
             resize(932,748);await wait(150);
             var commands=BookVisual<ActionButton>(setupPage).Where(t=>t.IsVisible).ToArray();
             await shot("offline",1);
-            Lab.Require(!stepsHost.IsVisible&&commands.Length==3&&commands.All(b=>
-                System.Windows.Automation.AutomationProperties.GetName(b)!="Диагностика USB"),"three unique offline choices");
-            click(commands[0]);await wait(90);
+            static string Label(ActionButton b)=>System.Windows.Automation.AutomationProperties.GetName(b);
+            var menu=commands.Where(b=>b.Name!="OpenFaq").ToArray();
+            var faq=commands.Single(b=>b.Name=="OpenFaq");
+            Lab.Require(!stepsHost.IsVisible&&menu.Length==3&&commands.Length==4&&
+                menu.Count(b=>Label(b)=="В загрузки")==1&&
+                menu.Count(b=>Label(b).StartsWith("Как выбрать профиль."))==1&&
+                menu.Count(b=>Label(b).StartsWith("Выпуски ОС."))==1&&
+                commands.All(b=>Label(b)!="Диагностика USB")&&Label(faq)==FaqTitle,
+                "three unique offline choices and one FAQ shortcut");
+            click(faq);await wait(180);
+            Lab.Require(sheet.Active&&sheet.Title==FaqTitle&&
+                BookVisual<ActionButton>(sheet).Count(b=>b.IsVisible&&b.Name=="FaqQuestion")==Faq.Count,
+                "full FAQ available in files-only mode");
+            sheet.Dismiss();await wait(180);
+            Lab.Require(!sheet.Active&&current==Section.Wizard&&!Connected&&reads==fake.readAttempts,
+                "offline FAQ returns to Wizard without USB");
+            click(menu.Single(b=>Label(b)=="В загрузки"));await wait(90);
             Lab.Require(current==Section.Downloads&&!Connected,"go to files without USB");
             return;
         }

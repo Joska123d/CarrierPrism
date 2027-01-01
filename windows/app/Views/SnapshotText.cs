@@ -112,7 +112,7 @@ internal static class SnapshotText
     {
         for(int i=0;i<Fields.Length;i++)
         {
-            if(tablet&&i is not (4 or 5 or 7 or 8))continue;
+            if(!ReleaseFocus.VisibleField(i,tablet))continue;
             var (ru,en)=Fields[i];
             var left=pair.OldContext?.Local?.Facts[i]??0;
             var right=pair.NewContext?.Local?.Facts[i]??0;

@@ -130,7 +130,19 @@ internal sealed partial class ShellWindow
         var phone=new Firmware("iPhone18,1","V53AP","27.3.1","24C101");
         var old=phone with{Version="27.3",Build="24C69"};
         var good=new ReleaseDiff(phone,old,681,681,true,[],[],FilesCompared:681);
+        Lab.Require((good with{Items=[new("Test","73.0","073.0.0","files")]}).Matches(old,phone,true)&&
+            (good with{Items=[new("Test","73.0 / 73.1","073.01.0 / 73","files")]}).Matches(old,phone,true)&&
+            (good with{Items=[new("Test","73 / 73.0","73.0.0","files")]}).Matches(old,phone,true),
+            "cosmetic changes preserve the file comparison for all bundles");
         var bad=new ReleaseDiff[]{
+            good with{Items=[new("Test","73","73.0.0.0.0.0.1","files")]},
+            good with{Items=[new("Test","73","73.0 / 74","files")]},
+            good with{Items=[new("Test","73","73..0","files")]},
+            good with{Items=[new("Test","73","73 / ","files")]},
+            good with{Items=[new("Test","73","73.0.0.0.0.0.0.0","files")]},
+            good with{Items=[new("Test","73","0000073.0","files")]},
+            good with{FilesCompared=680,Items=[new("Test","73","073.0","newer")]},
+            good with{FilesCompared=680,Items=[new("Test","73","073.0","changed")]},
             good with{FilesCompared=680},
             good with{Previous=682},
             good with{Total=682},

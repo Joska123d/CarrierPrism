@@ -44,6 +44,7 @@ internal sealed partial class ShellWindow
             row.Put(Text(label,14,"Secondary",false,true),1);
         }
         Heading(Locale.Choose("Поиск и навигация","Search and navigation"));
+        Add("Ctrl + F1",FaqTitle);
         Add("Ctrl + D",Locale.Choose("Открыть словарь терминов без интернета","Open the offline glossary"));
         Add("Ctrl + F",Locale.Choose("Перейти к поиску в разделе или в «Загрузках»","Search here or in Downloads"));
         Add("Ctrl + M",Locale.Choose("Найти модель по названию, идентификатору или номеру в «Загрузках» и «Выпусках ОС»",
@@ -78,6 +79,6 @@ internal sealed partial class ShellWindow
                 Add("Ctrl + "+route.Caption,Locale.Display(Sections[route.Page].Label)+
                     (route.Page==Section.Journal?Locale.Choose(" (также Ctrl + 6)"," (also Ctrl + 6)"):""));
         var close=Btn(Locale.Choose("Закрыть","Close"),sheet.Dismiss,style:"Primary");
-        sheet.ShowContent(Locale.Choose("Сочетания клавиш","Keyboard shortcuts"),content,[GlossaryButton(),close],"keyboard",530,focus:close);
+        sheet.ShowContent(Locale.Choose("Сочетания клавиш","Keyboard shortcuts"),content,[FaqLink(true),GlossaryButton(),close],"keyboard",530,focus:close);
     }
 }

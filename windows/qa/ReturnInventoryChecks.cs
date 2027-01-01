@@ -98,6 +98,14 @@ internal sealed partial class ShellWindow
             "readable original, local copy, snapshot and point kept distinct");
         await shot("return-files",1);
         sheet.Dismiss();await pause(85);
+        await View(new(new(){["kOne"]=one with{Package=new("included","Tele2_ru","73.0")},["kTwo"]=two}));
+        Lab.Require(Has("Есть в комплекте CarrierPrism")&&!Has("есть в каталоге")&&!Has("подпись и соответствие"),
+            "an included file must not claim to be in the firmware or already verified");
+        sheet.Dismiss();await pause(85);
+        await View(new(new(){["kOne"]=one with{Package=new("both","Tele2_ru","73.0")},["kTwo"]=two}));
+        Lab.Require(Has("Есть в прошивке и в комплекте")&&Has("нельзя определить источник")&&!Has("подпись и соответствие"),
+            "same name and version are not enough to assign a file origin");
+        sheet.Dismiss();await pause(85);
         await View(new(new(){["kOne"]=one with{Package=new("prepared","Tele2_ru","74.0")},["kTwo"]=two}));
         Lab.Require(Has("более новый пакет")&&Has("заводских")&&Has("проверяется отдельно"),
             "newer backup notice and independent point");
@@ -246,6 +254,16 @@ internal sealed partial class ShellWindow
         Lab.Require(listed.Matches(tablet)&&!listed.Matches(first)&&!single.Matches(tablet),
             "tablet has exact matches only, no phone point");
         Lab.Require(rejected==25,"inventory wire refused "+rejected);
+        foreach(var status in new[]{"included","both"})
+        {
+            var match=valid with{Package=prepared with{State=status}};
+            Lab.Require(Parse(One(match)).Matches(first),"exact phone inventory "+status);
+            Block(One(match with{Point=new("tablet")}));
+            Block(One(match with{Package=match.Package with{Version="74.5.2"}}));
+            Block(One(match with{Package=match.Package with{Name="Unrelated"}}));
+            Block(One(match with{Point=match.Package}));
+        }
+        Lab.Require(rejected==33,"additional inventory restrictions "+rejected);
     }
 }
 #endif

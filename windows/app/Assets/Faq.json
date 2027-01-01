@@ -1,0 +1,162 @@
+[
+  {
+    "Id": "start",
+    "Keywords": "запуск начать новичок без телефона подключать кабель пример примеры first steps start try without phone samples",
+    "QuestionRu": "Можно ли посмотреть профили без телефона?",
+    "AnswerRu": "Да. Откройте «Гид по профилям» для сравнения примеров. В «Загрузках» выберите модель и версию ОС, чтобы сохранить пакет на ПК. Просмотр и скачивание ничего не меняют на устройстве.",
+    "QuestionEn": "Can I compare profiles without a phone?",
+    "AnswerEn": "Yes. Open Profile guide to compare examples. In Downloads, choose the model and OS version to save a package on your PC. Browsing and downloading leave the device unchanged."
+  },
+  {
+    "Id": "backup",
+    "Keywords": "резервная копия сохранить до изменений бэкап подготовка восстановить снимок safety before backup save precautions",
+    "QuestionRu": "Что сохранить перед сменой профиля?",
+    "AnswerRu": "Сделайте резервную копию устройства. В «Восстановлении» проверьте, есть ли исходный пакет для нужной линии. В «Истории SIM» сохраните снимок для сравнения. Затем закройте программу и скопируйте всю её папку вместе с Data. Одного снимка для возврата недостаточно.",
+    "QuestionEn": "What should I save before changing a profile?",
+    "AnswerEn": "Back up the device. In Recovery, check that you have the original package for the correct line. Use SIM history to save a snapshot for comparison. Close the app and copy its entire folder, including Data. A snapshot alone cannot restore a profile."
+  },
+  {
+    "Id": "usb",
+    "Keywords": "юсб USB iTunes apple devices подключение не найдено не видит телефон кабель ошибка доверие unlock cable not found detected connect computer trust",
+    "QuestionRu": "Почему программа не видит iPhone или iPad по USB?",
+    "AnswerRu": "Подключите одно разблокированное устройство кабелем для передачи данных. На своём компьютере подтвердите доверие. Проверьте, видно ли устройство в «Устройствах Apple» или iTunes, затем откройте «Диагностику USB». Для работы нужна служба Apple Mobile Device.",
+    "QuestionEn": "Why is my iPhone or iPad missing over USB?",
+    "AnswerEn": "Connect one unlocked device with a data cable. Trust your own computer when prompted. Check whether Apple Devices or iTunes can see it, then open USB diagnostics. The Apple Mobile Device service is required."
+  },
+  {
+    "Id": "windows",
+    "Keywords": "windows win10 win11 процессор запуск x64 SSE4.2 .net net10 python ошибка старт startcheck не открывается requirements launch crash wont start",
+    "QuestionRu": "Что делать, если программа не запускается?",
+    "AnswerRu": "Распакуйте ZIP целиком в папку с правом записи. Нужна Windows 10 x64 (22H2 или Enterprise LTSC 2021) либо Windows 11 x64. .NET 10 и Python уже входят в комплект. Если окна нет, откройте отдельный помощник StartCheck и укажите распакованный CarrierPrism.exe.",
+    "QuestionEn": "What if the app will not start?",
+    "AnswerEn": "Extract the entire ZIP into a writable folder. Use Windows 10 x64 (22H2 or Enterprise LTSC 2021) or Windows 11 x64. The app includes .NET 10 and Python. If no window appears, open the separate StartCheck tool and select the extracted CarrierPrism.exe."
+  },
+  {
+    "Id": "mobile",
+    "Keywords": "поддерживается телефоны планшеты айфон айпад совместимость чип ipad cellular поддержка модели models hardware supported compatibility iOS iPadOS",
+    "QuestionRu": "Какие iPhone и iPad подходят?",
+    "AnswerRu": "Для iPhone нужна модель из линейки 12 или новее либо SE 3, с iOS 18 или новее. Для iPad нужна версия Wi-Fi + Cellular с iPadOS 18 или новее. У новых моделей минимум может быть выше. Точный список есть в «О программе» → «Совместимость».",
+    "QuestionEn": "Which iPhone and iPad models can I use?",
+    "AnswerEn": "Use an iPhone 12 series or newer, or iPhone SE (3rd generation), with iOS 18 or later. An iPad must be a Wi-Fi + Cellular model with iPadOS 18 or later. Newer models can require a later OS. See About → Compatibility for the list."
+  },
+  {
+    "Id": "tablet",
+    "Keywords": "ipad айпад планшет данные сотовая передача интернет APN раздача 5G модем cellular data hotspot calls vowifi voice",
+    "QuestionRu": "Что можно проверить на iPad Cellular?",
+    "AnswerRu": "Сравните настройки мобильных данных, APN, раздачи интернета и 5G. Голосовые функции iPhone на iPad не оцениваются. Для записи нужна одна распознанная линия и исходный пакет для возврата. Запись и возврат на физическом iPad не проверялись.",
+    "QuestionEn": "What can I check on an iPad Cellular?",
+    "AnswerEn": "Compare mobile data, APN, Personal Hotspot and 5G settings. iPhone voice features are outside this comparison. Writing requires one recognized line and an original package for recovery. Writing and restoring on a physical iPad have not been tested."
+  },
+  {
+    "Id": "lines",
+    "Keywords": "SIM две симки одинаковый оператор не ту вторую карту eSIM сим 1 2 слоты выбор dual sim same carrier both second line",
+    "QuestionRu": "Как не перепутать две SIM одного оператора?",
+    "AnswerRu": "В «Мастере» выберите нужную линию. Перед подтверждением сверьте обе строки плана. Если меняете одну SIM, оставьте вторую без изменений. При сравнении снимков подтвердите соответствие линий вручную, если программа не может различить их.",
+    "QuestionEn": "How do I tell two SIMs from the same carrier apart?",
+    "AnswerEn": "Select the line in Wizard. Check both rows of the plan before confirming. To change only one SIM, leave the other unchanged. When comparing snapshots, match the lines manually if the app cannot tell them apart."
+  },
+  {
+    "Id": "service",
+    "Keywords": "функции не работают нет сети оператор связь звонки вызовы вайфай wi fi VoWiFi VoLTE 5G SMS переключатель нет регистрации wifi calling coverage carrier calls service signal not working",
+    "QuestionRu": "Профиль гарантирует VoWiFi, VoLTE или 5G?",
+    "AnswerRu": "Нет. Профиль показывает настройки. Доступность зависит ещё и от модели, сети и услуг на номере. Для VoWiFi откройте Пункт управления и ищите отметку у нужной линии. Общий значок Wi-Fi показывает только подключение к сети.",
+    "QuestionEn": "Does a profile guarantee Wi-Fi Calling, VoLTE or 5G?",
+    "AnswerEn": "No. The profile describes settings. Availability also depends on the device, network and services enabled for the line. For Wi-Fi Calling, check the label on that line in Control Center. The Wi-Fi icon alone only shows a network connection."
+  },
+  {
+    "Id": "priority",
+    "Keywords": "приоритет Wi-Fi preferred technology переключить заставить звонки WiFi VoWiFi вместо LTE VoLTE предпочтение preference force priority calling",
+    "QuestionRu": "Можно включить только приоритет звонков по Wi-Fi?",
+    "AnswerRu": "CarrierPrism выбирает профиль целиком. Изменить только приоритет Wi-Fi в нём нельзя. Даже если Wi-Fi указан как предпочтительный, способ вызова зависит от устройства и сети. Перед сменой профиля сравните и остальные параметры.",
+    "QuestionEn": "Can I switch only the Wi-Fi Calling preference?",
+    "AnswerEn": "CarrierPrism selects an entire profile. You cannot edit just the Wi-Fi preference. Even if a profile prefers Wi-Fi, the device and network also affect how a call connects. Compare the other settings before switching profiles."
+  },
+  {
+    "Id": "unknown",
+    "Keywords": "неизвестно нет данных не указано пустая строка Unknown версия название профиль после возврата dash name missing setting unavailable",
+    "QuestionRu": "Что означают Unknown и прочерк в сравнении?",
+    "AnswerRu": "По надписи Unknown и номеру версии нельзя установить, какой профиль активен. Прочерк при сравнении выпусков означает, что для этой стороны нет значения. Это не доказывает отключение функции. Перечитайте устройство и проверьте работу услуги до новой записи.",
+    "QuestionEn": "What do Unknown and a dash in a comparison mean?",
+    "AnswerEn": "Unknown and a version number alone do not identify the active profile. A dash in a release comparison means that the value is missing on that side. It does not show that the feature is off. Read the device again and check the service before writing again."
+  },
+  {
+    "Id": "history",
+    "Keywords": "история версия снимки обновление изменилась разница 73.0.0 73.0 сравнение другой линии snapshot history version changed releases my profiles",
+    "QuestionRu": "Почему 73.0 и 73.0.0 считаются одной версией?",
+    "AnswerRu": "Дополнительный ноль в конце номера версии не означает смену профиля. При этом файлы внутри пакета могут отличаться. Откройте «Выпуски ОС» → «Сравнить выпуски» → «Мои профили» и сверьте два пакета для одной модели.",
+    "QuestionEn": "Why do 73.0 and 73.0.0 count as the same version?",
+    "AnswerEn": "A trailing zero component does not mean the profile changed. Files in the package may still differ. Open OS releases → Compare releases → My profiles to compare two packages for the same device model."
+  },
+  {
+    "Id": "reboot",
+    "Keywords": "перезапуск сбой прервалось оборвалось результат не подтверждён перезагрузка повторить зависло операция ошибка lost disconnected interrupted reboot retry unknown result",
+    "QuestionRu": "Связь по USB прервалась. Повторить запись?",
+    "AnswerRu": "Сначала разблокируйте устройство и прочитайте его снова. Сверьте профиль каждой SIM с планом и предыдущим снимком. Если результат не подтверждён, не запускайте повторную запись наугад. Скопируйте сводку из «Журнала» для разбора.",
+    "QuestionEn": "USB disconnected. Should I write again?",
+    "AnswerEn": "Unlock the device and read it again first. Compare each SIM with the plan and the previous snapshot. If the result is still uncertain, avoid repeating the write. Copy a summary from Log for troubleshooting."
+  },
+  {
+    "Id": "return",
+    "Keywords": "возврат вернуть штатные откат восстановить заводской прежний исходный обновление восстановление rollback previous original factory restore undo",
+    "QuestionRu": "Чем откат отличается от возврата исходного профиля?",
+    "AnswerRu": "На iPhone «Откатить обновление» возвращает сохранённую версию, которая стояла перед обновлением. Ранее вы уже могли сменить профиль. Для возврата исходного пакета проверьте данные для нужной SIM в «Восстановлении».",
+    "QuestionEn": "How is rollback different from restoring the original profile?",
+    "AnswerEn": "On iPhone, a rollback returns to the saved version in use just before the update. You might already have changed that profile. To restore the original package, check the recovery data for that SIM in Recovery."
+  },
+  {
+    "Id": "airlift",
+    "Keywords": "удалить снять старые привязки сброс штатные CarrierSIM AirLift CarrierSelector IPCC другая программа правило assignments reset remove old binding",
+    "QuestionRu": "Можно снять старую привязку AirLift или CarrierSIM?",
+    "AnswerRu": "Откройте «Восстановление» → «Сверить привязки». Отчёт CarrierSIM описывает прошлое. Прочитайте устройство для проверки текущего профиля. Сброс IPCC не подтверждает снятие AirLift. Не повторяйте сброс ради проверки.",
+    "QuestionEn": "Can I remove an old AirLift or CarrierSIM assignment?",
+    "AnswerEn": "Open Recovery → Check assignments. A CarrierSIM report is historical. Read the device to check the current profile. An IPCC reset does not confirm that an AirLift rule has been removed. Do not repeat the reset to test it."
+  },
+  {
+    "Id": "zip",
+    "Keywords": "зип архив подпись не проверена Apple оригинал только ZIP новые пакеты не установить ошибка signature validation failed verification original install archive",
+    "QuestionRu": "Почему доступен только ZIP без установки?",
+    "AnswerRu": "Сверка файлов с Apple и проверка подписи отвечают на разные вопросы. Если подпись не подтверждена, архив в Data\\Originals нельзя использовать для установки. С интернетом откройте «Настройки» → «Проверить ZIP». Новому формату подписи может потребоваться обновление программы.",
+    "QuestionEn": "Why is a package available only as a ZIP?",
+    "AnswerEn": "Matching files against Apple and verifying the signature are separate checks. An archive in Data\\Originals cannot be installed without a verified signature. Go online and open Settings → Verify ZIP. A new signature format may require an app update."
+  },
+  {
+    "Id": "offline",
+    "Keywords": "автономный режим нет интернета сеть кэш кеш без интернета нет сети нет подключения offline online cache internet local USB",
+    "QuestionRu": "Что работает без интернета?",
+    "AnswerRu": "Доступны сохранённые данные, локальная справка и чтение по USB. Новые пакеты требуют сети. После обрыва программа сама вернётся в сеть, когда связь восстановится. Если вы включили автономный режим вручную, выключите его в «Настройках».",
+    "QuestionEn": "What works offline?",
+    "AnswerEn": "Saved data, this help and USB reads remain available. New downloads need a connection. After a network outage, the app reconnects automatically. If you enabled offline mode yourself, turn it off in Settings."
+  },
+  {
+    "Id": "preview",
+    "Keywords": "RC candidate beta бета предварительные прошивки обновления версия выпуск сборка загрузки iOS iPadOS OS releases notifications downloads release",
+    "QuestionRu": "Почему в «Загрузках» есть RC и беты, хотя я их отключил?",
+    "AnswerRu": "В «Загрузках» видны все доступные сборки модели. Бета — ранняя тестовая версия, RC — кандидат на финальный выпуск. Переключатели влияют на уведомления и сравнение в «Выпусках ОС». Одинаковые RC и финальная сборка могут идти одной строкой. Программа не устанавливает ОС.",
+    "QuestionEn": "Why does Downloads still show RC and beta builds?",
+    "AnswerEn": "Downloads lists every available build for this model. A beta is an early test build. RC means release candidate. The switches control notifications and comparisons in OS releases. An RC and a final release with the same build can share a row. The app does not install an OS."
+  },
+  {
+    "Id": "update",
+    "Keywords": "новая версия обновить программу перенести Data сохранить данные старая папка апдейт настройки upgrade migration update move portable folder settings",
+    "QuestionRu": "Как обновить CarrierPrism и сохранить Data?",
+    "AnswerRu": "Закройте приложение. Скопируйте старую папку целиком в безопасное место и распакуйте новый ZIP отдельно. Если рядом с программой уже есть Data, замените в старой папке только CarrierPrism.exe и README.txt. После записи на устройство не подменяйте Data старой копией.",
+    "QuestionEn": "How do I update CarrierPrism and keep Data?",
+    "AnswerEn": "Close the app. Back up the entire old folder and extract the new ZIP separately. If your app already has a Data folder beside it, replace only CarrierPrism.exe and README.txt in the old folder. After a device write, do not overwrite Data with an older copy."
+  },
+  {
+    "Id": "delete",
+    "Keywords": "удалить скачанные копии пакет очистка кэш кеш освободить место компьютер ПК delete cached downloaded package pc remove free space",
+    "QuestionRu": "Удаление скачанного пакета затронет SIM?",
+    "AnswerRu": "Нет. В «Загрузках» откройте «Скачанные», отметьте копию и проверьте список перед удалением. Удаляется файл на ПК. Для смены активного профиля нужно отдельное действие на устройстве.",
+    "QuestionEn": "Does deleting a download affect the SIM?",
+    "AnswerEn": "No. In Downloads, open Downloaded, select the local copy and review the list before deleting. This removes a file on the PC. Changing the active profile requires a separate device operation."
+  },
+  {
+    "Id": "support",
+    "Keywords": "личные данные 4PDA помощь ошибка журнал отладка сводка поделиться форум конфиденциальность сообщить отчёт privacy report log copy summary error share support",
+    "QuestionRu": "Что отправить на 4PDA, если возникла ошибка?",
+    "AnswerRu": "В «Журнале» нажмите «Скопировать сводку». Проверьте текст, добавьте шаги и ожидаемый результат. Сводка не отправляется автоматически. Не публикуйте папку Data, полный журнал, номера телефонов и идентификаторы SIM или устройства.",
+    "QuestionEn": "What can I share on 4PDA if something goes wrong?",
+    "AnswerEn": "In Log, choose Copy summary. Review the text and add the steps and expected result. The app does not send anything in the summary automatically. Keep Data, full logs, phone numbers and SIM or device identifiers private."
+  }
+]

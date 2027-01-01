@@ -343,7 +343,7 @@ internal static partial class ProfileGlossary
 
     // Translate physical keys locally. Do not change the keyboard or edit the input.
     // Map punctuation before normalization, since a comma can stand for the Russian б.
-    static string OtherLayout(string text)
+    internal static string OtherLayout(string text)
     {
         const string us="`qwertyuiop[]asdfghjkl;'zxcvbnm,.";
         const string ru="ёйцукенгшщзхъфывапролджэячсмитьбю";

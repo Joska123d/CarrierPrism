@@ -35,34 +35,93 @@ internal sealed partial class ShellWindow
                          Action<string,bool,bool> theme,Action<double,double> resize)
     {
         SetReleaseOptions(false,false);MinWidth=430;MinHeight=425;
-        int misplaced=0,labels=0,duplicates=0;
+        int misplaced=0,labels=0,duplicates=0,omitted=0,clipped=0,paired=0;
         foreach(var pane in new[]{profiles,downloads})
         {
             theme(pane==profiles?"dark":"light",false,false);
             Navigate(pane==profiles?Section.Profiles:Section.Downloads);
-            pane.Reset();
-            foreach(int width in new[]{430,520,760,1060,472})
+            pane.Reset();await wait(190);
+            var pair=pane.Model.Rows.First(x=>x.Bundled&&x.OriginNote!="");
+            foreach(string stage in new[]{"default","pair","english","kit","kit-english","return"})
             {
-                resize(width,805);await wait(200);
-                bool inline=pane.ActualWidth<560;
-                foreach(var item in RenderedItems<ListBoxItem>(pane.List))
+                bool en=stage is "english" or "kit-english",focused=stage!="default";
+                bool inKit=stage is "kit" or "kit-english";
+                if(focused)
                 {
-                    if(item.DataContext is not ProfileRow r||AtStage(item).Height<38)continue;
-                    var texts=RenderedItems<TextBlock>(item).Where(t=>t.ActualWidth>3).ToArray();
-                    var versions=texts.Where(t=>t.Text==r.Version).ToArray();
-                    if(versions.Length>1)duplicates++;
-                    var version=versions.First();
-                    var name=texts.Single(t=>t.Text==r.Name);
-                    var v=AtStage(version);var n=AtStage(name);
-                    Lab.Require(v.Width>5&&v.Height>4,"version visible");
-                    if(inline?(Math.Abs(v.X-n.X)>1||v.Y<n.Bottom-.25):v.X<=n.X)misplaced++;
-                    labels++;
+                    pane.QueryBox.Text=pair.Name;
+                    pane.Filter(inKit?ProfileFilter.Included:ProfileFilter.All);
+                    await wait(240);
                 }
-                if(width==430)await shot(pane==profiles?"profiles":"downloads",1);
+                Locale.SetLanguage(en?"en":"ru");
+                foreach(int width in (stage=="default"?new[]{430,520,760,1060,472}:
+                    stage=="return"?new[]{1060,430}:new[]{430,450,470,490,520,559,560,625,675,720,760,805,900,1060}))
+                {
+                    resize(width,805);await wait(200);
+                    if(pane==downloads)
+                    {
+                        foreach(ActionButton button in bins.Children)
+                        {
+                            var stat=(TextBlock)((StackPanel)((Grid)button.Content).Children[1]).Children[1];
+                            if(!stat.IsVisible||stat.ActualWidth<1||!FitsText(stat))
+                            {
+                                Lab.Log($"Clipped counter {stage} {width} {pane.ActualWidth} [{stat.Text}]");
+                                clipped++;
+                            }
+                            if(Grid.GetColumn(button)==1)
+                                Lab.Require(stat.Text==(en?"Saved":"Скачано"),"saved count label in selected language");
+                        }
+                        Lab.Require(versionLabel.Text==(en?(versionHeading.ActualWidth<240?"iOS build":"iOS version and build"):
+                            (versionHeading.ActualWidth<240?"Сборка iOS":"Версия и сборка iOS"))&&FitsText(versionLabel),
+                            $"firmware label {stage} at {width} · {versionLabel.Text}");
+                    }
+                    bool inline=pane.ActualWidth<560;
+                    int seen=0,matches=0;
+                    foreach(var item in RenderedItems<ListBoxItem>(pane.List))
+                    {
+                        if(item.DataContext is not ProfileRow r||AtStage(item).Height<38)continue;
+                        var texts=RenderedItems<TextBlock>(item).Where(t=>t.ActualWidth>3).ToArray();
+                        var source=r.OriginNote==""?"":r.Bundled?(en?"Included":"Комплект"):"Apple";
+                        var expected=r.Version+(inline&&source!=""?" · "+source:"");
+                        var versions=texts.Where(t=>t.Text==r.Version||t.Text==expected).ToArray();
+                        var from=texts.Where(t=>t.Name=="releaseSource").ToArray();
+                        if(versions.Length>1)duplicates++;
+                        if(versions.Length!=1||versions[0].Text!=expected||
+                           (inline||source==""?from.Length!=0:from.Length!=1||from[0].Text!=source))
+                        {
+                            Lab.Log($"Missing version/source {stage} {width} {pane.ActualWidth} {r.Name} [{expected}] [{source}] {string.Join(" | ",texts.Select(t=>t.Text))}");
+                            omitted++;
+                            continue;
+                        }
+                        var version=versions[0];
+                        var name=texts.Single(t=>t.Text==r.Name);
+                        var v=AtStage(version);var n=AtStage(name);
+                        Lab.Require(v.Width>5&&v.Height>4,"version visible");
+                        if(inline?(Math.Abs(v.X-n.X)>1||v.Y<n.Bottom-.25):v.X<=n.X)misplaced++;
+                        if(from.Length==1)
+                        {
+                            var s=AtStage(from[0]);
+                            if(s.Width<5||s.Height<4||s.Y<v.Bottom-.25||Math.Abs(s.X-v.X)>1)misplaced++;
+                        }
+                        if(!FitsText(version)||from.Length==1&&!FitsText(from[0]))
+                        {
+                            Lab.Log($"Clipped {stage} {width} {pane.ActualWidth} {r.Name} [{expected}]");
+                            clipped++;
+                        }
+                        if(source!=""&&r.Name==pair.Name&&r.Data.Source==(inKit?"app":"apple"))matches++;
+                        seen++;labels++;
+                    }
+                    if(focused&&(matches!=1||pane.Model.View.Count!=1)){omitted++;Lab.Log($"Wrong source or count {stage} {width} {pane.ActualWidth} {matches}");}
+                    paired+=matches;
+                    Lab.Log($"Row test {stage} {width} pane {pane.ActualWidth:F1}, rows {seen}, pair {matches}");
+                    if(stage=="default"&&width==430)await shot(pane==profiles?"profiles":"downloads",1);
+                    if((stage is "pair" or "english" or "kit" or "kit-english")&&width is 430 or 520 or 1060)
+                        await shot($"{(pane==profiles?"profiles":"downloads")}-{stage}-{width}",1);
+                }
             }
         }
+        Lab.Log($"Version sources · paired {paired}, omitted {omitted}, clipped {clipped}");
         Lab.Log($"Profile rows {labels} · misplaced {misplaced} · duplicates {duplicates}");
-        Lab.Require(labels>=40&&misplaced==0&&duplicates==0,"version alignment");
+        Lab.Require(labels>=40&&misplaced==0&&duplicates==0&&paired>=112&&clipped==0&&omitted==0,"version alignment");
     }
     async Task SimWidth(Func<int,Task> wait,Func<string,double,Task> shot,
                          Action<string,bool,bool> theme,Action<double,double> resize)

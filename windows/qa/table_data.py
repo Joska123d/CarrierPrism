@@ -832,12 +832,21 @@ def fixture_cases():
     for mixed in ([standard, shipped], [shipped, standard]):
         assert mixed[lookup(mixed, "Case_tr")] == standard
         assert mixed[lookup(mixed, "Case_tr@8.1")] == shipped
+        assert mixed[lookup(mixed, "Case_tr@8.1@kit")] == shipped
+        assert lookup(mixed, "Case_tr@9.2@kit") is None
         assert lookup(mixed, "Case_tr@8") is None
+        assert lookup(mixed, "Case_tr@") is None
+        assert lookup(mixed, "Case_tr@kit") is None
+        assert lookup(mixed, "Case_tr@@kit") is None
         assert lookup(mixed, "Other_tr") is None
     assert lookup([shipped], "Case_tr") is None
     assert lookup([standard, standard], "Case_tr@9.2") is None
     assert lookup([standard, standard, shipped], "Case_tr") is None
     assert lookup([shipped, dict(shipped, bundled=False)], "Case_tr@8.1") == 1
+    assert lookup([shipped, dict(shipped, bundled=False)], "Case_tr@8.1@kit") == 0
+    assert lookup([shipped, shipped], "Case_tr@8.1@kit") is None
+    assert lookup([shipped], "Case_tr@@kit") is None
+    assert lookup([shipped], "Case_tr@8.1@kit@kit") is None
     assert lookup([dict(shipped, bundled=False), standard], "Case_tr") is None
     assert lookup([], "") is None
     default = logic["first_stable"]

@@ -79,6 +79,25 @@ class Directory(unittest.TestCase):
         plain=nw.compare(None,profiles("A"))
         self.assertEqual((plain['total'],plain['physicalTotal']),(1,1))
 
+    def test_equal_display_versions_keep_file_evidence_and_all_components(self):
+        def image(code, *versions):
+            return dict(device="iPad13,2",hardware="J308AP",build=code,profiles={
+                n+".bundle":dict(identifier="com.apple.Dialog_lk",version=v)
+                for n,v in zip(("Dialog_lk","Softbank_jp"),versions)})
+        first,second="22A5282m","22A5297f"
+        a=image(first,"58.5.5")
+        same=nw.compare(a,image(first,"058.005.005.0.0"))
+        self.assertEqual((same["items"],same["filesCompared"],same["filesUnknown"]),([],1,0))
+        changed=nw.compare(a,image(second,"58.5.5.0"))
+        self.assertEqual(changed["items"],[dict(name="Dialog_lk",old="58.5.5",new="58.5.5.0",state="files")])
+        missing=nw.compare(a,image("25A111","58.5.5.0"))
+        self.assertEqual((missing["items"],missing["filesCompared"],missing["filesUnknown"]),([],0,1))
+        self.assertEqual(nw.compare(a,image(second,"58.5.5.0.0.0.1"))["items"][0]["state"],"newer")
+        multiple=image(first,"58.5.5","058.5.5.0")
+        self.assertEqual(nw.compare(multiple,image(first,"58.5.5","58.5.5"))["items"],[])
+        self.assertEqual(nw.compare(a,multiple)["items"][0]["state"],"files")
+        self.assertEqual(a["profiles"]["Dialog_lk.bundle"]["version"],"58.5.5")
+
     def test_equal_versions_do_not_imply_equal_apple_files(self):
         def image(code,hardware="J308AP"):
             return dict(device="iPad13,2",hardware=hardware,build=code,profiles={

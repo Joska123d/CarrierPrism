@@ -26,8 +26,8 @@ internal sealed partial class ShellWindow
     {
         string message=error switch
         {
-            SnapshotStore.Changed=>Choose("История изменилась в другой копии программы. Откройте её заново.",
-                "History changed in another copy of the app. Open it again."),
+            SnapshotStore.Changed=>Choose("Файл истории изменился. Откройте историю заново и проверьте последние снимки.",
+                "The history file changed. Reopen SIM history and check the latest snapshots."),
             JsonException or InvalidDataException=>Choose("Не удалось проверить формат снимков в Data. Исходные файлы оставлены без изменений.",
                 "The snapshot file in Data could not be validated. The original files were left unchanged."),
             AdapterFiles.RedirectedPath=>Choose("Папка снимка перенаправлена или у файла несколько имён. Используйте обычную копию файла.",

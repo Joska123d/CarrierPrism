@@ -1,9 +1,13 @@
-CarrierPrism 8.14.0   •   Windows 10 и 11 x64   •   30 декабря 2026 года
+CarrierPrism 8.14.1   •   Windows 10 и 11 x64   •   1 января 2027 года
 
 Сравните настройки мобильной связи до замены профиля на SIM или eSIM.
 Для просмотра примеров телефон не нужен. Вы сможете увидеть, что меняется
 для звонков, SMS, интернета и раздачи. Если всё нужное уже работает,
 сохраните нынешний профиль.
+
+ВНИМАНИЕ
+Все действия с iPhone или iPad вы выполняете на свой страх и риск. Автор не
+несёт ответственности за возможные последствия.
 
 С ЧЕГО НАЧАТЬ
 
@@ -12,7 +16,7 @@ CarrierPrism 8.14.0   •   Windows 10 и 11 x64   •   30 декабря 2026 
    Откройте CarrierPrism.exe. Python и .NET устанавливать отдельно не нужно.
 2. Без телефона откройте «Гид по профилям». Для сравнения по своей SIM
    перейдите в «Мастер». Чтобы скачать пакет на ПК, откройте «Загрузки».
-   Клавиша F1 покажет доступные сочетания клавиш.
+   Клавиша F1 покажет сочетания клавиш. Ctrl + F1 откроет частые вопросы.
 3. Для работы по USB нужны драйвер и служба Apple Mobile Device из программы
    «Устройства Apple» или iTunes. Подключите одно разблокированное устройство
    кабелем для передачи данных. На своём компьютере подтвердите доверие.
@@ -31,7 +35,84 @@ CarrierPrism 8.14.0   •   Windows 10 и 11 x64   •   30 декабря 2026 
   повреждёнными. После записи на устройство не подменяйте текущую Data
   старой копией. Храните программу и данные для возврата вместе.
 
-ЧТО НОВОГО В 8.14.0
+ЧТО НОВОГО В 8.14.1
+
+• «Частые вопросы (FAQ)» открываются из «Мастера», раздела «О программе»
+  и по Ctrl + F1. Можно искать на русском и английском без интернета.
+• При откате обновления вы сразу увидите, какую SIM затронет сброс
+  и когда разблокировать iPhone. Если сброс уже подтверждён,
+  программа подскажет, какой шаг остался.
+• В английской версии точнее описаны отмена удаления, результат отправки
+  пакета и состояние устройства. В названии «Билайн WiFiCall» виден оператор.
+• В карточке оператора выберите три профиля в любом порядке.
+• В «Профилях» и «Загрузках» фильтр «Все» показывает пакеты Apple
+  для выбранной модели и сборки ОС. Профили из набора программы
+  доступны отдельно через фильтр «Комплект». На iPhone 16 Pro для
+  iOS 27.4 beta 1 (24D5036h) поиск MTN_cy покажет только 74.5.1.
+  Версию 72.0 ищите в «Загрузках» через «Комплект», если она доступна.
+• В гиде сравнение можно скопировать на языке интерфейса как текст
+  или таблицу. Названия профилей и номера версий сохраняются.
+• Если другой процесс уже поменял историю SIM, сохранение прервётся.
+  Перечитайте историю, прежде чем сохранять следующий снимок.
+• При сравнении выпусков ОС значение остаётся на экране, даже когда на
+  другой стороне его нет. Прочерк не означает, что функция отключена.
+• В истории SIM и при сравнении каталогов 73.0 и 73.0.0 считаются
+  одной версией. Программа отдельно проверяет изменения файлов, когда
+  для них есть эталоны.
+• При подготовке возврата из каталога должны точно совпасть название
+  и запись версии. Например, если исходная версия 73.0, программа
+  не подставит 72.0 или 73.0.0 и не заменит ими сохранённый пакет.
+• Поиск сборки больше не склеивает части кода через случайные символы.
+  Например, 24C6/9 не подставит сборку 24C69. Пробелы в коде допустимы.
+• В сводке различаются запрос перезагрузки и подтверждённый результат.
+  Если связь прервалась, прочитайте устройство повторно.
+• ZIP версии 8.14.0 можно распознать без подключения к интернету.
+
+ЧАСТЫЕ ВОПРОСЫ (FAQ)
+
+Что сохранить перед сменой профиля?
+Сделайте резервную копию устройства. В «Восстановлении» проверьте, есть ли
+исходный пакет для нужной линии. В «Истории SIM» сохраните снимок для
+сравнения. Затем закройте программу и скопируйте всю её папку вместе с Data.
+Одного снимка для возврата недостаточно.
+
+Почему программа не видит iPhone или iPad по USB?
+Подключите одно разблокированное устройство кабелем для передачи данных. На
+своём компьютере подтвердите доверие. Проверьте, видно ли устройство в
+«Устройствах Apple» или iTunes, затем откройте «Диагностику USB». Для работы
+нужна служба Apple Mobile Device.
+
+Профиль гарантирует VoWiFi, VoLTE или 5G?
+Нет. Профиль показывает настройки. Доступность зависит ещё и от модели, сети
+и услуг на номере. Для VoWiFi откройте Пункт управления и ищите отметку у
+нужной линии. Общий значок Wi-Fi показывает только подключение к сети.
+
+Связь по USB прервалась. Повторить запись?
+Сначала разблокируйте устройство и прочитайте его снова. Сверьте профиль
+каждой SIM с планом и предыдущим снимком. Если результат не подтверждён, не
+запускайте повторную запись наугад. Скопируйте сводку из «Журнала» для
+разбора.
+
+Можно снять старую привязку AirLift или CarrierSIM?
+Откройте «Восстановление» → «Сверить привязки». Отчёт CarrierSIM описывает
+прошлое. Прочитайте устройство для проверки текущего профиля. Сброс IPCC не
+подтверждает снятие AirLift. Не повторяйте сброс ради проверки.
+
+Почему доступен только ZIP без установки?
+Сверка файлов с Apple и проверка подписи отвечают на разные вопросы. Если
+подпись не подтверждена, архив в Data\Originals нельзя использовать для
+установки. С интернетом откройте «Настройки» → «Проверить ZIP». Новому
+формату подписи может потребоваться обновление программы.
+
+Что отправить на 4PDA, если возникла ошибка?
+В «Журнале» нажмите «Скопировать сводку». Проверьте текст, добавьте шаги и
+ожидаемый результат. Сводка не отправляется автоматически. Не публикуйте
+папку Data, полный журнал, номера телефонов и идентификаторы SIM или
+устройства.
+
+Все 20 ответов доступны в программе по Ctrl + F1.
+
+ВЕРСИЯ 8.14.0
 
 • В разделе «Восстановление» нажмите «История SIM» → «Сохранить снимок».
   После изменения профиля прочитайте устройство
@@ -127,7 +208,8 @@ Windows x64
 
 iPhone с iOS 18.0 и новее
 • Серия iPhone 12, включая 12 mini, более новые серии и iPhone SE
-  3-го поколения (2022). В списке 31 аппаратный вариант. У новых моделей
+  3-го поколения (2022). У iPhone 12 чип A14 Bionic, у SE 3 — A15 Bionic.
+  В списке 31 аппаратный вариант. У новых моделей
   первая подходящая версия iOS может быть позднее 18.0.
 • У iPhone 12 и 13 часть услуг может работать со штатным профилем.
   Проверьте это до замены. Важны модель, сборка, оператор и тариф.
@@ -136,6 +218,8 @@ iPad с iPadOS 18.0 и новее
 • В каталоге 34 варианта Wi-Fi + Cellular. Первые модели — iPad 7,
   iPad mini 5, iPad Air 3, iPad Pro 11″ 1-го поколения, iPad Pro 12,9″
   3-го поколения и iPad Pro 13″ с M4. Нужен сотовый модем.
+  У iPad 7 чип A10 Fusion, у mini 5 и Air 3 — A12 Bionic, у моделей
+  Pro 2018 года — A12X Bionic.
 • Сравнивайте мобильные данные, APN и раздачу. Параметры 5G доступны
   для моделей с 5G. Звонки через связанный iPhone настраиваются отдельно.
   Программа не включает собственную телефонную линию на iPad.
@@ -144,7 +228,7 @@ iPad с iPadOS 18.0 и новее
 
 Откройте «О программе → Совместимость». Если у двух вариантов одно название,
 сверьте номер модели с буквой A. Для некоторых iPad важен объём памяти.
-https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/docs/portable/Compatibility.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/docs/portable/Compatibility.md
 
 КАК СРАВНИТЬ ПРОФИЛИ
 
@@ -155,11 +239,17 @@ https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/docs/portable/Compatibili
    В гиде отдельно выделены 19 примеров и ещё 22 совпадающих каталога.
    Они входят в общее число 751. Автономная таблица HTML охватывает ровно
    41 каталог. Условия рекомендаций и источники указаны в карточке оператора.
+   На вкладке «Операторы» для iPhone нажмите «Три профиля рядом» →
+   «Выбрать три» → «Снять все». Отметьте три профиля в любом порядке
+   и нажмите «Применить». Первый выбранный файл станет основой сравнения.
+   Для t2 можно сопоставить Vodafone_hu, MTN_cy и Magticom_ge без Tele2_ru.
+   «Как в начале» вернёт исходный порядок. Для сравнения без подключения
+   нужны данные всех трёх файлов из одного каталога.
 2. На вкладке «Профили» в гиде откройте пакет. Кнопка «Три профиля рядом»
    позволяет выбрать ещё два файла из того же каталога при наличии данных.
    «Сравнить выпуски» поможет заметить, как один пакет изменился со временем.
-   Проверяйте версию и источник. У файлов из комплекта и каталога Apple
-   могут совпадать имена и номера версий.
+   По умолчанию в гиде видны пакеты Apple выбранной сборки.
+   Если есть встроенные профили, их можно открыть в «Комплекте».
    На iPad девять строк относятся к мобильным данным и настройкам сети.
    В карточке раскройте «Другие поля файла», чтобы посмотреть ещё 22 поля.
    Значение из файла не гарантирует звонков, SMS или MMS на планшете.
@@ -233,8 +323,8 @@ SIM. В окне «Что изменилось на моих SIM» открой�
   Справочная запись не заменяет проверку самого файла перед установкой.
 • Нажмите «Открыть каталог». Отметьте один пакет, несколько или весь список.
   «Показать выбор» выведет отмеченные строки. Проверенные файлы используются
-  повторно. Пакеты из комплекта считаются отдельно. В разных образах Apple
-  число пакетов может отличаться даже для одинаковой версии iOS.
+  повторно. «Скачать все» относится только к каталогу выбранной сборки.
+  Состав пакетов зависит от модели и образа системы.
 • В «Загрузках» нажмите «Скачано» или откройте скачанный профиль. Клавиша
   Delete или «Удалить с ПК» откроет подтверждение. Проверьте имена и сборку.
   Удаление копии с ПК не меняет профиль на устройстве.
@@ -261,8 +351,8 @@ SIM. В окне «Что изменилось на моих SIM» открой�
   файла с сервера могут потребовать нового выпуска программы.
 
 Программа CarrierPrism   •   «О программе → Как обновить»
-• Без сети «Распознать ZIP программы» проверяет 20 архивов из истории
-  от 8.3.0 до 8.13.1, включая две редакции 8.6.1. Размер и SHA-256
+• Без сети «Распознать ZIP программы» проверяет 21 архив из истории
+  от 8.3.0 до 8.14.0, включая две редакции 8.6.1. Размер и SHA-256
   сравниваются на компьютере. Архив никуда не отправляется.
 • Чтобы проверить свежий комплект, нажмите «Проверить обновления» и затем
   «Сверить ZIP программы». Для этого GitHub должен передать размер и SHA-256.
@@ -294,8 +384,12 @@ SIM. В окне «Что изменилось на моих SIM» открой�
 одного оператора проверьте порядок SIM вручную. Снимок не содержит самих
 пакетов и не подходит для отката.
 
-• «Вернуть исходный профиль» использует сохранённый пакет конкретной линии.
-  Привязка при этом может сохраниться.
+• «Вернуть исходный профиль» использует запись для выбранной SIM в Data.
+  В каталоге ищется точная версия исходного профиля. На iPhone подойдёт
+  и ранее проверенная копия того же профиля с более новой версией,
+  если она подготовлена для этой SIM и текущей сборки iOS.
+  На iPad нужен точный исходный пакет этой же сборки iPadOS.
+  Сверьте название и версию до подтверждения. Привязка может сохраниться.
 • «Сверить привязки» сопоставляет последнюю запись по USB с каталогом.
   Если данные устарели, нажмите «Прочитать по USB». Другая версия ещё
   не означает замену, а совпадение не доказывает отсутствие привязки.
@@ -320,7 +414,7 @@ SIM. В окне «Что изменилось на моих SIM» открой�
   Сверьте SHA-256 архива с опубликованной суммой.
 • В отдельном архиве есть CarrierPrism.StartCheck.exe. Выберите распакованный
   CarrierPrism.exe и нажмите «Проверить». Помощник узнаёт версии 8.6.4,
-  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0, 8.13.0, 8.13.1 и 8.14.0. Для проверки он
+  8.6.5, 8.7.0, 8.8.0, 8.9.0, 8.9.1, 8.10.0, 8.11.0, 8.12.0, 8.13.0, 8.13.1, 8.14.0 и 8.14.1. Для проверки он
   запускает EXE в отдельной временной папке без подключения устройства.
 • При успехе можно нажать «Открыть CarrierPrism». По умолчанию выбран режим
   без USB. Каталоги и пакеты доступны через интернет. С 8.10.0 доступен
@@ -343,7 +437,7 @@ SIM. В окне «Что изменилось на моих SIM» открой�
 Выпуски и контрольные суммы
 https://github.com/Joska123d/CarrierPrism/releases
 Инструкция для Windows
-https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/docs/portable/Windows.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/docs/portable/Windows.md
 Обсуждение и помощь на 4PDA
 https://4pda.to/forum/index.php?showtopic=1131653
 
@@ -361,7 +455,38 @@ cryptography 51.0.1, ecdsa 0.19.2. Лицензия MIT и сведения о �
 
 ENGLISH   •   QUICK START
 
-CarrierPrism 8.14.0 for Windows 10 and 11 x64
+CarrierPrism 8.14.1 for Windows 10 and 11 x64
+
+You make changes to your iPhone or iPad at your own risk. The author
+accepts no responsibility for the consequences.
+
+System requirements
+• Use an x64 processor and 64-bit Windows. For Windows 10, aim for 22H2
+  (19045) or Enterprise LTSC 2021 (19044). Windows 11 styling starts at
+  21H2 (22000). Run winver to check. Windows 10 compatibility was tested
+  on Windows 11. There was no separate test on a Windows 10 PC.
+• The ZIP includes Python and .NET 10. The bundled .NET runtime does
+  not require SSE4.2. There are no x86 or ARM64 builds.
+• iPhone 12 series (A14 Bionic), SE 3 (A15 Bionic) and newer supported
+  models with iOS 18.0 or later. Some models require a later release.
+• iPad Wi-Fi + Cellular with iPadOS 18.0 or later. Supported lines start
+  at iPad 7 (A10 Fusion), mini 5 and Air 3 (A12 Bionic), the 2018 11-inch
+  and 12.9-inch Pro (A12X Bionic), and the 13-inch Pro (M4).
+
+What changed in 8.14.1
+Versions like 73.0 and 73.0.0 now compare as equal in SIM history.
+Changes to the profile files still appear in file comparisons.
+A restart request alone does not confirm that the device restarted.
+In the iPhone guide, select a carrier and open “Compare three profiles”.
+Use “Choose three” and “Clear all”, then check three profiles in column order
+and apply. In Profiles and Downloads, All shows only Apple profiles for the
+selected model and OS build. Choose Included to view bundled profiles
+separately when available.
+The guide now copies a comparison as text or as a table in your selected
+language. Profile names and version numbers stay the same.
+English messages now distinguish canceled deletions, unsent packages and
+unconfirmed restarts. Beeline WiFiCall retains its carrier name.
+You can now identify the 8.14.0 application ZIP offline.
 
 Under Recovery, choose SIM history → Save snapshot before making changes. Read the device again
 afterwards and compare both SIMs. If you have two lines on one carrier,
@@ -372,6 +497,13 @@ and select two versions for that model. Open My profiles in the results.
 For offline comparison, save both sets of files in advance.
 Check the support summary in the log before copying it. Nothing is posted.
 The Cross export in Settings contains reference data for viewing only.
+
+Restoring the original profile
+A new recovery package from the catalog must match both the profile name
+and the exact version in Data. For example, 72.0 and 73.0.0 cannot replace
+a saved 73.0. On iPhone, a previously verified package for this SIM and iOS
+build can be a newer version of the same profile. Check the planned version
+before confirming. Cancel if you need a different version.
 
 Extract the entire ZIP into a writable folder. Keep CarrierPrism.exe, Data
 and README.txt together. The main app includes its .NET and Python runtimes.
@@ -389,8 +521,10 @@ Connect one unlocked device and confirm trust. Check the selected SIM, save
 a recovery copy and review the plan before you confirm any changes.
 On Wi-Fi + Cellular iPads, CarrierPrism covers cellular data, APN, Personal Hotspot
 and 5G profile settings. It does not add standalone voice calls.
-A reset request may leave AirLift rules in place. A matching profile name and
-version do not confirm removal of all rules.
+Restoring a profile on iPad requires the original record in Data and the exact
+package for the same iPadOS build. Assignment reset is available only on iPhone.
+An IPCC reset can leave an older AirLift rule in place. The profile name
+and version alone cannot confirm that the rule is gone.
 
 Offline mode
 Without internet, use the built-in guide and saved data. When the connection
@@ -419,4 +553,4 @@ Replace only CarrierPrism.exe and README.txt. Keep your own Data folder.
 Do not post it or your full logs in public.
 
 English guide on GitHub
-https://github.com/Joska123d/CarrierPrism/blob/v8.14.0/README.en.md
+https://github.com/Joska123d/CarrierPrism/blob/v8.14.1/README.en.md

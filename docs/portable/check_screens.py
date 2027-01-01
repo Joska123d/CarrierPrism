@@ -1,8 +1,8 @@
 """Проверка снимков перед публикацией. Запуск из корня: python docs/portable/check_screens.py
 
 При смене версии заново снимите окна в лаборатории и проверьте содержимое.
-Положите исходные PNG и manifest.json в каталог версии. Например, для 8.14.0
-используйте screens8140. В имени должны присутствовать все три числа версии.
+Положите исходные PNG и manifest.json в каталог версии. Например, для 8.14.1
+используйте screens8141. В имени должны присутствовать все три числа версии.
 В манифесте укажите полную версию, режим теста, исходное имя, размеры и SHA-256.
 Проверяются README на двух языках, история версий и страницы docs/portable.
 Проверка фиксирует согласованный набор. Происхождение новых кадров и отсутствие
@@ -27,6 +27,10 @@ PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 
 # Эти примеры нужны для инструкций о выборе языка, уведомлениях и сети.
 EXAMPLES = {
+    "Faq.png": ("faq", "faq-ru-1180.png"),
+    "FaqEN.png": ("faq", "faq-en-1110.png"),
+    "FaqSmall.png": ("faq", "faq-ru-430.png"),
+    "FaqSmallEN.png": ("faq", "faq-en-490.png"),
     "SnapshotFiles.png": ("snapshotv2", "snapshot-files.png"),
     "SnapshotTablet.png": ("snapshotv2", "snapshot-tablet.png"),
     "BuildSearch.png": ("pickersearch", "build-number.png"),

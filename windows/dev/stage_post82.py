@@ -24,7 +24,7 @@ with zipfile.ZipFile(bundle) as archive:
   with archive.open(key) as raw:
    assert hashlib.file_digest(raw,'sha256').hexdigest()==meta[field]==sha(src/'Portable'/key)
  assert archive.read('README.txt').decode('utf-8-sig').splitlines()==(root/'dev/readme82.txt').read_text('utf-8-sig').splitlines()
-doc=(root/'dev/post82.txt').read_text('utf-8').strip().replace('{{ZIP_HASH}}',meta['packageSha256']).replace('{{EXE_HASH}}',meta['exeSha256']).replace('{{MB}}',str(round(meta['packageBytes']/1048576,1)).replace('.',','))
+doc=(root/'dev/details82.txt').read_text('utf-8').strip().replace('{{ZIP_HASH}}',meta['packageSha256']).replace('{{EXE_HASH}}',meta['exeSha256']).replace('{{MB}}',str(round(meta['packageBytes']/1048576,1)).replace('.',','))
 assert '{{' not in doc and '}}' not in doc and '8.1.0' not in doc and '8.0.0' not in doc and len(doc)<20000
 assert doc.count('[spoiler=')==doc.count('[/spoiler]')==6
 for a in ['url','code','b','size']:
@@ -35,7 +35,11 @@ assert 'iOS 27.4 beta 1 (24D5036l)' in doc and 'Мастер' in doc and 'iPadOS
 assert 'C:\\Users' not in doc and 'C:\\Carrier' not in doc
 att=out/'Вложения'
 att.mkdir(parents=True,exist_ok=False)
-(out/'4PDA-post.txt').write_bytes((doc+'\n').replace('\n','\r\n').encode('utf-8-sig'))
+(out/'Release-details.txt').write_bytes((doc+'\n').replace('\n','\r\n').encode('utf-8-sig'))
+news=(root/'dev/post82.txt').read_text('utf-8').strip()
+assert news.count('[url=')==news.count('[/url]')==2 and '[attachment' not in news and '/download/' not in news
+assert f'/releases/tag/v{version}]Релиз v{version} на GitHub' in news and 'p=146515540]Шапка темы' in news
+(out/'4PDA-post.txt').write_bytes((news+'\n').replace('\n','\r\n').encode('utf-8-sig'))
 shutil.copyfile(bundle,att/bundle.name)
 screens=json.loads((root/'dev/gallery.json').read_bytes())
 assert len(screens)==4

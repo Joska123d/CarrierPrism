@@ -111,6 +111,23 @@ internal sealed partial class ShellWindow
                 new{refusedRead,refusedWrite,unchanged=File.ReadAllBytes(alias).SequenceEqual(File.ReadAllBytes(history))});
         }
         finally{File.Delete(alias);}
+        // Simulate a non-cooperating synchronizer changing the existing
+        // pathname after Commit has read the revision but before publication.
+        byte[] originalBook=File.ReadAllBytes(history);
+        byte[] newerBook=JsonSerializer.SerializeToUtf8Bytes(two.Book.Pin(2));
+        bool conflict=Fail<SnapshotStore.Changed>(()=>SnapshotTimeline.Commit(two,beforeSave=>{
+            var revised=Path.Combine(SnapshotTimeline.Folder,"outside.tmp");
+            File.WriteAllBytes(revised,newerBook);
+            File.Move(history,history+".previous-test");
+            File.Move(revised,history);
+            return beforeSave.Remove(2);
+        }));
+        Need(conflict&&File.ReadAllBytes(history).SequenceEqual(newerBook)&&
+             SnapshotTimeline.Open().Book.Items.Single(it=>it.Id==2).Pinned&&
+             !Directory.EnumerateFiles(SnapshotTimeline.Folder,"*.part").Any(),
+             "outside replacement during commit survives including its pinned reading");
+        File.Delete(history+".previous-test");
+        File.WriteAllBytes(history,originalBook);
         var protectedOne=SnapshotTimeline.Commit(two,x=>x.Pin(2));
         bool refuseDelete=Fail<InvalidOperationException>(()=>SnapshotTimeline.Commit(protectedOne,x=>x.Remove(2)));
         var third=SnapshotTimeline.Commit(protectedOne,x=>x.Add(sample with{Mark=SnapshotMark.Check}));
@@ -144,6 +161,22 @@ internal sealed partial class ShellWindow
         RecordResult("name-version",changedRows.Pairs.Single(x=>x.New!.Slot==1) is {ChangedName:false,ChangedVersion:true}&&
             changedRows.Pairs.Single(x=>x.New!.Slot==2) is {ChangedName:true,ChangedVersion:true},
             changedRows.Pairs.Select(x=>new{x.New!.Slot,x.ChangedName,x.ChangedVersion,display=ST.Change(x,changedRows)}));
+        // A USB read, local catalog and history can encode the same version
+        // differently. Do not lose the original reading or miss a real change.
+        var leftShape=Observe(Read(a,b with{Version="73.0",CatalogIdentifier="com.apple.MegaFon_ru",
+            CatalogSource="local",CatalogVersion="73.0"},0)) with{Mark=SnapshotMark.BeforeChange,Plan=1};
+        var rightShape=Observe(Read(a,b with{Version="73.00.0",CatalogIdentifier="com.apple.MegaFon_ru",
+            CatalogSource="local",CatalogVersion="73.0.0"}));
+        var equivalent=SnapshotDiff.Compare(leftShape,rightShape).Pairs.Single(p=>p.Old!.Slot==2);
+        Need(equivalent is {SameProfile:true,ChangedVersion:false,CatalogChanged:false,Outside:false}&&
+             equivalent.OldContext?.CatalogVersion=="73.0"&&equivalent.NewContext?.CatalogVersion=="73.0.0"&&
+             ProfileSnapshot.Compare(leftShape.Seen,rightShape.Seen).Single(x=>x.Before?.Slot==2).Outcome==LineOutcome.Match&&
+             !leftShape.Seen.SameReading(rightShape.Seen)&&rightShape.Seen.Lines[1].Version=="73.00.0",
+             "trailing zeros are display-only and exact readings survive");
+        var realShape=SnapshotDiff.Compare(leftShape,Observe(Read(a,b with{Version="73.00.1",
+            CatalogIdentifier="com.apple.MegaFon_ru",CatalogSource="local",CatalogVersion="73.0.1"})));
+        Need(realShape.Pairs[0] is {Outside:true,ChangedVersion:true,CatalogChanged:true}&&
+             realShape.Pairs[0].Old?.Slot==2,"real patch still triggers outside-plan warning");
         var unplanned=SnapshotDiff.Compare(sample with {Mark=SnapshotMark.BeforeChange,Plan=1},changed);
         var swapped=SnapshotDiff.Compare(sample with {Mark=SnapshotMark.BeforeChange,Plan=1},Observe(Read(b with{Version="74.0"},a)));
         RecordResult("outside",unplanned.Pairs[0] is {Outside:true,Old.Slot:2}&&swapped.Pairs[0] is {Outside:true,Old.Slot:2,New.Slot:1}&&

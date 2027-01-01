@@ -176,6 +176,8 @@ internal sealed record GuideOperator(string Id,string Name,string Country,string
             if(words.Match(line.Text))return line.Hit;
         return null;
     }
+    internal IEnumerable<GuideChoice> CatalogChoices(GuideSet set)=>
+        Choices.Where(c=>c.Key.Length==0||set.Find(c.Key) is {Bundled:false});
     IEnumerable<SearchField> SearchFields(GuideSet set)
     {
         if(set.Target.Tablet){yield return new(TabletSearch(set),new(""));yield break;}
@@ -186,9 +188,10 @@ internal sealed record GuideOperator(string Id,string Name,string Country,string
         yield return new(identity,new(""));
         string core=identity+" "+Fields(Goal,NativeSummary(set,set.Find(Native)));
         yield return new(core,new("Штатные настройки"));
-        foreach(var c in Choices)
+        var choices=CatalogChoices(set).ToArray();
+        foreach(var c in choices)
             if(c.Key.Length>0)yield return new(identity+" "+Fields(c.Key),new(c.Label,c));
-        foreach(var c in Choices)
+        foreach(var c in choices)
         {
             if(c.Key.Length>0)
             {
@@ -347,6 +350,13 @@ internal sealed record GuideFile(string Name,string Version,bool Bundled,bool? I
 internal sealed record GuideSet(Firmware Target,string Title,GuideFile[] Files)
 {
     [System.Text.Json.Serialization.JsonIgnore] public GuideMatch? Match {get;init;}
+    // Keep the original snapshot and the identity of every file. The view is
+    // scoped before resolving names, explicit versions, searches or comparisons.
+    internal GuideSet ByOrigin(bool bundled)
+    {
+        if(Files.All(f=>f.Bundled==bundled))return this;
+        return this with {Files=Files.Where(f=>f.Bundled==bundled).ToArray(),Match=bundled?null:Match};
+    }
     // A selected row has a source. A documentation link can omit it.
     // Never open the first of two indistinguishable live rows.
     internal GuideFile? Selected(string id)=>Files.Where(x=>

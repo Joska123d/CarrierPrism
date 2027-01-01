@@ -32,6 +32,16 @@ def _number(version):
     return (v+(0,0,0,0))[:4]
 
 
+def _package_number(text):
+    """Display comparison only. entries() already validated the 1–7 components.
+    Do not use the shorter OS version key, or rewrite an identifier/cache path.
+    """
+    parts = [int(x) for x in text.split(".")]
+    while len(parts) > 1 and not parts[-1]:
+        parts.pop()
+    return tuple(parts)
+
+
 def _catalog(data):
     versions={}
     resources={}
@@ -40,7 +50,7 @@ def _catalog(data):
         version=str(row["version"])
         versions.setdefault(name,set()).add(version)
         resources.setdefault(name,[]).append((version,folder))
-    return {k:" / ".join(sorted(v,key=lambda s:(_number(s),s))) for k,v in versions.items()},resources
+    return {k:" / ".join(sorted(v,key=lambda s:(_package_number(s),s))) for k,v in versions.items()},resources
 
 
 def _file_sets(data,group):
@@ -52,7 +62,7 @@ def _file_sets(data,group):
         value=expected(data["device"],data["build"],data["hardware"],folder)
         if value is None:
             return None
-        result.append((version,value))
+        result.append((_package_number(version),value))
     return sorted(result)
 
 
@@ -74,7 +84,10 @@ def compare(current,latest):
             reason="unresolved"
         elif not a:reason="added"
         elif not b:reason="absent"
-        elif a==b:
+        elif a == b or ({_package_number(v) for v,_ in left[name]} ==
+                        {_package_number(v) for v,_ in right[name]}):
+            # Keep each physical package in the evidence even when two rows
+            # have the same display number. A missing reference stays unknown.
             old=_file_sets(current,left[name]) if same_device else None
             new=_file_sets(latest,right[name]) if old else None
             if old is None or new is None:
@@ -84,7 +97,7 @@ def compare(current,latest):
             if old==new:
                 continue
             reason="files"
-        elif "/" not in a+b and _number(b)>_number(a):reason="newer"
+        elif "/" not in a+b and _package_number(b)>_package_number(a):reason="newer"
         else:reason="changed"
         items.append(dict(name=name,old=a,new=b,state=reason))
     # Multiple bundles may share a display identifier. Verification covers

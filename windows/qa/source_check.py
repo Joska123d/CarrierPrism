@@ -37,7 +37,7 @@ class ProductConsistency(unittest.TestCase):
         from unittest.mock import patch
         from contextlib import redirect_stdout
         import io
-        path='dev/post82.txt'
+        path='dev/details82.txt'
         original=info.text
         version=info.ET.parse(info.ROOT/'app/CarrierSelector.csproj').findtext('./PropertyGroup/Version')
         for part,wrong in [('StartCheck-x64.zip','StartChek-x64.zip'),

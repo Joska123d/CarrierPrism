@@ -64,9 +64,17 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
         };
     }
 
-    internal string RollbackNotice()
+    internal string RollbackNotice(bool english=false)
     {
         var reset=chosen.Keys.Where(k=>!resume.Contains(k)).Order(StringComparer.Ordinal).ToArray();
+        if(english)
+        {
+            if(reset.Length==0)
+                return "Reset already confirmed. The saved profile still needs to be installed. Keep the cable connected until the check finishes.";
+            string lines=string.Join(" and ",reset.Select(k=>k=="kOne"?"SIM 1":"SIM 2"));
+            return "CarrierPrism will reset the assignment for "+lines+" and restore the saved settings. "+
+                   "Your iPhone may restart twice. Unlock it after each restart and keep the cable connected.";
+        }
         if(reset.Length==0)
             return "Сброс уже подтверждён. Осталось установить сохранённый профиль. Не отключайте кабель до конца проверки.";
         string targets=string.Join(" и ",reset.Select(k=>k=="kOne"?"SIM 1":"SIM 2"));
@@ -108,7 +116,7 @@ internal sealed class DeviceIntent(CatalogData device,string action,Dictionary<s
                     if(!ConfirmationCheck.ValidPackageLabel(line.Original)||
                        line.Original.Split(' ') is not [string name,string version]||
                        name!=pair[0]||ConfirmationCheck.General(name)||
-                       ConfirmationCheck.CompareVersions(version,pair[1]) is not >=0)return false;
+                       (version!=pair[1]&&ConfirmationCheck.CompareVersions(version,pair[1]) is not >0))return false;
                 }
             }
             if((expected!=null && expected!=value) || (reviewed!=null && reviewed.GetValueOrDefault(slot)!=value))

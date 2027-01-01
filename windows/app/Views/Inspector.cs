@@ -38,7 +38,7 @@ internal sealed partial class ShellWindow
     ProfileRow? lastDetail;
     PackageData? lastDetailData;
     Firmware? lastDetailTarget;
-    (string slot,string state,Location region,string notes,bool preview,bool heart,bool active,bool recommended,bool tablet,bool incoming,DownloadFailure? cause,(LineWish,string?,bool) preferences) lastFacts;
+    (string slot,string state,Location region,string notes,bool preview,bool heart,bool active,bool recommended,bool tablet,bool incoming,DownloadFailure? cause,(LineWish,string?,bool) preferences,string origin) lastFacts;
     void ClearDetailCache()
     {
         lastDetail=null;lastDetailData=null;lastDetailTarget=null;lastFacts=default;
@@ -59,7 +59,7 @@ internal sealed partial class ShellWindow
         string? incoming=entry.Data.IncomingNotice(MyOperatorId(),ConnectedTablet);
         var wishes=SelectedWants(profiles);
         var facts=(slot,entry.State,entry.Region,entry.Explanation,entry.Preview,entry.Favorite,
-            entry.Current,entry.Recommended,ConnectedTablet,incoming!=null,entry.TransferCause,wishes.CacheKey);
+            entry.Current,entry.Recommended,ConnectedTablet,incoming!=null,entry.TransferCause,wishes.CacheKey,entry.OriginNote);
         bool animate=previouslyShown!=entry.Key||lastFacts.slot!=slot||lastDetailTarget!=profiles.Model.Target;
         if(!animate&&ReferenceEquals(lastDetail,entry)&&lastFacts==facts&&lastDetailData is {} oldData&&
            oldData.Compatibility==entry.Data.Compatibility&&oldData.SameDetails(entry.Data)&&
@@ -70,9 +70,15 @@ internal sealed partial class ShellWindow
         previouslyShown=entry.Key;
         var head=Stack();
         detailHeader.Child=head;
+        // A routed click may arrive after the search changed, or after a new
+        // card for the same key was created. Commit the query, then recheck
+        // both row identity and the exact view that received the gesture.
+        bool LiveCard()=>current==Section.Profiles&&attachedDetails&&!sheet.Active&&!closing&&
+            ReferenceEquals(detailHeader.Child,head)&&profiles.CommandRow()==entry&&
+            ReferenceEquals(detailHeader.Child,head);
         var caption=head.Put(Cols(-1,0));
         caption.Put(Text("О ПРОФИЛЕ",11.5,"Muted",true));
-        var star=caption.Put(Icon("heart",entry.Favorite?"Убрать из избранного":"В избранное",()=>ToggleFavorite(entry),18),1);
+        var star=caption.Put(Icon("heart",entry.FavoriteAction,()=>{if(LiveCard())ToggleFavorite(entry);},18),1);
         var heart=(Vector)star.Content;heart.Filled=entry.Favorite;heart.Ink(entry.Favorite?"Accent":"Muted");
         head.Put(TitleBlock(entry).Pad(1,7,0,12));
         var tags=head.Put(new WrapPanel());
@@ -88,6 +94,7 @@ internal sealed partial class ShellWindow
         inspectorBody.Child=content;
         bool reference=CanReadArchived(profiles,entry);
         if(incoming!=null)content.Put(Body(incoming,13,"Warning").Pad(0,10));
+        ExplainOrigins(content,entry);
         IndicateWishes(content,wishes,entry);
         if(entry is {State:"error",TransferCause:{} cause})
         {
@@ -145,17 +152,18 @@ internal sealed partial class ShellWindow
             string id=GuideFile.Selection(entry);
             // Archive reads can finish after a selection, slot or page change.
             // Only the currently displayed card may open its exact match.
-            ReferenceButton(content,target,id,()=>current==Section.Profiles&&attachedDetails&&!sheet.Active&&
-                ReferenceEquals(inspectorBody.Child,content)&&profiles.Selected==entry&&
+            ReferenceButton(content,target,id,()=>LiveCard()&&ReferenceEquals(inspectorBody.Child,content)&&
                 profiles.Model.Row(entry.Key)==entry&&target.Same(profiles.Model.Target)&&
                 GuideFile.Selection(entry)==id&&CanReadArchived(profiles,entry),false);
         }
         else if(entry.State!="checking")
         {
-            var bookmark=content.Put(Btn("Гид по профилям",()=>BookForFile(profiles,entry),"book","SecondaryButton",16).Pad(0,8,0,2));
+            var bookmark=content.Put(Btn("Гид по профилям",()=>{
+                if(LiveCard()&&ReferenceEquals(inspectorBody.Child,content))BookForFile(profiles,entry);
+            },"book","SecondaryButton",16).Pad(0,8,0,2));
             bookmark.Hint("Отзывы, ограничения и сравнение для этой версии");
         }
-        var more=content.Put(Btn("Все сведения",()=>ViewProfile(profiles,entry),"info","QuietButton",16).Pad(0,5,0,7));
+        var more=content.Put(Btn("Все сведения",()=>{if(LiveCard())ViewProfile(profiles,entry);},"info","QuietButton",16).Pad(0,5,0,7));
         more.Ink("AccentInk");more.HorizontalAlignment=HorizontalAlignment.Left;more.Padding=new Thickness(1,5,7,5);
         if(animate)
         {
@@ -260,6 +268,16 @@ internal sealed partial class ShellWindow
             .Where(x=>x!=board));
     }
 
+    static void ExplainOrigins(Panel body,ProfileRow row)
+    {
+        if(row.OriginNote=="")return;
+        var info=Stack();
+        info.Put(Text("Источник профиля",13.5,"AccentInk",true,true));
+        info.Put(Body(row.OriginNote,13.4,"Ink").Pad(0,4));
+        info.Put(Body("Профили прошивки и комплекта хранятся отдельно. «Все» показывает файлы выбранной прошивки, «Комплект» — встроенные файлы программы.",13.2,"Secondary").Pad(0,5));
+        body.Put(Card(info,12,"Tint",10,null).Pad(0,10));
+    }
+
     void ViewProfile(CatalogPane pane,ProfileRow row)
     {
         if(writing||row.State=="checking"||pane.Model.Row(row.Key)!=row)return;
@@ -282,6 +300,7 @@ internal sealed partial class ShellWindow
                 BoxedInfo(adviceForLine,row.Recommended?"star":"info","Warning","WarningTint")).Pad(0,13));
         if(pane.Model.Target is {} t)body.Put(Fact("Сборка",TargetName(t,models)).Pad(0,10));
         body.Put(Fact("Источник",row.Bundled?"Комплект CarrierPrism":"Каталог Apple"));
+        ExplainOrigins(body,row);
         IndicateWishes(body,SelectedWants(pane),row);
         if(row is {State:"error",TransferCause:{} failure})
         {
@@ -334,7 +353,10 @@ internal sealed partial class ShellWindow
         if(archived&&pane.Model.Target is {} reading)
             ReferenceButton(guide,reading,GuideFile.Selection(row),
                 ()=>sheet.Owns(body)&&pane.Model.Row(row.Key)==row&&reading.Same(pane.Model.Target)&&CanReadArchived(pane,row),true);
-        else BookAction(guide,"Открыть в гиде",()=>BookForFile(pane,row),"book");
+        else BookAction(guide,"Открыть в гиде",()=>{
+            if(sheet.Owns(body)&&pane.Model.Row(row.Key)==row&&row.Family?.Same(pane.Model.Target)==true)
+                BookForFile(pane,row);
+        },"book");
         body.Put(Card(guide,14,"Subtle",12,null).Pad(0,14,0,16));
         if(row.CanCompare && row.Data.Features.Count!=0)
         {
@@ -369,14 +391,15 @@ internal sealed partial class ShellWindow
     {
         if(!row.CanCompare||writing||pane.Model.Row(row.Key)!=row||pane.Model.Target is not {} target)return;
         var active=NativeCurrent(pane);
-        var options=pane.Model.Rows.Where(r=>r.CanCompare&&r.Data.Features.Count>0)
+        if(active?.Data.Source!=row.Data.Source)active=null;
+        var options=pane.Model.Rows.Where(r=>r.Data.Source==row.Data.Source&&r.CanCompare&&r.Data.Features.Count>0)
             .OrderByDescending(r=>r==active).ThenByDescending(r=>r.Current).ThenByDescending(r=>r.Favorite)
             .ThenByDescending(r=>r.Available).ThenBy(r=>r.Name,StringComparer.OrdinalIgnoreCase)
             .ThenByDescending(r=>r.Sortable).ToArray();
         int right=Array.IndexOf(options,row);
         if(right<0||options.Length<2)
         {
-            var note=right<0?"У выбранного профиля нет прочитанных параметров. Выберите другой.":
+            var note=row.Bundled&&right>=0?"Для сравнения в комплекте нужны два профиля с прочитанными параметрами.":right<0?"У выбранного профиля нет прочитанных параметров. Выберите другой.":
                 "Нужны два профиля одной сборки с прочитанными параметрами. Скачайте ещё один в разделе «Загрузки».";
             sheet.ShowContent("Сравнение профилей",Body(note),[Btn("Закрыть",sheet.Dismiss),
                 Btn("Загрузки",()=>{sheet.Hide();Navigate(Section.Downloads);},"download","Primary")],"compare");
@@ -397,6 +420,6 @@ internal sealed partial class ShellWindow
         var entries=options.Select(r=>new BookRevision(GuideFile.From(r),Local:r.Data,
             Detail:r==active?Slot(slot):r.Bundled?"В комплекте":r.Preview?"Из прошивки":"")).ToArray();
         ShowComparison(entries,right==0?1:0,right,false,
-            (pane==profiles?"Профили SIM · ":"Загрузки · ")+TargetName(target,models),context,target.Product);
+            row.Bundled?"Комплект CarrierPrism":(pane==profiles?"Профили SIM · ":"Загрузки · ")+TargetName(target,models),context,target.Product);
     }
 }

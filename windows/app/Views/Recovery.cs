@@ -76,6 +76,7 @@ internal sealed partial class ShellWindow
         {
             var content=Stack();
             bool rollback=msg.KindName=="ROLLBACK";
+            if(!local)content.Put(RiskNotice(rollback?intent!.RollbackNotice(english):null).Pad(0,0,0,12));
             if(connected!=null && !local)
             {
                 content.Put(Text(deviceTitle.Text+"   ·   "+deviceOs.Text,14,"Secondary",true).Pad(0,0,0,12));
@@ -86,14 +87,14 @@ internal sealed partial class ShellWindow
                     var to=string.Join(" ",msg.Targets[id]).Trim();
                     if(msg.KindName=="RESET")
                     {
-                        if(to=="")to=Locale.Choose("Штатный профиль не определён","No regular profile defined");
+                        if(to=="")to=Locale.Choose("Штатный профиль не определён","Stock profile not identified");
                         else if(msg.Targets[id] is [var profile,"0"])
                             to=profile+" · "+Locale.Choose("Версия неизвестна","Version unknown");
                     }
                     if(msg.KindName=="RESET")content.Put(ResetLine(id,line,to,msg.Targets[id] is ["",""] or [_,"0"]));
-                    else content.Put(ReviewLine(id,line,to,backup:msg.KindName is "INSTALL" or "UPDATE"));
+                    else content.Put(ReviewLine(id,line,to,backup:msg.KindName is "INSTALL" or "UPDATE",
+                        tight:rollback&&ids.Length>1&&ActualHeight<660));
                 }
-                if(rollback)content.Put(BoxedInfo(intent!.RollbackNotice(),"shield","Warning","WarningTint").Pad(0,2,0,10));
                 if(msg.KindName is "INSTALL" or "RESTORE" or "UPDATE" or "ROLLBACK")
                     ShowPlanServers(content,ids.Select(id=>(id,(string?)msg.Servers.GetValueOrDefault(id,"Нет данных"))));
             }
@@ -159,7 +160,7 @@ internal sealed partial class ShellWindow
         return Card(grid,11,"Subtle",12,null).Pad(0,0,0,8);
     }
 
-    static Border ReviewLine(string key,SimLine line,string to,Action? remove=null,bool backup=false)
+    static Border ReviewLine(string key,SimLine line,string to,Action? remove=null,bool backup=false,bool tight=false)
     {
         var g=Cols(0,-1,0);
         g.Put(CarrierMark(line,true).Pad(0,0,13));
@@ -172,7 +173,9 @@ internal sealed partial class ShellWindow
             if(line.Original!=""&&line.Original!=line.Now)details.Put(Body("Исходный профиль в Data · "+line.Original,12.8).Pad(0,3));
         }
         if(remove!=null)g.Put(Icon("close","Убрать "+Slot(key)+" из плана",remove).Pad(6),2);
-        return Card(g,14,"Subtle",12,null).Pad(0,0,0,10);
+        var row=Card(g,14,"Subtle",12,null);
+        if(tight)row.Padding=new Thickness(12,5,12,5);
+        return row.Pad(0,0,0,tight?6:10);
     }
     void ReviewPlan()
     {

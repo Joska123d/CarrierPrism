@@ -61,7 +61,7 @@ internal sealed class CatalogPane : Border
     static readonly (ProfileFilter filter,string name)[] choices=[
       (ProfileFilter.All,"Все"),(ProfileFilter.Suggested,"Рекомендуемые"),(ProfileFilter.Saved,"На компьютере"),
       (ProfileFilter.Starred,"Избранное"),(ProfileFilter.Global,"Международные"),
-      (ProfileFilter.Marked,"Отмеченные"),(ProfileFilter.Pending,"Не скачаны"),(ProfileFilter.Included,"В комплекте"),(ProfileFilter.Problems,"Ошибки"),(ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Remote,"Осталось")];
+      (ProfileFilter.Marked,"Отмеченные"),(ProfileFilter.Pending,"Не скачаны"),(ProfileFilter.Included,"Комплект"),(ProfileFilter.Problems,"Ошибки"),(ProfileFilter.Cached,"Скачанные"),(ProfileFilter.Remote,"Осталось")];
 
     bool offline;
     internal void SetOffline(bool value)
@@ -205,7 +205,7 @@ internal sealed class CatalogPane : Border
         emptyPanel.Put(Box("search","Muted","Field",46,22).Center().Pad(0,0,0,10));
         emptyPanel.Put(emptyTitle.Center());emptyTitle.TextAlignment=TextAlignment.Center;
         emptyPanel.Put(emptyHint.Center().Pad(0,5));emptyHint.TextAlignment=TextAlignment.Center;
-        reset=emptyPanel.Put(Btn("Очистить фильтры",()=>{if(Model.Total==0)EmptyClick?.Invoke();else Reset();},style:"SecondaryButton").Center().Pad(0,14));
+        reset=emptyPanel.Put(Btn("Очистить фильтры",()=>{if(Model.Total==0)EmptyClick?.Invoke();else if(Model.Dynamic==0&&!Model.InKit){QueryBox.Clear();Filter(ProfileFilter.Included);}else Reset();},style:"SecondaryButton").Center().Pad(0,14));
         noMatch.SizeChanged+=(_,_)=>{emptyPanel.Children[0].Show(noMatch.ActualHeight>=200);emptyHint.Show(noMatch.ActualHeight>=125);};
         SizeChanged+=(_,_)=>ArrangeColumns();
         ArrangeColumns();Touch();
@@ -237,6 +237,7 @@ internal sealed class CatalogPane : Border
         {
             if(downloads?item.filter==ProfileFilter.Suggested:item.filter==ProfileFilter.Marked)continue;
             if((offline||Model.Total==0)&&item.filter==ProfileFilter.Marked)continue;
+            if(item.filter==ProfileFilter.Included&&Model.Portable==0)continue;
             var button=stack.Put(Btn(item.name,()=>{
                 if(filterMenu!=menu)return;
                 CloseFilters(true);Filter(item.filter);
@@ -325,17 +326,20 @@ internal sealed class CatalogPane : Border
         bands=-1;ArrangeColumns();
     }
     int bands=-1;
+    bool showingKit;
     private void ArrangeColumns()
     {
         double w=ActualWidth>0?ActualWidth:720;
         int band=w>=960?7:w>=805?6:w>=710?5:w>=645?4:w>=560?3:w>=458?2:w>=350?1:0;
-        if(bands==band)return;
+        if(bands==band&&showingKit==Model.InKit)return;
         bands=band;
+        showingKit=Model.InKit;
         void Length(string key,double size)=>Resources[key]=Size(size);
         void Visible(string key,bool enabled)=>Resources[key]=enabled?Visibility.Visible:Visibility.Collapsed;
-        Resources["MarkColumn"]=new GridLength(downloads&&(!offline||SelectingCached)?34:0);
-        Visible("MarkVisibility",downloads&&!offline);
-        if(downloads)markAll.Show(!offline||SelectingCached);
+        bool showMarks=downloads&&!showingKit&&(!offline||SelectingCached);
+        Resources["MarkColumn"]=new GridLength(showMarks?34:0);
+        Visible("MarkVisibility",showMarks&&!offline);
+        if(downloads)markAll.Show(showMarks);
         Resources["RegionColumn"]=band<1?new GridLength(0):Size(band>=6?-1.03:-.93);
         Resources["InternationalCaption"]=band<=1?"Несколько стран":"Международный";
         Resources["VersionColumn"]=new GridLength(band>=3?(band>=5?84:72):0);
@@ -377,7 +381,7 @@ internal sealed class CatalogPane : Border
         foreach(var pair in tabs)OnOff(pair.Value,pair.Key==Model.Filter,"Raised");
         bool extra=compactHeader?Model.Filter!=ProfileFilter.All:!basic||tab!.Visibility!=Visibility.Visible;
         var label=choices.First(x=>x.filter==Model.Filter).name;
-        heading.Text=identity.Orientation==Orientation.Vertical&&Model.Filter!=ProfileFilter.All?label:"Каталог";
+        heading.Text=Model.InKit?"Комплект":identity.Orientation==Orientation.Vertical&&Model.Filter!=ProfileFilter.All?label:"Каталог";
         if(bands>=(compactHeader?4:extra?3:4))SetButton(more,extra?label:"Фильтры","filter");
         else {more.Content=Glyph("filter",18);more.NameAs(extra?"Фильтр · "+label:"Все фильтры");}
         more.Hint(FilterMenuOpen?"Скрыть фильтры":extra?"Фильтр · "+label:"Все фильтры");
@@ -471,15 +475,17 @@ internal sealed class CatalogPane : Border
     {
         int n=Model.View.Count;bool any=Model.Total>0;
         bool checking=downloads&&any&&n==0&&Model.Rows.Any(r=>r.State=="checking");
-        counter.Text=!any||checking?"":n!=Model.Total?$"{n} из {Model.Total}":Model.Total.ToString();
+        int scope=Model.ScopeTotal;
+        bool onlyKit=any&&!Model.InKit&&Model.Dynamic==0&&!checking;
+        counter.Text=!any||checking||onlyKit?"":n!=scope?$"{n} из {scope}":scope.ToString();
         noMatch.Show(n==0);
         bool noPicks=any&&Model.Filter==ProfileFilter.Marked&&!Model.Rows.Any(r=>r.Marked&&r.CanFetch);
         bool noSaved=downloads&&any&&Model.Filter==ProfileFilter.Cached&&Model.Saved==0;
         bool prepared=downloads&&!any&&(!string.IsNullOrWhiteSpace(QueryBox.Text)||Model.Filter!=ProfileFilter.All);
-        emptyTitle.Text=checking?"Проверяем файлы на компьютере":noSaved?"Нет скачанных профилей":noPicks?"Нет отмеченных пакетов":any?"Совпадений нет":title;
-        emptyHint.Text=checking?"Результаты поиска обновятся после проверки.":
+        emptyTitle.Text=onlyKit?"Каталог прошивки недоступен":checking?"Проверяем файлы на компьютере":noSaved?"Нет скачанных профилей":noPicks?"Нет отмеченных пакетов":any?"Совпадений нет":title;
+        emptyHint.Text=onlyKit?"Можно просмотреть встроенные профили. Для изменений нужен каталог этой сборки.":checking?"Результаты поиска обновятся после проверки.":
             prepared?guide+" Поиск и фильтры применятся при открытии каталога.":noSaved?"Откройте весь каталог, чтобы скачать профили для этой сборки.":noPicks?"Вернитесь в каталог и отметьте нужные строки.":any?"Проверьте название, страну и выбранный фильтр.":guide;
-        SetButton(reset,checking?"Сбросить фильтры":noSaved?"Все профили":any?"Сбросить фильтры":emptyAction);
+        SetButton(reset,onlyKit?"Открыть комплект":checking?"Сбросить фильтры":noSaved?"Все профили":any?"Сбросить фильтры":emptyAction);
         reset.Show(any||!string.IsNullOrEmpty(emptyAction));
         UpdateMarks(false);PaintFilters();
     }
@@ -496,6 +502,8 @@ internal sealed class CatalogPane : Border
             string title=removal?"Выбрать видимые копии для удаления с ПК":"Выбрать видимые пакеты для загрузки";
             markAll.NameAs(title).Hint(title);
         }
+        // Bundled rows have no download or removal checkboxes, even online.
+        if(showingKit!=Model.InKit)ArrangeColumns();
         int eligible=0,sum=0;
         foreach(ProfileRow row in Model.View)
         {
@@ -567,8 +575,13 @@ internal sealed class CatalogPane : Border
         }
         if(notify)Selection?.Invoke(Selected);
     }
+    // Clearing a failed read releases the rows. A request to view bundled
+    // files belongs only to that precise model, board, version and build.
+    Firmware? kitRetry;
+    internal bool OtherKitRetry(Firmware? target)=>Model.InKit&&kitRetry!=null&&!kitRetry.Same(target);
     public void ClearCatalog(bool retry=false)
     {
+        kitRetry=retry&&Model.InKit?Model.Target??kitRetry:null;
         Sync(()=>
         {
             Model.Clear();
@@ -583,10 +596,13 @@ internal sealed class CatalogPane : Border
         // A download search can precede both the preview and the final reply.
         // Consume even the text still waiting on the input timer. Never carry
         // marks across targets or turn a query into a download.
-        bool prepared=downloads&&Model.Target==null&&Model.Total==0;
+        bool prepared=downloads&&Model.Target==null&&Model.Total==0&&
+            (!Model.InKit||kitRetry?.Same(feed.Target)==true);
         Sync(()=>
         {
             Model.Update(feed);
+            kitRetry=null;
+            if(Model.InKit&&Model.Portable==0)Model.Query(QueryBox.Text,ProfileFilter.All);
             if(prepared)
             {
                 debounce.Stop();
@@ -597,7 +613,22 @@ internal sealed class CatalogPane : Border
     }
     public void Select(ProfileRow r,bool reveal=true)
     {
-        if(!Model.View.Contains(r))Reset();
+        if(!ReferenceEquals(r,Model.Row(r.Key)))return;
+        if(!Model.View.Contains(r))
+        {
+            // Going to a named file from the opposite source should retain the name,
+            // not a version term from the preceding source.
+            bool switching=Model.InKit!=(r.Data.Source=="app");
+            if(switching&&!string.IsNullOrWhiteSpace(QueryBox.Text))QueryBox.Text="="+r.Name;
+            else QueryBox.Clear();
+            Filter(r.Data.Source=="app"?ProfileFilter.Included:ProfileFilter.All);
+            if(!Model.View.Contains(r)&&QueryBox.Text!="")
+            {
+                QueryBox.Clear();
+                Filter(Model.Filter);
+            }
+        }
+        if(!Model.View.Contains(r))return;
         List.SelectedItem=r;
         if(reveal)List.ScrollIntoView(r);
     }

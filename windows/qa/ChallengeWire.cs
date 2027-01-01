@@ -213,12 +213,16 @@ internal sealed partial class ShellWindow
         Action<string,bool,bool> theme,Action<double,double> resize,Action<ActionButton> click)
     {
         int serial=0;
-        foreach(string variant in new[]{"fresh","mixed","resume","other"})
+        var priorLanguage=Locale.English?"en":"ru";
+        foreach(string variant in new[]{"fresh","mixed","resume","other","compact","compactEn","mixedEn","resumeEn"})
         {
-            Navigate(Section.Recovery);theme(variant=="mixed"?"dark":"light",false,false);
-            resize(variant=="mixed"?520:995,variant=="mixed"?584:790);
-            var one=new UpdateCandidate("kOne",connected!.Lines["kOne"].Now,"MTN_cy 72.0",variant is "mixed" or "resume",[]);
-            var two=new UpdateCandidate("kTwo",connected!.Lines["kTwo"].Now,"MTN_cy 72.0",variant=="resume",[]);
+            bool compact=variant is "compact" or "compactEn" or "mixedEn" or "resumeEn";
+            bool en=variant is "compactEn" or "mixedEn" or "resumeEn";
+            Locale.SetLanguage(en?"en":"ru");
+            Navigate(Section.Recovery);theme(variant is "mixed" or "compactEn"?"dark":"light",false,false);
+            resize(compact?430:variant=="mixed"?520:995,compact?545:variant=="mixed"?584:790);
+            var one=new UpdateCandidate("kOne",connected!.Lines["kOne"].Now,"MTN_cy 72.0",variant is "mixed" or "resume" or "mixedEn" or "resumeEn",[]);
+            var two=new UpdateCandidate("kTwo",connected!.Lines["kTwo"].Now,"MTN_cy 72.0",variant is "resume" or "resumeEn",[]);
             fake.planSample=new(new string('e',36),"rollback",[one,two],[],[]);
             string a=$"SIM 1 · {one.Current} → {one.Proposed}";
             string b=$"SIM 2 · {two.Current} → {two.Proposed}";
@@ -231,15 +235,33 @@ internal sealed partial class ShellWindow
             sheet.ChooseForLab();await wait(()=>sheet.Critical,5200);await pause(145);
             var visible=RenderedItems<TextBlock>(sheet).Where(x=>x.Visibility==System.Windows.Visibility.Visible).Select(x=>x.Text).ToArray();
             await shot("notice-"+variant,1);
-            Lab.Require(variant=="resume"?visible.Any(t=>t.Contains("Сброс уже подтверждён")):
+            string restart=en?"may restart twice":"две перезагрузки";
+            string resumed=en?"Reset already confirmed":"Сброс уже подтверждён";
+            Lab.Require(en?visible.Any(t=>variant=="resumeEn"?t.Contains(resumed):
+                t.Contains(restart)&&t.Contains("SIM 1")!=(variant=="mixedEn")&&t.Contains("SIM 2")&&!t.Any(ch=>ch is >= 'А' and <= 'я')):
+                variant=="resume"?visible.Any(t=>t.Contains("Сброс уже подтверждён")):
                 visible.Any(t=>t.Contains("две перезагрузки")&&t.Contains(variant=="mixed"?"для SIM 2,":"для SIM 1 и SIM 2,")),
                 "reboot stage scoped to exact lines "+variant);
-            var warning=RenderedItems<TextBlock>(sheet).Single(t=>t.Text.Contains("две перезагрузки") ||
-                t.Text.Contains("Сброс уже подтверждён"));
+            var warning=RenderedItems<TextBlock>(sheet).Single(t=>t.Text.Contains(restart)||t.Text.Contains(resumed));
             var viewer=RenderedItems<ScrollViewer>(sheet).First();
             var actual=warning.TransformToAncestor(stage).TransformBounds(new System.Windows.Rect(warning.RenderSize));
             Lab.Require(actual.Height>0 && actual.Bottom<=AtStage(viewer).Bottom+1 && actual.Top>=AtStage(viewer).Top-1,
                 "reboot instructions readable before scrolling "+variant);
+            var risk=RenderedItems<Border>(sheet).Single(b=>b.Name=="DeviceRisk"&&b.IsVisible);
+            var view=AtStage(viewer);var riskBounds=AtStage(risk);
+            Lab.Require(visible.Contains(RiskTitle)&&visible.Contains(RiskText)&&
+                riskBounds.Top>=view.Top-1&&riskBounds.Bottom<=view.Bottom+1&&
+                riskBounds.Left>=view.Left-1&&riskBounds.Right<=view.Right+1,
+                "disclaimer and actual next step both fit "+variant);
+            var profiles=RenderedItems<TextBlock>(sheet).Where(t=>t.IsVisible&&t.Text.Contains("→")&&t.Text.EndsWith("MTN_cy 72.0")).ToArray();
+            Lab.Require(profiles.Length==2&&profiles.All(t=>AtStage(t).Top>=view.Top-1&&AtStage(t).Bottom<=view.Bottom+1),
+                "both SIM targets fit on first view "+variant);
+            if(en)
+            {
+                sheet.Dismiss();await wait(()=>!busy&&decision==""&&connected!=null,5000);
+                await pause(140);if(sheet.Active)sheet.Dismiss();
+                continue;
+            }
             Lab.Require(!visible.Any(t=>t.Contains(a))&&visible.Any(t=>t.Contains("Важное условие")) &&
                 visible.Any(t=>t.Contains(b))==(variant=="other"),"suppress only exact plan duplicates "+variant);
             var more=RenderedItems<ActionButton>(sheet).Single(b=>
@@ -251,6 +273,7 @@ internal sealed partial class ShellWindow
             sheet.Dismiss();await wait(()=>!busy&&decision==""&&connected!=null,5000);
             await pause(140);if(sheet.Active)sheet.Dismiss();
         }
+        Locale.SetLanguage(priorLanguage);
     }
 
     async Task PairNotices(Demo fake,Func<Func<bool>,int,Task> wait,Func<int,Task> pause,Func<string,double,Task> shot,
@@ -332,6 +355,22 @@ internal sealed partial class ShellWindow
         Lab.Require(abroad.Begin("restore",foreign,warning)&&abroad.Resolve("restore",foreign,warning,true)&&
              abroad.Begin("restore",foreign,message=Prompt("RESTORE"))&&abroad.Resolve("restore",foreign,message,true)&&
              !abroad.Begin("restore",foreign,Prompt("RETRY","kTwo")),"foreign, restore, swapped retry");
+        // A numeric tie is sufficient for display, not for a restore prompt.
+        bool CanRestore(string desired,bool tablet=false,string carrier="Tele2_ru",string original="73.0")
+        {
+            var line=device.Lines["kOne"] with{Mcc="250",Profile="MobiCom_mn",Version="74.5.1",
+                Identified=true,Usable=true,HistoryState="",BaselineState="saved",Original="Tele2_ru "+original};
+            var sample=device with{Target=new Firmware(tablet?"iPad13,2":"iPhone18,1",tablet?"J308AP":"V53AP","27.3","24C69"),
+                Lines=new(){["kOne"]=line}};
+            var restore=new DeviceIntent(sample,"RESTORE",new(){["kOne"]=null});
+            var proposal=Prompt("RESTORE",name:carrier,version:desired);
+            return ConfirmationCheck.Complete(proposal)&&restore.Begin("restore",sample,proposal)&&
+                   restore.Resolve("restore",sample,proposal,true);
+        }
+        Lab.Require(CanRestore("73.0")&&CanRestore("73.0.1")&&CanRestore("73.0",true)&&
+            !CanRestore("73.0.1",true)&&!CanRestore("73.0.0")&&!CanRestore("73.0",original:"73.0.0")&&
+            !CanRestore("073.00")&&!CanRestore("73.0",carrier:"tele2_ru")&&!CanRestore("74.0",carrier:"MTN_cy"),
+            "restore consent requires exact text or a strictly newer version of the saved iPhone carrier");
         var reset=new DeviceIntent(device,"RESET",new(){["kOne"]=null});
         Lab.Require(reset.Begin("reset",device,message=Prompt("RESET")) && reset.Resolve("reset",device,message,true) &&
             !reset.Begin("reset",device,Prompt("RETRY")),"reset cannot send retry");
@@ -391,7 +430,7 @@ internal sealed partial class ShellWindow
                             "RESET warns only for an unverifiable target "+tag);
                         Lab.Require(Shown("Предыдущая операция не подтверждена.","The previous operation is unconfirmed.")==
                             (pendingSlot=="kOne"),"RESET pending warning is scoped to the selected line "+tag);
-                        Lab.Require(Shown("Штатный профиль не определён","No regular profile defined")==(targetName=="")&&
+                        Lab.Require(Shown("Штатный профиль не определён","Stock profile not identified")==(targetName=="")&&
                             Shown("Версия неизвестна","Version unknown")==(targetVersion=="0")&&
                             !labels.Any(t=>t.Contains("Tele2_ru 0")),"RESET distinguishes unknown name and version "+tag);
                         if(example=="known")await shot("reset-warning-"+language,1);

@@ -27,6 +27,10 @@ internal sealed partial class ShellWindow
         foreach(var set in all)
         {
             bookSource.SelectedItem=bookSource.Items.OfType<BookSource>().First(b=>ReferenceEquals(b.Set,set));
+            Lab.Require(ReferenceEquals(BookSet,set)&&!bookKits&&
+                BookView.Files.SequenceEqual(set.Files.Where(f=>!f.Bundled),ReferenceEqualityComparer.Instance)&&
+                BookOrigin(true).Files.SequenceEqual(set.Files.Where(f=>f.Bundled),ReferenceEqualityComparer.Instance),
+                "each source keeps its own original file objects and order");
             if(bookDescriptions.Keys.Except(set.Files,ReferenceEqualityComparer.Instance).Any())
                 throw new Exception("old search data survived guide change");
             foreach(var f in set.Files)
@@ -73,7 +77,10 @@ internal sealed partial class ShellWindow
         }
         Array.Sort(ticks);Array.Sort(allocated);
         Lab.Log($"Guide typing · median {ticks[3]:F3} ms · {allocated[3]} bytes · {files.Length} x {requests.Length} total {count}");
-        Lab.Require(reads>240000&&matches>5000&&files.Length==681&&count>0,"full text search equivalence");
+        Lab.Require(reads>240000&&matches>5000&&files.Length==681&&count>0&&
+            BookView.Files.Length==679&&BookOrigin(true).Files.Length==2&&
+            BookView.Files.All(f=>!f.Bundled)&&BookOrigin(true).Files.All(f=>f.Bundled),
+            "full text search equivalence and separation of the two source lists");
         var sample=files.First(f=>Handbook.HasServer(f.Field(Handbook.Server)));
         var changed=(string[])sample.Values.Clone();
         changed[Array.IndexOf(Handbook.Examples.Fields,Handbook.Server)]="held.example.org";
@@ -92,7 +99,8 @@ internal sealed partial class ShellWindow
         int right=0,missed=0,wrong=0,total=0;
         string BodyText()=>string.Join(" ",BookVisual<TextBlock>(bookCanvas).Select(t=>t.Text));
         foreach(var (id,prior,query,part) in new[]{
-            ("mts","Vodafone_tr","МТС Norlys","Надпись Norlys"),
+            ("mts","Vodafone_tr","МТС Norlys","С Norlys 68.0 на МТС удалось объединить звонки"),
+            ("mts","Vodafone_tr","МТС Vodafone_ro","Для доступа к сети нужны подходящая частота"),
             ("mts","Vodafone_tr","МТС Катар","детализац"),
             ("beeline","MobiCom_mn","билайн TMN_pt","в авиарежиме"),
             ("beeline","MobiCom_mn","билайн 27.3.1","iPhone 16 Pro"),
@@ -115,7 +123,13 @@ internal sealed partial class ShellWindow
             else if(!BodyText().Contains(part))wrong++;
             else right++;
             Lab.Log($"Search {query} · match {match} · visible {BodyText().Contains(part)}");
-            if(query=="МТС Norlys")await shot("norlys",1);
+            if(query=="МТС Norlys")
+            {
+                Lab.Require(!bookPreviews.ContainsKey(id)&&BookChoice(Handbook.Manual.ById(id)!).Key==prior&&
+                    !BodyText().Contains("Надпись Norlys")&&BookView.Find("Telia_dk@68.0")==null,
+                    "historical carrier report remains searchable without a bundled recommendation");
+                await shot("norlys",1);
+            }
             if(query=="билайн TMN_pt"&&match&&BodyText().Contains("в авиарежиме"))
             {
                 BookVisual<TextBlock>(bookCanvas).First(t=>t.Text.Contains("в авиарежиме")).BringIntoView();
@@ -127,15 +141,32 @@ internal sealed partial class ShellWindow
         bookQuery.Text="т2 MobiCom_mn 3g.ge";await wait(75);
         int mixed=bookRows.Count;
         Lab.Log($"Guide results · useful {right}, missing {missed}, unrelated option {wrong}, mixed {mixed}");
-        Lab.Require(total>=10&&right==total&&missed+wrong+mixed==0,"find evidence under the right choice");
+        Lab.Require(total>=15&&right==total&&missed+wrong+mixed==0,"find evidence under the right choice");
         BookForOperator("mts","Vodafone_tr");
-        bookQuery.Text="МТС Norlys";
-        Lab.Require(BookChoice(Handbook.Manual.ById("mts")!).Key=="Telia_dk@68.0","preview exact version");
-        BookFile("Telia_dk@68.0");await wait(80);
+        var mts=Handbook.Manual.ById("mts")!;
+        var included=BookSet.Selected("Telia_dk@68.0@kit")!;
+        Lab.Require(included.Bundled&&BookView.Find(included.ReleaseId)==null&&
+            !mts.CatalogChoices(BookView).Any(c=>c.Key==included.ReleaseId),"kit is outside the operator catalog");
+        BookFile(included.ReleaseId,false);
+        Lab.Require(!bookPackages&&!bookKits&&bookId=="mts"&&bookChoices["mts"]=="Vodafone_tr",
+            "an unqualified version never opens the kit implicitly");
+        BookFile(included.Id,false);await wait(80);
+        Lab.Require(bookPackages&&bookKits&&bookKey==included.Id&&
+            ReferenceEquals(BookView.Selected(bookKey),included)&&bookRows.All(x=>BookView.Selected(x.Id) is {Bundled:true}),
+            "explicit included ID resolves the exact historical file");
+        BookForOperator("mts");
+        bookQuery.Text="МТС Vodafone_ro";
+        Lab.Require(!bookKits&&BookChoice(mts).Key=="Vodafone_ro"&&
+            bookPreviews.GetValueOrDefault("mts")?.Key=="Vodafone_ro"&&bookChoices["mts"]=="Vodafone_tr",
+            "preview a catalog alternative without rewriting the manual choice");
+        BookFile("Vodafone_ro");await wait(80);
+        Lab.Require(BookView.Selected(bookKey) is {Name:"Vodafone_ro",Bundled:false},"preview opens its exact Apple file");
         var back=BookVisual<ActionButton>(bookCanvas).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("К оператору ·"));
         back.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));await wait(90);
-        Lab.Require(bookQuery.Text=="МТС Norlys"&&bookId=="mts"&&BodyText().Contains("Надпись Norlys")&&
-            bookChoices["mts"]=="Vodafone_tr","query, preview and manual choice survive a round trip");
+        Lab.Require(bookQuery.Text=="МТС Vodafone_ro"&&bookId=="mts"&&
+            BodyText().Contains("Для доступа к сети нужны подходящая частота")&&
+            !bookKits&&BookChoice(mts).Key=="Vodafone_ro"&&bookChoices["mts"]=="Vodafone_tr",
+            "query, Apple preview and manual choice survive a round trip");
         var choose=BookVisual<ActionButton>(bookCanvas).Single(b=>b.Content is TextBlock t&&t.Text=="Vodafone_ro");
         choose.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Lab.Require(bookChoices["mts"]=="Vodafone_ro"&&BookChoice(Handbook.Manual.ById("mts")!).Key=="Vodafone_ro","explicit choice takes precedence");
@@ -476,7 +507,10 @@ internal sealed partial class ShellWindow
         Lab.Require(examples.Fields.Length==31&&all.Length==11560&&names.Count==715&&all.All(f=>f.Values.Length==31),"11,560 complete rows, 715 names");
         Lab.Require(Handbook.Groups.SelectMany(x=>x.Index).Order().SequenceEqual(Enumerable.Range(0,31)),"31 rows in 7 groups, no duplicates");
         var a=examples.Snapshots[0];
-        Lab.Require(a.Files.Length==681&&a.Find("Telia_dk@68.0")?.Version=="68.0"&&examples.Snapshots[2].Find("Telia_dk@68.0")==null,"exact versions without fallback");
+        Lab.Require(a.Files.Length==681&&a.Find("Telia_dk@68.0") is {Version:"68.0",Bundled:true} historical&&
+            examples.Snapshots[2].Find("Telia_dk@68.0")==null&&a.ByOrigin(false).Find(historical.ReleaseId)==null&&
+            ReferenceEquals(a.ByOrigin(true).Selected(historical.Id),historical)&&a.ByOrigin(false).Files.Length==679,
+            "exact versions and explicit-only access to the included source");
         var cy=a.Find("MTN_cy")!;
         foreach(var (name,oldTotal,raw) in new[]{("Tele2_ru",12,9),("MegaFon_ru",19,16)})
         {
@@ -495,7 +529,9 @@ internal sealed partial class ShellWindow
         Lab.Log("Default operator "+bookId);
         BookForOperator("t2");await shot("guide",1);
         BookForOperator("beeline");await shot("beeline",1);
-        BookForOperator("mts","Telia_dk@68.0");await shot("mts",1);
+        BookForOperator("mts","Vodafone_tr");await shot("mts",1);
+        Lab.Require(BookChoice(manual.ById("mts")!).Key=="Vodafone_tr"&&BookView.Find("Telia_dk@68.0")==null,
+            "available MTS example is taken from the selected build");
         BookForOperator("mtsby");await shot("belarus",1);
         resize(1490,960);await wait(100);
         BookForOperator("t2","MTN_cy");await shot("main",1);
@@ -505,7 +541,14 @@ internal sealed partial class ShellWindow
             foreach(var c in op.Choices)
             {
                 BookForOperator(op.Id,c.Key);UpdateLayout();
-                if(c.Key!="")Lab.Require(a.Find(c.Key)!=null,"example "+op.Id+" "+c.Key);
+                if(c.Key=="")continue;
+                var rawChoice=a.Find(c.Key);
+                Lab.Require(rawChoice!=null&&!bookKits&&!bookPackages,"example "+op.Id+" "+c.Key);
+                if(rawChoice!.Bundled)
+                    Lab.Require(BookView.Find(c.Key)==null&&ReferenceEquals(BookChoice(op),noBookChoice)&&
+                        bookChoices[op.Id]==c.Key,"unavailable exact kit choice is not replaced silently");
+                else Lab.Require(ReferenceEquals(BookView.Find(c.Key),rawChoice)&&BookChoice(op).Key==c.Key,
+                    "operator selection resolves the original Apple row");
             }
         BookFile("MTN_cy@73.0");await wait(80);
         var mtn=a.Find("MTN_cy@73.0")!;
@@ -578,11 +621,12 @@ internal sealed partial class ShellWindow
         filters[1].IsChecked=true;
         Lab.Require(System.Windows.Automation.AutomationProperties.GetHelpText(filters[1]).Contains("разрешены")&&
             BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("и разрешение звонков, и приоритет Wi-Fi"))&&
-            BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("89 из 681")),"travel condition explained and counted");
+            BookVisual<TextBlock>(sheet).Any(t=>t.Text.Contains("89 из 679")),"travel condition explained and counted");
         await shot("roaming-filter",1);
         click(BookVisual<ActionButton>(sheet).First(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Показать"));
         await wait(120);
         Lab.Require(bookSelected.SetEquals(new[]{roaming})&&BookSet.Files.Count(BookMatches)==89&&
+            BookView.Files.Count(BookMatches)==89&&bookRows.All(x=>BookView.Selected(x.Id) is {Bundled:false})&&
             !BookMatches(BookSet.Find("Bell_ca")!)&&!BookMatches(BookSet.Find("Comcel_co")!)&&
             BookMatches(BookSet.Find("MegaFon_ru")!),"travel match excludes disabled and missing permissions");
         BookClearFilter();BookFilterDialog();await wait(60);
@@ -593,7 +637,9 @@ internal sealed partial class ShellWindow
         filters[0].IsChecked=true;await shot("filters",1);
         var done=BookVisual<ActionButton>(sheet).First(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="Показать");
         click(done);await wait(70);
-        Lab.Require(bookSelected.Count==1&&BookSet.Files.Count(BookMatches)==58&&bookRows.All(x=>BookSet.Find(x.Id)?.Values[3]=="Wi-Fi"),"58 entries with Wi-Fi preference");
+        Lab.Require(bookSelected.Count==1&&BookSet.Files.Count(BookMatches)==58&&BookView.Files.Count(BookMatches)==58&&
+            bookRows.Count>0&&bookRows.All(x=>BookView.Selected(x.Id) is {Bundled:false} shown&&shown.Values[3]=="Wi-Fi"),
+            "58 Apple entries with Wi-Fi preference");
         await shot("filtered",1);
         BookClearFilter();
         bookQuery.Text="es-tr.vodafone.com.tr";await wait(95);

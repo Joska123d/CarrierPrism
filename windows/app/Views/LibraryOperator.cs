@@ -116,7 +116,6 @@ internal sealed partial class ShellWindow
 
     void BookOperator(GuideOperator op)
     {
-        var pick=BookChoice(op);
         BookCard(bookCanvas,out var panel);
         var header=panel.Put(Cols(0,-1,0));
         header.Put(BookLogo(op.Id,50).Pad(0,0,14));
@@ -131,7 +130,7 @@ internal sealed partial class ShellWindow
                 NetworkGuide.For(BookSet.Target.Product)==RadioClass.LteOnly?
                 "У этой модели модем поддерживает связь до LTE. Сравните APN интернета и режим модема. Звонки через iPhone настраиваются отдельно.":
                 "Сравните APN интернета, режим модема и пункты 5G. Доступность зависит от модели, сети и тарифа. Звонки через iPhone настраиваются отдельно.");
-            var file=BookSet.Find(op.Native);
+            var file=BookView.Find(op.Native);
             if(file!=null)
             {
                 BookCommand(panel,"Открыть "+file.Caption,()=>BookFile(file.Id),"package",true);
@@ -149,14 +148,16 @@ internal sealed partial class ShellWindow
         }
         title.Put(Text(op.Id=="other"?op.Goal:op.Country+"   ·   "+op.Goal,13.4,"Muted",false,true).Pad(0,3));
         panel.Put(Divider(15));
-        var native=BookSet.Find(op.Native);
+        var native=BookView.Find(op.Native);
         string label=op.Native.Length>0?"Штатный профиль · "+op.Native:"Текущий профиль";
-        BookInfo(panel,"sim",label,op.NativeSummary(BookSet,native),"Ink");
+        BookInfo(panel,"sim",label,op.NativeSummary(BookView,native),"Ink");
         if(op.VoicePolicy.Length>0)panel.Put(BoxedInfo(op.VoicePolicy,"info","Warning","WarningTint").Pad(0,10));
         if(op.Alert.Length>0)panel.Put(BoxedInfo(op.Alert,"warning","Danger","DangerTint").Pad(0,10));
-        panel.Put(Text(op.Choices.Length==1?"С чего начать":"Варианты для этой SIM",15,"Ink",true,true).Pad(0,16,0,9));
+        var available=op.CatalogChoices(BookView).ToArray();
+        var pick=BookChoice(op);
+        panel.Put(Text(available.Length<=1?"С чего начать":"Варианты для этой SIM",15,"Ink",true,true).Pad(0,16,0,9));
         var choices=panel.Put(new WrapPanel());
-        foreach(var c in op.Choices)
+        foreach(var c in available)
         {
             var b=BookSwitch(choices,c.Label,()=>{
                 if(c==pick&&!bookPreviews.ContainsKey(op.Id))return;
@@ -164,12 +165,14 @@ internal sealed partial class ShellWindow
                 bookChoices[op.Id]=c.Key;
                 BookDraw();
             },c==pick);
-            var origin=GuideScope.Resolve(BookSet.Target,BookSet.Find(c.Key),c.Key);
+            var origin=GuideScope.Resolve(BookSet.Target,BookView.Find(c.Key),c.Key);
             b.Hint(c.Title+" · "+(c.Key.Length==0||origin.Reviewed()?c.Benefit:origin.Reason()));
         }
-        var variant=BookSet.Find(pick.Key);
+        var variant=BookView.Find(pick.Key);
         var advice=GuideScope.Resolve(BookSet.Target,variant,pick.Key);
-        if(pick.Key==""||advice.Reviewed())
+        if(ReferenceEquals(pick,noBookChoice))
+            panel.Put(Body("Вариант недоступен в этом каталоге. Проверьте модель и номер сборки.",13.5,"Secondary").Pad(0,8));
+        else if(pick.Key==""||advice.Reviewed())
             BookPair(panel,BookSignal(pick.Key==""?"Почему оставить":pick.Title,pick.Benefit),
                 BookSignal("Что учесть",pick.Risk,true));
         else BookObserved(panel,advice,variant);
@@ -177,15 +180,15 @@ internal sealed partial class ShellWindow
         if(native?.Values.Length>0&&variant?.Values.Length>0)
             BookCommand(tools,"Сравнить со штатным",()=>BookCompare(native,variant),"compare",true)
                 .Hint(native.Caption+" и "+variant.Caption+" · "+BookSet.Title);
-        if(ProfileTrio.Create(BookSet,op,variant) is {} trio)
+        if(ProfileTrio.Create(BookView,op,variant) is {} trio)
         {
             var source=bookActive;
             BookCommand(tools,"Три профиля рядом",()=>ShowTrio(trio,op,source),"table")
-                .Hint("Штатный профиль и два варианта для "+op.Caption+" из одного каталога. Без изменений на устройстве.");
+                .Hint("Выберите три профиля для "+op.Caption+" из одного каталога. Первый служит основой сравнения. Данные на устройстве не меняются.");
         }
         if(variant!=null)BookCommand(tools,variant.Caption,()=>BookFile(variant.Id),"package");
         if(native!=null)BookCommand(tools,native.Caption,()=>BookFile(native.Id),"sim");
-        BookCommand(tools,"От чего зависит 5G",()=>ShowNetwork(BookSet,pick.Key.Length==0?native:variant,op),"signal");
+        BookCommand(tools,"От чего зависит 5G",()=>ShowNetwork(BookView,pick.Key.Length==0?native:variant,op),"signal");
         if(variant?.Values.Length>0&&native?.Values.Length==0)
             panel.Put(Body("Для сравнения нужно прочитать оба пакета. Скачайте их в разделе «Загрузки» или выберите пример из гида.",13.4,"Warning").Pad(0,10));
         var comparison=native?.Values.Length>0&&variant?.Values.Length>0?new ProfileComparison(native,variant):null;

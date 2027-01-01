@@ -266,7 +266,7 @@ internal sealed partial class ShellWindow
             downloads.Accept(data);
             UpdateLayout();
             var model=downloads.Model;
-            if(model.Marked.Count!=0||model.View.Count!=feed.Rows.Length||!model.Target!.Same(data.Target))
+            if(model.Marked.Count!=0||model.View.Count!=data.Rows.Count(r=>r.Source=="apple")||!model.Target!.Same(data.Target))
                 throw new InvalidOperationException("old selection after switching catalogue");
             var chosen=model.Rows.First(x=>x.CanFetch);
             downloads.Select(chosen);

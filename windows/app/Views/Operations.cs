@@ -358,9 +358,15 @@ internal sealed partial class ShellWindow
         if(view.Restriction=="tablet-compatibility")Say("iPad · Доступен просмотр каталога","Warning");
         else if(view.Restriction=="tablet-return")Say("iPad · Установка недоступна","Warning");
         else if(view.Warning!="")Say(view.Warning,"Warning");
-        else if(view.ForDownloads().Rows.Length is var all&&all>view.Rows.Length)
-            Say($"{deviceTitle.Text} · {view.Lines.Count(s=>s.Value.Usable)} SIM · Для выбора {view.Rows.Length} из {all}");
-        else Say($"{deviceTitle.Text} · {view.Lines.Count(s=>s.Value.Usable)} SIM · {view.Rows.Length} {Files(view.Rows.Length)} в каталоге");
+        else
+        {
+            int visible=view.Rows.Count(r=>r.Source=="apple"),all=view.Summary?.Total??visible;
+            if(all>visible)Say($"{deviceTitle.Text} · {view.Lines.Count(s=>s.Value.Usable)} SIM · Для выбора {visible} из {all}");
+            // The status follows the USB device. The open catalog can belong to
+            // another device or OS, with its own separate package count.
+            else if(view.Target is {} usbTarget)Say($"USB · {deviceTitle.Text} · {SystemTitle(usbTarget)} · {view.Lines.Count(s=>s.Value.Usable)} SIM");
+            else Say("Не удалось определить устройство и версию системы по USB.","Warning");
+        }
     }
     void PaintConnection()
     {

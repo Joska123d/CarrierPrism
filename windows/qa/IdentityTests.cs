@@ -153,10 +153,10 @@ internal sealed partial class ShellWindow
             !SetupFacts.Voice(kit with{Values=[]}).Contains("указан IMS"),
             "direct choice stays direct and unread file has no attributed IMS choice");
         BookCopy(kit);
-        Lab.Require(text.Contains("iOS 27.3 (24C69)")&&text.Split("iOS 27.0 (24A437)").Length==2&&
-            text.Contains("файлы совпали"),"source appears once, separate from the selected build");
+        Lab.Require(!text.Contains("24C69")&&text.Contains("Комплект CarrierPrism")&&text.Split("iOS 27.0 (24A437)").Length==2&&
+            text.Contains("файлы совпали"),"included receipt names only the origin and never attributes it to the selected build");
         BookCopy(cy.Find("MTN_cy")!);
-        Lab.Require(!text.Contains("файлы совпали"),"release receipt is not copied onto the native package");
+        Lab.Require(text.Contains("iOS 27.3 (24C69)")&&!text.Contains("24A437")&&!text.Contains("Комплект CarrierPrism")&&!text.Contains("файлы совпали"),"release receipt is not copied onto the native package");
         var pad=samples.First(s=>s.Target.Tablet);
         bookActive=new BookSource(pad,null,pad.Title);
         BookCopy(kit);

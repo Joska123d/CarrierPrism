@@ -86,6 +86,10 @@ internal sealed partial class ShellWindow
     void BookList(bool choose,int keep=0)
     {
         OnOff(bookNetworks,!bookPackages,"Surface");OnOff(bookFiles,bookPackages,"Surface");
+        bool hasKit=bookPackages&&BookOrigin(true).Files.Length>0;
+        bookOrigins.Show(bookPackages&&(bookKits||hasKit));
+        bookKitTab.IsEnabled=hasKit;
+        OnOff(bookAppleTab,!bookKits,"Surface");OnOff(bookKitTab,bookKits,"Surface");
         BookUpdateFilter();
         bookIndex.Children.Clear();bookRows.Clear();operatorMarkers.Clear();
         BookTop(bookScroll);
@@ -100,7 +104,7 @@ internal sealed partial class ShellWindow
             var hits=new Dictionary<string,OperatorHit>();
             foreach(var op in manual.Entries)
             {
-                if(op.Find(BookSet,words) is not {} hit)continue;
+                if(op.Find(BookView,words) is not {} hit)continue;
                 hits.Add(op.Id,hit);
                 if(hit.Preview!=null)bookPreviews[op.Id]=hit.Preview;
             }
@@ -135,12 +139,13 @@ internal sealed partial class ShellWindow
                 return i<0?order.Length:i;
             }
             string exact=words.Length==0?"":ProfileRow.Normalize(bookQuery.Text);
-            var matches=BookSet.Files.Where(Filter)
+            var matches=BookView.Files.Where(Filter)
                 .OrderByDescending(f=>words.Length==0&&Featured(f))
                 .ThenBy(Position)
                 .ThenByDescending(f=>words.Length!=0&&ProfileRow.Normalize(f.Name)==exact)
                 .ThenBy(f=>f.Name,StringComparer.OrdinalIgnoreCase).ThenByDescending(f=>f.SortKey,StringComparer.Ordinal).ToArray();
-            bookTotal.Text=$"Профили  ·  {matches.Length} из {BookSet.Files.Length}";
+            bookTotal.Text=bookKits?$"Комплект  ·  {matches.Length} из {BookView.Files.Length}":
+                $"Профили  ·  {matches.Length} из {BookView.Files.Length}";
             if(choose&&matches.All(x=>x.Id!=bookKey)){bookKey=matches.FirstOrDefault()?.Id??"";bookUnavailable="";}
             bookLimit=0;
             string pinnedId="";
@@ -177,7 +182,7 @@ internal sealed partial class ShellWindow
                 }
             }
             More();
-            if(matches.Any(x=>x.Id==bookKey)&&bookRows.All(x=>x.Id!=bookKey)&&BookSet.Find(bookKey) is {} picked)
+            if(matches.Any(x=>x.Id==bookKey)&&bookRows.All(x=>x.Id!=bookKey)&&BookView.Find(bookKey) is {} picked)
             {
                 pinnedId=picked.Id;
                 var pinned=BookRow(picked.Id,picked.Name,picked.Region.Name+" · "+picked.Version,BookFlag(picked,27),pinned:true);
@@ -187,11 +192,13 @@ internal sealed partial class ShellWindow
         BookSelection();
         if(bookRows.Count==0)
         {
-            bookIndex.Put(Body(bookPackages?(bookSelected.Count>0?"Совпадений нет. Измените фильтры или очистите строку поиска.":"В этой сборке совпадений нет. Измените запрос или выберите другую сборку."):tablet?"Введите название оператора или страну. Звонки описаны в примерах для iPhone.":"Попробуйте другое название или посмотрите раздел «Профили».").Pad(6,12,8,7));
+            bookIndex.Put(Body(bookKits?(hasKit?"В комплекте совпадений нет. Измените запрос или сбросьте фильтры.":
+                "В этом источнике нет комплектных профилей. Выберите Apple."):
+                bookPackages?(bookSelected.Count>0?"Совпадений нет. Измените фильтры или очистите строку поиска.":"В этой сборке совпадений нет. Измените запрос или выберите другую сборку."):tablet?"Введите название оператора или страну. Звонки описаны в примерах для iPhone.":"Попробуйте другое название или посмотрите раздел «Профили».").Pad(6,12,8,7));
             if(!bookPackages&&words.Length>0)
             {
                 bool? clearFilters=null;
-                foreach(var file in BookSet.Files)
+                foreach(var file in BookView.Files)
                 {
                     if(!BookTextMatches(file,words))continue;
                     clearFilters=!BookMatches(file);
@@ -201,12 +208,12 @@ internal sealed partial class ShellWindow
 
                 void OfferPackages(bool clear)
                 {
-                    var set=BookSet;string query=bookQuery.Text;
+                    var set=BookView;string query=bookQuery.Text;
                     var offer=bookIndex.Put(Btn(clear?"Искать без фильтров":"Искать в профилях",null,"package","SecondaryButton").Pad(4,4,6,2));
                     offer.Click+=(_,_)=>{
-                        if(!OwnsBookItem(offer)||bookPackages||!ReferenceEquals(set,BookSet)||bookQuery.Text!=query)return;
+                        if(!OwnsBookItem(offer)||bookPackages||!ReferenceEquals(set,BookView)||bookQuery.Text!=query)return;
                         if(clear)bookSelected.Clear();
-                        bookPackages=true;bookUnavailable="";bookReturn="";
+                        bookPackages=true;bookKits=false;bookUnavailable="";bookReturn="";
                         BookList(true);
                         BookFocus();
                     };

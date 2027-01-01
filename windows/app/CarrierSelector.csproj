@@ -24,11 +24,11 @@
   <Nullable>enable</Nullable>
   <ImplicitUsings>enable</ImplicitUsings>
   <UseAppHost>true</UseAppHost>
-  <Version>8.14.0</Version>
+  <Version>8.14.1</Version>
   <ApplicationManifest>app.manifest</ApplicationManifest>
   <ApplicationIcon>Assets\Brand.ico</ApplicationIcon>
-  <AssemblyVersion>8.14.0.0</AssemblyVersion>
-  <FileVersion>8.14.0.0</FileVersion>
+  <AssemblyVersion>8.14.1.0</AssemblyVersion>
+  <FileVersion>8.14.1.0</FileVersion>
   <RootNamespace>CarrierSelector</RootNamespace>
   <AssemblyName>CarrierPrism</AssemblyName>
   <AssemblyTitle>CarrierPrism</AssemblyTitle>
@@ -64,6 +64,7 @@
   <EmbeddedResource Include="Assets/Operators/*" LogicalName="CarrierSelector.operator.%(Filename)" />
   <Compile Include="../qa/*.cs" Condition="'$(Lab)'=='true'"/>
   <EmbeddedResource Include="Assets/Regions.json" LogicalName="CarrierSelector.Regions.json" />
+  <EmbeddedResource Include="Assets/Faq.json" LogicalName="CarrierSelector.Faq.json" />
   <EmbeddedResource Include="Assets/LocaleEnglish.json" LogicalName="CarrierSelector.LocaleEnglish.json" />
   <EmbeddedResource Include="Assets/ProfileGuide.json" LogicalName="CarrierSelector.ProfileGuide.json" />
   <EmbeddedResource Include="Assets/RadioVariants.json" LogicalName="CarrierSelector.RadioVariants.json" />

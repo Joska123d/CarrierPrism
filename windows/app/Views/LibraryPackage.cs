@@ -366,12 +366,12 @@ internal sealed partial class ShellWindow
         var own=tablet?null:meta.ByNative(f.Name);
         var note=tablet?null:meta.NoteFor(f.Name,f.Version);
         var advice=GuideScope.ForNote(BookSet.Target,f);
-        var catalog=BookSet;
+        var catalog=BookView;
         var preferred=catalog.Find(f.Name);
-        bool StillHere()=>current==Section.Library&&bookPackages&&ReferenceEquals(BookSet,catalog)&&
+        bool StillHere()=>current==Section.Library&&bookPackages&&ReferenceEquals(BookView,catalog)&&
             bookKey==f.Id&&!sheet.Active;
-        var related=meta.Entries.Where(x=>!tablet&&x.Choices.Any(c=>Linked(catalog,c,f))).ToArray();
-        var direct=preferred?.Id==f.Id?own:null;
+        var related=meta.Entries.Where(x=>!tablet&&!f.Bundled&&x.Choices.Any(c=>Linked(catalog,c,f))).ToArray();
+        var direct=!f.Bundled&&preferred?.Id==f.Id?own:null;
         if(bookReturn!=""&&meta.ById(bookReturn) is {} prior)
         {
             var back=bookCanvas.Put(Btn("К оператору · "+prior.Caption,OnBookPage(()=>{
@@ -393,7 +393,7 @@ internal sealed partial class ShellWindow
         else if(network!="")subtitle.Hint("Поле "+f.OperatorMark.Source+" в выбранном файле. Имя при звонках по Wi-Fi настраивается отдельно.");
         h.Put(Icon("copy","Скопировать название и версию",OnBookPage(()=>CopyText(f.Caption))).Pad(7),2);
         string prefix=bookActive.Snapshot?"":bookActive.Archive?"Архив   ·   ":bookActive.Pane==null?"Пример из гида   ·   ":"Открытый каталог   ·   ";
-        panel.Put(Body(prefix+BookSet.Title,13.1,"Secondary").Pad(0,11));
+        panel.Put(Body(f.Bundled?"Комплект CarrierPrism":prefix+BookSet.Title,13.1,"Secondary").Pad(0,11));
         if(!tablet)BookKit(panel,f);
         if(f.Preview)panel.Put(Body("Настройки прочитаны из проверенной прошивки Apple. Пакет ещё не сохранён.",13.1,"AccentInk").Pad(0,7));
         bool lte=NetworkGuide.For(BookSet.Target.Product)==RadioClass.LteOnly;
@@ -419,7 +419,9 @@ internal sealed partial class ShellWindow
         else if(f.Values.Length==0)
         {
             var info=Stack();
-            if(bookActive.Snapshot)
+            if(f.Bundled)
+                BookInfo(info,"package","Комплект CarrierPrism","В этом источнике есть только название и версия комплектного профиля.");
+            else if(bookActive.Snapshot)
                 BookInfo(info,"package","В снимке есть только название и версия","Параметры этого пакета ещё не были прочитаны.");
             else BookInfo(info,"cloud",AdviceScope.Unread.Reason(),"После загрузки и проверки здесь появятся сведения о выбранном файле.");
             panel.Put(Card(info,15,"Subtle",12,null).Pad(0,12));
@@ -450,7 +452,15 @@ internal sealed partial class ShellWindow
                 b.Hint(op.Goal);
             }
         }
-        if(!tablet&&preferred!=null&&preferred.Id!=f.Id&&
+        if(f.Bundled&&BookOrigin(false).Files.Where(other=>
+            StringComparer.OrdinalIgnoreCase.Equals(other.Name,f.Name)).Take(2).ToArray() is [var apple])
+        {
+            panel.Put(Body("В каталоге Apple для этой сборки есть профиль с тем же именем.",13.2).Pad(0,12));
+            BookCommand(panel,"Открыть "+apple.LongTitle,()=>{
+                if(StillHere()&&ReferenceEquals(BookOrigin(false).Selected(apple.Id),apple))BookFile(apple.Id,false);
+            },"package").Hint("Каталог Apple");
+        }
+        else if(!tablet&&!f.Bundled&&preferred!=null&&preferred.Id!=f.Id&&
            (own!=null||meta.Entries.Any(op=>op.Choices.Any(c=>Linked(catalog,c,preferred)))))
         {
             panel.Put(Body("Для некоторых операторов в гиде выбрана другая версия. Можно открыть её отдельно.",13.2).Pad(0,12));
@@ -461,28 +471,28 @@ internal sealed partial class ShellWindow
         {
             var origin=bookReturn!=""&&bookCompareOrigin?.Opened==f.Id?bookCompareOrigin:null;
             var mine=meta.ById(MyOperatorId());
-            var alternate=origin is {} exactPair?BookSet.Selected(exactPair.Other):BookSet.Find(mine?.Native??"");
+            var alternate=origin is {} exactPair?catalog.Selected(exactPair.Other):catalog.Find(mine?.Native??"");
             bool missingPeer=origin!=null&&alternate?.Values.Length!=Handbook.Examples.Fields.Length;
             if(alternate==null||alternate.Id==f.Id||alternate.Values.Length!=Handbook.Examples.Fields.Length)
-                alternate=BookSet.Comparable().Where(x=>x.Id!=f.Id)
+                alternate=catalog.Comparable().Where(x=>x.Id!=f.Id)
                     .OrderByDescending(x=>x.Name==(own?.Choices[0].Name??"MTN_cy"))
                     .ThenByDescending(x=>x.Name=="MTN_cy"||x.Name=="MobiCom_mn")
                     .ThenBy(x=>x.Bundled).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).FirstOrDefault();
             if(missingPeer)panel.Put(Body("Для сравнения с выбранным профилем нужна точная версия второго пакета из этого каталога.",13.5,"Warning").Pad(0,7));
             if(alternate!=null)BookCommand(buttons,missingPeer?"Выбрать пару":"Сравнить",
                 ()=>{if(StillHere())BookCompare(alternate,f);},"compare",true)
-                .Hint(alternate.LongTitle+" и "+f.LongTitle+" · "+BookSet.Title);
-            if(ProfileTrio.Select(BookSet,f,alternate) is {} custom)
+                .Hint(alternate.LongTitle+" и "+f.LongTitle+" · "+(f.Bundled?"Комплект CarrierPrism":BookSet.Title));
+            if(ProfileTrio.Select(catalog,f,alternate) is {} custom)
             {
                 var source=bookActive;
                 BookCommand(buttons,"Три профиля рядом",()=>{
-                    if(current==Section.Library&&bookActive==source&&bookPackages&&bookKey==f.Id&&!sheet.Active)
-                        ShowTrio(custom,null,source);
-                },"table").Hint("Оставить этот профиль в первой колонке и выбрать два других из того же каталога.");
+                    if(StillHere()&&ReferenceEquals(bookActive,source))
+                        ShowTrio(custom,null,f.Bundled?new BookSource(catalog,null,"Комплект CarrierPrism"):source);
+                },"table").Hint(f.Bundled?"Сравнить три профиля из комплекта.":"Оставить этот профиль в первой колонке и выбрать два других из того же каталога.");
             }
             VersionButton(buttons,f);
             SurveyCommand(buttons,f);
-            BookCommand(buttons,"От чего зависит 5G",()=>ShowNetwork(BookSet,f,own),"signal");
+            BookCommand(buttons,"От чего зависит 5G",()=>ShowNetwork(catalog,f,own),"signal");
             if(Handbook.NetworksFor(tablet) is {} directory)
             {
                 string query=directory.Find(f,tablet)!=null?f.Name:f.Region.Code.Length==2?f.Region.Name:"";
@@ -515,9 +525,11 @@ internal sealed partial class ShellWindow
                 {
                     sheet.Explain("Каталог изменился","Нажмите F5 в гиде, чтобы перечитать список доступных пакетов.");return;
                 }
-                Navigate(pane==profiles?Section.Profiles:Section.Downloads);
+                var section=pane==profiles?Section.Profiles:Section.Downloads;
+                Navigate(section);
+                if(closing||current!=section||!ReferenceEquals(ExactRow(),actual))return;
                 pane.Select(actual);
-                ViewProfile(pane,actual);
+                if(ReferenceEquals(pane.Selected,actual))ViewProfile(pane,actual);
             },"arrow");
         }
         if(f.Values.Length>0)
@@ -530,12 +542,12 @@ internal sealed partial class ShellWindow
             }
             BookFacts(facts,f,tablet:tablet,withKit:false,
                 findField:SurveySupported(f,catalog.Target)?Search:null);
-            if(tablet)TabletFileSection(facts,catalog,f);
+            if(tablet)TabletFileSection(facts,BookSet,f);
         }
         else
         {
             if(tablet)panel.Put(Body(bookActive.Snapshot?"Параметры пакета не сохранены в снимке.":AdviceScope.Unread.Reason(),13.4,"Secondary").Pad(0,11));
-            if(Handbook.Reference(catalog.Target) is {} exact&&exact.Selected(f.Id) is {Values.Length:>0}&&
+            if(!f.Bundled&&Handbook.Reference(catalog.Target) is {} exact&&exact.Selected(f.Id) is {Values.Length:>0}&&
                 bookSource.Items.OfType<BookSource>().Any(s=>s.Pane==null&&s.Set==exact))
                 BookCommand(buttons,exact.Match==null?"Пример той же сборки":"Открыть сверенный пример",()=>{
                     if(!StillHere())return;
@@ -552,12 +564,12 @@ internal sealed partial class ShellWindow
     }
     void BookCopy(GuideFile f)
     {
-        var lines=new List<string>{ComparisonText.Cell(f.LongTitle+" · "+f.Region.Name),ComparisonText.Cell(bookActive.Label),""};
+        var lines=new List<string>{ComparisonText.Cell(f.LongTitle+" · "+f.Region.Name),ComparisonText.Cell(f.Bundled?"Комплект CarrierPrism":bookActive.Label),""};
         if(f.KnownIdentifier is {Length:>0} recordId)
             lines.Insert(2,ComparisonText.Cell("Идентификатор пакета (CFBundleIdentifier) · "+recordId));
         else if(f.OperatorCaption is {Length:>0} operatorName)
             lines.Insert(2,ComparisonText.Cell(operatorName+" ("+f.OperatorMark.Source+")"));
-        if(bookActive.Evidence is {Length:>0} evidence)lines.Insert(2,evidence);
+        if(!f.Bundled&&bookActive.Evidence is {Length:>0} evidence)lines.Insert(2,evidence);
         if(f.Preview)lines.Insert(2,GuideFile.PreviewNote(f));
         if((f.CatalogFamily??f.ArchiveTarget) is {} actual&&actual.Same(BookSet.Target)&&
             KitOrigin.Explain(f) is {} used)lines.Insert(2,ComparisonText.Cell(used));
@@ -586,11 +598,17 @@ internal sealed partial class ShellWindow
             foreach(var i in group.Index)
             {
                 string key=Handbook.Examples.Fields[i];
-                lines.Add(key+" — "+FieldReading.For(f,key).ForCopy);
+                string value=FieldReading.For(f,key).CopyFor(Locale.English?Locale.Display:null);
+                lines.Add(Locale.English
+                    ?ComparisonText.Share(key,Locale.Display)+" — "+value
+                    :key+" — "+value);
             }
             lines.Add("");
         }
         lines.Add(Caveat);
-        CopyText(string.Join(Environment.NewLine,lines));
+        // Render whole labels before the separator can split a compound key.
+        // ForCopy masks values before the localizer sees them.
+        CopyText(string.Join(Environment.NewLine,Locale.English
+            ?lines.Select(s=>ComparisonText.Share(s,Locale.Display)):lines));
     }
 }
